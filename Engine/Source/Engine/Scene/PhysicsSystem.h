@@ -15,6 +15,7 @@
 #include <glm/glm.hpp>
 #include <glm/gtc/quaternion.hpp>
 
+#include <array>
 #include <cstdint>
 #include <optional>
 #include <span>
@@ -273,8 +274,9 @@
 // PhysicsCharacterState's RideBody and AirMomentum, item 4c's float capacities and OverlapCapsule
 // (Docs/Decisions/0075-m55-riding-and-seating.md decisions 3C to 3E), and M54 appends the terrain layers' surfaces:
 // PhysicsCharacterState::GroundLayer, PhysicsSurfaceInfo's Layer and Name, PhysicsVehicleWheelReport::Layer, GetSurface's
-// point and GetTerrainLayerSurface (Docs/Decisions/0074-m54-terrain-for-islands.md decision 3H), each reviewed as a change to
-// a frozen interface.
+// point and GetTerrainLayerSurface (Docs/Decisions/0074-m54-terrain-for-islands.md decision 3H), and M72 appends
+// PhysicsOcclusionHit and CastOcclusion (Docs/Decisions/0096-m72-sound-through-walls-and-group-pitch.md decision 3F), each
+// reviewed as a change to a frozen interface.
 
 namespace Engine {
 
@@ -521,6 +523,20 @@ namespace Engine {
 		UUID Body{};   // the owner of its body
 
 		bool operator==(const PhysicsOverlapHit&) const = default;
+	};
+
+	// M72 (decision 3F): one collider entity an occlusion cast crossed (CastOcclusion): its body's owner, the body's project
+	// layer index and its crossings, the larger of its front-face hits from `from` to `to` and back (a single-sided wall
+	// counts from either side, a closed shape once). A collider entity that several bodies' sub-shapes resolve to (a
+	// Foliage's instances) sums them per body and layer.
+	struct PhysicsOcclusionHit
+	{
+		UUID Entity{}; // the collider entity
+		UUID Body{};   // the owner of its body
+		uint32_t LayerIndex = 0;
+		uint32_t Crossings = 0;
+
+		bool operator==(const PhysicsOcclusionHit&) const = default;
 	};
 
 	// A character's state (§9.6 CharacterController:IsGrounded, GetGroundNormal, GetVelocity; M36's GetGroundCollider).
@@ -806,6 +822,13 @@ namespace Engine {
 		// base and the centre as points, plus InvalidArgument for a capsule without a cylinder (height <= 2 * radius).
 		[[nodiscard]] Result<std::vector<PhysicsOverlapHit>> OverlapCapsule(const glm::vec3& base, float height, float radius, const glm::quat& rotation,
 			PhysicsLayerMask layers = AllPhysicsLayers) const;
+		// M72 (decision 3F; §10.2's direct path): the solid colliders between `from` and `to`, cast both ways
+		// (PhysicsWorld::CastOcclusion) over `layers`, sensors, characters and the bodies `ignoredEntities` own left out
+		// (an invalid UUID ignores none), one hit per collider entity, body and layer, sorted by collider UUID, then body UUID
+		// and layer. Unlike the other queries, it never sees sensors. Equal points cast nothing. Errors: as every query's for
+		// the two points.
+		[[nodiscard]] Result<std::vector<PhysicsOcclusionHit>> CastOcclusion(const glm::vec3& from, const glm::vec3& to, PhysicsLayerMask layers,
+			const std::array<UUID, 2>& ignoredEntities) const;
 		// The world AABB of the body `entity` owns (§9.5 GetBodyBounds); nullopt when it owns none or is pending destruction
 		// or disabled.
 		[[nodiscard]] std::optional<Aabb> GetBodyBounds(UUID entity) const;

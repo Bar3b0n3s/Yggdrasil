@@ -53,6 +53,20 @@ namespace Engine {
 				effects.HighPass = 0.0f;
 		}
 
+		// M72 (Docs/Decisions/0096-m72-sound-through-walls-and-group-pitch.md decision 3E): a Custom occluder's cutoff is 0 (none)
+		// or at least MinAudioFilterHz, as an AudioSourceEffects' (the registry's range gives the rest).
+		static void ValidateAudioOccluder(const AudioOccluderComponent& occluder, ValidationContext& context)
+		{
+			if (IsCutoffBelowFloor(occluder.LowPass))
+				context.Error("LowPass", std::format("must be 0 (none) or at least {} Hz", MinAudioFilterHz));
+		}
+
+		static void MakeAudioOccluderValid(AudioOccluderComponent& occluder, Random& /*random*/)
+		{
+			if (IsCutoffBelowFloor(occluder.LowPass))
+				occluder.LowPass = 0.0f;
+		}
+
 	}
 
 	void RegisterAudioComponents(TypeRegistry& registry)
@@ -153,6 +167,64 @@ namespace Engine {
 			.Field("Priority", &AudioReverbZoneComponent::Priority,
 				"The order of overlapping zones, the highest first: a zone the listener is fully inside wins over lower ones.",
 				{ .Min = -1000.0, .Max = 1000.0 });
+
+		// M72 (Docs/Decisions/0096-m72-sound-through-walls-and-group-pitch.md decision 3E): sound through walls, after
+		// AudioReverbZone (ADR 0091's phase 14 ledger). The model that reads them is Scene/AudioPropagation.h's.
+		registry.Enum<AudioOccluderMaterial>("AudioOccluderMaterial", "What a crossed collider lets a sound through.")
+			.Entry(AudioOccluderMaterial::Custom, "Custom", "The occluder's own Transmission and LowPass.")
+			.Entry(AudioOccluderMaterial::Stone, "Stone", "Stone or brick: lets 6 % through, muffled below 350 Hz (the default).")
+			.Entry(AudioOccluderMaterial::Wood, "Wood", "A plank door or a wooden wall: lets 35 % through, muffled below 1,200 Hz.")
+			.Entry(AudioOccluderMaterial::Glass, "Glass", "A window: lets half through, muffled below 3,000 Hz.")
+			.Entry(AudioOccluderMaterial::Cloth, "Cloth", "A curtain or a tent's canvas: lets 70 % through, muffled below 5,000 Hz.")
+			.Entry(AudioOccluderMaterial::Metal, "Metal", "An iron door or a grate's plate: lets 15 % through, muffled below 600 Hz.");
+
+		RegisterComponent<AudioOccluderComponent>(registry, "AudioOccluder",
+			"The acoustic material of the colliders on its entity, or of a body's colliders when on the body's entity: how much of a "
+			"sound passing through them is heard, and how muffled.")
+			.Category("Audio")
+			.Version(1)
+			.Requires<TransformComponent>()
+			.Field("Material", &AudioOccluderComponent::Material, "The material's preset; Custom uses Transmission and LowPass.")
+			.Field("Transmission", &AudioOccluderComponent::Transmission, "A Custom material's level through one crossing (0 blocks, 1 lets all through).",
+				{ .Min = 0.0, .Max = 1.0 })
+			.Field("LowPass", &AudioOccluderComponent::LowPass, "A Custom material's muffling: the low-pass cutoff in Hz of a sound through it; 0 none.",
+				{ .Min = 0.0, .Max = static_cast<double>(MaxAudioFilterHz), .Unit = "Hz" })
+			.Validate(&Utils::ValidateAudioOccluder)
+			.Generate(&Utils::MakeAudioOccluderValid);
+
+		RegisterComponent<AudioRoomComponent>(registry, "AudioRoom",
+			"A room of sound through walls: a box a sound in another room reaches only through open AudioPortals (or through the walls).")
+			.Category("Audio")
+			.Version(1)
+			.Requires<TransformComponent>()
+			.Field("HalfExtents", &AudioRoomComponent::HalfExtents, "The room's half sizes along the entity's axes, in metres.", { .Min = 0.01, .Unit = "m" })
+			.Field("Priority", &AudioRoomComponent::Priority,
+				"The order of overlapping rooms, the highest first: a cellar under a hall takes the points of both.", { .Min = -1000.0, .Max = 1000.0 })
+			.Field("Outdoor", &AudioRoomComponent::Outdoor,
+				"Whether the room is open air (a yard, a street): between two outdoor points a sound bends round what stands between them, "
+				"never quieter than the project's Diffraction.");
+
+		RegisterComponent<AudioPortalComponent>(registry, "AudioPortal",
+			"An opening between two AudioRooms on a doorway's or a window's frame (never its moving leaf): sound in one room is heard "
+			"in the other through it, as open as Openness.")
+			.Category("Audio")
+			.Version(1)
+			.Requires<TransformComponent>()
+			.Field("HalfExtents", &AudioPortalComponent::HalfExtents,
+				"The opening's half width (X), half height (Y) and half depth (Z, through the wall), in metres; its rooms lie beyond its depth "
+				"along Z.",
+				{ .Min = 0.01, .Unit = "m" })
+			.Field("Openness", &AudioPortalComponent::Openness,
+				"How open it is, the level it lets through (0 closed, 1 wide open): a door's script writes it as the leaf swings.", { .Min = 0.0, .Max = 1.0 });
+
+		RegisterComponent<AudioOcclusionComponent>(registry, "AudioOcclusion",
+			"Whether its AudioSource is heard through walls, over the project's Audio.Occlusion.Enabled.")
+			.Category("Audio")
+			.Version(1)
+			.Requires<AudioSourceComponent>()
+			.Field("Occluded", &AudioOcclusionComponent::Occluded,
+				"Whether the source is occluded by walls and heard through portals: false plays it unoccluded whatever the project says, "
+				"true occludes it where the project leaves occlusion off.");
 	}
 
 }

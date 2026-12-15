@@ -37,6 +37,7 @@
 #include "Engine/Renderer/SpotShadowAtlas.h"
 #include "Engine/Scene/AnimationValidation.h"
 #include "Engine/Scene/AnimatorIk.h"
+#include "Engine/Scene/AudioOcclusionValidation.h"
 #include "Engine/Scene/AudioSystem.h"
 #include "Engine/Scene/BoneAttachments.h"
 #include "Engine/Scene/CameraLensValidation.h"
@@ -323,6 +324,11 @@ namespace Engine {
 			// (ADR 0060's phase 12 ledger: after phase 11's last, M61's PARTICLE_SUBEMITTER_INVALID), an array of its own
 			// (VolumetricFogDiagnosticCodes).
 			RenderVolumetricFogEmptyCode,
+			// M72 (Scene/AudioOcclusionValidation.h, Docs/Decisions/0096-m72-sound-through-walls-and-group-pitch.md decision 3H),
+			// appended in train order (ADR 0091's phase 14 ledger: after M73's), an array of its own (AudioOcclusionDiagnosticCodes).
+			AudioOcclusionUnknownLayerCode,
+			AudioPortalOneRoomCode,
+			AudioOccluderNoColliderCode,
 		};
 
 		// The documentation of every code, in ValidatorCodes order (M14, ADR 0022 decision 10): Docs/Reference/Validation.md, the
@@ -750,6 +756,20 @@ namespace Engine {
 				"MaxDistance): the volume's pass runs and draws nothing.",
 				"Give the Fog a Density or HeightDensity above 0 (a storm ramps Fog.Density), or raise MaxDistance past the Fog's StartDistance; "
 				"or remove the VolumetricFog." },
+			ValidationCodeInfo{ AudioOcclusionUnknownLayerCode, "Warning", false,
+				"A name in the project's Audio.Occlusion.Layers, or a key of its Audio.Occlusion.LayerMaterials, is not one of Physics.Layers: "
+				"the occlusion ignores the entry (an occluding-layer list of unknown names only occludes nothing).",
+				"Correct the name, or declare the layer in Physics.Layers, with project.setSettings." },
+			ValidationCodeInfo{ AudioPortalOneRoomCode, "Warning", false,
+				"An AudioPortal's two sides (its centre plus and minus its half depth along its Z) lie in one AudioRoom, or both outside every "
+				"room, or it has no depth: it joins no two rooms, so no sound passes through it.",
+				"Place the portal in the doorway with its Z through the wall and HalfExtents.z about half the wall's thickness, so each side lies "
+				"in its own room (or one side outdoors), or shrink the AudioRoom boxes to the rooms." },
+			ValidationCodeInfo{ AudioOccluderNoColliderCode, "Warning", false,
+				"An AudioOccluder's entity holds no solid collider of a body the scene creates and is no such body's entity: no occlusion cast "
+				"crosses anything it names, so it muffles nothing (only physics colliders occlude).",
+				"Put the AudioOccluder on the wall's collider entity or on its body's entity, give the entity a collider that is not a trigger, "
+				"or remove it." },
 		};
 
 		// The code documentation lists exactly the codes, in order.
@@ -1472,6 +1492,20 @@ namespace Engine {
 				std::string hint = issue.AutoFixable && !checked.IsAddressed() ? MakeFixElsewhereHint(checked) + ", or clear Primary on all but one AudioListener"
 																			   : std::move(issue.Hint);
 				diagnostics.push_back(MakeDiagnostic(issue.Code, issue.Severity, std::move(issue.Message), site, std::move(hint), fixable));
+			}
+
+			// M72 (Scene/AudioOcclusionValidation.h, Docs/Decisions/0096-m72-sound-through-walls-and-group-pitch.md decision 3H):
+			// AUDIO_PORTAL_ONE_ROOM and AUDIO_OCCLUDER_NO_COLLIDER, the occluders against the scene's bodies; neither is fixable.
+			if (checked.Layers == nullptr)
+				return;
+			for (AudioOcclusionSceneIssue& issue : FindAudioOcclusionSceneIssues(*checked.Target, *checked.Layers))
+			{
+				DiagnosticSite site;
+				site.File = checked.File;
+				site.Entity = FormatOptionalUUID(issue.Entity);
+				site.Component = std::move(issue.Component);
+				site.Field = std::move(issue.Field);
+				diagnostics.push_back(MakeDiagnostic(issue.Code, issue.Severity, std::move(issue.Message), site, std::move(issue.Hint), false));
 			}
 		}
 
@@ -2776,6 +2810,21 @@ namespace Engine {
 			}
 			CheckTestSuiteSettings(editor, diagnostics);
 			CheckInputActions(editor, diagnostics);
+
+			// M72 (Scene/AudioOcclusionValidation.h, decision 3H): AUDIO_OCCLUSION_UNKNOWN_LAYER on each name of
+			// Audio.Occlusion.Layers, then each key of its LayerMaterials, that Physics.Layers does not declare.
+			const AudioOcclusionSettings& occlusion = settings.Audio.Occlusion;
+			std::vector<std::string> materialNames;
+			for (const auto& [name, material] : occlusion.LayerMaterials)
+				materialNames.push_back(name);
+			for (const AudioOcclusionLayerIssue& issue : FindAudioOcclusionUnknownLayers(settings.Physics.Layers, occlusion.Layers, materialNames))
+			{
+				site.Field = issue.Field;
+				site.Subject = issue.Pointer;
+				diagnostics.push_back(MakeDiagnostic(AudioOcclusionUnknownLayerCode, DiagnosticSeverity::Warning,
+					std::format("{} names the physics layer '{}', which Physics.Layers does not declare; the occlusion ignores it", site.Field, issue.Name),
+					site, "correct the name, or declare the layer in Physics.Layers, with project.setSettings", false));
+			}
 		}
 
 		// Every file under project://Assets whose extension is one of `extensions`, sorted by path. Errors: the VFS errors other

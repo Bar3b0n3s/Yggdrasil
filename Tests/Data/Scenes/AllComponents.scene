@@ -30,6 +30,10 @@
 		"AudioListener": 1,
 		"AudioSourceEffects": 1,
 		"AudioReverbZone": 1,
+		"AudioOccluder": 1,
+		"AudioRoom": 1,
+		"AudioPortal": 1,
+		"AudioOcclusion": 1,
 		"Script": 2,
 		"UiRect": 1,
 		"UiRotation": 1,
@@ -279,6 +283,9 @@
 					"StartOffset": 0.5,
 					"RandomStartOffset": true
 				},
+				"AudioOcclusion": {
+					"Occluded": true
+				},
 				"Script": {
 					"Scripts": [
 						{
@@ -355,6 +362,20 @@
 					"Mesh": "0000000000000103",
 					"Convex": true,
 					"IsTrigger": false
+				},
+				"AudioOccluder": {
+					"Material": "Custom",
+					"Transmission": 0.5,
+					"LowPass": 800
+				},
+				"AudioRoom": {
+					"HalfExtents": [4, 2.5, 6],
+					"Priority": 2,
+					"Outdoor": true
+				},
+				"AudioPortal": {
+					"HalfExtents": [0.75, 1.25, 0.25],
+					"Openness": 0.5
 				}
 			}
 		},

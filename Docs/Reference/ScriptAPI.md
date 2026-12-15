@@ -132,7 +132,15 @@ All modes; Runtime|Test; pure/read.
 
 ## Audio
 
-Session-scoped mixing, one-shot playback and the session's music.
+Session-scoped mixing, one-shot playback, the session's music and sound through walls.
+
+### Audio.GetAudibility
+
+`(from: Entity | vector, source: Entity?, listener: vector?) -> number`
+
+How audible a sound at from is at the listener, 0 to 1 (subtitles shown, faded or "[muffled voices]"): Audio.GetPropagation's gain times the distance law of source's AudioSource, else from's when it is an entity with one, else the default (Inverse, 1 to 50 m); a non-spatial source is 1. listener replaces the listener as GetPropagation's to does. Deterministic in OnFixedUpdate under GetPropagation's condition; works without an audio engine; raises as GetPropagation does.
+
+All modes; Runtime|Test; pure/read.
 
 ### Audio.GetGroupFilter
 
@@ -179,6 +187,14 @@ Argument 1: AudioGroup.
 `() -> MusicState?`
 
 Returns the session's music as scripts last asked for it with Audio.PlayMusic (its clip, intro, Volume, Loop and Pitch), or nil before the first PlayMusic and after StopMusic. It never reports the voice's progress, so it reads the same in live play, lockstep, test runs and replays, with or without audio. Raises "audio is unavailable" outside a play session.
+
+All modes; Runtime|Test; pure/read.
+
+### Audio.GetPropagation
+
+`(from: Entity | vector, to: vector?) -> AudioPropagation`
+
+How a sound at from (an Entity's simulation position, its own body left out, or a point) reaches to (nil: the listener, the primary AudioListener's entity, else the primary camera's, at its simulation position): straight through the physics colliders between, each muffling by its AudioOccluder, its layer's material or the project's Audio.Occlusion.Default, or round through open AudioPortals from AudioRoom to AudioRoom, whichever is louder. It reads the simulation's transforms and the physics world as the last step left it, so called from OnFixedUpdate it is the same in every configuration and frame rate, provided the listener is simulation state too (an AudioListener moved only in the fixed step, or the player's position passed as to). It describes the project's model whether or not voices are occluded (Audio.Occlusion.Enabled). Works without an audio engine; raises for a point that is not finite or out of the physics range, and "audio is unavailable" outside a play session.
 
 All modes; Runtime|Test; pure/read.
 
@@ -2102,6 +2118,66 @@ Whether this listener is used; with several primaries the first in canonical ord
 
 All modes; Runtime|Test; pure/read; setter mutates.
 
+## AudioOccluder
+
+The acoustic material of the colliders on its entity, or of a body's colliders when on the body's entity: how much of a sound passing through them is heard, and how muffled.
+
+### AudioOccluder.LowPass
+
+`number`
+
+A Custom material's muffling: the low-pass cutoff in Hz of a sound through it; 0 none.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### AudioOccluder.Material
+
+`AudioOccluderMaterial`
+
+The material's preset; Custom uses Transmission and LowPass.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### AudioOccluder.Transmission
+
+`number`
+
+A Custom material's level through one crossing (0 blocks, 1 lets all through).
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+## AudioOcclusion
+
+Whether its AudioSource is heard through walls, over the project's Audio.Occlusion.Enabled.
+
+### AudioOcclusion.Occluded
+
+`boolean`
+
+Whether the source is occluded by walls and heard through portals: false plays it unoccluded whatever the project says, true occludes it where the project leaves occlusion off.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+## AudioPortal
+
+An opening between two AudioRooms on a doorway's or a window's frame (never its moving leaf): sound in one room is heard in the other through it, as open as Openness.
+
+### AudioPortal.HalfExtents
+
+`vector`
+
+The opening's half width (X), half height (Y) and half depth (Z, through the wall), in metres; its rooms lie beyond its depth along Z.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### AudioPortal.Openness
+
+`number`
+
+How open it is, the level it lets through (0 closed, 1 wide open): a door's script writes it as the leaf swings.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
 ## AudioReverbZone
 
 A space whose reverb the listener hears inside it, blended at its edges.
@@ -2183,6 +2259,34 @@ All modes; Runtime|Test; pure/read; setter mutates.
 `number`
 
 A Custom zone's stereo width (0 to 1).
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+## AudioRoom
+
+A room of sound through walls: a box a sound in another room reaches only through open AudioPortals (or through the walls).
+
+### AudioRoom.HalfExtents
+
+`vector`
+
+The room's half sizes along the entity's axes, in metres.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### AudioRoom.Outdoor
+
+`boolean`
+
+Whether the room is open air (a yard, a street): between two outdoor points a sound bends round what stands between them, never quieter than the project's Diffraction.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### AudioRoom.Priority
+
+`number`
+
+The order of overlapping rooms, the highest first: a cellar under a hall takes the points of both.
 
 All modes; Runtime|Test; pure/read; setter mutates.
 
@@ -3758,11 +3862,43 @@ The entity's AudioListener component, or nil when absent.
 
 All modes; Runtime|Test; pure/read.
 
+### Entity.AudioOccluder
+
+`AudioOccluder?`
+
+The entity's AudioOccluder component, or nil when absent.
+
+All modes; Runtime|Test; pure/read.
+
+### Entity.AudioOcclusion
+
+`AudioOcclusion?`
+
+The entity's AudioOcclusion component, or nil when absent.
+
+All modes; Runtime|Test; pure/read.
+
+### Entity.AudioPortal
+
+`AudioPortal?`
+
+The entity's AudioPortal component, or nil when absent.
+
+All modes; Runtime|Test; pure/read.
+
 ### Entity.AudioReverbZone
 
 `AudioReverbZone?`
 
 The entity's AudioReverbZone component, or nil when absent.
+
+All modes; Runtime|Test; pure/read.
+
+### Entity.AudioRoom
+
+`AudioRoom?`
+
+The entity's AudioRoom component, or nil when absent.
 
 All modes; Runtime|Test; pure/read.
 
@@ -3968,7 +4104,7 @@ All modes; Runtime|Test; pure/read.
 
 ### Entity.GetComponent
 
-`((self: Entity, name: "Transform") -> Transform?) & ((self: Entity, name: "Static") -> Static?) & ((self: Entity, name: "SubScene") -> SubScene?) & ((self: Entity, name: "MeshRenderer") -> MeshRenderer?) & ((self: Entity, name: "Camera") -> Camera?) & ((self: Entity, name: "CameraTarget") -> CameraTarget?) & ((self: Entity, name: "CameraLayers") -> CameraLayers?) & ((self: Entity, name: "CameraLens") -> CameraLens?) & ((self: Entity, name: "RenderLayer") -> RenderLayer?) & ((self: Entity, name: "DirectionalLight") -> DirectionalLight?) & ((self: Entity, name: "PointLight") -> PointLight?) & ((self: Entity, name: "SpotLight") -> SpotLight?) & ((self: Entity, name: "Environment") -> Environment?) & ((self: Entity, name: "Sky") -> Sky?) & ((self: Entity, name: "PostProcess") -> PostProcess?) & ((self: Entity, name: "Text") -> Text?) & ((self: Entity, name: "RigidBody") -> RigidBody?) & ((self: Entity, name: "BoxCollider") -> BoxCollider?) & ((self: Entity, name: "SphereCollider") -> SphereCollider?) & ((self: Entity, name: "CapsuleCollider") -> CapsuleCollider?) & ((self: Entity, name: "MeshCollider") -> MeshCollider?) & ((self: Entity, name: "CharacterController") -> CharacterController?) & ((self: Entity, name: "ColliderSurface") -> ColliderSurface?) & ((self: Entity, name: "MassProperties") -> MassProperties?) & ((self: Entity, name: "AudioSource") -> AudioSource?) & ((self: Entity, name: "AudioListener") -> AudioListener?) & ((self: Entity, name: "AudioSourceEffects") -> AudioSourceEffects?) & ((self: Entity, name: "AudioReverbZone") -> AudioReverbZone?) & ((self: Entity, name: "Script") -> Script?) & ((self: Entity, name: "SpriteRenderer") -> SpriteRenderer?) & ((self: Entity, name: "SpriteAnimator") -> SpriteAnimator?) & ((self: Entity, name: "PixelPerfectCamera") -> PixelPerfectCamera?) & ((self: Entity, name: "Light2D") -> Light2D?) & ((self: Entity, name: "TilemapRenderer") -> TilemapRenderer?) & ((self: Entity, name: "RigidBody2D") -> RigidBody2D?) & ((self: Entity, name: "BoxCollider2D") -> BoxCollider2D?) & ((self: Entity, name: "CircleCollider2D") -> CircleCollider2D?) & ((self: Entity, name: "PolygonCollider2D") -> PolygonCollider2D?) & ((self: Entity, name: "TilemapCollider") -> TilemapCollider?) & ((self: Entity, name: "UiCanvas") -> UiCanvas?) & ((self: Entity, name: "UiRect") -> UiRect?) & ((self: Entity, name: "UiRotation") -> UiRotation?) & ((self: Entity, name: "UiMask") -> UiMask?) & ((self: Entity, name: "UiImage") -> UiImage?) & ((self: Entity, name: "UiRawImage") -> UiRawImage?) & ((self: Entity, name: "UiText") -> UiText?) & ((self: Entity, name: "UiLayout") -> UiLayout?) & ((self: Entity, name: "UiLayoutElement") -> UiLayoutElement?) & ((self: Entity, name: "UiButton") -> UiButton?) & ((self: Entity, name: "UiToggle") -> UiToggle?) & ((self: Entity, name: "UiSlider") -> UiSlider?) & ((self: Entity, name: "UiScrollView") -> UiScrollView?) & ((self: Entity, name: "UiTextInput") -> UiTextInput?) & ((self: Entity, name: "Animator") -> Animator?) & ((self: Entity, name: "SkinnedMesh") -> SkinnedMesh?) & ((self: Entity, name: "BoneAttachment") -> BoneAttachment?) & ((self: Entity, name: "AnimatorIk") -> AnimatorIk?) & ((self: Entity, name: "ParticleEmitter") -> ParticleEmitter?) & ((self: Entity, name: "ParticleLook") -> ParticleLook?) & ((self: Entity, name: "Trail") -> Trail?) & ((self: Entity, name: "ParticleWorld") -> ParticleWorld?) & ((self: Entity, name: "IrradianceVolume") -> IrradianceVolume?) & ((self: Entity, name: "ReflectionProbe") -> ReflectionProbe?) & ((self: Entity, name: "PlanarReflection") -> PlanarReflection?) & ((self: Entity, name: "Terrain") -> Terrain?) & ((self: Entity, name: "TerrainCollider") -> TerrainCollider?) & ((self: Entity, name: "Foliage") -> Foliage?) & ((self: Entity, name: "MaterialParameters") -> MaterialParameters?) & ((self: Entity, name: "Fog") -> Fog?) & ((self: Entity, name: "VolumetricFog") -> VolumetricFog?) & ((self: Entity, name: "NavAgent") -> NavAgent?) & ((self: Entity, name: "NavObstacle") -> NavObstacle?) & ((self: Entity, name: "HingeJoint") -> HingeJoint?) & ((self: Entity, name: "SliderJoint") -> SliderJoint?) & ((self: Entity, name: "DistanceJoint") -> DistanceJoint?) & ((self: Entity, name: "FixedJoint") -> FixedJoint?) & ((self: Entity, name: "WheeledVehicle") -> WheeledVehicle?) & ((self: Entity, name: "VehicleWheel") -> VehicleWheel?) & ((self: Entity, name: "RenderDistance") -> RenderDistance?) & ((self: Entity, name: "Wind") -> Wind?) & ((self: Entity, name: "Water") -> Water?) & ((self: Entity, name: "Buoyancy") -> Buoyancy?) & ((self: Entity, name: "Decal") -> Decal?) & ((self: Entity, name: "DecalSet") -> DecalSet?) & ((self: Entity, name: "Weather") -> Weather?)`
+`((self: Entity, name: "Transform") -> Transform?) & ((self: Entity, name: "Static") -> Static?) & ((self: Entity, name: "SubScene") -> SubScene?) & ((self: Entity, name: "MeshRenderer") -> MeshRenderer?) & ((self: Entity, name: "Camera") -> Camera?) & ((self: Entity, name: "CameraTarget") -> CameraTarget?) & ((self: Entity, name: "CameraLayers") -> CameraLayers?) & ((self: Entity, name: "CameraLens") -> CameraLens?) & ((self: Entity, name: "RenderLayer") -> RenderLayer?) & ((self: Entity, name: "DirectionalLight") -> DirectionalLight?) & ((self: Entity, name: "PointLight") -> PointLight?) & ((self: Entity, name: "SpotLight") -> SpotLight?) & ((self: Entity, name: "Environment") -> Environment?) & ((self: Entity, name: "Sky") -> Sky?) & ((self: Entity, name: "PostProcess") -> PostProcess?) & ((self: Entity, name: "Text") -> Text?) & ((self: Entity, name: "RigidBody") -> RigidBody?) & ((self: Entity, name: "BoxCollider") -> BoxCollider?) & ((self: Entity, name: "SphereCollider") -> SphereCollider?) & ((self: Entity, name: "CapsuleCollider") -> CapsuleCollider?) & ((self: Entity, name: "MeshCollider") -> MeshCollider?) & ((self: Entity, name: "CharacterController") -> CharacterController?) & ((self: Entity, name: "ColliderSurface") -> ColliderSurface?) & ((self: Entity, name: "MassProperties") -> MassProperties?) & ((self: Entity, name: "AudioSource") -> AudioSource?) & ((self: Entity, name: "AudioListener") -> AudioListener?) & ((self: Entity, name: "AudioSourceEffects") -> AudioSourceEffects?) & ((self: Entity, name: "AudioReverbZone") -> AudioReverbZone?) & ((self: Entity, name: "AudioOccluder") -> AudioOccluder?) & ((self: Entity, name: "AudioRoom") -> AudioRoom?) & ((self: Entity, name: "AudioPortal") -> AudioPortal?) & ((self: Entity, name: "AudioOcclusion") -> AudioOcclusion?) & ((self: Entity, name: "Script") -> Script?) & ((self: Entity, name: "SpriteRenderer") -> SpriteRenderer?) & ((self: Entity, name: "SpriteAnimator") -> SpriteAnimator?) & ((self: Entity, name: "PixelPerfectCamera") -> PixelPerfectCamera?) & ((self: Entity, name: "Light2D") -> Light2D?) & ((self: Entity, name: "TilemapRenderer") -> TilemapRenderer?) & ((self: Entity, name: "RigidBody2D") -> RigidBody2D?) & ((self: Entity, name: "BoxCollider2D") -> BoxCollider2D?) & ((self: Entity, name: "CircleCollider2D") -> CircleCollider2D?) & ((self: Entity, name: "PolygonCollider2D") -> PolygonCollider2D?) & ((self: Entity, name: "TilemapCollider") -> TilemapCollider?) & ((self: Entity, name: "UiCanvas") -> UiCanvas?) & ((self: Entity, name: "UiRect") -> UiRect?) & ((self: Entity, name: "UiRotation") -> UiRotation?) & ((self: Entity, name: "UiMask") -> UiMask?) & ((self: Entity, name: "UiImage") -> UiImage?) & ((self: Entity, name: "UiRawImage") -> UiRawImage?) & ((self: Entity, name: "UiText") -> UiText?) & ((self: Entity, name: "UiLayout") -> UiLayout?) & ((self: Entity, name: "UiLayoutElement") -> UiLayoutElement?) & ((self: Entity, name: "UiButton") -> UiButton?) & ((self: Entity, name: "UiToggle") -> UiToggle?) & ((self: Entity, name: "UiSlider") -> UiSlider?) & ((self: Entity, name: "UiScrollView") -> UiScrollView?) & ((self: Entity, name: "UiTextInput") -> UiTextInput?) & ((self: Entity, name: "Animator") -> Animator?) & ((self: Entity, name: "SkinnedMesh") -> SkinnedMesh?) & ((self: Entity, name: "BoneAttachment") -> BoneAttachment?) & ((self: Entity, name: "AnimatorIk") -> AnimatorIk?) & ((self: Entity, name: "ParticleEmitter") -> ParticleEmitter?) & ((self: Entity, name: "ParticleLook") -> ParticleLook?) & ((self: Entity, name: "Trail") -> Trail?) & ((self: Entity, name: "ParticleWorld") -> ParticleWorld?) & ((self: Entity, name: "IrradianceVolume") -> IrradianceVolume?) & ((self: Entity, name: "ReflectionProbe") -> ReflectionProbe?) & ((self: Entity, name: "PlanarReflection") -> PlanarReflection?) & ((self: Entity, name: "Terrain") -> Terrain?) & ((self: Entity, name: "TerrainCollider") -> TerrainCollider?) & ((self: Entity, name: "Foliage") -> Foliage?) & ((self: Entity, name: "MaterialParameters") -> MaterialParameters?) & ((self: Entity, name: "Fog") -> Fog?) & ((self: Entity, name: "VolumetricFog") -> VolumetricFog?) & ((self: Entity, name: "NavAgent") -> NavAgent?) & ((self: Entity, name: "NavObstacle") -> NavObstacle?) & ((self: Entity, name: "HingeJoint") -> HingeJoint?) & ((self: Entity, name: "SliderJoint") -> SliderJoint?) & ((self: Entity, name: "DistanceJoint") -> DistanceJoint?) & ((self: Entity, name: "FixedJoint") -> FixedJoint?) & ((self: Entity, name: "WheeledVehicle") -> WheeledVehicle?) & ((self: Entity, name: "VehicleWheel") -> VehicleWheel?) & ((self: Entity, name: "RenderDistance") -> RenderDistance?) & ((self: Entity, name: "Wind") -> Wind?) & ((self: Entity, name: "Water") -> Water?) & ((self: Entity, name: "Buoyancy") -> Buoyancy?) & ((self: Entity, name: "Decal") -> Decal?) & ((self: Entity, name: "DecalSet") -> DecalSet?) & ((self: Entity, name: "Weather") -> Weather?)`
 
 Get a component proxy, or nil when absent.
 
@@ -9970,6 +10106,22 @@ The mixer group a sound plays in.
 
 - `Ambience`: Environmental loops (surf, wind, rain, birds), with their own volume; held by the world pause.
 
+## AudioOccluderMaterial (enum)
+
+What a crossed collider lets a sound through.
+
+- `Custom`: The occluder's own Transmission and LowPass.
+
+- `Stone`: Stone or brick: lets 6 % through, muffled below 350 Hz (the default).
+
+- `Wood`: A plank door or a wooden wall: lets 35 % through, muffled below 1,200 Hz.
+
+- `Glass`: A window: lets half through, muffled below 3,000 Hz.
+
+- `Cloth`: A curtain or a tent's canvas: lets 70 % through, muffled below 5,000 Hz.
+
+- `Metal`: An iron door or a grate's plate: lets 15 % through, muffled below 600 Hz.
+
 ## AudioReverbPreset
 
 The reverb an AudioReverbZone stands for.
@@ -11457,6 +11609,12 @@ A group's filter as scripts last asked for it with Audio.SetGroupFilter: its cut
 `{LowPass: number?, HighPass: number?, Seconds: number?}`
 
 Audio.SetGroupFilter's filter: LowPass and HighPass, cutoffs in Hz (10 to 20000; nil or 0 is off), and Seconds, the ramp to them (0 to 60; default 0, at once). No other key is accepted.
+
+## AudioPropagation
+
+`{Gain: number, LowPass: number, Distance: number, Position: vector, Portal: Entity?, Direct: boolean}`
+
+How a sound reaches the listener through walls and rooms (Audio.GetPropagation): Gain, its level (0 to 1); LowPass, the cutoff in Hz it is muffled to (0 none); Distance, the path's length in metres; Position, where it is heard from (the point itself, or along the doorway its path enters the listener's room through, at the path's length); Portal, that doorway's AudioPortal (nil for the direct path); Direct, whether it came straight through the walls between.
 
 ## CollisionContact
 

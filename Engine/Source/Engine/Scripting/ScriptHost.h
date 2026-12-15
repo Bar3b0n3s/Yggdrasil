@@ -36,6 +36,7 @@ namespace Engine {
 	class SessionMusic;
 	class TypeRegistry;
 	class UiSystem;
+	struct AudioOcclusionModel;
 	struct InputActionDefinition;
 
 	// M35 (Docs/Decisions/0050-m35-pause-entity-state.md decision 3): what a world pause does to the world's playing voices
@@ -330,6 +331,10 @@ namespace Engine {
 		}
 		[[nodiscard]] virtual Result<bool> DeletePhoto(std::string_view /*name*/) { return MakeError(ErrorCode::Unsupported, "{}", NoPhotosReason); }
 		[[nodiscard]] virtual Result<std::vector<std::string>> ListPhotos() const { return MakeError(ErrorCode::Unsupported, "{}", NoPhotosReason); }
+		// M72 (Docs/Decisions/0096-m72-sound-through-walls-and-group-pitch.md decision 3I): the session's occlusion model
+		// (Scene/AudioPropagation.h), which Audio.GetPropagation and Audio.GetAudibility read with the scene and the physics.
+		// Null by default (outside a play session the two raise "audio is unavailable"); the play session overrides it.
+		[[nodiscard]] virtual const AudioOcclusionModel* GetAudioOcclusion() const { return nullptr; }
 	private:
 		static constexpr std::string_view NoSaveDataReason = "this host has no save data: SaveData works in a play session";
 		static constexpr std::string_view NoRebindingReason = "this host has no input actions to rebind: rebinding works in a play session";

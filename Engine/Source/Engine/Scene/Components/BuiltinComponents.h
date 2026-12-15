@@ -5,7 +5,11 @@
 #include "Engine/Scene/Components/AnimatorComponent.h"
 #include "Engine/Scene/Components/AnimatorIkComponent.h"
 #include "Engine/Scene/Components/AudioListenerComponent.h"
+#include "Engine/Scene/Components/AudioOccluderComponent.h"
+#include "Engine/Scene/Components/AudioOcclusionComponent.h"
+#include "Engine/Scene/Components/AudioPortalComponent.h"
 #include "Engine/Scene/Components/AudioReverbZoneComponent.h"
+#include "Engine/Scene/Components/AudioRoomComponent.h"
 #include "Engine/Scene/Components/AudioSourceComponent.h"
 #include "Engine/Scene/Components/AudioSourceEffectsComponent.h"
 #include "Engine/Scene/Components/BoneAttachmentComponent.h"
@@ -125,8 +129,11 @@ namespace Engine {
 		RigidBodyComponent, BoxColliderComponent, SphereColliderComponent, CapsuleColliderComponent, MeshColliderComponent,
 		CharacterControllerComponent, ColliderSurfaceComponent, MassPropertiesComponent,
 		// Audio (Registration/AudioRegistration.cpp). M56's AudioSourceEffects and AudioReverbZone follow AudioListener
-		// (Docs/Decisions/0076-m56-audio-effects-and-ambience.md decision 3F; ADR 0060's phase 10 ledger).
-		AudioSourceComponent, AudioListenerComponent, AudioSourceEffectsComponent, AudioReverbZoneComponent,
+		// (Docs/Decisions/0076-m56-audio-effects-and-ambience.md decision 3F; ADR 0060's phase 10 ledger). M72's AudioOccluder,
+		// AudioRoom, AudioPortal and AudioOcclusion follow AudioReverbZone
+		// (Docs/Decisions/0096-m72-sound-through-walls-and-group-pitch.md decision 3E; ADR 0091's phase 14 ledger).
+		AudioSourceComponent, AudioListenerComponent, AudioSourceEffectsComponent, AudioReverbZoneComponent, AudioOccluderComponent,
+		AudioRoomComponent, AudioPortalComponent, AudioOcclusionComponent,
 		// Scripting (Registration/ScriptingRegistration.cpp)
 		ScriptComponent,
 		// Rendering2D (Registration/Rendering2DRegistration.cpp; M21, Docs/Decisions/0032-m21-contract.md decisions 3, 5, 6,

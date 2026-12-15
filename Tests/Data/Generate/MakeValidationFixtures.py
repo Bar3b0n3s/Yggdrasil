@@ -88,7 +88,8 @@ COMPONENT_ORDER = [
     "SpotLight", "Environment", "Sky", "PostProcess", "Text", "RigidBody",
     "BoxCollider", "SphereCollider", "CapsuleCollider", "MeshCollider", "CharacterController", "ColliderSurface",
     "MassProperties",
-    "AudioSource", "AudioListener", "AudioSourceEffects", "AudioReverbZone",
+    "AudioSource", "AudioListener", "AudioSourceEffects", "AudioReverbZone", "AudioOccluder", "AudioRoom",
+    "AudioPortal", "AudioOcclusion",
     "Script", "SpriteRenderer", "SpriteAnimator", "PixelPerfectCamera", "Light2D", "TilemapRenderer", "RigidBody2D",
     "BoxCollider2D", "CircleCollider2D", "PolygonCollider2D", "TilemapCollider", "UiCanvas", "UiRect", "UiRotation",
     "UiMask", "UiImage", "UiRawImage", "UiText", "UiLayout", "UiLayoutElement", "UiButton", "UiToggle", "UiSlider",
@@ -346,6 +347,9 @@ def default_project(name: str) -> dict[str, Any]:
                "Down": ["Key.Down", "Gamepad.DPadDown"], "Left": ["Key.Left", "Gamepad.DPadLeft"],
                "Right": ["Key.Right", "Gamepad.DPadRight"], "Next": ["Key.Tab"], "StickNavigation": True},
         "RenderLayers": {"Layers": ["Default"]},
+        "Audio": {"Occlusion": {"Enabled": False, "Layers": [], "Default": {"Transmission": 0.25, "LowPass": 1200},
+                                "LayerMaterials": {}, "Diffraction": {"Transmission": 0.35, "LowPass": 2500},
+                                "MaxDistance": 100, "MaxPortals": 4}},
     }
 
 
@@ -1304,6 +1308,18 @@ return Script.Define("Jumper", Jumper)
     item = fixture("RENDER_VOLUMETRIC_FOG_EMPTY")
     item.entities.append(entity("e000000000000003", "Mist", {
         "Transform": transform(), "Fog": {"Density": 0, "HeightDensity": 0}, "VolumetricFog": {}}))
+
+    # M72 (Docs/Decisions/0096-m72-sound-through-walls-and-group-pitch.md decision 3H): an occluding-layer name the
+    # project's Physics.Layers does not declare; a portal in the middle of one room, both its sides in it; and an
+    # occluder on an entity without a collider.
+    item = fixture("AUDIO_OCCLUSION_UNKNOWN_LAYER")
+    item.project["Audio"]["Occlusion"]["Layers"] = ["Walls"]
+    item = fixture("AUDIO_PORTAL_ONE_ROOM")
+    item.entities.append(entity("e000000000000003", "Hall", {"Transform": transform(0, 0, -20), "AudioRoom": {}}))
+    item.entities.append(entity("e000000000000004", "Door", {"Transform": transform(0, 0, -20), "AudioPortal": {}}))
+    item = fixture("AUDIO_OCCLUDER_NO_COLLIDER")
+    item.entities.append(entity("e000000000000003", "Curtain", {
+        "Transform": transform(0, 0, -20), "AudioOccluder": {"Material": "Cloth"}}))
 
     return fixtures
 

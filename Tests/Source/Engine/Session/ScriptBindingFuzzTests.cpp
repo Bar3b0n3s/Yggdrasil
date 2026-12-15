@@ -174,6 +174,20 @@ namespace Engine {
 			const std::array<std::string_view, 5> invalidMusicPitches = { "{ Pitch = 0 }", "{ Pitch = 17 }", "{ Pitch = 0/0 }", "{ Pitch = true }", "{ Pitch = '1' }" };
 			const std::array<std::string_view, 3> musicPitches = { "{ Pitch = 0.01 }", "{ Pitch = 16 }", "{ Pitch = 0.5, Volume = 0.5 }" };
 			AddFuzzFamily(cases, "Audio.PlayMusic", "Audio.PlayMusic(Assets.Load('Assets/Prefabs/FuzzBody.prefab'), @)", invalidMusicPitches, musicPitches);
+			// M72 (decision 3I): the propagation queries' points, refused before the physics casts (not finite, beyond the physics
+			// range, another type); an entity is its simulation position, a listener point any point within the range.
+			const std::array<std::string_view, 7> invalidQueryPoints = { "vector.create(0/0,0,0)", "vector.create(0,math.huge,0)", "vector.create(1e30,0,0)",
+				"'vector'", "{}", "42", "nil" };
+			const std::array<std::string_view, 3> queryPoints = { "vector.zero", "vector.create(-2,1,-1)", "Scene.FindByName('Fixed')" };
+			const std::array<std::string_view, 5> invalidListenerPoints = { "vector.create(0/0,0,0)", "vector.create(0,0,-1e30)", "'vector'", "{}", "true" };
+			const std::array<std::string_view, 3> listenerPoints = { "nil", "vector.zero", "vector.create(3,1,2)" };
+			AddFuzzFamily(cases, "Audio.GetPropagation", "assert(Audio.GetPropagation(@).Gain >= 0)", invalidQueryPoints, queryPoints);
+			AddFuzzFamily(cases, "Audio.GetPropagation", "assert(Audio.GetPropagation(vector.zero, @).Gain >= 0)", invalidListenerPoints, listenerPoints);
+			AddFuzzFamily(cases, "Audio.GetAudibility", "assert(Audio.GetAudibility(@) <= 1)", invalidQueryPoints, queryPoints);
+			AddFuzzFamily(cases, "Audio.GetAudibility", "assert(Audio.GetAudibility(vector.zero, nil, @) <= 1)", invalidListenerPoints, listenerPoints);
+			const std::array<std::string_view, 4> invalidAudibilitySources = { "42", "'Radio'", "{}", "true" };
+			const std::array<std::string_view, 2> audibilitySources = { "nil", "Scene.FindByName('Radio')" };
+			AddFuzzFamily(cases, "Audio.GetAudibility", "assert(Audio.GetAudibility(vector.zero, @) >= 0)", invalidAudibilitySources, audibilitySources);
 			// M57 (Docs/Decisions/0077-m57-ik-and-additive-layers.md decision 3I): the Rig's AnimatorIk helpers (two arms, then a
 			// grounded leg) and its Animator's joint names, without a Skeleton: a limb, a goal, the weights, a look target, and the
 			// read-only state refused. Finite vectors are goals, whatever their size, so only non-finite ones and other types fail.

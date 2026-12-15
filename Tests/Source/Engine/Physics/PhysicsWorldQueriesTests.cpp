@@ -1,8 +1,12 @@
 #include "TestsPCH.h"
 
+#include "Engine/Physics/CharacterController.h"
 #include "Engine/Physics/PhysicsWorld.h"
 
 #include "Support/DeathTest.h"
+
+#include <array>
+#include <vector>
 
 // The world's queries (Architecture §9.5: raycasts, shape casts and overlaps through the NarrowPhaseQuery, filtered by
 // layer mask; hits name the collider through the sub-shape user data, §9.2) and the bounds of bodies and colliders.
@@ -356,6 +360,85 @@ namespace Engine {
 		TEST_CASE("PhysicsWorld: queries refuse invalid input before Jolt sees it")
 		{
 			ENGINE_CHECK_DEATH("Physics/RaycastWithoutDirectionAsserts", "PhysicsWorld::Raycast: the ray needs");
+		}
+
+		// M72 (Docs/Decisions/0096-m72-sound-through-walls-and-group-pitch.md decision 3F): sound through walls. Along one line,
+		// an ignored box, a box wall, a box on the Track layer, a single-sided quad of triangles facing the start, a closed box
+		// of outward triangles, a sensor and a character's capsule.
+		TEST_CASE("PhysicsWorld: an occlusion cast counts each collider's front-face crossings each way and skips sensors, characters and the ignored bodies")
+		{
+			Scope<PhysicsWorld> world = CreateQueryWorld();
+			const BodyHandle ignored = CreateBox(*world, glm::vec3(-3.0f, 0.0f, 0.0f), glm::vec3(0.1f, 2.0f, 2.0f), 1);
+			const BodyHandle wall = CreateBox(*world, glm::vec3(-2.0f, 0.0f, 0.0f), glm::vec3(0.1f, 2.0f, 2.0f), 2);
+			Result<Ref<const PhysicsShape>> trackShape = PhysicsShape::Create(
+				{ .Colliders = { ColliderShapeDescription{ .Geometry = BoxShapeGeometry{ .HalfExtents = glm::vec3(0.1f, 2.0f, 2.0f) }, .UserData = 3 } } });
+			REQUIRE(trackShape.has_value());
+			Result<BodyHandle> track = world->CreateBody(
+				{ .Shape = *trackShape, .MotionType = PhysicsMotionType::Static, .Pose = { .Position = glm::vec3(-1.0f, 0.0f, 0.0f) }, .Layer = 1 });
+			REQUIRE(track.has_value());
+
+			// The quad's triangles wind so that their normal is -X: the cast from -X meets their front faces, the cast back
+			// their back faces.
+			const std::vector<glm::vec3> quad = { { 0.0f, -2.0f, -2.0f }, { 0.0f, -2.0f, 2.0f }, { 0.0f, 2.0f, -2.0f }, { 0.0f, 2.0f, 2.0f } };
+			Result<Ref<const PhysicsShape>> quadShape = PhysicsShape::Create({ .Colliders = { ColliderShapeDescription{
+																				   .Geometry = MeshShapeGeometry{ .Vertices = quad, .Indices = { 0, 1, 2, 2, 1, 3 } }, .UserData = 4 } } });
+			REQUIRE(quadShape.has_value());
+			Result<BodyHandle> single = world->CreateBody({ .Shape = *quadShape, .MotionType = PhysicsMotionType::Static });
+			REQUIRE(single.has_value());
+
+			// A closed box of 12 triangles, each wound outward.
+			std::vector<glm::vec3> corners;
+			for (int index = 0; index < 8; ++index)
+				corners.emplace_back(index & 1 ? 0.5f : -0.5f, index & 2 ? 2.0f : -2.0f, index & 4 ? 2.0f : -2.0f);
+			std::vector<uint32_t> indices;
+			const std::array<std::array<uint32_t, 4>, 6> faces = { { { 0, 2, 6, 4 }, { 1, 3, 7, 5 }, { 0, 1, 5, 4 }, { 2, 3, 7, 6 }, { 0, 1, 3, 2 }, { 4, 5, 7, 6 } } };
+			for (const std::array<uint32_t, 4>& face : faces)
+			{
+				const glm::vec3 centre = (corners[face[0]] + corners[face[1]] + corners[face[2]] + corners[face[3]]) * 0.25f;
+				for (const std::array<uint32_t, 3>& triangle : { std::array<uint32_t, 3>{ face[0], face[1], face[2] }, std::array<uint32_t, 3>{ face[0], face[2], face[3] } })
+				{
+					const glm::vec3 normal = glm::cross(corners[triangle[1]] - corners[triangle[0]], corners[triangle[2]] - corners[triangle[0]]);
+					const bool outward = glm::dot(normal, centre) > 0.0f;
+					indices.insert(indices.end(), { triangle[0], outward ? triangle[1] : triangle[2], outward ? triangle[2] : triangle[1] });
+				}
+			}
+			Result<Ref<const PhysicsShape>> closedShape = PhysicsShape::Create(
+				{ .Colliders = { ColliderShapeDescription{ .Geometry = MeshShapeGeometry{ .Vertices = corners, .Indices = indices }, .UserData = 5 } } });
+			REQUIRE(closedShape.has_value());
+			Result<BodyHandle> closed =
+				world->CreateBody({ .Shape = *closedShape, .MotionType = PhysicsMotionType::Static, .Pose = { .Position = glm::vec3(2.0f, 0.0f, 0.0f) } });
+			REQUIRE(closed.has_value());
+
+			static_cast<void>(CreateSensor(*world, glm::vec3(3.0f, 0.9f, 0.1f)));
+			Result<Scope<CharacterController>> character = CharacterController::Create(*world, { .Pose = { .Position = glm::vec3(4.0f, 0.0f, 0.1f) } });
+			REQUIRE(character.has_value());
+
+			const glm::vec3 from(-5.0f, 0.9f, 0.1f);
+			const glm::vec3 to(5.0f, 0.9f, 0.1f);
+			const std::vector<PhysicsOcclusionCrossing> crossings = world->CastOcclusion(from, to, { .IgnoreBodies = { ignored, BodyHandle() } });
+			const std::vector<PhysicsOcclusionCrossing> expected = {
+				{ .Body = wall, .Collider = 2, .LayerIndex = 0, .Forward = 1, .Backward = 1 },
+				{ .Body = *track, .Collider = 3, .LayerIndex = 1, .Forward = 1, .Backward = 1 },
+				{ .Body = *single, .Collider = 4, .LayerIndex = 0, .Forward = 1, .Backward = 0 },
+				{ .Body = *closed, .Collider = 5, .LayerIndex = 0, .Forward = 1, .Backward = 1 },
+			};
+			CHECK(crossings == expected);
+
+			// The layer mask leaves the Track box out; without an ignored body the first box counts; the reversed cast swaps
+			// the counts; equal points cast nothing.
+			const std::vector<PhysicsOcclusionCrossing> defaultOnly = world->CastOcclusion(from, to, { .Layers = 1u, .IgnoreBodies = { ignored, wall } });
+			REQUIRE(defaultOnly.size() == 2);
+			CHECK(defaultOnly[0].Body == *single);
+			CHECK(defaultOnly[1].Body == *closed);
+			const std::vector<PhysicsOcclusionCrossing> all = world->CastOcclusion(from, to, {});
+			REQUIRE(all.size() == 5);
+			CHECK(all[0].Body == ignored);
+			const std::vector<PhysicsOcclusionCrossing> reversed = world->CastOcclusion(to, from, { .IgnoreBodies = { BodyHandle(), ignored } });
+			REQUIRE(reversed.size() == 4);
+			CHECK(reversed[2].Body == *single);
+			CHECK(reversed[2].Forward == 0);
+			CHECK(reversed[2].Backward == 1);
+			CHECK(world->CastOcclusion(from, from, {}).empty());
 		}
 	}
 

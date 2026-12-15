@@ -1,0 +1,9 @@
+{
+	"Format": "ValidationFixture",
+	"Version": 1,
+	"Scope": "Project",
+	"Codes": ["AUDIO_OCCLUDER_NO_COLLIDER"],
+	"TestComponents": false,
+	"Expand": [],
+	"NonCanonical": []
+}

@@ -1,0 +1,9 @@
+{
+	"Format": "ValidationFixture",
+	"Version": 1,
+	"Scope": "Project",
+	"Codes": ["AUDIO_PORTAL_ONE_ROOM"],
+	"TestComponents": false,
+	"Expand": [],
+	"NonCanonical": []
+}

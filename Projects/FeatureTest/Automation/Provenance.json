@@ -12724,7 +12724,7 @@
 		},
 		{
 			"Path": "FeatureTest.eproj",
-			"XXH64": "4b7e3f347992a8be",
+			"XXH64": "7819899ca8c3009d",
 			"Method": "project.setSettings",
 			"RequestId": 1,
 			"Client": "batch",

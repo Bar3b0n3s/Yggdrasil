@@ -288,6 +288,48 @@ namespace Engine {
 		std::vector<std::string> Layers = { "Default" };
 	};
 
+	// Registry struct "AudioMaterialSettings" (§6.1 "Audio"; M72, Docs/Decisions/0096-m72-sound-through-walls-and-group-pitch.md
+	// decisions 3E and 4.12): an acoustic material of the occlusion model (Scene/AudioPropagation.h): Transmission (0 to 1)
+	// is the level one crossing lets through, LowPass the cutoff in Hz it muffles to (0 none, else 10 to 20,000: the audio
+	// engine's MinAudioFilterHz and MaxAudioFilterHz, Audio/AudioTypes.h, which Project cannot include; ProjectSettingsTests
+	// checks that they agree). One struct serves Default, LayerMaterials and Diffraction.
+	struct AudioMaterialSettings
+	{
+		float Transmission = 0.25f;
+		float LowPass = 1200.0f;
+	};
+
+	// Registry struct "AudioOcclusionSettings" (§6.1 "Audio.Occlusion", §10.2; M72, decision 3E): sound through walls.
+	// Enabled: whether every spatial voice is occluded (a source's AudioOcclusion overrides it either way; the gameplay
+	// queries Audio.GetPropagation and GetAudibility answer whatever it says). Layers: the physics layers whose colliders
+	// occlude, by name (empty: every layer), at most MaxLayers unique non-empty names. Default: the material of a crossed
+	// collider without an AudioOccluder or a LayerMaterials entry. LayerMaterials: a Map, physics layer name -> material
+	// (keys non-empty, written sorted, at most MaxLayers). A name in Layers or LayerMaterials that Physics.Layers does not
+	// declare is ignored, and project.validate reports it (AUDIO_OCCLUSION_UNKNOWN_LAYER). Diffraction: between two outdoor
+	// points, the direct path's least gain and its low-pass (a sound bending round a building is never quieter or duller).
+	// MaxDistance (1 to 2,000 m): beyond it from the listener nothing is searched or cast. MaxPortals (1 to 8): the most
+	// portals a path takes. Session/PlaySession.cpp converts it into the session's AudioOcclusionModel.
+	struct AudioOcclusionSettings
+	{
+		// The most names Layers and LayerMaterials hold: the physics layers (§9.2).
+		static constexpr uint32_t MaxLayers = 16;
+
+		bool Enabled = false;
+		std::vector<std::string> Layers;
+		AudioMaterialSettings Default{ .Transmission = 0.25f, .LowPass = 1200.0f };
+		std::map<std::string, AudioMaterialSettings> LayerMaterials;
+		AudioMaterialSettings Diffraction{ .Transmission = 0.35f, .LowPass = 2500.0f };
+		float MaxDistance = 100.0f;
+		uint32_t MaxPortals = 4;
+	};
+
+	// Registry struct "AudioSettings" (§6.1 "Audio"; M72, decision 3E): the project's audio. Registered as the section
+	// "Audio" after RenderLayers (ADR 0091's phase 14 ledger); a project without it loads its defaults (occlusion off).
+	struct AudioSettings
+	{
+		AudioOcclusionSettings Occlusion;
+	};
+
 	// Registry struct "ProjectSettings": the whole .eproj below its "Format"/"Version" header (§6.1). Name is the game's
 	// display name (exported games use it for their user-data folder, §14.1); StartScene is the project-relative scene the
 	// game starts with (empty: none yet).
@@ -313,14 +355,18 @@ namespace Engine {
 		// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3B): the section "RenderLayers", after Ui
 		// (ADR 0060's phase-9 ledger).
 		RenderLayersSettings RenderLayers;
+		// M72 (Docs/Decisions/0096-m72-sound-through-walls-and-group-pitch.md decision 3E): the section "Audio", after
+		// RenderLayers (ADR 0091's phase 14 ledger).
+		AudioSettings Audio;
 	};
 
 	// Registers the enums and structs above (InputActionType, TestPauseOnError, TestIsolation, TestMode, WindowSettings,
 	// SimulationSettings, PhysicsSettings, InputAction, InputSettings, RenderingSettings, ScriptingSettings,
 	// ExportSettings, TestSuiteOverrides, TestSuite, TestingSettings, SortingLayersSettings, Physics2DSettings,
-	// LocalizationSettings, UiSettings, RenderLayersSettings, ProjectSettings) with their field metadata, the type-level validators of the rules
-	// in the comments above and, for each validated type, the Generate hook that turns random field values into valid
-	// settings (FieldBuilder::Generate). Call once per registry, before Freeze.
+	// LocalizationSettings, UiSettings, RenderLayersSettings, AudioMaterialSettings, AudioOcclusionSettings, AudioSettings,
+	// ProjectSettings) with their field metadata, the type-level validators of the rules in the comments above and, for each
+	// validated type, the Generate hook that turns random field values into valid settings (FieldBuilder::Generate). Call
+	// once per registry, before Freeze.
 	void RegisterProjectSettingsTypes(TypeRegistry& registry);
 
 }

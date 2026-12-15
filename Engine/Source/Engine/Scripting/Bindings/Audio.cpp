@@ -1,10 +1,18 @@
 #include "EnginePCH.h"
 #include "Engine/Scripting/Private/BindingRegistration.h"
 
+#include "Engine/Physics/PhysicsTypes.h"
+#include "Engine/Scene/AudioPropagation.h"
 #include "Engine/Scene/AudioSystem.h"
+#include "Engine/Scene/Components/AudioSourceComponent.h"
+#include "Engine/Scene/Entity.h"
+#include "Engine/Scene/PhysicsSystem.h"
+#include "Engine/Scene/Scene.h"
 #include "Engine/Scene/SessionMusic.h"
+#include "Engine/Scene/TransformSystem.h"
 #include "Engine/Scripting/ScriptEngine.h"
 #include "Engine/Scripting/ScriptHost.h"
+#include "Engine/Scripting/ScriptProxy.h"
 
 #include <lua.h>
 #include <lualib.h>
@@ -207,6 +215,154 @@ namespace Engine {
 			AudioSystem* audio = ScriptAudio(call);
 			const auto group = static_cast<AudioGroup>(Lua::CheckEnum(call, 1, "AudioGroup"));
 			Lua::Push(call, audio != nullptr ? audio->GetGroupPitch(group) : MakeDefaultAudioMix().Pitches[std::to_underlying(group)]);
+			return 1;
+		}
+
+		// M72 (Docs/Decisions/0096-m72-sound-through-walls-and-group-pitch.md decision 3I): the gameplay queries of sound
+		// through walls. A point of a query: an Entity's simulation world position (TransformSystem::ComputeWorldMatrix, never
+		// the interpolated pose), whose own body the casts leave out, or a vector.
+		struct PropagationPoint
+		{
+			glm::vec3 Position{ 0.0f };
+			UUID Entity{};
+		};
+
+		// Raises unless `position` is finite and within MaxPhysicsCoordinate, before the model casts anything.
+		static void CheckPropagationPosition(ScriptCall& call, const glm::vec3& position, std::string_view name)
+		{
+			if (!std::isfinite(position.x) || !std::isfinite(position.y) || !std::isfinite(position.z))
+				Lua::RaiseError(call, std::format("{} ({}, {}, {}) is not finite", name, position.x, position.y, position.z));
+			else if (!IsWithinPhysicsRange(position))
+				Lua::RaiseError(call, std::format("{} ({}, {}, {}) is out of range: each coordinate must be at most {} m", name, position.x, position.y, position.z, MaxPhysicsCoordinate));
+		}
+
+		static PropagationPoint CheckPropagationPoint(ScriptCall& call, int index, std::string_view name)
+		{
+			PropagationPoint point;
+			if (lua_type(call.State, index) == LUA_TVECTOR)
+			{
+				point.Position = Lua::Check<glm::vec3>(call, index);
+			}
+			else
+			{
+				const ScriptEntityIdentity identity = Lua::Check<ScriptEntityIdentity>(call, index);
+				if (const Status valid = ScriptProxy::ValidateEntityForRead(call.Engine->GetHost(), identity); !valid)
+				{
+					Lua::RaiseError(call, valid.error());
+					return point;
+				}
+				const ConstEntity entity = std::as_const(call.Engine->GetHost().GetScene()).FindEntityByID(identity.ID);
+				point.Position = glm::vec3(TransformSystem::ComputeWorldMatrix(entity)[3]);
+				point.Entity = identity.ID;
+			}
+			CheckPropagationPosition(call, point.Position, name);
+			return point;
+		}
+
+		// The default listener of the queries: the selected AudioListener's entity (else the primary camera's) at its
+		// simulation world position, its body left out; the origin when the scene has neither (AudioSystem's rule).
+		static PropagationPoint GetSimulationListener(const Scene& scene)
+		{
+			const AudioListenerSelection selection = SelectAudioListener(scene);
+			const ConstEntity entity = selection.Entity.IsValid() ? scene.FindEntityByID(selection.Entity) : ConstEntity();
+			if (!entity.IsValid())
+				return PropagationPoint{};
+			return PropagationPoint{ .Position = glm::vec3(TransformSystem::ComputeWorldMatrix(entity)[3]), .Entity = selection.Entity };
+		}
+
+		// The propagation from argument `fromIndex` to the point at `listenerIndex` (nil: the default listener). Raises
+		// "audio is unavailable" outside a play session (no occlusion model), and for an invalid argument.
+		static AudioPropagation ComputeScriptPropagation(ScriptCall& call, int fromIndex, int listenerIndex, PropagationPoint& from)
+		{
+			IScriptHost& host = call.Engine->GetHost();
+			const AudioOcclusionModel* model = host.GetAudioOcclusion();
+			PhysicsSystem* physics = host.GetPhysics();
+			if (model == nullptr || physics == nullptr)
+			{
+				Lua::RaiseError(call, "audio is unavailable");
+				return AudioPropagation{};
+			}
+			from = CheckPropagationPoint(call, fromIndex, "the source point");
+			PropagationPoint listener;
+			if (Lua::IsNoneOrNil(call, listenerIndex))
+			{
+				listener = GetSimulationListener(host.GetScene());
+			}
+			else
+			{
+				listener.Position = Lua::Check<glm::vec3>(call, listenerIndex);
+				CheckPropagationPosition(call, listener.Position, "the listener point");
+			}
+			Result<AudioPropagation> propagation = ComputeAudioPropagation(host.GetScene(), *physics, *model,
+				AudioPropagationRequest{ .From = from.Position, .To = listener.Position, .IgnoredEntities = { from.Entity, listener.Entity } });
+			if (!propagation)
+			{
+				Lua::RaiseError(call, propagation.error());
+				return AudioPropagation{};
+			}
+			return *propagation;
+		}
+
+		// Audio.GetPropagation(from, to?) -> AudioPropagation.
+		static int AudioGetPropagation(ScriptCall& call)
+		{
+			PropagationPoint from;
+			const AudioPropagation propagation = ComputeScriptPropagation(call, 1, 2, from);
+			lua_createtable(call.State, 0, 6);
+			Lua::Push(call, propagation.Gain);
+			lua_setfield(call.State, -2, "Gain");
+			Lua::Push(call, propagation.LowPass);
+			lua_setfield(call.State, -2, "LowPass");
+			Lua::Push(call, propagation.Distance);
+			lua_setfield(call.State, -2, "Distance");
+			Lua::Push(call, propagation.Position);
+			lua_setfield(call.State, -2, "Position");
+			if (propagation.Portal.IsValid())
+			{
+				Lua::Push(call, ScriptEntityIdentity{ propagation.Portal, call.Engine->GetHost().GetSceneGeneration() });
+				lua_setfield(call.State, -2, "Portal");
+			}
+			Lua::Push(call, propagation.Direct);
+			lua_setfield(call.State, -2, "Direct");
+			return 1;
+		}
+
+		// Audio.GetAudibility(from, source?, listener?) -> number: the propagation's gain times the distance law of `source`'s
+		// AudioSource, else `from`'s when it is an entity with one, else the default AudioSpatialization; a non-spatial
+		// source is heard at 1.
+		static int AudioGetAudibility(ScriptCall& call)
+		{
+			PropagationPoint from;
+			UUID sourceId = {};
+			if (!Lua::IsNoneOrNil(call, 2))
+			{
+				const ScriptEntityIdentity identity = Lua::Check<ScriptEntityIdentity>(call, 2);
+				if (const Status valid = ScriptProxy::ValidateEntityForRead(call.Engine->GetHost(), identity); !valid)
+					return Lua::RaiseError(call, valid.error());
+				sourceId = identity.ID;
+			}
+			const AudioPropagation propagation = ComputeScriptPropagation(call, 1, 3, from);
+			const Scene& scene = call.Engine->GetHost().GetScene();
+			AudioSpatialization spatialization;
+			for (const UUID id : { sourceId, from.Entity })
+			{
+				const ConstEntity entity = id.IsValid() ? scene.FindEntityByID(id) : ConstEntity();
+				if (!entity.IsValid() || !entity.HasComponent<AudioSourceComponent>())
+					continue;
+				const AudioSourceComponent& source = entity.GetComponent<AudioSourceComponent>();
+				if (!source.Spatial)
+				{
+					Lua::Push(call, 1.0);
+					return 1;
+				}
+				spatialization = AudioSpatialization{ .Model = source.Attenuation,
+					.MinDistance = source.MinDistance,
+					.MaxDistance = source.MaxDistance,
+					.Rolloff = source.Rolloff,
+					.DopplerFactor = source.DopplerFactor };
+				break;
+			}
+			Lua::Push(call, static_cast<double>(ComputeAudioAudibility(propagation, spatialization)));
 			return 1;
 		}
 
@@ -457,6 +613,11 @@ namespace Engine {
 							"in Hz ({} to {}; nil or 0 is off); Send, its reverb send, a multiplier of its group's (0 to {}; default 1). No other "
 							"key is accepted.",
 					MinAudioPitch, MaxAudioPitch, MinAudioFilterHz, MaxAudioFilterHz, MaxAudioReverbSend)));
+			ENGINE_TRY(api.RegisterAlias("AudioPropagation", "{Gain: number, LowPass: number, Distance: number, Position: vector, Portal: Entity?, Direct: boolean}",
+				"How a sound reaches the listener through walls and rooms (Audio.GetPropagation): Gain, its level (0 to 1); LowPass, the "
+				"cutoff in Hz it is muffled to (0 none); Distance, the path's length in metres; Position, where it is heard from (the point "
+				"itself, or along the doorway its path enters the listener's room through, at the path's length); Portal, that doorway's "
+				"AudioPortal (nil for the direct path); Direct, whether it came straight through the walls between."));
 			// M56 (Docs/Decisions/0076-m56-audio-effects-and-ambience.md decision 3H): the group filters.
 			ENGINE_TRY(api.RegisterAlias("AudioFilterOptions", "{LowPass: number?, HighPass: number?, Seconds: number?}",
 				std::format("Audio.SetGroupFilter's filter: LowPass and HighPass, cutoffs in Hz ({} to {}; nil or 0 is off), and Seconds, the ramp "
@@ -465,7 +626,7 @@ namespace Engine {
 			ENGINE_TRY(api.RegisterAlias("AudioFilter", "{LowPass: number, HighPass: number}",
 				"A group's filter as scripts last asked for it with Audio.SetGroupFilter: its cutoffs in Hz, 0 for a section that is off."));
 			const ScriptMemberOptions read{ .Mutates = false };
-			api.Module("Audio", "Session-scoped mixing, one-shot playback and the session's music.")
+			api.Module("Audio", "Session-scoped mixing, one-shot playback, the session's music and sound through walls.")
 				.Function("PlayOneShot", Utils::AudioPlayOneShot, "(clip: AssetRef, position: vector?, volume: number?, group: AudioGroup?, options: OneShotOptions?) -> ()",
 					std::format("Play a non-spatial one-shot when position is nil, otherwise spatial; volume defaults 1 and group Sfx; options sets its pitch, filter and reverb send (the bell's last stroke slow and low: {{Pitch = 0.5}}). At most {} one-shots start per frame; a later call in the frame raises an error. Raises for an unknown option or one out of range. A play session without audio (a test run's discovery of its suites) checks the call and plays nothing.", MaxAudioOneShotsPerFrame),
 					{ .EnumParameters = { { 4, "AudioGroup", true, "Sfx" } } })
@@ -505,6 +666,24 @@ namespace Engine {
 					"Read the pitch the session's group goes to, as scripts last asked for it (never a ramp's progress, so it reads the same "
 					"in every run); 1, the default mix, in a play session without audio.",
 					{ .Mutates = false, .EnumParameters = { { 1, "AudioGroup", false, {} } } })
+				.Function("GetPropagation", Utils::AudioGetPropagation, "(from: Entity | vector, to: vector?) -> AudioPropagation",
+					"How a sound at from (an Entity's simulation position, its own body left out, or a point) reaches to (nil: the listener, the "
+					"primary AudioListener's entity, else the primary camera's, at its simulation position): straight through the physics "
+					"colliders between, each muffling by its AudioOccluder, its layer's material or the project's Audio.Occlusion.Default, or "
+					"round through open AudioPortals from AudioRoom to AudioRoom, whichever is louder. It reads the simulation's transforms "
+					"and the physics world as the last step left it, so called from OnFixedUpdate it is the same in every configuration and "
+					"frame rate, provided the listener is simulation state too (an AudioListener moved only in the fixed step, or the "
+					"player's position passed as to). It describes the project's model whether or not voices are occluded "
+					"(Audio.Occlusion.Enabled). Works without an audio engine; raises for a point that is not finite or out of the physics "
+					"range, and \"audio is unavailable\" outside a play session.",
+					read)
+				.Function("GetAudibility", Utils::AudioGetAudibility, "(from: Entity | vector, source: Entity?, listener: vector?) -> number",
+					"How audible a sound at from is at the listener, 0 to 1 (subtitles shown, faded or \"[muffled voices]\"): "
+					"Audio.GetPropagation's gain times the distance law of source's AudioSource, else from's when it is an entity with one, "
+					"else the default (Inverse, 1 to 50 m); a non-spatial source is 1. listener replaces the listener as GetPropagation's to "
+					"does. Deterministic in OnFixedUpdate under GetPropagation's condition; works without an audio engine; raises as "
+					"GetPropagation does.",
+					read)
 				.Function("PlayMusic", Utils::AudioPlayMusic, "(clip: AssetRef, options: MusicOptions?) -> ()",
 					std::format("Plays clip as the session's music: non-spatial, in the Music group, at music priority (effects never steal "
 								"it), owned by the play session, so it plays on through Scene.Load and Scene.Reload. With no music playing, "

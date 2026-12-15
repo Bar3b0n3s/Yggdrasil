@@ -56,8 +56,9 @@
 // (Physics/PhysicsBuoyancy.h; Docs/Decisions/0065-m47-water.md decision 3); M49 adds CreateBodies after CreateBody
 // (Docs/Decisions/0068-m49-scatter.md decision 3G); M55 documents ApplyBuoyancy's float capacity
 // (Docs/Decisions/0075-m55-riding-and-seating.md decision 3E); M54 appends the layer surfaces (PhysicsLayerSurface,
-// SetLayerSurfaces, GetSubShapeLayer; Docs/Decisions/0074-m54-terrain-for-islands.md decision 3H); each reviewed as a
-// change to a frozen interface.
+// SetLayerSurfaces, GetSubShapeLayer; Docs/Decisions/0074-m54-terrain-for-islands.md decision 3H); M72 appends
+// CastOcclusion to the queries (Docs/Decisions/0096-m72-sound-through-walls-and-group-pitch.md decision 3F); each reviewed as
+// a change to a frozen interface.
 
 namespace Engine {
 
@@ -350,6 +351,12 @@ namespace Engine {
 		// The world AABB of the body's sub-shapes whose user data is `collider` (§9.5 GetColliderBounds: a collider's own
 		// shape, whether a standalone body or part of a compound); nullopt when the body is dead or has no such collider.
 		[[nodiscard]] std::optional<Aabb> GetSubShapeBounds(BodyHandle body, uint32_t collider) const;
+		// M72 (decision 3F): the colliders between `from` and `to` (finite points, asserted) for sound through walls: two
+		// CastRays with Jolt's default settings (back faces of triangles ignored, convex shapes solid), from -> to and to ->
+		// from, every hit collected; sensors, character bodies, layers outside the filter's and its ignored bodies are not
+		// seen. One entry per (body, collider) crossed, with its front-face hits each way, sorted by body handle then
+		// collider; empty when the points are equal.
+		[[nodiscard]] std::vector<PhysicsOcclusionCrossing> CastOcclusion(const glm::vec3& from, const glm::vec3& to, const PhysicsOcclusionFilter& filter) const;
 
 		// --- Stepping (§9.3) ------------------------------------------------------------------------------------------
 		// Advances the world by `deltaTime` seconds (> 0, finite) in `collisionSteps` (>= 1) collision steps (Jolt's

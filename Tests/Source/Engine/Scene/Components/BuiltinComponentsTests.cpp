@@ -58,8 +58,9 @@ namespace Engine {
 			// (Docs/Decisions/0081-m60-photo-mode.md decision 3E) 88, then M59's Trail, Decal and DecalSet
 			// (Docs/Decisions/0080-m59-decals-and-trails.md decision 3A) 91, then M61's ParticleWorld and Weather
 			// (Docs/Decisions/0082-m61-weather.md decision 3A) 93; phase 12's: M64's VolumetricFog
-			// (Docs/Decisions/0086-m64-volumetric-light.md decision 3A) 94.
-			static_assert(BuiltinComponents::Size == 94);
+			// (Docs/Decisions/0086-m64-volumetric-light.md decision 3A) 94; phase 14's: M72's AudioOccluder, AudioRoom, AudioPortal
+			// and AudioOcclusion (Docs/Decisions/0096-m72-sound-through-walls-and-group-pitch.md decision 3E) 98.
+			static_assert(BuiltinComponents::Size == 98);
 			size_t count = 0;
 			ForEachType(BuiltinComponents{}, [&count]<typename T>()
 			{
@@ -905,6 +906,11 @@ namespace Engine {
 				// M56 (Docs/Decisions/0076-m56-audio-effects-and-ambience.md decision 3F): in Audio, after AudioListener.
 				"AudioSourceEffects",
 				"AudioReverbZone",
+				// M72 (Docs/Decisions/0096-m72-sound-through-walls-and-group-pitch.md decision 3E): in Audio, after AudioReverbZone.
+				"AudioOccluder",
+				"AudioRoom",
+				"AudioPortal",
+				"AudioOcclusion",
 				"Script",
 				// M21 (Docs/Decisions/0032-m21-contract.md decision 2).
 				"SpriteRenderer",
