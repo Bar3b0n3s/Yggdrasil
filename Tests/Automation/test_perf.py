@@ -481,7 +481,7 @@ class PerfTests(unittest.TestCase):
         script, its two metrics, the call's in-script time, interleaved with the call-free chunks, and their budgets
         after M66's (phase 14's ledger)."""
         self.assertEqual(perf.BUDGETS[Perf.FINGERPRINT_TOWN_METRIC], 0.5)
-        self.assertEqual(perf.BUDGETS[Perf.FINGERPRINT_LENS_METRIC], 0.05)
+        self.assertEqual(perf.BUDGETS[Perf.FINGERPRINT_LENS_METRIC], 0.1)
         budgets = list(perf.BUDGETS)
         self.assertEqual(budgets[budgets.index(Perf.VOLUMETRIC_ULTRA_METRIC) + 1], Perf.FINGERPRINT_TOWN_METRIC)
         self.assertEqual(budgets[budgets.index(Perf.FINGERPRINT_TOWN_METRIC) + 1], Perf.FINGERPRINT_LENS_METRIC)

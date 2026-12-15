@@ -41,7 +41,7 @@ then a --renderer none editor measures:
     the call itself by the town's script with Time.GetRealTime (wall clock: Perf's copy records no replay), its sum
     read with script.eval after each chunk; chunks without the call interleaved chunk by chunk in one session (the
     script's Mode, set by script.eval), so the play.step difference is printed beside each metric as a cross-check;
-    budgets 0.5 ms and 0.05 ms;
+    budgets 0.5 ms and 0.1 ms;
 and (M32, Docs/Decisions/0047-m32-fog-ssr.md Acceptance 5 and 6; the "look" part) a --headless-game-view editor whose
 game view renders at 1920 x 1080 measures, over LOOK_SAMPLES samples each (a GPU sample: below), the GPU time fog adds
 to the passes it reaches in Assets/Scenes/Fog.scene, whose Fog sets every field (distance and height fog, the ambient

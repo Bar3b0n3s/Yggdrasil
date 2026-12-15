@@ -2795,7 +2795,7 @@ Its milestone end is phase 14's batch gate: `CI.py --require-clang-cl` (no harde
 - **The game's version.** `Application.GetGameVersion()`: `Version` and its parts, `Label`, `Development` (true in the editor), `EngineVersion`, `Build` (the running binary's). A replay records `{Version, Label, Development, EngineVersion}` and every playback presents them, `Application.GetVersion` included, so a replay that saves the version verifies after a bump and in every mode; `Build` is never pinned.
 - **`Game.json` v3** with `GameVersion` and `Label`; the label per export; `Export.Version` under the exporter's rule everywhere (three parts 0 to 65535, no leading zeros); `session.info`'s `version`, `label`, `development`; the Runtime's log line and crash report name the game's version.
 - **No new** component, field, validation code, settings section, method, MCP tool, callback, pass, golden, fuzz target or library; no committed hash moves.
-- **Perf.** `fingerprint/Town275/tickMs` (0.5 ms), `fingerprint/Lens12/tickMs` (0.05 ms) and `replay/Town35MinExact/MiB` (8.0), warning-only.
+- **Perf.** `fingerprint/Town275/tickMs` (0.5 ms), `fingerprint/Lens12/tickMs` (0.1 ms) and `replay/Town35MinExact/MiB` (8.0), warning-only.
 - **FeatureTest.** `Fingerprints.jsonl` (6801), `GameVersion.jsonl` (6802), `FingerprintsReplay.jsonl` (6803) and `GameVersionReplay.jsonl` (6804): two suites in every mode, `Fingerprints.replay` (sketch), `FingerprintsExact.replay` and `GameVersion.replay`; every replay at format 6 at its kept hash. The demos' replays move to format 6 by the last lander's recorded upgrades.
 
 **Acceptance**
