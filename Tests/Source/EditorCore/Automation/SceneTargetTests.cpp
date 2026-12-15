@@ -150,6 +150,7 @@ namespace Engine {
 				{ "physics.bodyInfo", SceneRelation::None },    // the play session's scene
 				{ "physics.jointInfo", SceneRelation::None },   // the play session's scene
 				{ "physics.vehicleInfo", SceneRelation::None }, // M44: the play session's scene (ADR 0062 decision 3)
+				{ "physics.ropeInfo", SceneRelation::None },    // M70: the play session's scene (ADR 0094 decision 3I)
 				{ "physics2d.bodyInfo", SceneRelation::None },  // M21: the play session's 2D world (ADR 0032 decision 27)
 				{ "physics2d.overlap", SceneRelation::None },   // M21: the play session's 2D world (ADR 0032 decision 15)
 				{ "physics2d.raycast", SceneRelation::None },   // M21: the play session's 2D world

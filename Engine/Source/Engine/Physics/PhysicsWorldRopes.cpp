@@ -456,6 +456,35 @@ namespace Engine {
 		}
 	}
 
+	void ComputeRopeCatenary(const glm::dvec3& start, const glm::dvec3& end, double length, const glm::dvec3& down, std::span<glm::dvec3> points)
+	{
+		ENGINE_CORE_ASSERT(points.size() >= 2, "ComputeRopeCatenary: at least two points");
+		std::vector<double> arcs(points.size());
+		const double last = static_cast<double>(points.size() - 1);
+		for (size_t index = 0; index < points.size(); ++index)
+			arcs[index] = length * (static_cast<double>(index) / last);
+		Detail::FormRopeCatenary(start, end, length, down, arcs, points);
+	}
+
+	bool Detail::GetRopeHoldingEdge(const PhysicsRopeRecord& record, const JPH::BodyID& current, JPH::BodyID& other)
+	{
+		// A rope holds through its load path: both ends attached and its start's body live (a start DestroyBody freed holds
+		// nothing until SetRopeStart).
+		if (!record.Attached || record.Body.IsInvalid())
+			return false;
+		if (record.Body == current)
+		{
+			other = record.ConnectedBody;
+			return true;
+		}
+		if (record.ConnectedBody == current)
+		{
+			other = record.Body;
+			return true;
+		}
+		return false;
+	}
+
 	void PhysicsWorld::State::DestroyAllRopes()
 	{
 		for (auto& [handle, record] : Ropes)
@@ -2251,13 +2280,13 @@ namespace Engine {
 		{
 			glm::dvec3 startPoint(0.0);
 			glm::dvec3 endPoint(0.0);
-			if (state.GetRopeEnds(record, startPoint, endPoint))
+			// A body made again where the end already was keeps the cable, its length and its strain; an end attached elsewhere
+			// forms it again under the attach rule.
+			if (state.GetRopeEnds(record, startPoint, endPoint) && !State::IsRopePointNear(cableEnd, endPoint, record.Cable.GetSpacing()))
 			{
 				State::ApplyRopeAttachRule(startPoint, endPoint, record.Settings);
 				record.Cable.UpdateMaterial(record.Settings);
-				// A body made again where the end already was keeps the cable; an end attached elsewhere forms it again.
-				if (!State::IsRopePointNear(cableEnd, endPoint, record.Cable.GetSpacing()))
-					state.FormRopeCable(record);
+				state.FormRopeCable(record);
 			}
 			state.AddRopeConstraint(record);
 		}

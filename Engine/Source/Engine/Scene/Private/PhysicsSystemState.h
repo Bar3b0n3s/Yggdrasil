@@ -7,6 +7,7 @@
 #include "Engine/Physics/CharacterController.h"
 #include "Engine/Physics/PhysicsDiagnostics.h"
 #include "Engine/Physics/PhysicsLayers.h"
+#include "Engine/Physics/PhysicsRope.h"
 #include "Engine/Physics/PhysicsShape.h"
 #include "Engine/Physics/PhysicsTypes.h"
 #include "Engine/Physics/PhysicsVehicle.h"
@@ -16,6 +17,7 @@
 #include "Engine/Scene/Components/WheeledVehicleComponent.h"
 #include "Engine/Scene/PhysicsComposition.h"
 #include "Engine/Scene/PhysicsJoints.h"
+#include "Engine/Scene/PhysicsRopes.h"
 #include "Engine/Scene/PhysicsSystem.h"
 #include "Engine/Scene/PhysicsVehicles.h"
 
@@ -43,8 +45,8 @@
 // (composition, sync, events, exits, body control, observability, and the characters' lifecycle within the step),
 // PhysicsSystemQueries.cpp (queries and bounds), PhysicsSystemCharacters.cpp (MoveCharacter and GetCharacterState), from
 // M36 PhysicsSystemSurfaces.cpp (the collider surfaces), from M37 PhysicsSystemJoints.cpp (joints), from M44
-// PhysicsSystemVehicles.cpp (vehicles), from M47 PhysicsSystemBuoyancy.cpp (buoyancy) and from M49 PhysicsSystemFoliage.cpp
-// (the foliage bodies).
+// PhysicsSystemVehicles.cpp (vehicles), from M47 PhysicsSystemBuoyancy.cpp (buoyancy), from M49 PhysicsSystemFoliage.cpp
+// (the foliage bodies) and from M70 PhysicsSystemRopes.cpp (ropes).
 // Private to Scene, so it changes without the contract owner's review (Docs/Decisions/0014-m11-decisions.md decision 17).
 // The entry structs are at namespace scope, not nested: Clang with libstdc++ cannot default-construct a nested struct with
 // default member initializers inside its enclosing class (ADR 0012 decision 24).
@@ -366,6 +368,59 @@ namespace Engine {
 		// The cell bodies the last making needed when it was refused for MaxBodies, 0 otherwise: such a Foliage is made again at
 		// every synchronization at which they fit beside the bodies the world holds (the W49.2 CPU review's finding 2).
 		uint32_t RefusedCells = 0;
+	};
+
+	// M70: what a rope's kept start anchor was formed from (PhysicsSystem.h's M70 paragraph): it is formed again when this
+	// differs. The resolved start body, the authored Anchor, and the rope's entity and its ancestors up to its start body's
+	// owner, inclusive.
+	struct PhysicsRopeStartFormation
+	{
+		UUID Body{};
+		PhysicsBodyOrigin BodyOrigin = PhysicsBodyOrigin::RigidBody;
+		glm::vec3 Anchor = glm::vec3(0.0f);
+		std::vector<UUID> Chain{};
+
+		bool operator==(const PhysicsRopeStartFormation&) const = default;
+	};
+
+	// M70: what a rope's kept end anchor was formed from: the end's resolution, the authored ConnectedBody and ConnectedAnchor.
+	struct PhysicsRopeEndFormation
+	{
+		PhysicsRopeEnd End = PhysicsRopeEnd::World;
+		UUID Connected{};
+		PhysicsBodyOrigin ConnectedOrigin = PhysicsBodyOrigin::RigidBody;
+		UUID ConnectedBody{};
+		glm::vec3 ConnectedAnchor = glm::vec3(0.0f);
+
+		bool operator==(const PhysicsRopeEndFormation&) const = default;
+	};
+
+	// M70: one rope entity the session knows (Scene/PhysicsSystemRopes.cpp): its last plan, its live rope and its kept anchors.
+	struct PhysicsRopeEntry
+	{
+		UUID Entity{};
+		// The plan the last rope composition gave it, and the ConnectedBody it read.
+		PhysicsRopePlan Plan{};
+		UUID PlannedConnectedBody{};
+		// The live rope (invalid while it is not in force), the start's body it holds (invalid once RemoveBody freed it, until the
+		// next synchronization re-targets it), the start's anchor in force, the end in force and the settings in force.
+		RopeHandle Handle{};
+		BodyHandle Body{};
+		glm::vec3 StartInForce = glm::vec3(0.0f);
+		PhysicsRopeEndDescription End{};
+		PhysicsRopeSettings Settings{};
+		// The kept anchors (the start in its body's space; the end in its body's space, or a world point), each formed when the rope
+		// is first synchronized or its formation changed, and what they were formed from.
+		bool HasStartAnchor = false;
+		bool HasEndAnchor = false;
+		glm::vec3 StartAnchor = glm::vec3(0.0f);
+		glm::vec3 EndAnchor = glm::vec3(0.0f);
+		PhysicsRopeStartFormation StartFormation{};
+		PhysicsRopeEndFormation EndFormation{};
+		// The ConnectedBody whose entity this session's plan last resolved (its body, or the entity disabled), whether the end
+		// was held, free or broken: a rope whose connected entity was destroyed in play keeps its rope with the end free
+		// (decision 3E), where a ConnectedBody naming no entity from the start is PHYSICS_ROPE_INVALID's "connected".
+		UUID SeenEnd{};
 	};
 
 	// M65 (Docs/Decisions/0087-m65-island-streaming.md decision 3A): the components whose signals mark an entity, in the
@@ -787,7 +842,8 @@ namespace Engine {
 		// Destroys every live vehicle (the session's end, before the joints and the bodies); the world's destructor would too.
 		void DestroyAllVehicles();
 		// The solver priorities of every constraint in force (§9.10, §9.11): the joints take their entities' ranks in UUID order
-		// from 0, then the vehicles theirs, so no two share a priority; called whenever either set in force changes.
+		// from 0, then the vehicles theirs, then (M70) the ropes theirs, so no two share a priority; called whenever a set in force
+		// changes.
 		void RankConstraints();
 
 		// --- Buoyancy (M47, Docs/Decisions/0065-m47-water.md decision 3; Scene/PhysicsSystemBuoyancy.cpp) -----------------
@@ -845,6 +901,53 @@ namespace Engine {
 		void AppendFoliageHash(std::vector<std::byte>& bytes) const;
 		// Destroys every foliage body (the session's end, before the other bodies).
 		void DestroyAllFoliage();
+
+		// --- Ropes (M70, Docs/Decisions/0094-m70-ropes.md decision 3F; Scene/PhysicsSystemRopes.cpp) -----------------------------
+		// The rope entities by UUID (every walk in UUID order), what changed since the ropes were last synchronized, the last
+		// PostStep's breaks and the air source (not owned).
+		std::map<UUID, PhysicsRopeEntry> Ropes;
+		// A Rope changed, or a body was created or removed: SynchronizeRopes has work.
+		bool RopesChanged = false;
+		// The bodies were composed again, a Rope was added or removed, or a rope or its end left play: the plan is composed again.
+		bool RopePlansStale = false;
+		// The rope entities whose Rope changed (their plan is composed again when their ConnectedBody changed).
+		std::set<UUID> ChangedRopes;
+		std::vector<PhysicsRopeBreak> LastRopeBreaks;
+		const IPhysicsAirSource* AirSource = nullptr; // not owned
+
+		void OnRopeChanged(entt::registry& registry, entt::entity entity);
+		void OnRopeAddedOrRemoved(entt::registry& registry, entt::entity entity);
+		void ConnectRopeSignals(entt::registry& registry);
+		void DisconnectRopeSignals(entt::registry& registry);
+		// Brings the ropes in step with the scene and the bodies (PhysicsSystem.h's M70 paragraph); nothing unless RopesChanged.
+		void SynchronizeRopes();
+		// A composition's hook, after the foliage: synchronizes every rope over the pass's body composition (Composition).
+		void SynchronizeRopesAfterRebuild();
+		// The bookkeeping of RemoveBody for the body `handle`, before the world frees its rope ends (PhysicsWorld::DestroyBody):
+		// the ropes it holds lose it, and are marked for the next synchronization.
+		void RemoveBodyRopes(BodyHandle handle);
+		// M43's rule for a per-tick pass: `owners` set to the live entities of the rope entries, in canonical order.
+		void CollectRopeOwners(std::vector<entt::entity>& owners) const;
+		// PreStep's item 4d: each rope in force, in canonical order, runs its winch (writing Length when it moved) and takes its
+		// air at `step`'s world time.
+		void ApplyRopeItem(const SimStep& step);
+		// The break pass of PostStep, after the joints': fills LastRopeBreaks and writes Broken.
+		void BreakRopes(uint64_t tick);
+		// PostStep: each rope entity's RopeStateComponent written (its rope in force) or removed (not in force).
+		void WriteRopeStates();
+		// Delivers LastRopeBreaks to the listener (the end of PostStep, after the joint breaks).
+		void DispatchRopeBreaks();
+		// FlushDestroyed's part: the ropes of `candidates` that left play go (a destroyed entity's entry too), and the plans are
+		// composed again at the next synchronization (an end may have left).
+		void RemoveLeavingRopes(const std::set<UUID>& candidates);
+		// Whether any rope is in force (the hash's rope part is not empty).
+		[[nodiscard]] bool HasRopesInForce() const;
+		// The rope part of the state hash (AppendStateHash), after the foliage part.
+		void AppendRopeHash(std::vector<std::byte>& bytes) const;
+		// Destroys every live rope (the session's end, before the vehicles, joints and bodies); the world's destructor would too.
+		void DestroyAllRopes();
+		// The entity of the rope `handle` holds in force; the invalid UUID when none does.
+		[[nodiscard]] UUID FindRopeEntity(RopeHandle handle) const;
 	};
 
 }

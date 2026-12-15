@@ -65,14 +65,19 @@ namespace Engine {
 			PhysicsJointSettings Settings{};
 		};
 
+		struct PhysicsRopeRecord;
+
 		// Whether the live joints `joints` hold `body` (Docs/Decisions/0067-phase-9-setup-skerries-follow-ups.md, the p9s-s19
 		// record): one of them, whatever its type and settings (a slider's free travel and a distance joint's slack
 		// included), joins it to the world or to a Static or Kinematic body, directly or through a chain of joined Dynamic
 		// bodies (a rope bridge's middle plank, held through its neighbours to the world). A body joined only to Dynamic
-		// bodies is not held, one whose translation is locked included. Reads the bodies' motion types through `locks` (the
-		// world's no-lock interface): main thread, between steps (PhysicsWorldJoints.cpp;
+		// bodies is not held, one whose translation is locked included. M70 (Docs/Decisions/0094-m70-ropes.md decision 3F): the
+		// live ropes `ropes` join bodies too, each attached rope its start's body and its end's (the world for a world point;
+		// GetRopeHoldingEdge), so a light platform or bucket hung from a beam is held. Reads the bodies' motion types through
+		// `locks` (the world's no-lock interface): main thread, between steps (PhysicsWorldJoints.cpp;
 		// CharacterContactRecorder::IsHeld, M55: then the water).
-		[[nodiscard]] bool IsHeldByJoints(const std::map<uint32_t, PhysicsJointRecord>& joints, const JPH::BodyLockInterface& locks, const JPH::BodyID& body);
+		[[nodiscard]] bool IsHeldByJoints(const std::map<uint32_t, PhysicsJointRecord>& joints, const std::map<uint32_t, PhysicsRopeRecord>& ropes,
+			const JPH::BodyLockInterface& locks, const JPH::BodyID& body);
 
 		// One live vehicle of a PhysicsWorld (M44, PhysicsWorldVehicles.cpp). The world owns Jolt's reference-counted objects,
 		// each embedded so the system's references never delete it. Members are destroyed in reverse order: the constraint
@@ -155,8 +160,6 @@ namespace Engine {
 			// Whether it continues the node of the step before for the same two ropes (their materials carry over).
 			bool Continues = false;
 		};
-
-		struct PhysicsRopeRecord;
 
 		// An impulse a rope's cable gives a Dynamic body at the next step's start: the body, the impulse (N s, world space) and
 		// its arm from the body's centre of mass (world space).
@@ -266,6 +269,11 @@ namespace Engine {
 			// What the cable gives its bodies at the next step's start (PrepareRopes), in the order the step found them.
 			std::vector<PhysicsRopeImpulse> Pending{};
 		};
+
+		// M70: whether the rope `record` joins `current` to another body or the world (an attached rope whose start's body is
+		// live: its start's body and its end's), and that other end in `other` (the invalid ID for a world point). The held walk's
+		// rope edges (IsHeldByJoints, CharacterContactRecorder).
+		[[nodiscard]] bool GetRopeHoldingEdge(const PhysicsRopeRecord& record, const JPH::BodyID& current, JPH::BodyID& other);
 
 	}
 

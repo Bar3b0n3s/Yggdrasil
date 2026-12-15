@@ -9,6 +9,7 @@
 #include "Engine/Physics/PhysicsDiagnostics.h"
 #include "Engine/Physics/PhysicsJoint.h"
 #include "Engine/Physics/PhysicsLayers.h"
+#include "Engine/Physics/PhysicsRope.h"
 #include "Engine/Physics/PhysicsTypes.h"
 #include "Engine/Scene/PhysicsComposition.h"
 
@@ -255,6 +256,47 @@
 //     its owner, cell and pose. The block's early return also requires no foliage body, so a scene without Foliage hashes
 //     as before.
 //
+// M70 (Docs/Decisions/0094-m70-ropes.md decisions 3E to 3I; Architecture §9.14; the work in Scene/PhysicsSystemRopes.cpp): ropes.
+//   - Synchronization. After the foliage bodies of every rebuild, and in PreStep and SynchronizeBodies whenever a Rope changed or
+//     a body was created or removed, the ropes are brought in step with ComposePhysicsRopes (Scene/PhysicsRopes.h) in UUID order
+//     of their entities: a rope whose plan is creatable and whose start's body exists is created (PhysicsWorld::CreateRope, its
+//     cable the catenary) or, when it lives, has its settings applied in place (SetRopeSettings: the length, the winch, the
+//     material) and its ends re-targeted (SetRopeStart, SetRopeEnd); any other is not in force (its rope destroyed). The Rope's
+//     signals mark the ropes, never the bodies, and the plan is composed again only when the bodies were rebuilt, a Rope was
+//     added or removed, or a changed rope's ConnectedBody differs from what the last plan read, so a per-tick WinchSpeed or
+//     Length write composes nothing. Its PHYSICS_ROPE_INVALID diagnostics are raised as the body composition's are, a
+//     description or change the world refuses raises one with Subject "refused", and an unknown CollisionLayer raises
+//     PHYSICS_UNKNOWN_LAYER (layer 0). The anchors are formed in their bodies' spaces (the Anchor through the rope entity's world
+//     matrix, the ConnectedAnchor through ConnectedBody's, scale baked in) when a rope is created or an end re-targeted, and
+//     kept while the Anchor, ConnectedAnchor, ConnectedBody, the resolved bodies and the entities between the rope and its body
+//     hold: a body created again (a RigidBody change, a refusal undone) keeps its ropes, the world re-targeting the freed end
+//     to the new body at the same place, so the cable, its material, wraps and winch speed are kept.
+//   - Ends. The end is held while Attached is true, Broken false and its end resolves (a world point, or a present body); a
+//     connected entity leaving play (destroyed, disabled, its island unloaded) frees it at the flush that removes its body, with
+//     no diagnostic and no break, and its return attaches it again. Attaching never yanks: a path longer than Length writes
+//     Length (at most MaxLength) into the component (the attach rule, decision 3E), as a runtime system writes its scene.
+//   - PreStep's item 4d (after 4c's buoyancy, before 5's characters): each rope in force, in canonical order of the ropes'
+//     entities, runs its winch (PhysicsWorld::StepRopeWinch: the speed ramps to WinchSpeed, stops at MinLength and MaxLength,
+//     and stalls reeling in while the start's tension exceeds WinchMaxForce), writing the new Length into its component when it
+//     moved, then takes the air at each cable point (SetRopeAir): the air source's (SetAirSource) at the tick's world time, at the
+//     cable anchor plus the point in double, else the scene's Wind (SampleWind of FindSceneWind), zero without one.
+//   - The world's Step places the rope wraps' nodes before Jolt's update and solves the capstans and the cables after it
+//     (PhysicsWorld.h's ropes section).
+//   - PostStep. After the joints' breaks, every rope in force with a BreakForce whose world step let go of its end (PhysicsRopeState
+//     ::Broke) writes Broken true into its component and records a PhysicsRopeBreak, dispatched
+//     (IPhysicsEventListener::OnPhysicsRopeBreak) after the joint breaks; the cable hangs from its start. Broken written false
+//     attaches it again under the attach rule; written true lets go without a break. Then each rope entity's RopeStateComponent is
+//     written (its cable anchor, this step's and the last step's cable, its ends' bodies and anchors), and removed from one whose
+//     rope is not in force.
+//   - Priorities. Every rope in force solves at its entity's rank in UUID order after the joints and the vehicles (decision 3F),
+//     refreshed whenever a set in force changes; the world solves cables and rope pairs in that order.
+//   - FlushDestroyed removes the ropes of entities that left play (their RopeStateComponent with them); a rope whose end's body
+//     goes keeps its cable and hangs free.
+//   - In-place mass (decision 3H). A Dynamic body whose rebuild changes its RigidBody.Mass or MassProperties alone (its motion
+//     type, sensor flag and every other setting as they were) keeps its body: PhysicsWorld::SetBodyMass applies the new mass in
+//     place, keeping the handle, velocities, contacts, joints, vehicle and ropes; a refusal takes the body-again path (the body
+//     made again and refused with its diagnostic).
+//
 // Determinism (§9.1): bodies, characters, write-back, events and the state hash all follow canonical order or UUID order;
 // nothing iterates an unordered container to produce output; results do not depend on the worker thread count.
 //
@@ -274,7 +316,9 @@
 // (Docs/Decisions/0075-m55-riding-and-seating.md decisions 3C to 3E), and M54 appends the terrain layers' surfaces:
 // PhysicsCharacterState::GroundLayer, PhysicsSurfaceInfo's Layer and Name, PhysicsVehicleWheelReport::Layer, GetSurface's
 // point and GetTerrainLayerSurface (Docs/Decisions/0074-m54-terrain-for-islands.md decision 3H), each reviewed as a change to
-// a frozen interface.
+// a frozen interface. M70 appends its ropes (the M70 paragraph above: PhysicsRopeBreak, PhysicsRopeReport, the listener's
+// OnPhysicsRopeBreak, IPhysicsAirSource, SetAirSource, GetRopeInfo and GetLastRopeBreaks; Docs/Decisions/0094-m70-ropes.md
+// decisions 3F to 3I), a reviewed change to a frozen interface.
 
 namespace Engine {
 
@@ -416,6 +460,72 @@ namespace Engine {
 		glm::vec3 Axis = glm::vec3(0.0f);
 	};
 
+	// M70 (Docs/Decisions/0094-m70-ropes.md decision 3E): a rope that let go of its connected end at a PostStep: its largest span
+	// tension over the last collision step passed its BreakForce, so the world freed the end and the system wrote Broken.
+	struct PhysicsRopeBreak
+	{
+		UUID Rope{};          // the rope's entity
+		float Tension = 0.0f; // N, the span tension it broke at (PhysicsRopeState::BreakTension)
+		uint64_t Tick = 0;    // the tick whose PostStep reported it
+
+		bool operator==(const PhysicsRopeBreak&) const = default;
+	};
+
+	// M70 (decision 3I): one place a rope's cable touches a collider or another rope after the last step (PhysicsRopeReport).
+	struct PhysicsRopeContactReport
+	{
+		// World space; Normal points from the surface toward the cable.
+		glm::vec3 Point = glm::vec3(0.0f);
+		glm::vec3 Normal = glm::vec3(0.0f);
+		// The collider entity touched (a foliage body's Foliage entity, a character's entity), or the other rope's entity; the null
+		// UUID when that entity or its body's owner is disabled or pending destruction now.
+		UUID Entity{};
+		// Metres along the cable from its start.
+		float Distance = 0.0f;
+		// Whether the taut cable bends round it, carrying its load along the wrapped path.
+		bool Wrap = false;
+	};
+
+	// M70 (decision 3I): one end of a PhysicsRopeReport after the last step: its world position and velocity, and the force the
+	// rope applies to it (N, world space: its load path's pull and the cable's own weight and drag).
+	struct PhysicsRopeEndReport
+	{
+		glm::vec3 Position = glm::vec3(0.0f);
+		glm::vec3 Velocity = glm::vec3(0.0f);
+		glm::vec3 Force = glm::vec3(0.0f);
+	};
+
+	// M70 (Docs/Decisions/0094-m70-ropes.md decision 3I): what scripts and physics.ropeInfo read of a rope
+	// (PhysicsSystem::GetRopeInfo).
+	struct PhysicsRopeReport
+	{
+		UUID Entity{};
+		// The owners of the start's body and of the end's, as the rope composition resolved them (invalid when an end has none;
+		// Connected is also invalid for a world point and a free end).
+		UUID Body{};
+		UUID Connected{};
+		// Whether the rope is in force: false for a refused, disabled or not yet created rope.
+		bool Created = false;
+		// The component's Broken; whether the end is held now (false while it hangs free).
+		bool Broken = false;
+		bool Attached = false;
+		// The unstretched length (the component's), and while Created the reading after the last step: the load path's length
+		// along its wraps (the cable's for a free end), the start's tension (N; 0 while slack or free) and the winch's speed (m/s,
+		// positive paying out). Zero otherwise.
+		float Length = 0.0f;
+		float PathLength = 0.0f;
+		float Tension = 0.0f;
+		float WinchSpeed = 0.0f;
+		PhysicsRopeEndReport Start{};
+		PhysicsRopeEndReport End{};
+		// While Created: the cable's points in world space from the start to the end, where it touches colliders and ropes (by
+		// distance from the start), the wrap runs its load path holds and whether it sleeps.
+		std::vector<glm::vec3> Points{};
+		std::vector<PhysicsRopeContactReport> Contacts{};
+		uint32_t Wraps = 0;
+		bool Sleeping = false;
+	};
+
 	// M44 (Docs/Decisions/0062-m44-wheeled-vehicles.md decision 3): one wheel of a PhysicsVehicleReport, after the last step.
 	struct PhysicsVehicleWheelReport
 	{
@@ -500,6 +610,27 @@ namespace Engine {
 		// OnPhysicsEvent apply (a break whose joint entity an earlier callback destroyed or disabled is not delivered). The
 		// default ignores them.
 		virtual void OnPhysicsJointBreak(const PhysicsJointBreak& /*jointBreak*/) {}
+
+		// M70 (Docs/Decisions/0094-m70-ropes.md decision 3F): called on the main thread from PostStep, after that PostStep's joint
+		// breaks, once per rope that let go of its end there (PhysicsRopeBreak), in UUID order of the ropes' entities; the rules
+		// of OnPhysicsEvent apply (a break whose rope entity an earlier callback destroyed or disabled is not delivered). The
+		// default ignores them.
+		virtual void OnPhysicsRopeBreak(const PhysicsRopeBreak& /*ropeBreak*/) {}
+	};
+
+	// M70 (Docs/Decisions/0094-m70-ropes.md decision 3F, the air hook): where a rope's cable takes its air from, the seam a local
+	// wind field feeds (phase 15's U04). PreStep's item 4d calls it once a tick for each rope in force, in canonical order of the
+	// ropes' entities, with every cable point (world space, double: the cable anchor plus the point) and the tick's world time,
+	// and passes the velocities (m/s, world space) to the cable's drag. A source is a pure function of simulation state, double
+	// and the same bits in every configuration; without one (the default) each point takes the scene's Wind (SampleWind), zero
+	// without a Wind. Main thread.
+	class IPhysicsAirSource
+	{
+	public:
+		virtual ~IPhysicsAirSource() = default;
+
+		// Fills `velocities` (the size of `points`) with the air's velocity at each point at `time` (seconds).
+		virtual void SampleAir(std::span<const glm::dvec3> points, double time, std::span<glm::dvec3> velocities) const = 0;
 	};
 
 	// A ray or shape-cast hit (§9.5, §11.5 RaycastHit {Entity, Body, Point, Normal, Distance}).
@@ -737,6 +868,10 @@ namespace Engine {
 		// The events of the last PostStep and of the flushes since, in dispatch order, dropped ones excluded (what tests and
 		// observability read; cleared at the start of each PostStep).
 		[[nodiscard]] std::span<const PhysicsEvent> GetLastEvents() const;
+		// M70 (Docs/Decisions/0094-m70-ropes.md decision 3F): the air source PreStep's item 4d samples the ropes' air from; null
+		// (the default) samples the scene's Wind. Not owned (a documented back-reference, §4.7, as the listener): it must outlive
+		// the system or be replaced first.
+		void SetAirSource(const IPhysicsAirSource* source);
 
 		// --- Bodies (§11.5 RigidBody; `entity` owns a RigidBody body) ------------------------------------------------------
 		// Errors of every function in this group: NotFound "entity <id> has no physics body" when the entity owns no
@@ -862,7 +997,11 @@ namespace Engine {
 		// its wheel (the wheel's UUID and the bits of its centre, up and forward), and while it is in force its engine's,
 		// transmission's and wheels' state (PhysicsWorld::AppendVehicleState); then each placed wheel's authored pose in UUID
 		// order of its wheel (its UUID and the bits of its local Translation and Rotation); nothing without either, so a scene
-		// without vehicles hashes as before.
+		// without vehicles hashes as before. M70 (Docs/Decisions/0094-m70-ropes.md decision 3G): then, after the foliage part, the
+		// rope part, for every rope in force in canonical order of its entity: the entity's UUID, the bits of its kept start and
+		// end anchors, and the world's rope state (PhysicsWorld::AppendRopeState: the winch's speed, the attachment, the sleep
+		// state, the cable's anchor, points, previous points, velocities and air, its material, the wraps' runs, spans and nodes,
+		// and the impulses pending on bodies); nothing without one, so a scene without ropes hashes as before.
 		void AppendStateHash(XXH64Hasher& hasher) const;
 
 		// --- Joints (M37, Docs/Decisions/0054-m37-joints.md; Scene/PhysicsSystemJoints.cpp) ---------------------------------
@@ -878,6 +1017,13 @@ namespace Engine {
 		// WheeledVehicle above it), as scripts (WheeledVehicle:GetSpeed, VehicleWheel:GetContact and the others) and
 		// physics.vehicleInfo read it; nullopt when the entity does not exist or is neither.
 		[[nodiscard]] std::optional<PhysicsVehicleReport> GetVehicleInfo(UUID entity) const;
+
+		// --- Ropes (M70, Docs/Decisions/0094-m70-ropes.md; Scene/PhysicsSystemRopes.cpp) ---------------------------------------
+		// The rope of `entity` (its Rope) as scripts (Rope:GetTension and the others) and physics.ropeInfo read it; nullopt when
+		// the entity does not exist or holds no Rope.
+		[[nodiscard]] std::optional<PhysicsRopeReport> GetRopeInfo(UUID entity) const;
+		// The ropes that broke at the last PostStep, in UUID order of their entities (cleared at the start of each PostStep).
+		[[nodiscard]] std::span<const PhysicsRopeBreak> GetLastRopeBreaks() const;
 	private:
 		// The world, the body and character tables, the contact pairs, the events and the diagnostics
 		// (Scene/Private/PhysicsSystemState.h, shared by the system's .cpp files).

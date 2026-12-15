@@ -59,8 +59,9 @@ namespace Engine {
 		using InstanceKey = Detail::ScriptInstanceKey;
 		// A fixed-step callback an instance holds until it has started: a physics callback of either world (M21), an
 		// animation event (M23, Docs/Decisions/0034-m23-contract.md decision 31), a joint's break (M37,
-		// Docs/Decisions/0054-m37-joints.md decision 8), or an anchor's island placed or destroyed (M50).
-		using HeldEvent = std::variant<Detail::HeldPhysicsEvent, AnimationEventRecord, PhysicsJointBreak, Detail::HeldSubSceneEvent>;
+		// Docs/Decisions/0054-m37-joints.md decision 8), an anchor's island placed or destroyed (M50), or a rope's break (M70,
+		// Docs/Decisions/0094-m70-ropes.md decision 3I).
+		using HeldEvent = std::variant<Detail::HeldPhysicsEvent, AnimationEventRecord, PhysicsJointBreak, Detail::HeldSubSceneEvent, PhysicsRopeBreak>;
 		// M38 (Docs/Decisions/0055-m38-runtime-locale.md decision 2): OnLocaleChanged's arguments after self.
 		struct LocaleChange
 		{
@@ -224,13 +225,15 @@ namespace Engine {
 		void InvokeDeferredCreates();
 		// `event` is a physics callback's (its other entity and contact), `animation` OnAnimationEvent's (its AnimationEvent),
 		// `locale` OnLocaleChanged's (the new locale and the previous one; M38), `jointBreak` OnJointBreak's (its force and
-		// torque; M37).
+		// torque; M37), `ropeBreak` OnRopeBreak's (its tension; M70).
 		void Invoke(InstanceKey key, std::string_view callback, const PhysicsEvent* event = nullptr, bool destroying = false,
-			const AnimationEventRecord* animation = nullptr, const LocaleChange* locale = nullptr, const PhysicsJointBreak* jointBreak = nullptr);
+			const AnimationEventRecord* animation = nullptr, const LocaleChange* locale = nullptr, const PhysicsJointBreak* jointBreak = nullptr,
+			const PhysicsRopeBreak* ropeBreak = nullptr);
 		// The 3D callbacks (OnCollisionEnter, ...), or with `is2D` the 2D ones (OnCollisionEnter2D, ...; M21).
 		void InvokePhysics(InstanceKey key, const PhysicsEvent& event, bool is2D = false);
 		void InvokeAnimation(InstanceKey key, const AnimationEventRecord& event);
 		void InvokeJointBreak(InstanceKey key, const PhysicsJointBreak& jointBreak);
+		void InvokeRopeBreak(InstanceKey key, const PhysicsRopeBreak& ropeBreak); // M70
 		// M50: OnSubSceneLoaded (`loaded`) or OnSubSceneUnloaded, with no argument but self.
 		void InvokeSubScene(InstanceKey key, bool loaded);
 		// OnPhysicsEvent's and OnPhysics2DEvent's delivery: every instance of the receiving entity, in slot order.

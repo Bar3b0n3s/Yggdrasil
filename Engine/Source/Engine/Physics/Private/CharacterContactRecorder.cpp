@@ -59,8 +59,8 @@ namespace Engine {
 	}
 
 	CharacterContactRecorder::CharacterContactRecorder(const JPH::BodyLockInterface& locks, const std::map<uint32_t, Detail::PhysicsJointRecord>& joints,
-		const std::vector<Detail::PhysicsBodyRecord>& bodies)
-		: m_Locks(&locks), m_Joints(&joints), m_Bodies(&bodies)
+		const std::map<uint32_t, Detail::PhysicsRopeRecord>& ropes, const std::vector<Detail::PhysicsBodyRecord>& bodies)
+		: m_Locks(&locks), m_Joints(&joints), m_Ropes(&ropes), m_Bodies(&bodies)
 	{
 	}
 
@@ -73,7 +73,7 @@ namespace Engine {
 		if (found != m_Held.end())
 			return found->second;
 		// The joints first (the p9s-s19 record), then the water (M55), then joints to a body the water holds.
-		bool held = Detail::IsHeldByJoints(*m_Joints, *m_Locks, body);
+		bool held = Detail::IsHeldByJoints(*m_Joints, *m_Ropes, *m_Locks, body);
 		if (!held)
 		{
 			const JPH::BodyLockRead lock(*m_Locks, body);
@@ -92,20 +92,33 @@ namespace Engine {
 		for (size_t next = 0; next < reached.size(); ++next)
 		{
 			const JPH::BodyID current = reached[next];
+			// Whether `other`, joined to the body being walked, is a Dynamic body the water holds; else walked next.
+			const auto visit = [this, &reached, characterMass](const JPH::BodyID& other)
+			{
+				if (other.IsInvalid() || std::find(reached.begin(), reached.end(), other) != reached.end())
+					return false;
+				const JPH::BodyLockRead lock(*m_Locks, other);
+				if (!lock.SucceededAndIsInBroadPhase() || !lock.GetBody().IsDynamic())
+					return false;
+				if (IsHeldByWater(*m_Bodies, lock.GetBody(), characterMass))
+					return true;
+				reached.push_back(other);
+				return false;
+			};
 			for (const auto& [handle, record] : *m_Joints)
 			{
 				static_cast<void>(handle);
 				if (record.Body != current && record.ConnectedBody != current)
 					continue;
-				const JPH::BodyID other = record.Body == current ? record.ConnectedBody : record.Body;
-				if (other.IsInvalid() || std::find(reached.begin(), reached.end(), other) != reached.end())
-					continue;
-				const JPH::BodyLockRead lock(*m_Locks, other);
-				if (!lock.SucceededAndIsInBroadPhase() || !lock.GetBody().IsDynamic())
-					continue;
-				if (IsHeldByWater(*m_Bodies, lock.GetBody(), characterMass))
+				if (visit(record.Body == current ? record.ConnectedBody : record.Body))
 					return true;
-				reached.push_back(other);
+			}
+			for (const auto& [handle, record] : *m_Ropes)
+			{
+				static_cast<void>(handle);
+				JPH::BodyID other;
+				if (Detail::GetRopeHoldingEdge(record, current, other) && visit(other))
+					return true;
 			}
 		}
 		return false;

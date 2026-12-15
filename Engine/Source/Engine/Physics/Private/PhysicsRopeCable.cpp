@@ -664,16 +664,19 @@ namespace Engine::Detail {
 			if (!contact.AtPoint)
 				contact.Along = FindNearestAlong(m_Points[a], m_Points[b], surface);
 			const float t = contact.Along;
-			const float weight = (1.0f - t) * (1.0f - t) * m_InverseMasses[a] + t * t * m_InverseMasses[b];
-			if (weight == 0.0f)
+			// A contact whose nearest point of the link is a pinned end acts on nothing: the end holds the cable there. Carried
+			// through the link's lever instead, it would move the free point by the push over its share 1 - t (a contact a hair
+			// from the pinned point flung its neighbour metres).
+			const size_t held = t < 0.5f ? a : b;
+			if (m_InverseMasses[held] == 0.0f)
 				continue;
+			const float weight = (1.0f - t) * (1.0f - t) * m_InverseMasses[a] + t * t * m_InverseMasses[b];
 			const glm::vec3 point = m_Points[a] * (1.0f - t) + m_Points[b] * t;
 			const float depth = glm::dot(point - surface, contact.Normal) - m_Radius;
 			if (depth >= 0.0f)
 				continue;
 			contact.Touching = true;
-			const size_t held = t < 0.5f ? a : b;
-			if (m_InverseMasses[held] != 0.0f && m_HeldBy[held] < 0)
+			if (m_HeldBy[held] < 0)
 				m_HeldBy[held] = static_cast<int32_t>(index);
 			// The push out, then the slide: the tangential motion over the substep against the surface's, held while it is under
 			// friction times the push, else slowed by it.

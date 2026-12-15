@@ -657,6 +657,11 @@ namespace Engine {
 			behaviour.Callback("OnSubSceneUnloaded", "(self: ScriptInstance) -> ()",
 				"Called on this SubScene anchor's behaviours in the fixed step whose SubScenes phase destroyed its island, before the island's "
 				"OnDestroy at that tick's destroy flush, in canonical order of the anchors.");
+			// M70 (Docs/Decisions/0094-m70-ropes.md decision 3I): a rope's break, appended in train order (ADR 0091's phase 14 ledger:
+			// after M73's OnNavPassageChanged).
+			behaviour.Callback("OnRopeBreak", "(self: ScriptInstance, tension: number) -> ()",
+				"Called in the fixed step when this entity's Rope lets go of its connected end above its BreakForce, after the physics step's joint "
+				"breaks, with the span tension (N) it broke at; Broken is true by then and the cable hangs from its start.");
 			return {};
 		}
 

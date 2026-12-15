@@ -631,7 +631,7 @@ namespace Engine {
 			const MethodRegistry& methods = fixture.GetServer().GetMethods();
 			for (const char* name : { "session.hello", "session.info", "session.shutdown", "rpc.discover", "scene.tree", "scene.query", "scene.get",
 					 "entity.get", "entity.bounds", "log.read", "events.read", "play.pause", "play.resume", "play.step", "play.state",
-					 "play.setTimeScale", "play.setWorldPaused", "input.inject", "viewport.screenshot", "physics.bodyInfo", "physics.jointInfo", "physics.vehicleInfo", "audio.stats", "stats.get",
+					 "play.setTimeScale", "play.setWorldPaused", "input.inject", "viewport.screenshot", "physics.bodyInfo", "physics.jointInfo", "physics.vehicleInfo", "physics.ropeInfo", "audio.stats", "stats.get",
 					 "script.eval", "script.errors", "play.waitFor", "input.record", "input.replay", "physics2d.raycast", "physics2d.overlap", "physics2d.bodyInfo",
 					 "ui.tree", "water.sample" })
 			{
@@ -861,6 +861,50 @@ namespace Engine {
 			CHECK(JsonReader(result["distance"]).ReadFloat().value_or(0.0f) == doctest::Approx(2.0f).epsilon(1.0e-3));
 			CHECK(result["tick"] == Json(0));
 			const Json post = fixture.Call("physics.jointInfo", Json{ { "entity", "/Post" } });
+			CHECK(RuntimeServerFixture::GetErrorCode(post) == static_cast<int64_t>(RpcErrorCode::NotFound));
+			CHECK(post["error"]["data"]["issues"][0]["pointer"] == Json("/entity"));
+		}
+
+		// M70 (Docs/Decisions/0094-m70-ropes.md decision 3I): physics.ropeInfo is in the Runtime subset and reads the Runtime's own
+		// session, through its host's context: a box on a 2 m rope from a static post, which the session made at tick 0, and the
+		// post's own entity, which holds no rope.
+		TEST_CASE("RuntimeAutomationServer: physics.ropeInfo reports a rope of the Runtime's session")
+		{
+			RuntimeServerFixture fixture({ .GameName = "Tiny" }, [](Scene& scene)
+			{
+				Entity box = scene.CreateEntity("Box");
+				box.Patch<TransformComponent>([](TransformComponent& transform)
+				{
+					transform.Translation = glm::vec3(0.0f, 2.75f, 0.0f);
+				});
+				box.AddComponent<RigidBodyComponent>(RigidBodyComponent{ .Type = BodyType::Dynamic });
+				box.AddComponent<BoxColliderComponent>(BoxColliderComponent{ .HalfExtents = glm::vec3(0.25f) });
+				Entity post = scene.CreateEntity("Post");
+				post.Patch<TransformComponent>([](TransformComponent& transform)
+				{
+					transform.Translation = glm::vec3(0.0f, 5.0f, 0.0f);
+				});
+				post.AddComponent<RigidBodyComponent>(RigidBodyComponent{ .Type = BodyType::Static });
+				post.AddComponent<BoxColliderComponent>(BoxColliderComponent{ .HalfExtents = glm::vec3(0.1f) });
+				Entity hook = scene.CreateEntity("Hook", post);
+				hook.AddComponent<RopeComponent>(RopeComponent{ .ConnectedBody = box.GetUUID(),
+					.Anchor = glm::vec3(0.0f, -0.1f, 0.0f),
+					.ConnectedAnchor = glm::vec3(0.0f, 0.25f, 0.0f),
+					.Length = 2.0f });
+			});
+			const Json info = fixture.Call("physics.ropeInfo", Json{ { "entity", "/Post/Hook" } });
+			REQUIRE_MESSAGE(RuntimeServerFixture::GetErrorCode(info) == 0, info.dump());
+			const Json& result = info["result"];
+			CHECK(result["entity"]["name"] == Json("Hook"));
+			CHECK(result["body"]["name"] == Json("Post"));
+			CHECK(result["connectedBody"]["name"] == Json("Box"));
+			CHECK(result["created"] == Json(true));
+			CHECK(result["attached"] == Json(true));
+			CHECK(JsonReader(result["length"]).ReadFloat().value_or(0.0f) == doctest::Approx(2.0f));
+			CHECK(JsonReader(result["start"]["position"][1]).ReadFloat().value_or(0.0f) == doctest::Approx(4.9f).epsilon(1.0e-3));
+			CHECK(result["points"].size() >= 2);
+			CHECK(result["tick"] == Json(0));
+			const Json post = fixture.Call("physics.ropeInfo", Json{ { "entity", "/Post" } });
 			CHECK(RuntimeServerFixture::GetErrorCode(post) == static_cast<int64_t>(RpcErrorCode::NotFound));
 			CHECK(post["error"]["data"]["issues"][0]["pointer"] == Json("/entity"));
 		}

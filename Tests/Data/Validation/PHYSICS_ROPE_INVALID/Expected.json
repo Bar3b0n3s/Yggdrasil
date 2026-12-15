@@ -1,0 +1,9 @@
+{
+	"Format": "ValidationFixture",
+	"Version": 1,
+	"Scope": "Project",
+	"Codes": ["PHYSICS_ROPE_INVALID"],
+	"TestComponents": false,
+	"Expand": [],
+	"NonCanonical": []
+}

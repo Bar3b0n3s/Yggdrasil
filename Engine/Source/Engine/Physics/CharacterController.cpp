@@ -718,7 +718,8 @@ namespace Engine {
 		// The character's ID only matters between characters, which never collide here; it is the inner body's, so it is
 		// deterministic too.
 		settings.mID = JPH::CharacterID(inner->GetValue());
-		state.Contacts = CreateScope<CharacterContactRecorder>(world.m_State->System->GetBodyLockInterfaceNoLock(), world.m_State->Joints, world.m_State->Bodies);
+		state.Contacts = CreateScope<CharacterContactRecorder>(world.m_State->System->GetBodyLockInterfaceNoLock(), world.m_State->Joints, world.m_State->Ropes,
+			world.m_State->Bodies);
 		state.Character = CreateScope<JPH::CharacterVirtual>(&settings, Detail::ToJolt(description.Pose.Position), Detail::ToJoltRotation(rotation),
 			description.UserData, world.m_State->System.get());
 		state.Character->SetListener(state.Contacts.get());

@@ -652,6 +652,104 @@ namespace Engine {
 			CHECK(deck["rideBody"]["id"] == Json(""));
 			CHECK(ReadComponent(deck["airMomentum"], 0) == 0.0f);
 		}
+
+		// M70 (Docs/Decisions/0094-m70-ropes.md decision 3I): a hoist's rope holding a box, a free line lying on the ground, and a
+		// rope without a body; then the winch moving length, and the errors.
+		TEST_CASE("PhysicsMethods: physics.ropeInfo reports a rope in play")
+		{
+			Test::AutomationFixture setup("PhysicsRopeInfo");
+			REQUIRE(setup.Call("edit.batch", ParsePhysicsMethodJson(R"({"label":"Ropes","ops":[
+				{"method":"entity.create","params":{"name":"Ground","components":{"Transform":{"Translation":[0,-0.5,0]},
+					"RigidBody":{"Type":"Static"},"BoxCollider":{"HalfExtents":[50,0.5,50]}}}},
+				{"method":"entity.create","params":{"name":"Box","components":{"Transform":{"Translation":[0,9.25,0]},
+					"RigidBody":{"Type":"Dynamic","Mass":20},"BoxCollider":{"HalfExtents":[0.25,0.25,0.25]}}}},
+				{"method":"entity.create","params":{"name":"Hoist","components":{"Transform":{"Translation":[0,20,0]},
+					"RigidBody":{"Type":"Kinematic"},"BoxCollider":{"HalfExtents":[1,0.5,1]},
+					"Rope":{"ConnectedBody":"/Box","Anchor":[0,-0.5,0],"ConnectedAnchor":[0,0.25,0],"Length":10,"MaxLength":12}}}},
+				{"method":"entity.create","params":{"name":"Post","components":{"Transform":{"Translation":[10,1,0]},
+					"BoxCollider":{"HalfExtents":[0.1,0.1,0.1]},"Rope":{"Attached":false,"Length":4,"Anchor":[0,-0.1,0]}}}},
+				{"method":"entity.create","params":{"name":"Floating","components":{"Transform":{"Translation":[20,2,0]},"Rope":{}}}}]})"))
+					.has_value());
+			// The rope on an entity without a body: PHYSICS_ROPE_INVALID "body".
+			const Test::ExpectLog invalid(LogLevel::Error, "PHYSICS_ROPE_INVALID");
+			REQUIRE(setup.Call("play.start", Json{ { "lockstep", true }, { "seed", 3 } }).has_value());
+			StepPhysicsScene(setup, 60);
+
+			// The box hangs 10 m under the hoist, the rope carrying its weight and the cable's.
+			const Result<Json> hoist = setup.Call("physics.ropeInfo", Json{ { "entity", "/Hoist" } });
+			REQUIRE_MESSAGE(hoist.has_value(), hoist.error().ToString());
+			CHECK((*hoist)["entity"]["name"] == Json("Hoist"));
+			CHECK((*hoist)["body"]["name"] == Json("Hoist"));
+			CHECK((*hoist)["connectedBody"]["name"] == Json("Box"));
+			CHECK((*hoist)["created"] == Json(true));
+			CHECK((*hoist)["broken"] == Json(false));
+			CHECK((*hoist)["attached"] == Json(true));
+			CHECK(JsonReader((*hoist)["length"]).ReadFloat().value_or(0.0f) == doctest::Approx(10.0f));
+			CHECK(JsonReader((*hoist)["pathLength"]).ReadFloat().value_or(0.0f) == doctest::Approx(10.0f).epsilon(0.01));
+			CHECK(JsonReader((*hoist)["tension"]).ReadFloat().value_or(0.0f) > 150.0f);
+			CHECK((*hoist)["winchSpeed"] == Json(0.0));
+			CHECK(JsonReader((*hoist)["start"]["position"][1]).ReadFloat().value_or(0.0f) == doctest::Approx(19.5f).epsilon(1.0e-3));
+			CHECK(JsonReader((*hoist)["start"]["force"][1]).ReadFloat().value_or(0.0f) < 0.0f);
+			CHECK(JsonReader((*hoist)["end"]["force"][1]).ReadFloat().value_or(0.0f) > 0.0f);
+			CHECK((*hoist)["end"].contains("velocity"));
+			CHECK((*hoist)["points"].size() >= 2);
+			CHECK((*hoist)["contacts"].empty());
+			CHECK((*hoist)["wraps"] == Json(0));
+			CHECK((*hoist)["tick"] == Json(60));
+
+			// The free line lies on the ground, touching it.
+			const Result<Json> post = setup.Call("physics.ropeInfo", Json{ { "entity", "/Post" } });
+			REQUIRE_MESSAGE(post.has_value(), post.error().ToString());
+			CHECK((*post)["body"]["name"] == Json("Post"));
+			CHECK((*post)["connectedBody"].is_null());
+			CHECK((*post)["attached"] == Json(false));
+			CHECK((*post)["tension"] == Json(0.0));
+			REQUIRE_FALSE((*post)["contacts"].empty());
+			CHECK((*post)["contacts"][0]["entity"]["name"] == Json("Ground"));
+			CHECK((*post)["contacts"][0].contains("normal"));
+			CHECK((*post)["contacts"][0].contains("distance"));
+			CHECK((*post)["contacts"][0].contains("wrap"));
+
+			// A rope without a body: body null, not in force.
+			const Result<Json> floating = setup.Call("physics.ropeInfo", Json{ { "entity", "/Floating" } });
+			REQUIRE_MESSAGE(floating.has_value(), floating.error().ToString());
+			CHECK((*floating)["body"].is_null());
+			CHECK((*floating)["created"] == Json(false));
+			CHECK((*floating)["tension"] == Json(0.0));
+			CHECK(invalid.GetMatchCount() >= 1);
+
+			// The winch pays out: the play scene's WinchSpeed written, length moves with the steps.
+			REQUIRE(setup.Call("entity.update", ParsePhysicsMethodJson(R"({"entity":"/Hoist","target":"play","components":{"Rope":{"WinchSpeed":1}}})")).has_value());
+			StepPhysicsScene(setup, 30);
+			const Result<Json> paid = setup.Call("physics.ropeInfo", Json{ { "entity", "/Hoist" } });
+			REQUIRE_MESSAGE(paid.has_value(), paid.error().ToString());
+			CHECK(JsonReader((*paid)["length"]).ReadFloat().value_or(0.0f) > 10.1f);
+			CHECK(JsonReader((*paid)["winchSpeed"]).ReadFloat().value_or(0.0f) > 0.0f);
+
+			// The errors: an entity without a rope, a missing entity, no entity.
+			const Result<Json> noRope = setup.Call("physics.ropeInfo", Json{ { "entity", "/Ground" } });
+			REQUIRE_FALSE(noRope.has_value());
+			CHECK(noRope.error().GetCode() == ErrorCode::NotFound);
+			const Json missing = setup.Request("physics.ropeInfo", Json{ { "entity", "/Nobody" } });
+			CHECK(missing["error"]["code"] == Json(-32001));
+			const Json noEntity = setup.Request("physics.ropeInfo", Json::object());
+			CHECK(noEntity["error"]["code"] == Json(-32602));
+			REQUIRE(setup.Call("play.stop", Json::object()).has_value());
+			const Json edit = setup.Request("physics.ropeInfo", Json{ { "entity", "/Hoist" } });
+			CHECK(edit["error"]["data"]["errorCode"] == Json("InvalidState"));
+
+			Test::EditorTestFixture fixture("PhysicsRopeInfoFlags");
+			MethodRegistry methods(fixture.GetEngine().GetTypeRegistry());
+			RegisterEditorMethods(methods, {});
+			methods.Freeze();
+			const MethodDescriptor* method = methods.Find("physics.ropeInfo");
+			REQUIRE(method != nullptr);
+			CHECK_FALSE(method->Specification.Mutates);
+			CHECK_FALSE(method->Specification.ExposeAsTool);
+			CHECK(method->Specification.AvailableInRuntime);
+			CHECK(method->Specification.AllowedInBatch);
+			CHECK(method->Specification.RequiredParams == std::vector<std::string>{ "entity" });
+		}
 	}
 
 }

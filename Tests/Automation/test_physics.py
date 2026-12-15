@@ -15,7 +15,9 @@ decision 3). test_body_info_reports_a_characters_last_move reads physics.bodyInf
 CharacterController:MoveFree (M48, Docs/Decisions/0066-m48-characters-off-the-ground-and-on-light-bodies.md decision 3).
 test_body_info_reports_a_riding_characters_ride_body_and_air_momentum reads physics.bodyInfo's rideBody and airMomentum
 on a character riding a Kinematic platform, then in the air after a jump (M55,
-Docs/Decisions/0075-m55-riding-and-seating.md decision 3G).
+Docs/Decisions/0075-m55-riding-and-seating.md decision 3G). test_rope_info_reads_a_rope_in_play reads
+physics.ropeInfo (M70, Docs/Decisions/0094-m70-ropes.md decision 3I): a hoist's rope holding a box, its winch paying
+out, and the method's errors.
 """
 
 from __future__ import annotations
@@ -440,6 +442,68 @@ class PhysicsTests(AutomationTestCase):
         self.assertAlmostEqual(crate["totalVolume"], 1.0, places=3)
         self.assertAlmostEqual(crate["submergedVolume"], 0.25, delta=0.05)
         self.assertIsNone(client.call("physics.bodyInfo", {"entity": "/Ball"})["buoyancy"])
+        client.call("play.stop")
+
+    def test_rope_info_reads_a_rope_in_play(self) -> None:
+        """M70 (Docs/Decisions/0094-m70-ropes.md decision 3N): a rope made through edit.batch from a Kinematic hoist
+        to a 20 kg box 10 m below it; physics.ropeInfo's fields after play.step, the winch moving length, and the
+        errors."""
+        client, _ = self.open_editor_with_scene()
+        client.call("edit.batch", {"label": "Ropes", "ops": [
+            {"method": "entity.create", "params": {"name": "Box", "components": {
+                "Transform": {"Translation": [0, 9.25, 0]}, "RigidBody": {"Type": "Dynamic", "Mass": 20},
+                "BoxCollider": {"HalfExtents": [0.25, 0.25, 0.25]}}}},
+            {"method": "entity.create", "params": {"name": "Hoist", "components": {
+                "Transform": {"Translation": [0, 20, 0]}, "RigidBody": {"Type": "Kinematic"},
+                "BoxCollider": {"HalfExtents": [1, 0.5, 1]},
+                "Rope": {"ConnectedBody": "/Box", "Anchor": [0, -0.5, 0], "ConnectedAnchor": [0, 0.25, 0], "Length": 10,
+                         "MaxLength": 12}}}},
+            {"method": "entity.create", "params": {"name": "Plain"}}]})
+
+        # Ropes are in force only in a play session.
+        with self.assertRaises(engine_client.EngineError) as not_playing:
+            client.call("physics.ropeInfo", {"entity": "/Hoist"})
+        self.assert_engine_error(not_playing.exception, engine_client.INVALID_STATE, "InvalidState")
+
+        client.call("play.start", {"mode": "simulate", "lockstep": True})
+        client.call("play.step", {"ticks": 60, "render": "none"})
+        info = client.call("physics.ropeInfo", {"entity": "/Hoist"})
+        self.assertEqual(info["entity"]["name"], "Hoist")
+        self.assertEqual(info["body"]["name"], "Hoist")
+        self.assertEqual(info["connectedBody"]["name"], "Box")
+        self.assertTrue(info["created"])
+        self.assertFalse(info["broken"])
+        self.assertTrue(info["attached"])
+        self.assertAlmostEqual(info["length"], 10.0, places=4)
+        self.assertAlmostEqual(info["pathLength"], 10.0, delta=0.1)
+        # The box's weight (196 N) and the cable's on the start, pulling it down; the end pulled up.
+        self.assertGreater(info["tension"], 150.0)
+        self.assertEqual(info["winchSpeed"], 0.0)
+        self.assertAlmostEqual(info["start"]["position"][1], 19.5, delta=0.02)
+        self.assertLess(info["start"]["force"][1], 0.0)
+        self.assertGreater(info["end"]["force"][1], 0.0)
+        self.assertEqual(len(info["end"]["velocity"]), 3)
+        self.assertGreaterEqual(len(info["points"]), 2)
+        self.assertEqual(info["contacts"], [])
+        self.assertEqual(info["wraps"], 0)
+        self.assertIsInstance(info["sleeping"], bool)
+        self.assertEqual(info["tick"], 60)
+
+        # The winch pays out at 1 m/s once the play scene's WinchSpeed is written: length grows with the steps.
+        client.call("entity.update", {"entity": "/Hoist", "target": "play", "components": {"Rope": {"WinchSpeed": 1}}})
+        client.call("play.step", {"ticks": 30, "render": "none"})
+        paid = client.call("physics.ropeInfo", {"entity": "/Hoist"})
+        self.assertGreater(paid["length"], 10.1)
+        self.assertGreater(paid["winchSpeed"], 0.0)
+
+        # An entity without a Rope holds no rope; a missing entity is the resolver's error.
+        with self.assertRaises(engine_client.EngineError) as no_rope:
+            client.call("physics.ropeInfo", {"entity": "/Plain"})
+        self.assert_engine_error(no_rope.exception, engine_client.NOT_FOUND, "NotFound")
+        self.assertEqual(no_rope.exception.issues[0]["pointer"], "/entity")
+        with self.assertRaises(engine_client.EngineError) as missing:
+            client.call("physics.ropeInfo", {"entity": "/Nobody"})
+        self.assert_engine_error(missing.exception, engine_client.NOT_FOUND)
         client.call("play.stop")
 
 

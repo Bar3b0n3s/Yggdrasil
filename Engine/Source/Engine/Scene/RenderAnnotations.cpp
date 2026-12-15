@@ -23,6 +23,7 @@
 #include "Engine/Scene/JointDebugDraw.h"
 #include "Engine/Scene/NavigationDebugDraw.h"
 #include "Engine/Scene/RenderExtraction.h"
+#include "Engine/Scene/RopeDebugDraw.h"
 #include "Engine/Scene/Scene.h"
 #include "Engine/Scene/UiExtraction.h"
 #include "Engine/Scene/VehicleDebugDraw.h"
@@ -219,6 +220,8 @@ namespace Engine {
 			// M44 (Docs/Decisions/0062-m44-wheeled-vehicles.md decision 3): the vehicles' wheels after the joints, at the snapshot's
 			// alpha.
 			AppendVehicleDebugDraw(BuildVehicleDebugDraw(scene, layers, physics, snapshot.Alpha), debug);
+			// M70 (Docs/Decisions/0094-m70-ropes.md decision 3I): the ropes after the vehicles, at the snapshot's alpha.
+			AppendRopeDebugDraw(BuildRopeDebugDraw(scene, layers, physics, snapshot.Alpha), debug);
 		}
 		// M30 (Docs/Decisions/0045-m30-navigation.md decision 12): the baked navigation mesh's polygon edges, after the colliders,
 		// at their own colour: the mesh has no pose, so the snapshot's interpolation alpha does not apply to it.

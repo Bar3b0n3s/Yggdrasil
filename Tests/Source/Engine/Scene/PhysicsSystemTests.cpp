@@ -1022,8 +1022,10 @@ namespace Engine {
 			CHECK(physics.GetBodyInfo(id).value_or(PhysicsBodyReport{}).Origin == PhysicsBodyOrigin::ImplicitStatic);
 		}
 
-		// M44 (Docs/Decisions/0062-m44-wheeled-vehicles.md decision 3): MassProperties is a body setting of a Dynamic RigidBody.
-		TEST_CASE("PhysicsSystem: a MassProperties moves a Dynamic body's centre of mass, and a write creates the body again with its velocities")
+		// M44 (Docs/Decisions/0062-m44-wheeled-vehicles.md decision 3): MassProperties is a body setting of a Dynamic RigidBody. M70
+		// (Docs/Decisions/0094-m70-ropes.md decision 3H) amends the rule in place: a write of a Dynamic body's Mass or
+		// MassProperties alone keeps its body (its handle), applied in place, where it created the body again before.
+		TEST_CASE("PhysicsSystem: a MassProperties moves a Dynamic body's centre of mass, and a write keeps the body and its velocities")
 		{
 			Test::SceneTestFixture fixture;
 			Entity box = Test::AddBoxBody(fixture.GetScene(), "Box", glm::vec3(0.0f, 10.0f, 0.0f), glm::vec3(0.5f), BodyType::Dynamic);
@@ -1052,6 +1054,7 @@ namespace Engine {
 			CHECK(wallReport->CenterOfMass == glm::vec3(10.0f, 0.0f, 0.0f));
 
 			Test::RunTicks(*session, 10);
+			const BodyHandle handle = physics.GetBodyInfo(id)->Handle;
 			session->GetScene().FindEntityByID(id).Patch<MassPropertiesComponent>([](MassPropertiesComponent& mass)
 			{
 				mass.CenterOfMassOffset = glm::vec3(0.5f, 0.0f, 0.0f);
@@ -1059,11 +1062,13 @@ namespace Engine {
 			session->Tick();
 			CHECK(Test::ApproxEqual(centerOffset(), glm::vec3(0.5f, 0.0f, 0.0f), 1.0e-5f));
 			CHECK(physics.GetBodyInfo(id)->LinearVelocity.x == doctest::Approx(1.0f).epsilon(1.0e-5));
+			CHECK(physics.GetBodyInfo(id)->Handle == handle);
 
 			session->GetScene().FindEntityByID(id).RemoveComponent<MassPropertiesComponent>();
 			session->Tick();
 			CHECK(Test::ApproxEqual(centerOffset(), glm::vec3(0.0f), 1.0e-5f));
 			CHECK(physics.GetBodyInfo(id)->LinearVelocity.x == doctest::Approx(1.0f).epsilon(1.0e-5));
+			CHECK(physics.GetBodyInfo(id)->Handle == handle);
 		}
 
 		TEST_CASE("PhysicsSystem: a Dynamic body that only its MassProperties makes too large for Jolt is refused on the MassProperties")

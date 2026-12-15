@@ -58,8 +58,9 @@ namespace Engine {
 			// (Docs/Decisions/0081-m60-photo-mode.md decision 3E) 88, then M59's Trail, Decal and DecalSet
 			// (Docs/Decisions/0080-m59-decals-and-trails.md decision 3A) 91, then M61's ParticleWorld and Weather
 			// (Docs/Decisions/0082-m61-weather.md decision 3A) 93; phase 12's: M64's VolumetricFog
-			// (Docs/Decisions/0086-m64-volumetric-light.md decision 3A) 94.
-			static_assert(BuiltinComponents::Size == 94);
+			// (Docs/Decisions/0086-m64-volumetric-light.md decision 3A) 94; phase 14's: M70's Rope and RopeRenderer
+			// (Docs/Decisions/0094-m70-ropes.md decision 3A) 96.
+			static_assert(BuiltinComponents::Size == 96);
 			size_t count = 0;
 			ForEachType(BuiltinComponents{}, [&count]<typename T>()
 			{
@@ -989,8 +990,11 @@ namespace Engine {
 				// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3A): phase 11's ledger's Decals category, after Water.
 				"Decal",
 				"DecalSet",
-				// M61 (decision 3A): phase 11's ledger's Weather category, last (after M59's Decals).
+				// M61 (decision 3A): phase 11's ledger's Weather category (after M59's Decals).
 				"Weather",
+				// M70 (Docs/Decisions/0094-m70-ropes.md decision 3A): phase 14's ledger's Ropes category, last (after M61's Weather).
+				"Rope",
+				"RopeRenderer",
 			};
 			std::vector<std::string> names;
 			for (const ComponentInfo* component : registry->GetComponents())
@@ -1003,7 +1007,7 @@ namespace Engine {
 			const Scope<TypeRegistry> registry = Test::CreateBuiltinRegistry();
 			const std::vector<std::string> categories = { "Core", "Rendering", "Physics", "Audio", "Scripting", "Rendering2D", "Physics2D", "Ui",
 				"Animation", "Particles", "Probes", "Terrain", "MaterialParameters", "Fog", "Navigation", "Joints", "Vehicles", "RenderDistance",
-				"Wind", "Water", "Decals", "Weather" };
+				"Wind", "Water", "Decals", "Weather", "Ropes" };
 			// The components that migrated since their first version: Prefab's override paths and Script's list of slots (M20,
 			// Docs/Decisions/0031-m20-contract.md decisions 10 and 17), PointLight's CastShadows (M23,
 			// Docs/Decisions/0034-m23-contract.md decision 3) and PostProcess's AntiAliasing, exposure, LUT and SSR members (M26,

@@ -51,8 +51,10 @@ namespace Engine {
 			CHECK(weather.HasFlag(ComponentFlags::Removable));
 			CHECK(weather.GetRequires().empty());
 			CHECK(weather.GetExcludes().empty());
-			// The category's only component, registered last (ADR 0060's phase 11 ledger).
-			CHECK(weather.GetIndex() + 1 == registry->GetComponents().size());
+			// The category's only component, registered last of phase 11 (ADR 0060's phase 11 ledger); phase 14's M70 appends the
+			// Ropes category's two after it (ADR 0091's phase 14 ledger).
+			CHECK(weather.GetIndex() + 3 == registry->GetComponents().size());
+			CHECK(registry->GetComponents()[weather.GetIndex() + 1]->GetCategory() == "Ropes");
 			const size_t inCategory = static_cast<size_t>(std::ranges::count_if(registry->GetComponents(), [](const ComponentInfo* component)
 			{
 				return component->GetCategory() == "Weather";

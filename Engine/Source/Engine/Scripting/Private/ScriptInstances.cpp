@@ -289,7 +289,7 @@ namespace Engine {
 	}
 
 	void ScriptEngine::State::Invoke(InstanceKey key, std::string_view callback, const PhysicsEvent* event, bool destroying,
-		const AnimationEventRecord* animation, const LocaleChange* locale, const PhysicsJointBreak* jointBreak)
+		const AnimationEventRecord* animation, const LocaleChange* locale, const PhysicsJointBreak* jointBreak, const PhysicsRopeBreak* ropeBreak)
 	{
 		if (Engine.IsStopped() || Engine.IsReadOnly())
 			return;
@@ -311,7 +311,7 @@ namespace Engine {
 		const ScriptTaskOwner owner{ .Entity = key.Entity, .Case = {}, .Slot = key.Slot };
 		const bool outerSignal = std::exchange(TestSignalRaised, false);
 		std::optional<ScriptError> callbackFailure;
-		const auto operation = [this, tableReference, callback, event, animation, locale, jointBreak, &callbackFailure](ScriptCall& call) -> int
+		const auto operation = [this, tableReference, callback, event, animation, locale, jointBreak, ropeBreak, &callbackFailure](ScriptCall& call) -> int
 		{
 			lua_getref(call.State, tableReference);
 			const int self = lua_gettop(call.State);
@@ -380,6 +380,12 @@ namespace Engine {
 				Lua::Push(call, jointBreak->Torque);
 				arguments += 2;
 			}
+			if (ropeBreak != nullptr)
+			{
+				// OnRopeBreak(self, tension) (M70, Docs/Decisions/0094-m70-ropes.md decision 3I).
+				Lua::Push(call, ropeBreak->Tension);
+				arguments += 1;
+			}
 			const auto result = Lua::ProtectedCall(call, arguments, 0);
 			if (!result)
 				return Lua::RaiseError(call, result.error());
@@ -440,6 +446,12 @@ namespace Engine {
 	{
 		ENGINE_CORE_ASSERT(key.Entity == jointBreak.Joint, "A joint's break reaches an instance of its joint's entity");
 		Invoke(key, "OnJointBreak", nullptr, false, nullptr, nullptr, &jointBreak);
+	}
+
+	void ScriptEngine::State::InvokeRopeBreak(InstanceKey key, const PhysicsRopeBreak& ropeBreak)
+	{
+		ENGINE_CORE_ASSERT(key.Entity == ropeBreak.Rope, "A rope's break reaches an instance of its rope's entity");
+		Invoke(key, "OnRopeBreak", nullptr, false, nullptr, nullptr, nullptr, &ropeBreak);
 	}
 
 	void ScriptEngine::State::InvokeSubScene(InstanceKey key, bool loaded)
@@ -639,6 +651,8 @@ namespace Engine {
 					InvokeAnimation(key, *animation);
 				else if (const PhysicsJointBreak* jointBreak = std::get_if<PhysicsJointBreak>(&event))
 					InvokeJointBreak(key, *jointBreak);
+				else if (const PhysicsRopeBreak* ropeBreak = std::get_if<PhysicsRopeBreak>(&event))
+					InvokeRopeBreak(key, *ropeBreak);
 				else
 					InvokeSubScene(key, std::get<Detail::HeldSubSceneEvent>(event).Loaded);
 			}

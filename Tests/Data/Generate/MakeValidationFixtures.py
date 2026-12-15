@@ -98,7 +98,7 @@ COMPONENT_ORDER = [
     "MaterialParameters", "Fog", "VolumetricFog",
     "Navigation", "NavModifier", "NavLink", "NavAgent", "NavObstacle",
     "HingeJoint", "SliderJoint", "DistanceJoint", "FixedJoint", "WheeledVehicle", "VehicleWheel", "RenderDistance",
-    "Wind", "Water", "Buoyancy", "Decal", "DecalSet", "Weather", "ValidatorTarget",
+    "Wind", "Water", "Buoyancy", "Decal", "DecalSet", "Weather", "Rope", "RopeRenderer", "ValidatorTarget",
     "ValidatorFollower",
 ]
 
@@ -1304,6 +1304,15 @@ return Script.Define("Jumper", Jumper)
     item = fixture("RENDER_VOLUMETRIC_FOG_EMPTY")
     item.entities.append(entity("e000000000000003", "Mist", {
         "Transform": transform(), "Fog": {"Density": 0, "HeightDensity": 0}, "VolumetricFog": {}}))
+
+    # M70 (Docs/Decisions/0094-m70-ropes.md decision 3I): a hoist's rope to a load whose Length is above its MaxLength
+    # (the drum holds less than the rope is authored to).
+    item = fixture("PHYSICS_ROPE_INVALID")
+    item.entities.append(body("e000000000000003", "Load", 0, "Dynamic"))
+    hoist = body("e000000000000004", "Hoist", 3, "Kinematic")
+    hoist["Components"]["Rope"] = {"ConnectedBody": "e000000000000003", "Length": 120, "MaxLength": 100}
+    hoist["Components"] = {key: hoist["Components"][key] for key in COMPONENT_ORDER if key in hoist["Components"]}
+    item.entities.append(hoist)
 
     return fixtures
 

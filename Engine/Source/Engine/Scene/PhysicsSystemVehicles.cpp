@@ -430,6 +430,12 @@ namespace Engine {
 			if (entry.Handle.IsValid())
 				World->SetVehiclePriority(entry.Handle, rank++);
 		}
+		// M70 (Docs/Decisions/0094-m70-ropes.md decision 3F): the ropes after the vehicles, by UUID.
+		for (const auto& [id, entry] : Ropes)
+		{
+			if (entry.Handle.IsValid())
+				World->SetRopePriority(entry.Handle, rank++);
+		}
 	}
 
 	// --- The step -------------------------------------------------------------------------------------------------------

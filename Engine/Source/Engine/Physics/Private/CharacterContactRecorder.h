@@ -71,6 +71,7 @@ namespace Engine {
 
 		struct PhysicsBodyRecord;
 		struct PhysicsJointRecord;
+		struct PhysicsRopeRecord;
 
 	}
 
@@ -108,10 +109,11 @@ namespace Engine {
 	public:
 		// `locks` (a documented back-reference to the world's no-lock interface, which outlives the recorder) reads the mass
 		// of the bodies the character touches; `joints` (a documented back-reference to the world's live joints, which
-		// outlive it too) tells which of them joints hold, and `bodies` (M55, a documented back-reference to the world's body
-		// records, which outlive it too) which of them the water holds (IsHeld).
+		// outlive it too) and `ropes` (M70, the world's live ropes, the same) tell which of them joints and ropes hold, and
+		// `bodies` (M55, a documented back-reference to the world's body records, which outlive it too) which of them the water
+		// holds (IsHeld).
 		CharacterContactRecorder(const JPH::BodyLockInterface& locks, const std::map<uint32_t, Detail::PhysicsJointRecord>& joints,
-			const std::vector<Detail::PhysicsBodyRecord>& bodies);
+			const std::map<uint32_t, Detail::PhysicsRopeRecord>& ropes, const std::vector<Detail::PhysicsBodyRecord>& bodies);
 
 		CharacterContactRecorder(const CharacterContactRecorder&) = delete;
 		CharacterContactRecorder& operator=(const CharacterContactRecorder&) = delete;
@@ -143,8 +145,8 @@ namespace Engine {
 
 		// The p9s-s19 record (Docs/Decisions/0067-phase-9-setup-skerries-follow-ups.md): whether `body` is held, so that the
 		// character climbs it as any ground rather than push it aside, and (M55) rides it (see the file comment): held by
-		// joints (Detail::IsHeldByJoints: any live joint, of any type and with any limits, joins it to the world or to a Static
-		// or Kinematic body, directly or through joined Dynamic bodies), or, M55 (Docs/Decisions/0075-m55-riding-and-seating.md
+		// joints (Detail::IsHeldByJoints: any live joint, of any type and with any limits, or M70's attached rope, joins it to the
+		// world or to a Static or Kinematic body, directly or through joined Dynamic bodies), or, M55 (Docs/Decisions/0075-m55-riding-and-seating.md
 		// decision 3E), by the water (IsHeldByWater for a character of `characterMass` kg). Found once per body in an update and
 		// kept until BeginUpdate. Main thread.
 		[[nodiscard]] bool IsHeld(const JPH::BodyID& body, float characterMass);
@@ -154,13 +156,14 @@ namespace Engine {
 	private:
 		// M55 (the lead's decision on the W55.1 review): whether joints join `body`, directly or through joined Dynamic bodies,
 		// to a Dynamic body the water holds for a character of `characterMass` kg (IsHeldByWater): a plank fixed on a floating
-		// hull. A walk over the world's joints in creation order, as Detail::IsHeldByJoints walks them.
+		// hull. A walk over the world's joints in creation order, then its ropes (M70), as Detail::IsHeldByJoints walks them.
 		[[nodiscard]] bool IsJoinedToFloatingBody(const JPH::BodyID& body, float characterMass) const;
 		// Turns mCanPushCharacter off for a light body, but for the walkable surface of the one the character stands on.
 		void ApplyLightBodyRule(const JPH::CharacterVirtual& character, const JPH::CharacterContact& contact, JPH::CharacterContactSettings& settings) const;
 	private:
 		const JPH::BodyLockInterface* m_Locks = nullptr;
 		const std::map<uint32_t, Detail::PhysicsJointRecord>* m_Joints = nullptr;
+		const std::map<uint32_t, Detail::PhysicsRopeRecord>* m_Ropes = nullptr; // M70
 		std::vector<CharacterContactRecord> m_Records;
 		const std::vector<Detail::PhysicsBodyRecord>* m_Bodies = nullptr;
 		// IsHeld's answers in this update, in the order asked.

@@ -3855,6 +3855,12 @@
 							},
 							"Weather": {
 								"$ref": "#/$defs/Weather"
+							},
+							"Rope": {
+								"$ref": "#/$defs/Rope"
+							},
+							"RopeRenderer": {
+								"$ref": "#/$defs/RopeRenderer"
 							}
 						},
 						"additionalProperties": false
@@ -9615,6 +9621,217 @@
 						},
 						"additionalProperties": false
 					},
+					"Rope": {
+						"description": "A cable from a point of the body of the RigidBody at or above the entity (the hoist's sheave) to a point of another body or of the world, or hanging free: it sags and swings, stretches under load, winds on a winch, rests on, slides over and wraps round bodies, terrains and other ropes with friction, and lets go of its connected end above its BreakForce.",
+						"type": "object",
+						"properties": {
+							"ConnectedBody": {
+								"description": "The entity whose body holds the rope's end: the body of the RigidBody at or above it, else the whole static body its own colliders belong to; null holds the end at the world point ConnectedAnchor. An entity that leaves play frees the end, and its return attaches it again.",
+								"type": ["string", "null"],
+								"pattern": "^([0-9a-fA-F]{6,16}|/.+)$"
+							},
+							"Anchor": {
+								"description": "The rope's start in this entity's space, in metres (its scale applies): the hoist's sheave.",
+								"type": "array",
+								"prefixItems": [
+									{
+										"type": "number",
+										"minimum": -1000000000,
+										"maximum": 1000000000
+									},
+									{
+										"type": "number",
+										"minimum": -1000000000,
+										"maximum": 1000000000
+									},
+									{
+										"type": "number",
+										"minimum": -1000000000,
+										"maximum": 1000000000
+									}
+								],
+								"minItems": 3,
+								"maxItems": 3
+							},
+							"ConnectedAnchor": {
+								"description": "The rope's end in ConnectedBody's space, in metres (its scale applies); in world space when ConnectedBody is null.",
+								"type": "array",
+								"prefixItems": [
+									{
+										"type": "number",
+										"minimum": -1000000000,
+										"maximum": 1000000000
+									},
+									{
+										"type": "number",
+										"minimum": -1000000000,
+										"maximum": 1000000000
+									},
+									{
+										"type": "number",
+										"minimum": -1000000000,
+										"maximum": 1000000000
+									}
+								],
+								"minItems": 3,
+								"maxItems": 3
+							},
+							"Attached": {
+								"description": "Whether the end is held (by ConnectedBody or at the world point); false lets it hang free. Attaching a rope shorter than the path between its ends lengthens Length to the path (at most MaxLength), so attaching never yanks.",
+								"type": "boolean"
+							},
+							"Length": {
+								"description": "The unstretched length now, in metres, within [MinLength, MaxLength]; the winch writes it each tick as it pays out or reels in.",
+								"type": "number",
+								"minimum": 0.05,
+								"maximum": 10000
+							},
+							"MinLength": {
+								"description": "The shortest the winch reels the rope in to (the drum's stop), in metres.",
+								"type": "number",
+								"minimum": 0.05,
+								"maximum": 10000
+							},
+							"MaxLength": {
+								"description": "The longest the winch pays the rope out to (the drum's capacity), in metres.",
+								"type": "number",
+								"minimum": 0.05,
+								"maximum": 10000
+							},
+							"WinchSpeed": {
+								"description": "The speed the winch runs at, in metres per second: positive pays out, negative reels in, 0 holds; it ramps to it at WinchAcceleration and stops at MinLength and MaxLength.",
+								"type": "number",
+								"minimum": -20,
+								"maximum": 20
+							},
+							"WinchAcceleration": {
+								"description": "How fast the winch's speed ramps toward WinchSpeed, in metres per second squared.",
+								"type": "number",
+								"minimum": 0.01,
+								"maximum": 100
+							},
+							"WinchMaxForce": {
+								"description": "The start's tension, in newtons, above which reeling in stalls (the hoist jams) until the load lightens; 0 never stalls.",
+								"type": "number",
+								"minimum": 0,
+								"maximum": 999999995904
+							},
+							"MassPerMetre": {
+								"description": "The cable's mass per metre, in kilograms: its weight sags it and pulls on its ends.",
+								"type": "number",
+								"minimum": 0.001,
+								"maximum": 100
+							},
+							"Stiffness": {
+								"description": "The cable's axial stiffness EA, in newtons: a span of length L under tension T stretches by T L / EA (steel cable about 1e7, rope about 1e5).",
+								"type": "number",
+								"minimum": 1,
+								"maximum": 10000000000
+							},
+							"Damping": {
+								"description": "The damping ratio of the stretch and of the taut cable's ringing: 0 rings, 1 is critically damped.",
+								"type": "number",
+								"minimum": 0,
+								"maximum": 10
+							},
+							"BendStiffness": {
+								"description": "How much the cable resists bending, from limp (0) to stiff (1).",
+								"type": "number",
+								"minimum": 0,
+								"maximum": 1
+							},
+							"Radius": {
+								"description": "The cable's radius, in metres: its contact radius and the drawn tube's.",
+								"type": "number",
+								"minimum": 0.001,
+								"maximum": 0.5
+							},
+							"SegmentLength": {
+								"description": "The spacing of the cable's points, in metres; a cable longer than 256 of them spaces them further apart.",
+								"type": "number",
+								"minimum": 0.05,
+								"maximum": 10
+							},
+							"DragCoefficient": {
+								"description": "The cable's cross-flow drag coefficient against the air (the scene's Wind), which damps its swing and blows it sideways.",
+								"type": "number",
+								"minimum": 0,
+								"maximum": 10
+							},
+							"Collide": {
+								"description": "Whether the cable rests on, slides over and wraps round bodies and terrains.",
+								"type": "boolean"
+							},
+							"CollideRopes": {
+								"description": "Whether the cable meets other ropes and itself; false lets it pass through them.",
+								"type": "boolean"
+							},
+							"CollisionLayer": {
+								"description": "Physics layer name from project settings, of the cable's contacts.",
+								"type": "string"
+							},
+							"Friction": {
+								"description": "The cable's friction, combined as sqrt(f1 f2) with a surface's at its contacts and wraps: a wrap holds until its sides' tensions part by e^(mu theta) (a capstan), then slips.",
+								"type": "number",
+								"minimum": 0,
+								"maximum": 1000
+							},
+							"CollideConnected": {
+								"description": "Whether the two end bodies still collide with each other (a load hits its aircraft); false keeps them apart, as a joint's CollideConnected does.",
+								"type": "boolean"
+							},
+							"BreakForce": {
+								"description": "The span tension, in newtons, above which the rope lets go of its connected end (OnRopeBreak); 0 never breaks.",
+								"type": "number",
+								"minimum": 0,
+								"maximum": 999999995904
+							},
+							"Broken": {
+								"description": "Whether the rope has let go of its end: the physics sets it when the rope breaks; writing false attaches it again (lengthened to the path when shorter), writing true lets go without OnRopeBreak.",
+								"type": "boolean"
+							},
+							"VelocitySteps": {
+								"description": "The load path's velocity solver iterations; 0 uses the world's (10). Raise it for a heavy load on a light hook.",
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 255
+							},
+							"PositionSteps": {
+								"description": "The load path's position solver iterations; 0 uses the world's (2).",
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 255
+							}
+						},
+						"additionalProperties": false
+					},
+					"RopeRenderer": {
+						"description": "Draws the entity's Rope as a lit, shadowed tube of the rope's Radius along its cable, smooth between physics steps, and never narrower on screen than MinScreenWidth pixels, so a thin cable stays visible far away. Presentation only.",
+						"type": "object",
+						"properties": {
+							"Material": {
+								"description": "The tube's material; null uses the Default material.",
+								"type": ["string", "null"],
+								"pattern": "^([0-9a-fA-F]{16}|Assets/.+|engine://.+)$",
+								"x-assetType": "Material"
+							},
+							"MinScreenWidth": {
+								"description": "The narrowest the tube is drawn on screen, in pixels: farther away it widens past its Radius to keep this width; 0 draws the Radius alone. Presentation only.",
+								"type": "number",
+								"minimum": 0,
+								"maximum": 8
+							},
+							"CastShadows": {
+								"description": "Whether the tube casts shadows (as wide as it is drawn).",
+								"type": "boolean"
+							},
+							"ReceiveShadows": {
+								"description": "Whether the tube receives shadows.",
+								"type": "boolean"
+							}
+						},
+						"additionalProperties": false
+					},
 					"PrefabOverride": {
 						"description": "One recorded difference between an outermost prefab instance and its prefab.",
 						"type": "object",
@@ -11487,6 +11704,12 @@
 							},
 							"Weather": {
 								"$ref": "#/$defs/Weather"
+							},
+							"Rope": {
+								"$ref": "#/$defs/Rope"
+							},
+							"RopeRenderer": {
+								"$ref": "#/$defs/RopeRenderer"
 							}
 						},
 						"additionalProperties": false
@@ -17250,6 +17473,217 @@
 								"type": "integer",
 								"minimum": 0,
 								"maximum": 4294967295
+							}
+						},
+						"additionalProperties": false
+					},
+					"Rope": {
+						"description": "A cable from a point of the body of the RigidBody at or above the entity (the hoist's sheave) to a point of another body or of the world, or hanging free: it sags and swings, stretches under load, winds on a winch, rests on, slides over and wraps round bodies, terrains and other ropes with friction, and lets go of its connected end above its BreakForce.",
+						"type": "object",
+						"properties": {
+							"ConnectedBody": {
+								"description": "The entity whose body holds the rope's end: the body of the RigidBody at or above it, else the whole static body its own colliders belong to; null holds the end at the world point ConnectedAnchor. An entity that leaves play frees the end, and its return attaches it again.",
+								"type": ["string", "null"],
+								"pattern": "^([0-9a-fA-F]{6,16}|/.+)$"
+							},
+							"Anchor": {
+								"description": "The rope's start in this entity's space, in metres (its scale applies): the hoist's sheave.",
+								"type": "array",
+								"prefixItems": [
+									{
+										"type": "number",
+										"minimum": -1000000000,
+										"maximum": 1000000000
+									},
+									{
+										"type": "number",
+										"minimum": -1000000000,
+										"maximum": 1000000000
+									},
+									{
+										"type": "number",
+										"minimum": -1000000000,
+										"maximum": 1000000000
+									}
+								],
+								"minItems": 3,
+								"maxItems": 3
+							},
+							"ConnectedAnchor": {
+								"description": "The rope's end in ConnectedBody's space, in metres (its scale applies); in world space when ConnectedBody is null.",
+								"type": "array",
+								"prefixItems": [
+									{
+										"type": "number",
+										"minimum": -1000000000,
+										"maximum": 1000000000
+									},
+									{
+										"type": "number",
+										"minimum": -1000000000,
+										"maximum": 1000000000
+									},
+									{
+										"type": "number",
+										"minimum": -1000000000,
+										"maximum": 1000000000
+									}
+								],
+								"minItems": 3,
+								"maxItems": 3
+							},
+							"Attached": {
+								"description": "Whether the end is held (by ConnectedBody or at the world point); false lets it hang free. Attaching a rope shorter than the path between its ends lengthens Length to the path (at most MaxLength), so attaching never yanks.",
+								"type": "boolean"
+							},
+							"Length": {
+								"description": "The unstretched length now, in metres, within [MinLength, MaxLength]; the winch writes it each tick as it pays out or reels in.",
+								"type": "number",
+								"minimum": 0.05,
+								"maximum": 10000
+							},
+							"MinLength": {
+								"description": "The shortest the winch reels the rope in to (the drum's stop), in metres.",
+								"type": "number",
+								"minimum": 0.05,
+								"maximum": 10000
+							},
+							"MaxLength": {
+								"description": "The longest the winch pays the rope out to (the drum's capacity), in metres.",
+								"type": "number",
+								"minimum": 0.05,
+								"maximum": 10000
+							},
+							"WinchSpeed": {
+								"description": "The speed the winch runs at, in metres per second: positive pays out, negative reels in, 0 holds; it ramps to it at WinchAcceleration and stops at MinLength and MaxLength.",
+								"type": "number",
+								"minimum": -20,
+								"maximum": 20
+							},
+							"WinchAcceleration": {
+								"description": "How fast the winch's speed ramps toward WinchSpeed, in metres per second squared.",
+								"type": "number",
+								"minimum": 0.01,
+								"maximum": 100
+							},
+							"WinchMaxForce": {
+								"description": "The start's tension, in newtons, above which reeling in stalls (the hoist jams) until the load lightens; 0 never stalls.",
+								"type": "number",
+								"minimum": 0,
+								"maximum": 999999995904
+							},
+							"MassPerMetre": {
+								"description": "The cable's mass per metre, in kilograms: its weight sags it and pulls on its ends.",
+								"type": "number",
+								"minimum": 0.001,
+								"maximum": 100
+							},
+							"Stiffness": {
+								"description": "The cable's axial stiffness EA, in newtons: a span of length L under tension T stretches by T L / EA (steel cable about 1e7, rope about 1e5).",
+								"type": "number",
+								"minimum": 1,
+								"maximum": 10000000000
+							},
+							"Damping": {
+								"description": "The damping ratio of the stretch and of the taut cable's ringing: 0 rings, 1 is critically damped.",
+								"type": "number",
+								"minimum": 0,
+								"maximum": 10
+							},
+							"BendStiffness": {
+								"description": "How much the cable resists bending, from limp (0) to stiff (1).",
+								"type": "number",
+								"minimum": 0,
+								"maximum": 1
+							},
+							"Radius": {
+								"description": "The cable's radius, in metres: its contact radius and the drawn tube's.",
+								"type": "number",
+								"minimum": 0.001,
+								"maximum": 0.5
+							},
+							"SegmentLength": {
+								"description": "The spacing of the cable's points, in metres; a cable longer than 256 of them spaces them further apart.",
+								"type": "number",
+								"minimum": 0.05,
+								"maximum": 10
+							},
+							"DragCoefficient": {
+								"description": "The cable's cross-flow drag coefficient against the air (the scene's Wind), which damps its swing and blows it sideways.",
+								"type": "number",
+								"minimum": 0,
+								"maximum": 10
+							},
+							"Collide": {
+								"description": "Whether the cable rests on, slides over and wraps round bodies and terrains.",
+								"type": "boolean"
+							},
+							"CollideRopes": {
+								"description": "Whether the cable meets other ropes and itself; false lets it pass through them.",
+								"type": "boolean"
+							},
+							"CollisionLayer": {
+								"description": "Physics layer name from project settings, of the cable's contacts.",
+								"type": "string"
+							},
+							"Friction": {
+								"description": "The cable's friction, combined as sqrt(f1 f2) with a surface's at its contacts and wraps: a wrap holds until its sides' tensions part by e^(mu theta) (a capstan), then slips.",
+								"type": "number",
+								"minimum": 0,
+								"maximum": 1000
+							},
+							"CollideConnected": {
+								"description": "Whether the two end bodies still collide with each other (a load hits its aircraft); false keeps them apart, as a joint's CollideConnected does.",
+								"type": "boolean"
+							},
+							"BreakForce": {
+								"description": "The span tension, in newtons, above which the rope lets go of its connected end (OnRopeBreak); 0 never breaks.",
+								"type": "number",
+								"minimum": 0,
+								"maximum": 999999995904
+							},
+							"Broken": {
+								"description": "Whether the rope has let go of its end: the physics sets it when the rope breaks; writing false attaches it again (lengthened to the path when shorter), writing true lets go without OnRopeBreak.",
+								"type": "boolean"
+							},
+							"VelocitySteps": {
+								"description": "The load path's velocity solver iterations; 0 uses the world's (10). Raise it for a heavy load on a light hook.",
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 255
+							},
+							"PositionSteps": {
+								"description": "The load path's position solver iterations; 0 uses the world's (2).",
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 255
+							}
+						},
+						"additionalProperties": false
+					},
+					"RopeRenderer": {
+						"description": "Draws the entity's Rope as a lit, shadowed tube of the rope's Radius along its cable, smooth between physics steps, and never narrower on screen than MinScreenWidth pixels, so a thin cable stays visible far away. Presentation only.",
+						"type": "object",
+						"properties": {
+							"Material": {
+								"description": "The tube's material; null uses the Default material.",
+								"type": ["string", "null"],
+								"pattern": "^([0-9a-fA-F]{16}|Assets/.+|engine://.+)$",
+								"x-assetType": "Material"
+							},
+							"MinScreenWidth": {
+								"description": "The narrowest the tube is drawn on screen, in pixels: farther away it widens past its Radius to keep this width; 0 draws the Radius alone. Presentation only.",
+								"type": "number",
+								"minimum": 0,
+								"maximum": 8
+							},
+							"CastShadows": {
+								"description": "Whether the tube casts shadows (as wide as it is drawn).",
+								"type": "boolean"
+							},
+							"ReceiveShadows": {
+								"description": "Whether the tube receives shadows.",
+								"type": "boolean"
 							}
 						},
 						"additionalProperties": false
@@ -23157,6 +23591,284 @@
 			]
 		},
 		{
+			"name": "physics.ropeInfo",
+			"domain": "physics",
+			"description": "Reports the rope (Rope) of an entity of the play scene: its bodies, whether it is in force, broken or attached, its length, path length, tension and winch speed, each end's position, velocity and force, and its cable's points, contacts and wraps after the last physics step. Needs a play session.",
+			"exposeAsTool": false,
+			"mutates": false,
+			"supportsDryRun": false,
+			"availableInRuntime": true,
+			"availableInLauncher": false,
+			"pending": false,
+			"timeoutSeconds": 60,
+			"requiredParams": ["entity"],
+			"params": {
+				"$schema": "https://json-schema.org/draft/2020-12/schema",
+				"title": "PhysicsRopeInfoParams",
+				"description": "The params of physics.ropeInfo.",
+				"type": "object",
+				"properties": {
+					"entity": {
+						"description": "An entity of the play scene holding a Rope: 16 hex digits, a unique id prefix or a path.",
+						"type": "string"
+					},
+					"ifRevision": {
+						"description": "Optimistic concurrency: fail with Conflict unless the revision (_meta.revision) of the scene the request addresses (in the editor, the open scene its scene target names, else the active one) still equals this value.",
+						"type": "integer",
+						"minimum": 0
+					}
+				},
+				"additionalProperties": false,
+				"required": ["entity"],
+				"$defs": {}
+			},
+			"result": {
+				"$schema": "https://json-schema.org/draft/2020-12/schema",
+				"title": "PhysicsRopeInfoResult",
+				"description": "The Rope of an entity of the play scene, as the play session holds it.",
+				"type": "object",
+				"properties": {
+					"entity": {
+						"description": "The rope's entity.",
+						"$ref": "#/$defs/EntitySummary"
+					},
+					"body": {
+						"description": "The owner of the start's body as {id, name, path}; null when the rope has no start."
+					},
+					"connectedBody": {
+						"description": "The owner of the end's body as {id, name, path}; null for a world point, an end whose ConnectedBody is away, and none."
+					},
+					"created": {
+						"description": "Whether the rope is in force: false for a refused, disabled or not yet created rope.",
+						"type": "boolean"
+					},
+					"broken": {
+						"description": "The Rope's Broken: it let go of its end above its BreakForce.",
+						"type": "boolean"
+					},
+					"attached": {
+						"description": "Whether the end is held now; false while it hangs free.",
+						"type": "boolean"
+					},
+					"length": {
+						"description": "The Rope's Length, the unstretched length the winch sets, in metres.",
+						"type": "number"
+					},
+					"pathLength": {
+						"description": "The length of the path the load hangs on after the last physics step, in metres, along its wraps; the cable's for a free end.",
+						"type": "number"
+					},
+					"tension": {
+						"description": "The tension at the start after the last physics step, in newtons (the load's pull and the cable's weight); 0 while slack or free.",
+						"type": "number"
+					},
+					"winchSpeed": {
+						"description": "The winch's speed after the last physics step, in metres per second, positive paying out.",
+						"type": "number"
+					},
+					"start": {
+						"description": "The rope's start (on its body).",
+						"$ref": "#/$defs/PhysicsRopeEndSummary"
+					},
+					"end": {
+						"description": "The rope's end (on ConnectedBody, at the world point, or free).",
+						"$ref": "#/$defs/PhysicsRopeEndSummary"
+					},
+					"points": {
+						"description": "The cable's points in world space, from the start to the end.",
+						"type": "array",
+						"items": {
+							"type": "array",
+							"prefixItems": [
+								{
+									"type": "number"
+								},
+								{
+									"type": "number"
+								},
+								{
+									"type": "number"
+								}
+							],
+							"minItems": 3,
+							"maxItems": 3
+						}
+					},
+					"contacts": {
+						"description": "Where the cable touched colliders and ropes, from its start.",
+						"type": "array",
+						"items": {
+							"$ref": "#/$defs/PhysicsRopeContactSummary"
+						}
+					},
+					"wraps": {
+						"description": "The wrap runs the rope's load path holds (edges, trunks and ropes it bends round).",
+						"type": "integer",
+						"minimum": 0,
+						"maximum": 4294967295
+					},
+					"sleeping": {
+						"description": "Whether the cable is asleep (still, not simulated until something wakes it).",
+						"type": "boolean"
+					},
+					"tick": {
+						"description": "The play session's tick when the rope was read.",
+						"type": "integer",
+						"minimum": 0,
+						"maximum": 4294967295
+					},
+					"_meta": {
+						"description": "The diagnostics delta every response carries: revision, dirty, undoLabel, tick, playState, diagnostics. The editor's revision advances with every change to the open scene or the project settings; asset and script files are outside it, so writing one alone leaves it unchanged. The Runtime's is its play scene's.",
+						"type": "object"
+					},
+					"dryRun": {
+						"description": "Present and true when the call was a dry run.",
+						"type": "boolean"
+					}
+				},
+				"additionalProperties": false,
+				"$defs": {
+					"EntitySummary": {
+						"description": "An entity's canonical id with its readable name and path.",
+						"type": "object",
+						"properties": {
+							"id": {
+								"description": "The entity's id: 16 lowercase hex digits.",
+								"type": "string"
+							},
+							"name": {
+								"description": "The entity's name.",
+								"type": "string"
+							},
+							"path": {
+								"description": "The entity's path from the scene root, such as \"/Game/Board\".",
+								"type": "string"
+							}
+						},
+						"additionalProperties": false
+					},
+					"PhysicsRopeEndSummary": {
+						"description": "One end of a rope after the last physics step.",
+						"type": "object",
+						"properties": {
+							"position": {
+								"description": "The end's world position, in metres.",
+								"type": "array",
+								"prefixItems": [
+									{
+										"type": "number"
+									},
+									{
+										"type": "number"
+									},
+									{
+										"type": "number"
+									}
+								],
+								"minItems": 3,
+								"maxItems": 3
+							},
+							"velocity": {
+								"description": "The end's velocity, in metres per second.",
+								"type": "array",
+								"prefixItems": [
+									{
+										"type": "number"
+									},
+									{
+										"type": "number"
+									},
+									{
+										"type": "number"
+									}
+								],
+								"minItems": 3,
+								"maxItems": 3
+							},
+							"force": {
+								"description": "The force the rope pulls the end's body with, in newtons (world space): the load's pull along the cable and the cable's own weight and drag.",
+								"type": "array",
+								"prefixItems": [
+									{
+										"type": "number"
+									},
+									{
+										"type": "number"
+									},
+									{
+										"type": "number"
+									}
+								],
+								"minItems": 3,
+								"maxItems": 3
+							}
+						},
+						"additionalProperties": false
+					},
+					"PhysicsRopeContactSummary": {
+						"description": "Where a rope's cable touched a collider or another rope in the last physics step.",
+						"type": "object",
+						"properties": {
+							"point": {
+								"description": "The contact's world point, in metres.",
+								"type": "array",
+								"prefixItems": [
+									{
+										"type": "number"
+									},
+									{
+										"type": "number"
+									},
+									{
+										"type": "number"
+									}
+								],
+								"minItems": 3,
+								"maxItems": 3
+							},
+							"normal": {
+								"description": "The surface's normal, pointing toward the cable.",
+								"type": "array",
+								"prefixItems": [
+									{
+										"type": "number"
+									},
+									{
+										"type": "number"
+									},
+									{
+										"type": "number"
+									}
+								],
+								"minItems": 3,
+								"maxItems": 3
+							},
+							"entity": {
+								"description": "The collider entity touched, or the other rope's entity, as {id, name, path}; null when it or its body's owner is disabled or destroyed."
+							},
+							"distance": {
+								"description": "The distance along the cable from its start, in metres.",
+								"type": "number"
+							},
+							"wrap": {
+								"description": "Whether the taut cable wraps round it there, carrying its load along the wrapped path.",
+								"type": "boolean"
+							}
+						},
+						"additionalProperties": false
+					}
+				}
+			},
+			"examples": [
+				{
+					"description": "Read the hoist cable's tension and length as the rescuer is lowered.",
+					"params": {
+						"entity": "/Helicopter/Hoist"
+					}
+				}
+			]
+		},
+		{
 			"name": "physics.vehicleInfo",
 			"domain": "physics",
 			"description": "Reports the vehicle (WheeledVehicle) an entity of the play scene holds or is a wheel of: its body, whether it is in force, its speed, engine RPM, gear, clutch and shifting, and each wheel's contact (point, normal, collider), suspension length and force, spin, steer and slip after the last physics step. Needs a play session.",
@@ -26169,6 +26881,12 @@
 							},
 							"Weather": {
 								"$ref": "#/$defs/Weather"
+							},
+							"Rope": {
+								"$ref": "#/$defs/Rope"
+							},
+							"RopeRenderer": {
+								"$ref": "#/$defs/RopeRenderer"
 							}
 						},
 						"additionalProperties": false
@@ -31921,6 +32639,217 @@
 								"type": "integer",
 								"minimum": 0,
 								"maximum": 4294967295
+							}
+						},
+						"additionalProperties": false
+					},
+					"Rope": {
+						"description": "A cable from a point of the body of the RigidBody at or above the entity (the hoist's sheave) to a point of another body or of the world, or hanging free: it sags and swings, stretches under load, winds on a winch, rests on, slides over and wraps round bodies, terrains and other ropes with friction, and lets go of its connected end above its BreakForce.",
+						"type": "object",
+						"properties": {
+							"ConnectedBody": {
+								"description": "The entity whose body holds the rope's end: the body of the RigidBody at or above it, else the whole static body its own colliders belong to; null holds the end at the world point ConnectedAnchor. An entity that leaves play frees the end, and its return attaches it again.",
+								"type": ["string", "null"],
+								"pattern": "^([0-9a-fA-F]{6,16}|/.+)$"
+							},
+							"Anchor": {
+								"description": "The rope's start in this entity's space, in metres (its scale applies): the hoist's sheave.",
+								"type": "array",
+								"prefixItems": [
+									{
+										"type": "number",
+										"minimum": -1000000000,
+										"maximum": 1000000000
+									},
+									{
+										"type": "number",
+										"minimum": -1000000000,
+										"maximum": 1000000000
+									},
+									{
+										"type": "number",
+										"minimum": -1000000000,
+										"maximum": 1000000000
+									}
+								],
+								"minItems": 3,
+								"maxItems": 3
+							},
+							"ConnectedAnchor": {
+								"description": "The rope's end in ConnectedBody's space, in metres (its scale applies); in world space when ConnectedBody is null.",
+								"type": "array",
+								"prefixItems": [
+									{
+										"type": "number",
+										"minimum": -1000000000,
+										"maximum": 1000000000
+									},
+									{
+										"type": "number",
+										"minimum": -1000000000,
+										"maximum": 1000000000
+									},
+									{
+										"type": "number",
+										"minimum": -1000000000,
+										"maximum": 1000000000
+									}
+								],
+								"minItems": 3,
+								"maxItems": 3
+							},
+							"Attached": {
+								"description": "Whether the end is held (by ConnectedBody or at the world point); false lets it hang free. Attaching a rope shorter than the path between its ends lengthens Length to the path (at most MaxLength), so attaching never yanks.",
+								"type": "boolean"
+							},
+							"Length": {
+								"description": "The unstretched length now, in metres, within [MinLength, MaxLength]; the winch writes it each tick as it pays out or reels in.",
+								"type": "number",
+								"minimum": 0.05,
+								"maximum": 10000
+							},
+							"MinLength": {
+								"description": "The shortest the winch reels the rope in to (the drum's stop), in metres.",
+								"type": "number",
+								"minimum": 0.05,
+								"maximum": 10000
+							},
+							"MaxLength": {
+								"description": "The longest the winch pays the rope out to (the drum's capacity), in metres.",
+								"type": "number",
+								"minimum": 0.05,
+								"maximum": 10000
+							},
+							"WinchSpeed": {
+								"description": "The speed the winch runs at, in metres per second: positive pays out, negative reels in, 0 holds; it ramps to it at WinchAcceleration and stops at MinLength and MaxLength.",
+								"type": "number",
+								"minimum": -20,
+								"maximum": 20
+							},
+							"WinchAcceleration": {
+								"description": "How fast the winch's speed ramps toward WinchSpeed, in metres per second squared.",
+								"type": "number",
+								"minimum": 0.01,
+								"maximum": 100
+							},
+							"WinchMaxForce": {
+								"description": "The start's tension, in newtons, above which reeling in stalls (the hoist jams) until the load lightens; 0 never stalls.",
+								"type": "number",
+								"minimum": 0,
+								"maximum": 999999995904
+							},
+							"MassPerMetre": {
+								"description": "The cable's mass per metre, in kilograms: its weight sags it and pulls on its ends.",
+								"type": "number",
+								"minimum": 0.001,
+								"maximum": 100
+							},
+							"Stiffness": {
+								"description": "The cable's axial stiffness EA, in newtons: a span of length L under tension T stretches by T L / EA (steel cable about 1e7, rope about 1e5).",
+								"type": "number",
+								"minimum": 1,
+								"maximum": 10000000000
+							},
+							"Damping": {
+								"description": "The damping ratio of the stretch and of the taut cable's ringing: 0 rings, 1 is critically damped.",
+								"type": "number",
+								"minimum": 0,
+								"maximum": 10
+							},
+							"BendStiffness": {
+								"description": "How much the cable resists bending, from limp (0) to stiff (1).",
+								"type": "number",
+								"minimum": 0,
+								"maximum": 1
+							},
+							"Radius": {
+								"description": "The cable's radius, in metres: its contact radius and the drawn tube's.",
+								"type": "number",
+								"minimum": 0.001,
+								"maximum": 0.5
+							},
+							"SegmentLength": {
+								"description": "The spacing of the cable's points, in metres; a cable longer than 256 of them spaces them further apart.",
+								"type": "number",
+								"minimum": 0.05,
+								"maximum": 10
+							},
+							"DragCoefficient": {
+								"description": "The cable's cross-flow drag coefficient against the air (the scene's Wind), which damps its swing and blows it sideways.",
+								"type": "number",
+								"minimum": 0,
+								"maximum": 10
+							},
+							"Collide": {
+								"description": "Whether the cable rests on, slides over and wraps round bodies and terrains.",
+								"type": "boolean"
+							},
+							"CollideRopes": {
+								"description": "Whether the cable meets other ropes and itself; false lets it pass through them.",
+								"type": "boolean"
+							},
+							"CollisionLayer": {
+								"description": "Physics layer name from project settings, of the cable's contacts.",
+								"type": "string"
+							},
+							"Friction": {
+								"description": "The cable's friction, combined as sqrt(f1 f2) with a surface's at its contacts and wraps: a wrap holds until its sides' tensions part by e^(mu theta) (a capstan), then slips.",
+								"type": "number",
+								"minimum": 0,
+								"maximum": 1000
+							},
+							"CollideConnected": {
+								"description": "Whether the two end bodies still collide with each other (a load hits its aircraft); false keeps them apart, as a joint's CollideConnected does.",
+								"type": "boolean"
+							},
+							"BreakForce": {
+								"description": "The span tension, in newtons, above which the rope lets go of its connected end (OnRopeBreak); 0 never breaks.",
+								"type": "number",
+								"minimum": 0,
+								"maximum": 999999995904
+							},
+							"Broken": {
+								"description": "Whether the rope has let go of its end: the physics sets it when the rope breaks; writing false attaches it again (lengthened to the path when shorter), writing true lets go without OnRopeBreak.",
+								"type": "boolean"
+							},
+							"VelocitySteps": {
+								"description": "The load path's velocity solver iterations; 0 uses the world's (10). Raise it for a heavy load on a light hook.",
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 255
+							},
+							"PositionSteps": {
+								"description": "The load path's position solver iterations; 0 uses the world's (2).",
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 255
+							}
+						},
+						"additionalProperties": false
+					},
+					"RopeRenderer": {
+						"description": "Draws the entity's Rope as a lit, shadowed tube of the rope's Radius along its cable, smooth between physics steps, and never narrower on screen than MinScreenWidth pixels, so a thin cable stays visible far away. Presentation only.",
+						"type": "object",
+						"properties": {
+							"Material": {
+								"description": "The tube's material; null uses the Default material.",
+								"type": ["string", "null"],
+								"pattern": "^([0-9a-fA-F]{16}|Assets/.+|engine://.+)$",
+								"x-assetType": "Material"
+							},
+							"MinScreenWidth": {
+								"description": "The narrowest the tube is drawn on screen, in pixels: farther away it widens past its Radius to keep this width; 0 draws the Radius alone. Presentation only.",
+								"type": "number",
+								"minimum": 0,
+								"maximum": 8
+							},
+							"CastShadows": {
+								"description": "Whether the tube casts shadows (as wide as it is drawn).",
+								"type": "boolean"
+							},
+							"ReceiveShadows": {
+								"description": "Whether the tube receives shadows.",
+								"type": "boolean"
 							}
 						},
 						"additionalProperties": false
