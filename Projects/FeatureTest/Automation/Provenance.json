@@ -5075,6 +5075,22 @@
 			"TranscriptLine": null
 		},
 		{
+			"Path": "Assets/Scenes/Fingerprints.scene",
+			"XXH64": "c26a2c938ec89265",
+			"Method": "scene.save",
+			"RequestId": 4,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Scenes/Fingerprints.scene.meta",
+			"XXH64": "d216a718aea8fa01",
+			"Method": "edit.batch",
+			"RequestId": 3,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
 			"Path": "Assets/Scenes/Fog.scene",
 			"XXH64": "c760354a23016d13",
 			"Method": "scene.save",
@@ -7439,6 +7455,22 @@
 			"XXH64": "aa980662f3971bad",
 			"Method": "script.write",
 			"RequestId": 1,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Scripts/Fingerprints/Walker.luau",
+			"XXH64": "c0f01b9b2e14d7f6",
+			"Method": "script.write",
+			"RequestId": 2,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Scripts/Fingerprints/Walker.luau.meta",
+			"XXH64": "39f45834b055899b",
+			"Method": "script.write",
+			"RequestId": 2,
 			"Client": "batch",
 			"TranscriptLine": null
 		},
@@ -10147,6 +10179,22 @@
 			"TranscriptLine": null
 		},
 		{
+			"Path": "Assets/Tests/Fingerprints/Fingerprints.test.luau",
+			"XXH64": "5fff72c8b8152d1a",
+			"Method": "script.write",
+			"RequestId": 5,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Tests/Fingerprints/Fingerprints.test.luau.meta",
+			"XXH64": "5a49bd450da779b8",
+			"Method": "script.write",
+			"RequestId": 5,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
 			"Path": "Assets/Tests/Fog/Fog.test.luau",
 			"XXH64": "54a53590fd9c81e2",
 			"Method": "script.write",
@@ -12676,7 +12724,7 @@
 		},
 		{
 			"Path": "FeatureTest.eproj",
-			"XXH64": "c9ac3b7daa15d6e4",
+			"XXH64": "bca86680cf7d71d9",
 			"Method": "project.setSettings",
 			"RequestId": 1,
 			"Client": "batch",

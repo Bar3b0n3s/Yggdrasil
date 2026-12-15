@@ -54,20 +54,21 @@ class FingerprintTests(AutomationTestCase):
         before_whole = self.fingerprints(client, whole)[0]["fingerprint"]
         self.assertNotEqual(before_lens, before_whole)
         # A tint (an excluded component) moves only the unfiltered value.
-        client.call("entity.update", {"entity": "/Citizen/Part",
+        # The play scene: a mutation addresses the edit scene unless it names its target.
+        client.call("entity.update", {"entity": "/Citizen/Part", "target": "play",
                                       "components": {"MaterialParameters": {"Opacity": 0.5}}})
         self.assertEqual(self.fingerprints(client, lens)[0]["fingerprint"], before_lens)
         tinted = self.fingerprints(client, whole)[0]["fingerprint"]
         self.assertNotEqual(tinted, before_whole)
         # A covered component moves both.
-        client.call("entity.update", {"entity": "/Citizen/Part",
+        client.call("entity.update", {"entity": "/Citizen/Part", "target": "play",
                                       "components": {"Transform": {"Translation": [0, 2, 0]}}})
         self.assertNotEqual(self.fingerprints(client, lens)[0]["fingerprint"], before_lens)
         self.assertNotEqual(self.fingerprints(client, whole)[0]["fingerprint"], tinted)
         # Members false and include: the crate's Transform alone, under any name.
         bare = {"entities": ["/Crate"], "include": ["Transform"], "members": False, "body": "None"}
         crate = self.fingerprints(client, bare)[0]["fingerprint"]
-        client.call("entity.update", {"entity": "/Crate", "name": "Box"})
+        client.call("entity.update", {"entity": "/Crate", "target": "play", "name": "Box"})
         self.assertEqual(self.fingerprints(client, {**bare, "entities": ["/Box"]})[0]["fingerprint"], crate)
         client.call("play.stop")
 
