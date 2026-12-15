@@ -43,6 +43,10 @@ namespace Engine {
 		// M43 (Docs/Decisions/0061-m43-static-scenery.md decision 3): `out` set to the live entities of `scene` that hold the
 		// component, in canonical order (Scene::CollectCanonical<T>), so a by-name query visits only its holders.
 		void (*CollectCanonical)(const Scene& scene, std::vector<entt::entity>& out) = nullptr;
+		// M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md, the W71.2 review's finding 5): the component's
+		// pool in `scene`, or nullptr while no entity has held it, so a reader of many entities' components (an entity
+		// fingerprint call) finds each pool once and reads it with contains and value. Read-only; main thread.
+		const entt::sparse_set* (*Storage)(const Scene& scene) = nullptr;
 	};
 
 }

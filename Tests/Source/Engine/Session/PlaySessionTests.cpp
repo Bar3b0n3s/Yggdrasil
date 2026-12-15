@@ -1583,6 +1583,15 @@ return Ui.GetFocus() == Scene.FindByName("Resume")
 					 { "ViewWidth", [](PlaySessionSpecification& changed)
 			{
 				changed.ViewWidth = 0;
+			} },
+					 // M71 (decision 3H): the game's version, which Application.GetGameVersion reads in three parts.
+					 { "Export.Version", [](PlaySessionSpecification& changed)
+			{
+				changed.Project.Export.Version = "1.0";
+			} },
+					 { "Export.Version", [](PlaySessionSpecification& changed)
+			{
+				changed.Project.Export.Version = "1.0.65536";
 			} } })
 			{
 				CAPTURE(member);

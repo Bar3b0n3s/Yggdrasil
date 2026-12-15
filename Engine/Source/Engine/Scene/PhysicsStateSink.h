@@ -6,6 +6,7 @@
 #include <glm/glm.hpp>
 #include <glm/gtc/quaternion.hpp>
 
+#include <array>
 #include <bit>
 #include <cstddef>
 #include <cstdint>
@@ -58,6 +59,9 @@ namespace Engine {
 		}
 
 		[[nodiscard]] PhysicsStateSinkMode GetMode() const { return m_Mode; }
+		// Whether the State calls write (WorldHash and Full): an appender reads the state they write only when they do, so a
+		// Pose fingerprint skips the reads it would drop (the W71.2 review).
+		[[nodiscard]] bool WritesState() const { return m_Mode != PhysicsStateSinkMode::Pose; }
 
 		// The owning entity's id: 8 little-endian bytes, in the world hash only.
 		void Owner(UUID owner)
@@ -69,74 +73,76 @@ namespace Engine {
 		// Positions and rotations: the bit patterns of their floats, little endian; a quaternion as x, y, z, w.
 		void PoseFloat(float value)
 		{
-			AppendU32(std::bit_cast<uint32_t>(value));
+			Append(&value, sizeof(value));
 		}
 
 		void PoseVector(const glm::vec3& value)
 		{
-			PoseFloat(value.x);
-			PoseFloat(value.y);
-			PoseFloat(value.z);
+			const std::array<float, 3> floats = { value.x, value.y, value.z };
+			Append(floats.data(), sizeof(floats));
 		}
 
 		void PoseQuat(const glm::quat& value)
 		{
-			PoseFloat(value.x);
-			PoseFloat(value.y);
-			PoseFloat(value.z);
-			PoseFloat(value.w);
+			const std::array<float, 4> floats = { value.x, value.y, value.z, value.w };
+			Append(floats.data(), sizeof(floats));
 		}
 
 		// Everything else, in the world hash and a Full fingerprint.
 		void StateFloat(float value)
 		{
-			if (m_Mode != PhysicsStateSinkMode::Pose)
-				AppendU32(std::bit_cast<uint32_t>(value));
+			if (WritesState())
+				Append(&value, sizeof(value));
 		}
 
 		void StateVector(const glm::vec3& value)
 		{
-			StateFloat(value.x);
-			StateFloat(value.y);
-			StateFloat(value.z);
+			if (WritesState())
+			{
+				const std::array<float, 3> floats = { value.x, value.y, value.z };
+				Append(floats.data(), sizeof(floats));
+			}
 		}
 
 		void StateByte(uint8_t value)
 		{
-			if (m_Mode != PhysicsStateSinkMode::Pose)
+			if (WritesState())
 				m_Bytes->push_back(static_cast<std::byte>(value));
 		}
 
 		void StateU32(uint32_t value)
 		{
-			if (m_Mode != PhysicsStateSinkMode::Pose)
-				AppendU32(value);
+			if (WritesState())
+				Append(&value, sizeof(value));
 		}
 
 		// Another entity's id (a vehicle's wheel): 8 little-endian bytes.
 		void StateId(UUID id)
 		{
-			if (m_Mode != PhysicsStateSinkMode::Pose)
+			if (WritesState())
 				AppendU64(id.GetValue());
 		}
 
 		// Bytes another writer laid out (PhysicsWorld::AppendVehicleState), verbatim.
 		void StateBytes(std::span<const std::byte> bytes)
 		{
-			if (m_Mode != PhysicsStateSinkMode::Pose)
+			if (WritesState())
 				m_Bytes->insert(m_Bytes->end(), bytes.begin(), bytes.end());
 		}
 	private:
-		void AppendU32(uint32_t value)
+		// Appends a value whole, its bytes as the platform stores them: the stream's little-endian order on every supported
+		// platform (§16).
+		static_assert(std::endian::native == std::endian::little, "the physics state streams append values' bytes as stored: little endian");
+
+		void Append(const void* data, size_t size)
 		{
-			for (uint32_t shift = 0; shift < 32; shift += 8)
-				m_Bytes->push_back(static_cast<std::byte>((value >> shift) & 0xffu));
+			const std::byte* first = static_cast<const std::byte*>(data);
+			m_Bytes->insert(m_Bytes->end(), first, first + size);
 		}
 
 		void AppendU64(uint64_t value)
 		{
-			for (uint32_t shift = 0; shift < 64; shift += 8)
-				m_Bytes->push_back(static_cast<std::byte>((value >> shift) & 0xffu));
+			Append(&value, sizeof(value));
 		}
 	private:
 		std::vector<std::byte>* m_Bytes = nullptr; // back-reference: the caller's buffer

@@ -61,9 +61,10 @@ namespace Engine {
 				Lua::RaiseError(call, std::format("argument #{} expected {}, got {}", index, lua_typename(call.State, type), luaL_typename(call.State, index)));
 		}
 
-		// The value of `table`'s entry named `name` (ASCII letters compared without case); raises "unknown <enum> '<name>'<where>;
-		// expected one of ..." for none.
-		static int64_t ResolveEnumName(ScriptCall& call, const ScriptApiEnum& table, std::string_view name, std::string_view where)
+		// The value of `table`'s entry named `name` (ASCII letters compared without case); raises "unknown <enum> '<name>';
+		// expected one of ..." for none, with " in argument #<index> field '<key>'" after the name for a keyed slot's read (a
+		// non-empty `key`), the text built only then.
+		static int64_t ResolveEnumName(ScriptCall& call, const ScriptApiEnum& table, std::string_view name, int index = 0, std::string_view key = {})
 		{
 			for (const auto& entry : table.Values)
 				if (entry.Name.size() == name.size() && std::equal(entry.Name.begin(), entry.Name.end(), name.begin(), [](char a, char b)
@@ -78,6 +79,7 @@ namespace Engine {
 					choices += ", ";
 				choices += entry.Name;
 			}
+			const std::string where = key.empty() ? std::string() : std::format(" in argument #{} field '{}'", index, key);
 			Lua::RaiseError(call, std::format("unknown {} '{}'{}; expected one of {}", table.Name, name, where, choices));
 			return 0;
 		}
@@ -1734,7 +1736,7 @@ namespace Engine {
 				return 0;
 			}
 			std::string name = IsNoneOrNil(call, index) && slot->Optional && !slot->DefaultValue.empty() ? slot->DefaultValue : Check<std::string>(call, index);
-			return Utils::ResolveEnumName(call, *table, name, {});
+			return Utils::ResolveEnumName(call, *table, name);
 		}
 		bool HasTableField(ScriptCall& call, int index, std::string_view key)
 		{
@@ -1770,7 +1772,7 @@ namespace Engine {
 				return slot->DefaultValue;
 			};
 			if (IsNoneOrNil(call, index))
-				return Utils::ResolveEnumName(call, *table, fallback(), {});
+				return Utils::ResolveEnumName(call, *table, fallback());
 			Utils::RequireType(call, index, LUA_TTABLE);
 			const std::string field(key);
 			lua_rawgetfield(call.State, index, field.c_str());
@@ -1786,7 +1788,7 @@ namespace Engine {
 				name.assign(text, length);
 			}
 			lua_pop(call.State, 1);
-			return Utils::ResolveEnumName(call, *table, name, std::format(" in argument #{} field '{}'", index, key));
+			return Utils::ResolveEnumName(call, *table, name, index, key);
 		}
 		Json CheckJson(ScriptCall& call, int index)
 		{

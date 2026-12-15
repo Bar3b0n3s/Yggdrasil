@@ -577,6 +577,9 @@ namespace Engine {
 		// The body origins of one owner, in the order its bodies are listed, hashed and reported (PhysicsComposition.h).
 		constexpr std::array<PhysicsBodyOrigin, 3> BodyOrigins = { PhysicsBodyOrigin::RigidBody, PhysicsBodyOrigin::ImplicitStatic,
 			PhysicsBodyOrigin::ImplicitSensor };
+		// In enumerator order, so an owner's entries of State::BodiesByOwner (ordered by owner, then origin) walk in this
+		// order from the first (AppendBodiesPart, M71).
+		static_assert(std::ranges::is_sorted(BodyOrigins) && BodyOrigins.front() == PhysicsBodyOrigin{}, "BodyOrigins must be the first origins in enumerator order");
 
 	}
 
@@ -3606,18 +3609,24 @@ namespace Engine {
 
 	void PhysicsSystem::State::AppendBodiesPart(UUID owner, PhysicsStateSink& sink) const
 	{
-		for (const PhysicsBodyOrigin origin : Utils::BodyOrigins)
+		// The owner's bodies in BodyOrigins order: one walk of its entries (the map orders them by origin) rather than a
+		// lookup each; under a Pose sink, no velocity or sleep read (the W71.2 review).
+		for (auto found = BodiesByOwner.lower_bound({ owner, Utils::BodyOrigins.front() });
+			found != BodiesByOwner.end() && found->first.first == owner && found->first.second <= Utils::BodyOrigins.back(); ++found)
 		{
-			const PhysicsBodyEntry* entry = FindOwnedBody(owner, origin);
+			const PhysicsBodyEntry* entry = FindBody(found->second);
 			if (entry == nullptr)
 				continue;
 			const PhysicsPose pose = World->GetPose(entry->Handle);
 			sink.Owner(owner);
 			sink.PoseVector(pose.Position);
 			sink.PoseQuat(pose.Rotation);
-			sink.StateVector(World->GetLinearVelocity(entry->Handle));
-			sink.StateVector(World->GetAngularVelocity(entry->Handle));
-			sink.StateByte(World->IsSleeping(entry->Handle) ? 1 : 0);
+			if (sink.WritesState())
+			{
+				sink.StateVector(World->GetLinearVelocity(entry->Handle));
+				sink.StateVector(World->GetAngularVelocity(entry->Handle));
+				sink.StateByte(World->IsSleeping(entry->Handle) ? 1 : 0);
+			}
 		}
 		if (const auto character = Characters.find(owner); character != Characters.end())
 		{
@@ -3626,11 +3635,14 @@ namespace Engine {
 			sink.Owner(owner);
 			sink.PoseVector(pose.Position);
 			sink.PoseQuat(pose.Rotation);
-			sink.StateVector(controller.GetVelocity());
-			sink.StateVector(glm::vec3(0.0f));
-			sink.StateByte(0);
-			// M55: every character's air momentum, after its sleeping byte (zero but after a ride's take-off).
-			sink.StateVector(controller.GetRide().AirMomentum);
+			if (sink.WritesState())
+			{
+				sink.StateVector(controller.GetVelocity());
+				sink.StateVector(glm::vec3(0.0f));
+				sink.StateByte(0);
+				// M55: every character's air momentum, after its sleeping byte (zero but after a ride's take-off).
+				sink.StateVector(controller.GetRide().AirMomentum);
+			}
 		}
 	}
 

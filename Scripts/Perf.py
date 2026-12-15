@@ -34,11 +34,14 @@ then a --renderer none editor measures:
     version.md decision 3J; Ninth Bell's brief N01 item 5): a generated town, Assets/Scenes/PerfFingerprintTown.scene,
     of 25 ten-entity citizens (a Kinematic root the town's script walks round a square, with an Animator and nine mesh
     parts carrying MaterialParameters), 250 Dynamic props asleep on a ground (five nudged every 2,250 ticks), 50 gears
-    the script turns and 45 buildings of 20 static parts; in a lockstep session, the play.step time per tick of 8 calls
-    of 30 ticks with render "None" while every tick calls Scene.GetFingerprints of the 25 citizens' subtrees and the 250
-    props (Town275) or of 12 citizens' subtrees (Lens12), with the lens's filter (Body Pose; NavAgent,
-    MaterialParameters, RenderLayer, Animator and AnimatorIk excluded), less the same chunks without the call, the three
-    sets interleaved chunk by chunk in one session (the script's Mode, set by script.eval); budgets 0.5 ms and 0.05 ms;
+    the script turns and 45 buildings of 20 static parts; in a lockstep session, after a warm-up in which the props
+    come to rest, the time per tick of Scene.GetFingerprints of the 25 citizens' subtrees and the 250 props (Town275)
+    or of 12 citizens' subtrees (Lens12), with the lens's filter (Body Pose; NavAgent, MaterialParameters, RenderLayer,
+    Animator and AnimatorIk excluded), called every tick of 8 chunks of 30 ticks with render "None" and timed around
+    the call itself by the town's script with Time.GetRealTime (wall clock: Perf's copy records no replay), its sum
+    read with script.eval after each chunk; chunks without the call interleaved chunk by chunk in one session (the
+    script's Mode, set by script.eval), so the play.step difference is printed beside each metric as a cross-check;
+    budgets 0.5 ms and 0.05 ms;
 and (M32, Docs/Decisions/0047-m32-fog-ssr.md Acceptance 5 and 6; the "look" part) a --headless-game-view editor whose
 game view renders at 1920 x 1080 measures, over LOOK_SAMPLES samples each (a GPU sample: below), the GPU time fog adds
 to the passes it reaches in Assets/Scenes/Fog.scene, whose Fog sets every field (distance and height fog, the ambient
@@ -445,13 +448,21 @@ FINGERPRINT_GEARS = 50
 FINGERPRINT_BUILDINGS = 45
 FINGERPRINT_BUILDING_PARTS = 20
 FINGERPRINT_LENS_CITIZENS = 12
+# The fingerprint town's warm-up: long enough for the props, created touching the ground, to come to rest.
+FINGERPRINT_WARM_UP_TICKS = 240
+# A chunk's start (its mode set, the call's time and count cleared) and its end (the time and count read).
+FINGERPRINT_MODE_CODE = ('local lens = Scene.FindByName("Lens"):GetScript()\n'
+                         'lens.CallSeconds = 0\nlens.Calls = 0\nlens.Mode = "{mode}"')
+FINGERPRINT_READ_CODE = ('local lens = Scene.FindByName("Lens"):GetScript()\n'
+                         'return {{ Seconds = lens.CallSeconds, Calls = lens.Calls }}')
 FINGERPRINT_CLIP = "Assets/Models/Animation/Skinned.gltf#animation:0:Wave"
 # The modes the town's script reads (FINGERPRINT_SOURCE), in the order each round of chunks runs them.
 FINGERPRINT_MODES = ("None", "Town275", "Lens12")
 FINGERPRINT_SOURCE = """--!strict
 -- Perf.py's fingerprint town (M71, Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decision 3J): every
 -- fixed step walks the citizens round a square, turns the gears, nudges five props every 2,250 ticks and, by Mode
--- (None, Town275, Lens12), fingerprints the town's 275 or the lens's 12 with the lens's filter.
+-- (None, Town275, Lens12), fingerprints the town's 275 or the lens's 12 with the lens's filter, adding the call's
+-- wall time (Time.GetRealTime, Perf's measurement only: this copy records no replay) to CallSeconds, counted in Calls.
 local LENS: FingerprintOptions = {
 \tSubtree = true,
 \tBody = "Pose",
@@ -466,6 +477,8 @@ end
 
 function Lens.OnStart(self: any)
 \tself.Mode = "None"
+\tself.CallSeconds = 0
+\tself.Calls = 0
 \tself.Tick = 0
 \tself.Citizens = {}
 \tself.Homes = {}
@@ -519,10 +532,12 @@ function Lens.OnFixedUpdate(self: any)
 \t\t\tbody:SetLinearVelocity(vector.create(0.5, 0, 0))
 \t\tend
 \tend
-\tif self.Mode == "Town275" then
-\t\tScene.GetFingerprints(self.Town, LENS)
-\telseif self.Mode == "Lens12" then
-\t\tScene.GetFingerprints(self.Lens, LENS)
+\tlocal list = if self.Mode == "Town275" then self.Town elseif self.Mode == "Lens12" then self.Lens else nil
+\tif list then
+\t\tlocal started = Time.GetRealTime()
+\t\tScene.GetFingerprints(list, LENS)
+\t\tself.CallSeconds += Time.GetRealTime() - started
+\t\tself.Calls += 1
 \tend
 end
 
@@ -2948,11 +2963,13 @@ class Capture:
 
     def fingerprint(self, client: Any) -> None:
         """fingerprint/Town275/tickMs and fingerprint/Lens12/tickMs (module docstring): the town written into the copy,
-        then SCENE_CHUNKS rounds of one chunk in each FINGERPRINT_MODES mode, each metric its mode's chunks less the
-        median of the None chunks; an engine error makes both a warning."""
+        then SCENE_CHUNKS rounds of one chunk in each FINGERPRINT_MODES mode, each metric its mode's in-script call time
+        per tick, with the play.step time per tick less the None chunks' median printed as a cross-check; an engine
+        error, or a chunk whose call count is not its tick count, makes both a warning."""
         metrics = (FINGERPRINT_TOWN_METRIC, FINGERPRINT_LENS_METRIC)
         playing = False
         samples: dict[str, list[float]] = {mode: [] for mode in FINGERPRINT_MODES}
+        steps: dict[str, list[float]] = {mode: [] for mode in FINGERPRINT_MODES}
         try:
             self.call(client, "script.write", {"path": FINGERPRINT_SCRIPT, "source": fingerprint_source()},
                       timeout=STEP_TIMEOUT_SECONDS)
@@ -2964,11 +2981,12 @@ class Capture:
             self.call(client, "scene.save", {})
             self.call(client, "play.start", {"lockstep": True})
             playing = True
-            self.call(client, "play.step", {"ticks": WARM_UP_TICKS, "render": "None"}, timeout=STEP_TIMEOUT_SECONDS)
+            self.call(client, "play.step", {"ticks": FINGERPRINT_WARM_UP_TICKS, "render": "None"},
+                      timeout=STEP_TIMEOUT_SECONDS)
             for _ in range(SCENE_CHUNKS):
                 for mode in FINGERPRINT_MODES:
-                    self.call(client, "script.eval", {"context": "play", "code":
-                                                      f'Scene.FindByName("Lens"):GetScript().Mode = "{mode}"'})
+                    start_code = FINGERPRINT_MODE_CODE.format(mode=mode)
+                    self.call(client, "script.eval", {"context": "play", "code": start_code})
                     started = time.perf_counter()
                     result = self.call(client, "play.step", {"ticks": SCENE_CHUNK_TICKS, "render": "None"},
                                        timeout=STEP_TIMEOUT_SECONDS)
@@ -2976,7 +2994,16 @@ class Capture:
                     ticks = int(result.get("ticks", 0))
                     if ticks <= 0:
                         raise ValueError("play.step ran no tick (the session stopped)")
-                    samples[mode].append(elapsed * 1000.0 / ticks)
+                    steps[mode].append(elapsed * 1000.0 / ticks)
+                    timed = self.call(client, "script.eval", {"context": "play", "code": FINGERPRINT_READ_CODE})
+                    timed = timed.get("value")
+                    if not isinstance(timed, dict):
+                        raise ValueError("the town's script reported no call time")
+                    calls = int(timed.get("Calls", -1))
+                    if calls != (0 if mode == "None" else ticks):
+                        raise ValueError(f"the {mode} chunk called Scene.GetFingerprints {calls} times in "
+                                         f"{ticks} ticks")
+                    samples[mode].append(float(timed.get("Seconds", 0.0)) * 1000.0 / ticks)
         except (self.engine_client.EngineError, ValueError) as error:
             engine_error = isinstance(error, self.engine_client.EngineError)
             detail = f"{error.method}: {error.detail}" if engine_error else str(error)
@@ -2989,12 +3016,13 @@ class Capture:
                     self.call(client, "play.stop", {})
                 except self.engine_client.EngineError as error:
                     self.warnings.append(f"{FINGERPRINT_TOWN_METRIC}: play.stop failed: {error.detail}")
-        baseline = statistics.median(samples["None"])
+        baseline = statistics.median(steps["None"])
         for name, mode in zip(metrics, FINGERPRINT_MODES[1:]):
-            metric = perf.summarize(name, "ms", [value - baseline for value in samples[mode]])
+            metric = perf.summarize(name, "ms", samples[mode])
             self.metrics.append(metric)
-            self.console.print(f"  {name}: median {metric.median:.3f} ms per tick over the town without the call "
-                               f"({baseline:.3f} ms)")
+            stepped = statistics.median(steps[mode]) - baseline
+            self.console.print(f"  {name}: median {metric.median:.3f} ms per tick in the call (play.step cross-check: "
+                               f"{stepped:.3f} ms over the town without the call, {baseline:.3f} ms)")
 
 
 def game_view(stats: dict[str, Any]) -> dict[str, Any]:

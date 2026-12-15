@@ -38,6 +38,16 @@ class LauncherStateTests(AutomationTestCase):
         self.assertTrue(project["open"])
         # M71 (decision 3I): the editor names the open project's Export.Version as a development build, without a label.
         self.assertEqual((project["version"], project["label"], project["development"]), ("1.0.0", "", True))
+        # An edit evaluation (of the open scene) reads the open project's version too, as it stands after
+        # project.setSettings (decision 3G).
+        client.call("scene.new", {"path": "Assets/Scenes/Main.scene"})
+        read = ("local g = Application.GetGameVersion() "
+                "return {g.Version, g.Label, g.Development, g.Major, g.Minor, g.Patch}")
+        self.assertEqual(client.call("script.eval", {"context": "edit", "code": read})["value"],
+                         ["1.0.0", "", True, 1, 0, 0])
+        client.call("project.setSettings", {"patch": {"Export": {"Version": "0.3.0"}}})
+        self.assertEqual(client.call("script.eval", {"context": "edit", "code": read})["value"],
+                         ["0.3.0", "", True, 0, 3, 0])
 
 
 if __name__ == "__main__":

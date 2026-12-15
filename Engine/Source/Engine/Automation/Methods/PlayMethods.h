@@ -251,7 +251,10 @@ namespace Engine {
 		// error stopped (naming the error, PlayStateResult::Stopped); InvalidParams for ticks out of
 		// range and for an event whose tick is >= ticks (located at /input/<i>/tick); the event errors of input.inject.
 		[[nodiscard]] Result<Scope<PendingOperation>> PlayStep(AutomationMethodContext& context, const PlayStepParams& params);
-		// play.state; Edit without a session.
+		// play.state; Edit without a session. Errors (with fingerprints): InvalidState at /fingerprints in Edit;
+		// NotFound at /fingerprints/entities/<i>; InvalidParams at /fingerprints/include/<i>,
+		// /fingerprints/exclude/<i>, /fingerprints/body and, over MaxFingerprintEntities, /fingerprints/entities;
+		// Validation below /fingerprints/entities/<i> for a non-finite value.
 		[[nodiscard]] Result<PlayStateResult> PlayState(AutomationMethodContext& context, const PlayStateParams& params);
 		// play.setTimeScale. Errors: InvalidState "not playing" or for another client of a lockstep session; InvalidParams for
 		// a scale out of range.

@@ -255,6 +255,9 @@ namespace Engine {
 		RuntimeApp& App; // Borrowed owning application, outliving all sessions and the runner.
 		RuntimeOptions Options{};
 		GameManifest Manifest{};
+		// M71 (decision 3G): the game's version as the manifest stamped it, with this Runtime's build, read once (the W71.3
+		// review): every script environment copies it.
+		ScriptGameVersion GameVersion{};
 		Ref<const PakReader> GamePak;
 		// M67 (Docs/Decisions/0090-m67-island-frames-and-release.md decision 3A): the island-asset owner record every session over
 		// the Runtime's asset manager shares (PrepareSession); declared before the sessions' owners (Session, Runner, Player), so
@@ -423,12 +426,7 @@ namespace Engine {
 		environment.Version = Manifest.EngineVersion;
 		// M71 (decision 3G): what the export stamped, never a development build; the build is this Runtime's own. A play
 		// session presents its project's Export.Version (Game.pak's, written from the settings Game.json's came from).
-		ScriptGameVersion& game = environment.Game;
-		game.SetVersion(Manifest.GameVersion);
-		game.Label = Manifest.Label;
-		game.Development = false;
-		game.EngineVersion = Manifest.EngineVersion;
-		game.Build = FormatBuildId(GetBuildId());
+		environment.Game = GameVersion;
 		// The game view (PlaySession.h, view coordinates): the framebuffer the game renders into, which a session also
 		// reports itself; never the window's screen-coordinate size, which differs on scaled (Retina) displays.
 		const auto [viewWidth, viewHeight] = Utils::GetViewSize(window);
@@ -970,6 +968,12 @@ namespace Engine {
 	{
 		m_State->Options = std::move(options);
 		m_State->Manifest = std::move(manifest);
+		ScriptGameVersion& game = m_State->GameVersion;
+		game.SetVersion(m_State->Manifest.GameVersion);
+		game.Label = m_State->Manifest.Label;
+		game.Development = false;
+		game.EngineVersion = m_State->Manifest.EngineVersion;
+		game.Build = FormatBuildId(GetBuildId());
 	}
 
 	// OnShutdown released the manager and the session while the engine context existed.

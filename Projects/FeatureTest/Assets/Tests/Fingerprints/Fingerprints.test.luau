@@ -1,14 +1,13 @@
 --!strict
 -- Entity fingerprints (M71, Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decisions 3A to 3C; Ninth
--- Bell's brief N01) in Fingerprints.scene (Fingerprints.jsonl, IdSeed 6801), in every run mode: equal state at two
--- ticks gives equal fingerprints; a prop moved 1 cm changes its own only; the lens's filter ignores a
--- MaterialParameters tint; a subtree's fingerprint follows its members and its shape; Body Full, Pose and None; the
--- skip checks, compared one tick after the placement (a rail-driven citizen and its placed twin with Body None; a prop
--- that neither loop touches, equal with Body Full in a living loop and, after a Scene.Reload, a skipping loop where the
--- citizen is placed rather than walked; a re-placed resting prop is never compared, correction 3);
--- Scene.GetFingerprints in order; and the refusals. The cases share one play session (Isolation Suite) and restore what
--- they change; the last ones see the scene replacement: a case that requests it returns in the requesting tick, and the
--- next checks the reloaded scene.
+-- Bell's brief N01) in Fingerprints.scene (Fingerprints.jsonl, IdSeed 6801), in every run mode: equal state at two ticks
+-- gives equal fingerprints; a prop moved 1 cm changes its own only; the lens's filter ignores a MaterialParameters tint; a
+-- subtree's fingerprint follows its members and its shape; Body Full, Pose and None; the skip checks, compared one tick
+-- after the placement (a rail-driven citizen and its placed twin with Body None; a prop that neither loop touches, equal
+-- with Body Full in a living loop and, after a Scene.Reload, a skipping loop where the citizen is placed rather than
+-- walked; a re-placed resting prop is never compared, correction 3); Scene.GetFingerprints in order; and the refusals. The cases share one play session (Isolation Suite) and restore what they change; the last ones see the
+-- scene replacement: a case that requests it returns in the requesting tick, and the next checks the reloaded scene in
+-- its new VM, what it compares carried in the load parameters.
 local LENS = { "NavAgent", "MaterialParameters", "RenderLayer" }
 
 local function find(name: string): Entity
@@ -20,9 +19,6 @@ end
 local function body(name: string): RigidBody
 	return find(name).RigidBody :: RigidBody
 end
-
--- The untouched prop's fingerprint at rest in the living loop.
-local resterLived: string? = nil
 
 return Test.Suite("Fingerprints", function()
 	Test.Case("equal state at two ticks gives equal fingerprints", function()
@@ -127,8 +123,11 @@ return Test.Suite("Fingerprints", function()
 		local options: FingerprintOptions = { Include = { "Transform", "RigidBody" }, Body = "Pose" }
 		local listed = Scene.GetFingerprints(entities, options)
 		Test.ExpectEqual(#listed, 3)
+		-- Body None in the list's call too, so each FingerprintBody value of its options is counted.
+		local bare = Scene.GetFingerprints(entities, { Body = "None" })
 		for index, entity in entities do
 			Test.ExpectEqual(listed[index], entity:GetFingerprint(options))
+			Test.ExpectEqual(bare[index], entity:GetFingerprint({ Body = "None" }))
 		end
 		Test.ExpectEqual(#Scene.GetFingerprints({}), 0)
 	end)
@@ -158,22 +157,29 @@ return Test.Suite("Fingerprints", function()
 		refuses(function()
 			prop:GetFingerprint({ Exclude = many })
 		end, "64")
+		-- An entity pending destruction is read until the flush, as every Entity read is (M20); Scene.GetFingerprints takes
+		-- live entities only. After the flush both refuse it.
 		local temporary = Scene.CreateEntity("Temporary")
 		Scene.Destroy(temporary)
-		refuses(function()
-			temporary:GetFingerprint()
-		end, "")
+		Test.ExpectEqual(#temporary:GetFingerprint(), 16)
 		refuses(function()
 			Scene.GetFingerprints({ prop, temporary })
-		end, "")
+		end, "entities[2]")
+		Test.WaitTicks(1)
+		refuses(function()
+			temporary:GetFingerprint()
+		end, "was destroyed")
+		refuses(function()
+			Scene.GetFingerprints({ prop, temporary })
+		end, "entities[2]")
 	end)
 
 	Test.Case("an untouched prop at rest is recorded in the living loop", function()
 		Test.WaitUntil(function()
 			return body("Rester"):IsSleeping()
 		end, 600)
-		resterLived = find("Rester"):GetFingerprint({ Body = "Full" })
-		Scene.Reload()
+		-- The next case runs in the reloaded scene's VM, so the value travels in the load parameters.
+		Scene.Reload({ Rester = find("Rester"):GetFingerprint({ Body = "Full" }) })
 	end)
 
 	Test.Case("in the skipping loop the citizen is placed and the untouched prop agrees with Body Full", function()
@@ -185,6 +191,8 @@ return Test.Suite("Fingerprints", function()
 		Test.WaitUntil(function()
 			return body("Rester"):IsSleeping()
 		end, 600)
-		Test.ExpectEqual(find("Rester"):GetFingerprint({ Body = "Full" }), resterLived)
+		local lived = Scene.GetLoadParameters().Rester
+		Test.Expect(type(lived) == "string", "the living loop's value came with the reload")
+		Test.ExpectEqual(find("Rester"):GetFingerprint({ Body = "Full" }), lived)
 	end)
 end)

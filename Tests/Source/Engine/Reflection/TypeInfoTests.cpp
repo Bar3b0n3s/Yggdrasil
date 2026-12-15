@@ -188,6 +188,25 @@ namespace Engine {
 			asset.Write(mesh.get(), Value::FromAssetRef(UUID(0x102)));
 			CHECK(static_cast<const TypedAssetHandle<AssetType::Mesh>*>(mesh.get())->GetHandle() == AssetHandle(0x102));
 			CHECK(asset.Read(mesh.get()).GetKind() == FieldType::AssetRef);
+
+			// M71: the in-place reads of the hash plans give what Read gives, a signed underlying value widened with its sign;
+			// the other kinds have none.
+			REQUIRE(shape.ReadEnumValue != nullptr);
+			CHECK(shape.ReadEnumValue(value.get()) == 1);
+			enum class Signed : int16_t
+			{
+				Low = -3
+			};
+			const TypeOps signedEnum = Detail::MakeTypeOps<Signed>();
+			const Signed low = Signed::Low;
+			CHECK(signedEnum.ReadEnumValue(&low) == -3);
+			CHECK(signedEnum.Read(&low).AsEnum() == -3);
+			REQUIRE(asset.ReadAssetHandle != nullptr);
+			CHECK(asset.ReadAssetHandle(mesh.get()) == UUID(0x102));
+			CHECK(number.ReadEnumValue == nullptr);
+			CHECK(number.ReadAssetHandle == nullptr);
+			CHECK(shape.ReadAssetHandle == nullptr);
+			CHECK(asset.ReadEnumValue == nullptr);
 		}
 	}
 

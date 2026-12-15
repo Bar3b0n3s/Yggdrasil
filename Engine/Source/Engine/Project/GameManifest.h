@@ -99,8 +99,9 @@ namespace Engine {
 		// JSON pointer ("/Simulation/FixedHz"); a wrong Format, a Version below 1, an empty or invalid Name, an invalid
 		// StartScene, a Paks array that does not hold exactly two entries (located at /Paks), an invalid pak path or hash, and
 		// in version 2 a missing, empty or invalid Build or one of another version than EngineVersion (located at /Build),
-		// and in version 3 a missing or invalid GameVersion or Label (located at /GameVersion, /Label), are Validation errors; Testing accepts only a boolean (both true and false); a newer Version is
-		// UnsupportedVersion naming both versions; invalid JSON is Parse (line and column).
+		// and in version 3 a missing or invalid GameVersion or Label (located at /GameVersion, /Label), are Validation
+		// errors; Testing accepts only a boolean (both true and false); a newer Version is UnsupportedVersion naming both
+		// versions; invalid JSON is Parse (line and column).
 		[[nodiscard]] static Result<GameManifest> LoadFromString(std::string_view text);
 
 		// Reads `path` (a native path; UTF-8 validated) and LoadFromString. Errors: NotFound naming the path when the file is

@@ -8,16 +8,24 @@
 #include "Engine/Reflection/FuzzySuggest.h"
 #include "Engine/Reflection/TypeRegistry.h"
 #include "Engine/Scene/ComponentHostOps.h"
+#include "Engine/Scene/Components/DisabledTag.h"
+#include "Engine/Scene/Components/NameComponent.h"
 #include "Engine/Scene/Components/RelationshipComponent.h"
+#include "Engine/Scene/Components/TagsComponent.h"
 #include "Engine/Scene/Components/UnknownComponentsComponent.h"
 #include "Engine/Scene/Entity.h"
 #include "Engine/Scene/Physics2DSystem.h"
 #include "Engine/Scene/PhysicsSystem.h"
 #include "Engine/Scene/Scene.h"
 
+#include <entt/entity/registry.hpp>
+
 #include <algorithm>
+#include <array>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <format>
 #include <span>
 #include <string>
@@ -35,23 +43,25 @@ namespace Engine {
 			return info.HasFlag(ComponentFlags::Serializable) && !info.HasFlag(ComponentFlags::EntityLevel) && info.GetHostOps() != nullptr;
 		}
 
-		static void AppendFingerprintU32(std::vector<std::byte>& bytes, uint32_t value)
+		// The stream's appenders: each value appended whole, its bytes as the platform stores them, which is the stream's
+		// little-endian order on every supported platform (§16).
+		static_assert(std::endian::native == std::endian::little, "the fingerprint stream appends values' bytes as stored: little endian");
+
+		static void AppendFingerprintRaw(std::vector<std::byte>& bytes, const void* data, size_t size)
 		{
-			for (uint32_t shift = 0; shift < 32; shift += 8)
-				bytes.push_back(static_cast<std::byte>((value >> shift) & 0xffu));
+			const std::byte* first = static_cast<const std::byte*>(data);
+			bytes.insert(bytes.end(), first, first + size);
 		}
 
-		static void AppendFingerprintU64(std::vector<std::byte>& bytes, uint64_t value)
+		static void AppendFingerprintU32(std::vector<std::byte>& bytes, uint32_t value)
 		{
-			for (uint32_t shift = 0; shift < 64; shift += 8)
-				bytes.push_back(static_cast<std::byte>((value >> shift) & 0xffu));
+			AppendFingerprintRaw(bytes, &value, sizeof(value));
 		}
 
 		static void AppendFingerprintText(std::vector<std::byte>& bytes, std::string_view text)
 		{
 			AppendFingerprintU32(bytes, static_cast<uint32_t>(text.size()));
-			const std::span<const std::byte> data = std::as_bytes(std::span<const char>(text.data(), text.size()));
-			bytes.insert(bytes.end(), data.begin(), data.end());
+			AppendFingerprintRaw(bytes, text.data(), text.size());
 		}
 
 		// A location at `pointer`, naming `entity` when it is valid.
@@ -72,9 +82,48 @@ namespace Engine {
 
 		static void PatchFingerprintU32(std::vector<std::byte>& bytes, size_t offset, uint32_t value)
 		{
-			for (uint32_t i = 0; i < 4; ++i)
-				bytes[offset + i] = static_cast<std::byte>((value >> (i * 8)) & 0xffu);
+			std::memcpy(bytes.data() + offset, &value, sizeof(value));
 		}
+
+		// The room a call's byte buffer is given at once: a town citizen's ten-entity subtree streams about 1.4 KB.
+		constexpr size_t InitialFingerprintBytes = 4096;
+
+		// The entity-level components' pools, each looked up once per call (the W71.2 review): every entity holds a name, a
+		// relationship and tags (Scene::CreateEntity), so those pools exist whenever an entity does; the DisabledTag and
+		// UnknownComponentsComponent pools may be absent.
+		struct FingerprintPools
+		{
+			const entt::registry::storage_for_type<NameComponent>* Names = nullptr;
+			const entt::registry::storage_for_type<RelationshipComponent>* Relationships = nullptr;
+			const entt::registry::storage_for_type<TagsComponent>* Tags = nullptr;
+			const entt::registry::storage_for_type<DisabledTag>* Disabled = nullptr;
+			const entt::registry::storage_for_type<UnknownComponentsComponent>* Unknown = nullptr;
+		};
+
+		static FingerprintPools GetFingerprintPools(const entt::registry& registry)
+		{
+			return FingerprintPools{ .Names = registry.storage<NameComponent>(),
+				.Relationships = registry.storage<RelationshipComponent>(),
+				.Tags = registry.storage<TagsComponent>(),
+				.Disabled = registry.storage<DisabledTag>(),
+				.Unknown = registry.storage<UnknownComponentsComponent>() };
+		}
+
+		// A kept registered component and its pool in the call's scene, found once a call (the W71.2 review's finding 5):
+		// the components no entity holds are dropped, so an entity's stream tests only the pools that exist.
+		struct FingerprintComponentPool
+		{
+			const ComponentInfo* Info = nullptr;
+			const entt::sparse_set* Pool = nullptr;
+		};
+
+		// One entity of a stream: its handle and its id (the caller's, so no lookup reads it again).
+		struct FingerprintMember
+		{
+			ConstEntity Entity{};
+			UUID ID{};
+			uint32_t Depth = 0;
+		};
 
 		// One list of names (Include or Exclude) resolved: the registered components it names (by registry index) and the
 		// native ones, sorted.
@@ -135,16 +184,23 @@ namespace Engine {
 		}
 
 		// Appends the stream of one entity (EntityFingerprint.h, layout 1).
-		static Status AppendEntityStream(const EntityFingerprintSources& sources, ConstEntity entity, const EntityFingerprintFilter& filter,
+		static Status AppendEntityStream(const EntityFingerprintSources& sources, const FingerprintPools& pools,
+			std::span<const FingerprintComponentPool> components, ConstEntity entity, UUID id, const EntityFingerprintFilter& filter,
 			std::vector<std::byte>& bytes)
 		{
+			const entt::entity handle = entity.GetHandle();
 			if (filter.Members)
 			{
-				AppendFingerprintText(bytes, entity.GetName());
-				AppendFingerprintU64(bytes, entity.GetComponent<RelationshipComponent>().Parent.GetValue());
-				bytes.push_back(static_cast<std::byte>(entity.IsActiveSelf() ? 1 : 0));
-				const std::span<const std::string> tags = entity.GetTags();
-				AppendFingerprintU32(bytes, static_cast<uint32_t>(tags.size()));
+				AppendFingerprintText(bytes, pools.Names->get(handle).Name);
+				// The parent's id, the active byte and the tag count, in one append.
+				const uint64_t parent = pools.Relationships->get(handle).Parent.GetValue();
+				const std::vector<std::string>& tags = pools.Tags->get(handle).Tags;
+				const uint32_t tagCount = static_cast<uint32_t>(tags.size());
+				std::array<std::byte, sizeof(parent) + 1 + sizeof(tagCount)> tail{};
+				std::memcpy(tail.data(), &parent, sizeof(parent));
+				tail[sizeof(parent)] = static_cast<std::byte>(pools.Disabled == nullptr || !pools.Disabled->contains(handle) ? 1 : 0);
+				std::memcpy(tail.data() + sizeof(parent) + 1, &tagCount, sizeof(tagCount));
+				AppendFingerprintRaw(bytes, tail.data(), tail.size());
 				for (const std::string& tag : tags)
 					AppendFingerprintText(bytes, tag);
 			}
@@ -152,12 +208,13 @@ namespace Engine {
 			const size_t countOffset = bytes.size();
 			AppendFingerprintU32(bytes, 0);
 			uint32_t count = 0;
-			for (const ComponentInfo* info : filter.Components)
+			for (const auto& [info, pool] : components)
 			{
-				const void* object = info->GetHostOps()->GetConst(entity);
-				if (object == nullptr)
+				if (!pool->contains(handle))
 					continue;
-				AppendFingerprintText(bytes, info->GetName());
+				const void* object = pool->value(handle);
+				const std::span<const std::byte> name = info->GetHashName();
+				AppendFingerprintRaw(bytes, name.data(), name.size());
 				Status appended = info->AppendHashBytes(object, bytes);
 				if (!appended)
 				{
@@ -166,7 +223,7 @@ namespace Engine {
 				}
 				++count;
 			}
-			if (const UnknownComponentsComponent* preserved = entity.TryGetComponent<UnknownComponentsComponent>())
+			if (const UnknownComponentsComponent* preserved = pools.Unknown != nullptr && pools.Unknown->contains(handle) ? &pools.Unknown->get(handle) : nullptr)
 			{
 				for (const UnknownComponentData& data : preserved->Components)
 				{
@@ -189,7 +246,6 @@ namespace Engine {
 			{
 				const size_t sizeOffset = bytes.size();
 				AppendFingerprintU32(bytes, 0);
-				const UUID id = entity.GetUUID();
 				if (sources.Physics != nullptr)
 					sources.Physics->AppendEntityState(id, filter.Body, bytes);
 				if (sources.Physics2D != nullptr)
@@ -227,6 +283,7 @@ namespace Engine {
 		std::vector<bool> excluded;
 		ENGINE_TRY(Utils::ResolveFingerprintNames(registry, nativeComponentNames, options.Exclude, "Exclude", excluded, filter.ExcludedPreserved));
 
+		filter.Components.reserve(registry.GetComponents().size());
 		for (const ComponentInfo* info : registry.GetComponents())
 		{
 			if (!Utils::IsFingerprintedComponent(*info))
@@ -257,11 +314,20 @@ namespace Engine {
 				std::format("{} entities requested; at most {} are fingerprinted in one call", entities.size(), MaxFingerprintEntities)));
 		}
 		const Scene& scene = *sources.RuntimeScene;
+		const Utils::FingerprintPools pools = Utils::GetFingerprintPools(scene.GetRegistry());
+		std::vector<Utils::FingerprintComponentPool> components;
+		components.reserve(filter.Components.size());
+		for (const ComponentInfo* info : filter.Components)
+		{
+			if (const entt::sparse_set* pool = info->GetHostOps()->Storage(scene); pool != nullptr && !pool->empty())
+				components.push_back(Utils::FingerprintComponentPool{ .Info = info, .Pool = pool });
+		}
 		std::vector<uint64_t> fingerprints;
 		fingerprints.reserve(entities.size());
 		std::vector<std::byte> bytes;
-		std::vector<std::pair<ConstEntity, uint32_t>> stack;
-		std::vector<std::pair<ConstEntity, uint32_t>> members;
+		bytes.reserve(Utils::InitialFingerprintBytes);
+		std::vector<Utils::FingerprintMember> stack;
+		std::vector<Utils::FingerprintMember> members;
 		for (size_t index = 0; index < entities.size(); ++index)
 		{
 			// An entity pending destruction is read until the flush, as every read of one is (M20; Scene.h), its pending
@@ -273,10 +339,12 @@ namespace Engine {
 				return std::unexpected(Error(ErrorCode::NotFound, std::format("entity {} does not exist", entities[index].ToString()))
 						.WithLocation(Utils::MakeFingerprintLocation(JsonReader::AppendPointer("", index))));
 			}
+			// Every entity holds these (GetFingerprintPools), so a readable one means they exist.
+			ENGINE_CORE_ASSERT(pools.Names != nullptr && pools.Relationships != nullptr && pools.Tags != nullptr, "An entity without its name, relationship or tags");
 			bytes.clear();
 			if (!filter.Subtree)
 			{
-				if (Status appended = Utils::AppendEntityStream(sources, entity, filter, bytes); !appended)
+				if (Status appended = Utils::AppendEntityStream(sources, pools, components, entity, entities[index], filter, bytes); !appended)
 					return std::unexpected(Utils::MakeFingerprintEntityError(std::move(appended).error(), scene, entity, index));
 				fingerprints.push_back(XXH64(std::span<const std::byte>(bytes)));
 				continue;
@@ -285,25 +353,25 @@ namespace Engine {
 			// The members in canonical order: the entity, then its descendants depth-first by sibling order.
 			members.clear();
 			stack.clear();
-			stack.emplace_back(entity, 0U);
+			stack.push_back(Utils::FingerprintMember{ .Entity = entity, .ID = entities[index], .Depth = 0 });
 			while (!stack.empty())
 			{
-				const auto [member, depth] = stack.back();
+				const Utils::FingerprintMember member = stack.back();
 				stack.pop_back();
-				members.emplace_back(member, depth);
-				const std::span<const UUID> children = member.GetChildren();
+				members.push_back(member);
+				const std::vector<UUID>& children = pools.Relationships->get(member.Entity.GetHandle()).Children;
 				for (auto child = children.rbegin(); child != children.rend(); ++child)
 				{
 					if (const ConstEntity found = pending ? scene.FindReadableEntityByID(*child) : scene.FindEntityByID(*child); found.IsReadable())
-						stack.emplace_back(found, depth + 1);
+						stack.push_back(Utils::FingerprintMember{ .Entity = found, .ID = *child, .Depth = member.Depth + 1 });
 				}
 			}
 			Utils::AppendFingerprintU32(bytes, static_cast<uint32_t>(members.size()));
-			for (const auto& [member, depth] : members)
+			for (const Utils::FingerprintMember& member : members)
 			{
-				Utils::AppendFingerprintU32(bytes, depth);
-				if (Status appended = Utils::AppendEntityStream(sources, member, filter, bytes); !appended)
-					return std::unexpected(Utils::MakeFingerprintEntityError(std::move(appended).error(), scene, member, index));
+				Utils::AppendFingerprintU32(bytes, member.Depth);
+				if (Status appended = Utils::AppendEntityStream(sources, pools, components, member.Entity, member.ID, filter, bytes); !appended)
+					return std::unexpected(Utils::MakeFingerprintEntityError(std::move(appended).error(), scene, member.Entity, index));
 			}
 			fingerprints.push_back(XXH64(std::span<const std::byte>(bytes)));
 		}

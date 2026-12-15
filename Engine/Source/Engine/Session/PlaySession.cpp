@@ -535,6 +535,9 @@ namespace Engine {
 		bool MusicHeld = false;
 		// M19: the native module's runtime (NativeWorld.h), in Play with PlaySessionSpecification::Native; null otherwise.
 		Scope<NativeWorld> Native{};
+		// M71: the module's component registry names, in registration order, for fingerprint filters
+		// (ComputeEntityFingerprints); kept from the start, so a call copies none (the W71.2 review).
+		std::vector<std::string> NativeComponentNames{};
 		// M22 (C22.1, Docs/Decisions/0033-m22-contract.md decision 3): the UiLayout and FrameUiLayout phases' layouts, and
 		// (C22.2, decisions 24 and 30) the UiInput phase's interaction state, with the Ui settings' commands it reads.
 		UiSystem Ui{};
@@ -2254,6 +2257,8 @@ namespace Engine {
 		{
 			ENGINE_TRY(Utils::CanonicalizeNativeScene(*state.RuntimeScene, *specification.Native));
 			ENGINE_TRY_ASSIGN(state.Native, NativeWorld::Create(specification.Native));
+			for (const NativeTypeInfo& type : state.Native->GetTypes().GetComponents())
+				state.NativeComponentNames.push_back(type.RegistryName);
 		}
 		// M50 (decision 3C): the start islands, placed once the start document passed its checks, each placement checking the
 		// cap itself, so they are created, bodied and started with the world (ActivationTick 0); their OnSubSceneLoaded runs in
@@ -2891,13 +2896,8 @@ namespace Engine {
 	Result<std::vector<uint64_t>> PlaySession::ComputeEntityFingerprints(std::span<const UUID> entities, const EntityFingerprintOptions& options) const
 	{
 		const State& state = *m_State;
-		std::vector<std::string> nativeNames;
-		if (state.Native != nullptr)
-		{
-			for (const NativeTypeInfo& type : state.Native->GetTypes().GetComponents())
-				nativeNames.push_back(type.RegistryName);
-		}
-		ENGINE_TRY_ASSIGN(const EntityFingerprintFilter filter, ResolveEntityFingerprintFilter(state.RuntimeScene->GetTypeRegistry(), nativeNames, options));
+		ENGINE_TRY_ASSIGN(const EntityFingerprintFilter filter,
+			ResolveEntityFingerprintFilter(state.RuntimeScene->GetTypeRegistry(), state.NativeComponentNames, options));
 		const EntityFingerprintSources sources{ .RuntimeScene = state.RuntimeScene.get(), .Physics = state.Physics.get(), .Physics2D = state.Physics2D.get() };
 		return Engine::ComputeEntityFingerprints(sources, entities, filter);
 	}

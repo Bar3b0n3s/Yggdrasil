@@ -30,8 +30,9 @@
 //     minified JSON text, length-prefixed; (c) unless Body is None: a u32 byte count and the entity's physics bytes
 //     (PhysicsSystem::AppendEntityState, then Physics2DSystem::AppendEntityState, through PhysicsStateSink).
 //   - A subtree's stream: a u32 member count, then for each member in canonical order (the entity, then its descendants
-//     depth-first by sibling order; disabled members kept, members pending destruction not) its depth below the root (u32)
-//     and its entity stream; one XXH64 of the whole.
+//     depth-first by sibling order; disabled members kept, members pending destruction not, unless the root itself is
+//     pending: then its pending subtree is read until the flush) its depth below the root (u32) and its entity stream; one
+//     XXH64 of the whole.
 // What it reads: the components as they are now, and bodies as the last physics step left them, as the world hash at a tick
 // boundary does (a body whose component was added this tick before PhysicsPreStep has no part yet).
 //
@@ -102,8 +103,8 @@ namespace Engine {
 	// The fingerprints of `entities` under `filter`, in order. An entity pending destruction is read until the flush, as every
 	// read of one is (Scene.h), with its pending descendants; a live entity's subtree leaves pending members out. Errors:
 	// InvalidArgument for more than MaxFingerprintEntities entities; NotFound for an entity that does not exist, located at
-	// "/<index>"; Validation for a
-	// non-finite value, naming the entity, its component and the field, located at "/<index>/Components/<Name>/<field>".
+	// "/<index>"; Validation for a non-finite value, naming the entity, its component and the field, located at
+	// "/<index>/Components/<Name>/<field>".
 	[[nodiscard]] Result<std::vector<uint64_t>> ComputeEntityFingerprints(const EntityFingerprintSources& sources, std::span<const UUID> entities,
 		const EntityFingerprintFilter& filter);
 

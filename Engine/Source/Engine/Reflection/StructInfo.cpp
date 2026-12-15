@@ -8,7 +8,9 @@
 
 #include <nlohmann/json.hpp>
 
+#include <array>
 #include <format>
+#include <utility>
 
 namespace Engine {
 
@@ -59,22 +61,59 @@ namespace Engine {
 
 	Status StructInfo::AppendHashBytes(const void* object, std::vector<std::byte>& bytes) const
 	{
+		// A run of in-place scalars is gathered here and appended at once (the W71.2 review): one append for a struct of
+		// scalars, never a Status a scalar.
+		constexpr size_t RunBytes = 128;
+		std::array<std::byte, RunBytes> run{};
+		size_t used = 0;
+		const std::byte* base = static_cast<const std::byte*>(object);
 		for (const HashPlanStep& step : m_HashPlan)
 		{
-			Status appended = Utils::AppendHashBytes(*step.Type, step.Field->GetAddress(object), bytes);
+			const void* field = step.InPlace ? base + step.Offset : step.Field->GetAddress(object);
+			if (step.InPlace && Utils::IsHashScalarKind(step.Kind))
+			{
+				if (RunBytes - used < Utils::MaxHashScalarBytes)
+					Utils::AppendHashRaw(bytes, run.data(), std::exchange(used, size_t{ 0 }));
+				const size_t written = Utils::WriteHashScalar(step.Kind, step.Type->GetOps(), field, run.data() + used);
+				if (written != Utils::HashScalarNotFinite)
+				{
+					used += written;
+					continue;
+				}
+				Status refused = Utils::AppendHashScalar(step.Kind, step.Type->GetOps(), field, bytes);
+				return std::unexpected(Utils::PrependPointer(std::move(refused).error(), JsonReader::AppendPointer("", step.Field->GetName())));
+			}
+			if (used != 0)
+				Utils::AppendHashRaw(bytes, run.data(), std::exchange(used, size_t{ 0 }));
+			Status appended = Utils::AppendHashBytes(*step.Type, field, bytes);
 			if (!appended)
 				return std::unexpected(Utils::PrependPointer(std::move(appended).error(), JsonReader::AppendPointer("", step.Field->GetName())));
 		}
+		if (used != 0)
+			Utils::AppendHashRaw(bytes, run.data(), used);
 		return {};
 	}
 
 	void StructInfo::BuildHashPlan()
 	{
 		m_HashPlan.clear();
+		m_HashName.clear();
+		Utils::AppendHashText(m_HashName, m_Name);
+		// One default object measures every stored field's offset: a member's offset is the same in every object of its
+		// type (no reflected type has a virtual base).
+		const ObjectPtr probe = m_Type != nullptr && m_Type->HasOps() ? m_Type->GetOps().Create() : ObjectPtr(nullptr, [](void* /*object*/) {});
+		const std::byte* base = static_cast<const std::byte*>(probe.get());
 		for (const Scope<FieldInfo>& field : m_Fields)
 		{
-			if (field->IsStored() && field->GetMeta().Serialized)
-				m_HashPlan.push_back(HashPlanStep{ .Field = field.get(), .Type = &field->GetType() });
+			if (!field->IsStored() || !field->GetMeta().Serialized)
+				continue;
+			HashPlanStep step{ .Field = field.get(), .Type = &field->GetType(), .Kind = field->GetType().GetKind() };
+			if (base != nullptr)
+			{
+				step.Offset = static_cast<size_t>(static_cast<const std::byte*>(field->GetAddress(static_cast<const void*>(base))) - base);
+				step.InPlace = true;
+			}
+			m_HashPlan.push_back(step);
 		}
 	}
 

@@ -759,98 +759,16 @@ namespace Engine {
 			return Json(std::move(result));
 		}
 
-		static void AppendHashU32(std::vector<std::byte>& bytes, uint32_t value)
-		{
-			for (uint32_t shift = 0; shift < 32; shift += 8)
-				bytes.push_back(static_cast<std::byte>((value >> shift) & 0xffu));
-		}
-
-		static void AppendHashU64(std::vector<std::byte>& bytes, uint64_t value)
-		{
-			for (uint32_t shift = 0; shift < 64; shift += 8)
-				bytes.push_back(static_cast<std::byte>((value >> shift) & 0xffu));
-		}
-
-		static void AppendHashText(std::vector<std::byte>& bytes, std::string_view text)
-		{
-			AppendHashU32(bytes, static_cast<uint32_t>(text.size()));
-			const std::span<const std::byte> data = std::as_bytes(std::span<const char>(text.data(), text.size()));
-			bytes.insert(bytes.end(), data.begin(), data.end());
-		}
-
-		// The bit patterns of `count` floats at `values`; a non-finite one fails at its index ("/1"), or at the value itself
-		// for a single float.
-		static Status AppendHashFloats(std::vector<std::byte>& bytes, const float* values, size_t count)
-		{
-			for (size_t i = 0; i < count; ++i)
-			{
-				if (!std::isfinite(values[i]))
-					return std::unexpected(MakeLocatedValidationError(count == 1 ? std::string() : JsonReader::AppendPointer("", i), "must be finite"));
-				AppendHashU32(bytes, std::bit_cast<uint32_t>(values[i]));
-			}
-			return {};
-		}
-
 		Status AppendHashBytes(const TypeInfo& type, const void* object, std::vector<std::byte>& bytes)
 		{
 			const TypeOps& ops = type.GetOps();
-			switch (type.GetKind())
+			const FieldType kind = type.GetKind();
+			if (IsHashScalarKind(kind))
+				return AppendHashScalar(kind, ops, object, bytes);
+			switch (kind)
 			{
-				case FieldType::Bool:
-					bytes.push_back(static_cast<std::byte>(*static_cast<const bool*>(object) ? 1 : 0));
-					return {};
-				case FieldType::Int32:
-					AppendHashU32(bytes, std::bit_cast<uint32_t>(*static_cast<const int32_t*>(object)));
-					return {};
-				case FieldType::UInt32:
-					AppendHashU32(bytes, *static_cast<const uint32_t*>(object));
-					return {};
-				case FieldType::Float:
-					return AppendHashFloats(bytes, static_cast<const float*>(object), 1);
-				case FieldType::Vec2:
-				{
-					const glm::vec2& value = *static_cast<const glm::vec2*>(object);
-					const std::array<float, 2> values = { value.x, value.y };
-					return AppendHashFloats(bytes, values.data(), values.size());
-				}
-				case FieldType::Vec3:
-				case FieldType::Color3:
-				{
-					const glm::vec3& value = *static_cast<const glm::vec3*>(object);
-					const std::array<float, 3> values = { value.x, value.y, value.z };
-					return AppendHashFloats(bytes, values.data(), values.size());
-				}
-				case FieldType::Vec4:
-				case FieldType::Color4:
-				{
-					const glm::vec4& value = *static_cast<const glm::vec4*>(object);
-					const std::array<float, 4> values = { value.x, value.y, value.z, value.w };
-					return AppendHashFloats(bytes, values.data(), values.size());
-				}
-				case FieldType::Quat:
-				{
-					const glm::quat& value = *static_cast<const glm::quat*>(object);
-					const std::array<float, 4> values = { value.x, value.y, value.z, value.w };
-					return AppendHashFloats(bytes, values.data(), values.size());
-				}
-				case FieldType::Bool3:
-				{
-					const glm::bvec3& value = *static_cast<const glm::bvec3*>(object);
-					for (glm::length_t i = 0; i < 3; ++i)
-						bytes.push_back(static_cast<std::byte>(value[i] ? 1 : 0));
-					return {};
-				}
 				case FieldType::String:
 					AppendHashText(bytes, *static_cast<const std::string*>(object));
-					return {};
-				case FieldType::EntityRef:
-					AppendHashU64(bytes, static_cast<const UUID*>(object)->GetValue());
-					return {};
-				case FieldType::AssetRef:
-					AppendHashU64(bytes, ops.Read(object).AsUUID().GetValue());
-					return {};
-				case FieldType::Enum:
-					AppendHashU64(bytes, static_cast<uint64_t>(ops.Read(object).AsEnum()));
 					return {};
 				case FieldType::Variant:
 				{
@@ -898,6 +816,21 @@ namespace Engine {
 				}
 				case FieldType::Struct:
 					return type.GetStruct()->AppendHashBytes(object, bytes);
+				case FieldType::Bool:
+				case FieldType::Int32:
+				case FieldType::UInt32:
+				case FieldType::Float:
+				case FieldType::Vec2:
+				case FieldType::Vec3:
+				case FieldType::Vec4:
+				case FieldType::Quat:
+				case FieldType::Color3:
+				case FieldType::Color4:
+				case FieldType::Bool3:
+				case FieldType::EntityRef:
+				case FieldType::AssetRef:
+				case FieldType::Enum:
+					break; // AppendHashScalar's, above
 			}
 			return {};
 		}

@@ -478,8 +478,8 @@ class PerfTests(unittest.TestCase):
 
     def test_the_replay_part_fingerprints_a_town_against_its_two_budgets(self) -> None:
         """M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decision 3J): the fingerprint town, its
-        script, its two metrics interleaved with the call-free chunks, and their budgets after M66's (phase 14's
-        ledger)."""
+        script, its two metrics, the call's in-script time, interleaved with the call-free chunks, and their budgets
+        after M66's (phase 14's ledger)."""
         self.assertEqual(perf.BUDGETS[Perf.FINGERPRINT_TOWN_METRIC], 0.5)
         self.assertEqual(perf.BUDGETS[Perf.FINGERPRINT_LENS_METRIC], 0.05)
         budgets = list(perf.BUDGETS)
@@ -508,26 +508,52 @@ class PerfTests(unittest.TestCase):
         self.assertIn("for index = 0, 249 do", source)
         self.assertIn("table.move(self.Citizens, 1, 12, 1, {})", source)
         self.assertEqual(Perf.FINGERPRINT_MODES, ("None", "Town275", "Lens12"))
+        # The call itself is timed in the script (the W71.2 review, the lead's approval of decision 3J's method).
+        self.assertIn("local started = Time.GetRealTime()", source)
+        self.assertIn("self.CallSeconds += Time.GetRealTime() - started", source)
 
         class FakeEditor:
-            def __init__(self) -> None:
+            def __init__(self, missed_call: bool = False) -> None:
                 self.calls: list[str] = []
                 self.modes: list[str] = []
+                self.steps: list[int] = []
+                self.missed_call = missed_call
 
             def call(self, method: str, params: dict[str, Any], timeout: float) -> dict[str, Any]:
                 self.calls.append(method)
+                if method == "play.step":
+                    self.steps.append(params["ticks"])
+                    return {"ticks": params["ticks"]}
+                if method == "script.eval" and params["code"] == Perf.FINGERPRINT_READ_CODE:
+                    calls = 0 if self.modes[-1] == "None" else self.steps[-1] - int(self.missed_call)
+                    return {"value": {"Seconds": 0.0003 * calls, "Calls": calls}}
                 if method == "script.eval":
                     self.modes.append(params["code"].split('"')[-2])
-                return {"ticks": params["ticks"]} if method == "play.step" else {}
+                return {}
 
         capture = Perf.Capture(Console(json_mode=True), engine_client, "none")
         editor = FakeEditor()
         capture.fingerprint(editor)
         self.assertEqual(editor.modes, list(Perf.FINGERPRINT_MODES) * Perf.SCENE_CHUNKS)
+        # The warm-up lets the props come to rest before the first chunk.
+        self.assertEqual(editor.steps[0], Perf.FINGERPRINT_WARM_UP_TICKS)
+        self.assertEqual(editor.steps[1:], [Perf.SCENE_CHUNK_TICKS] * (len(Perf.FINGERPRINT_MODES) * Perf.SCENE_CHUNKS))
         self.assertEqual([metric.name for metric in capture.metrics],
                          [Perf.FINGERPRINT_TOWN_METRIC, Perf.FINGERPRINT_LENS_METRIC])
+        # Each metric is the script's call time per tick, never a play.step difference.
+        for metric in capture.metrics:
+            self.assertAlmostEqual(metric.median, 0.3)
         self.assertEqual(editor.calls[-1], "play.stop")
         self.assertEqual(capture.warnings, [])
+
+        # A chunk whose call count is not its tick count makes both metrics a warning.
+        missed = Perf.Capture(Console(json_mode=True), engine_client, "none")
+        missed_editor = FakeEditor(missed_call=True)
+        missed.fingerprint(missed_editor)
+        self.assertEqual(missed.metrics, [])
+        self.assertEqual(len(missed.warnings), 2)
+        self.assertTrue(all("times in" in warning for warning in missed.warnings))
+        self.assertEqual(missed_editor.calls[-1], "play.stop")
 
     def test_the_water_part_floats_64_four_pontoon_boats_against_its_budget(self) -> None:
         """M47 (Docs/Decisions/0065-m47-water.md decision 3): water/Buoyancy64/tickMs's scene and budget."""

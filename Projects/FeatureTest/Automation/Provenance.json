@@ -10196,7 +10196,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Fingerprints/Fingerprints.test.luau",
-			"XXH64": "5fff72c8b8152d1a",
+			"XXH64": "ea77f3f000b5d033",
 			"Method": "script.write",
 			"RequestId": 5,
 			"Client": "batch",

@@ -277,6 +277,11 @@ namespace Engine {
 			CHECK(GetEntityState(physics, setup.Meadow, FingerprintBody::Pose) == meadowPose);
 			// An entity without physics state has none.
 			CHECK(GetEntityState(physics, UUID(0x71ull), FingerprintBody::Full).empty());
+			// Only the world hash's and a Full fingerprint's sinks write state, so the appenders skip its reads for Pose.
+			std::vector<std::byte> unused;
+			CHECK(PhysicsStateSink(PhysicsStateSinkMode::WorldHash, unused).WritesState());
+			CHECK(PhysicsStateSink(PhysicsStateSinkMode::Full, unused).WritesState());
+			CHECK_FALSE(PhysicsStateSink(PhysicsStateSinkMode::Pose, unused).WritesState());
 		}
 
 		TEST_CASE("Physics2DSystem: an entity's state holds its 2D bodies' parts, without its id")

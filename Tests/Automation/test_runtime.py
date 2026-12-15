@@ -28,11 +28,12 @@ TINY_GAME_ENTITIES = 3
 class RuntimeTests(AutomationTestCase):
     """Exported builds of the tiny game, and the bare Runtime."""
 
-    def export_game(self, lockstep_ticks: int = 0, with_physics: bool = False) -> tuple[Path, str]:
+    def export_game(self, lockstep_ticks: int = 0, with_physics: bool = False, label: str = "") -> tuple[Path, str]:
         """Exports the tiny game (a fresh project) and returns its executable; the exporting editor is shut down first.
         With `lockstep_ticks`, the editor first plays the game in lockstep with its default seed for that many ticks and
         the state hash it reached is returned too (empty otherwise). With `with_physics`, the scene also holds a static
-        Ground box whose top face is at y = 0 and a dynamic Ball of radius 0.5 whose centre is at y = 1."""
+        Ground box whose top face is at y = 0 and a dynamic Ball of radius 0.5 whose centre is at y = 1. A non-empty
+        `label` is the export's build label."""
         client = self.connect(self.start_editor())
         self.create_project(client, TINY_GAME_NAME)
         build_tiny_game(client)
@@ -49,7 +50,7 @@ class RuntimeTests(AutomationTestCase):
             client.call("play.start", {"lockstep": True})
             state_hash = client.call("play.step", {"ticks": lockstep_ticks, "render": "none"})["stateHash"]
             client.call("play.stop")
-        executable = exported_executable(export_tiny_game(client))
+        executable = exported_executable(export_tiny_game(client, label=label))
         client.call("session.shutdown")
         self.editors[-1].wait()
         return executable, state_hash
@@ -121,10 +122,11 @@ class RuntimeTests(AutomationTestCase):
     def test_runtime_automation_subset(self) -> None:
         if not self.require_gpu():
             return
-        executable, editor_hash = self.export_game(lockstep_ticks=STEPPED_TICKS)
+        executable, editor_hash = self.export_game(lockstep_ticks=STEPPED_TICKS, label="demo")
         # --paused: the session waits at tick 0, so the client starts from a known tick.
         arguments = ["--headless", "--automation", "--paused", *GPU_EDITOR_ARGUMENTS]
-        game = engine_client.launch_editor(executable, arguments, self.directory / "Automated", TINY_GAME_NAME)
+        user_data = self.directory / "Automated"
+        game = engine_client.launch_editor(executable, arguments, user_data, TINY_GAME_NAME)
         self.editors.append(game)
         client = self.connect(game)
         info = client.call("session.info")
@@ -133,7 +135,11 @@ class RuntimeTests(AutomationTestCase):
         # M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decision 3I): the Runtime names what its
         # Game.json stamped, never a development build.
         self.assertEqual((info["project"]["version"], info["project"]["label"], info["project"]["development"]),
-                         ("1.0.0", "", False))
+                         ("1.0.0", "demo", False))
+        # Its scripts read the same (decision 3G): the Runtime's environment, the session's project version.
+        read = "local g = Application.GetGameVersion() return {g.Version, g.Label, g.Development}"
+        self.assertEqual(client.call("script.eval", {"context": "play", "code": read})["value"],
+                         ["1.0.0", "demo", False])
         self.assertTrue(info["readOnly"])
         # The game's scene, its only one (Docs/Decisions/0026-m16-contract.md, friction S2-03).
         self.assertFalse(info["scene"]["dirty"])
@@ -188,6 +194,9 @@ class RuntimeTests(AutomationTestCase):
         self.assertEqual(client.call("session.info")["playState"], "Play")
         client.call("session.shutdown")
         self.assertEqual(game.wait(), EXIT_SUCCESS, game.output())
+        # The log's start line names the game's version and label (decision 3I), below the game's user-data folder.
+        log = user_data / TINY_GAME_NAME / "Logs" / f"{TINY_GAME_NAME}.log"
+        self.assertIn(f"Starting {TINY_GAME_NAME} 1.0.0 (demo) (", log.read_text(encoding="utf-8", errors="replace"))
 
     def test_runtime_audio_stats_reports_the_game_voices(self) -> None:
         # M12 (Docs/Decisions/0015-m12-decisions.md): audio.stats is in the Runtime subset (§13.5). The game plays a

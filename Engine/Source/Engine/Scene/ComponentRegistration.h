@@ -64,6 +64,12 @@ namespace Engine {
 			scene.CollectCanonical<T>(out);
 		}
 
+		template<typename T>
+		const entt::sparse_set* StorageComponentOp(const Scene& scene)
+		{
+			return scene.GetRegistry().storage<T>();
+		}
+
 		// The ECS operations of component type T, built on Entity's templates. A constant, not mutable state.
 		template<typename T>
 		inline constexpr ComponentHostOps ComponentHostOpsFor = {
@@ -75,6 +81,7 @@ namespace Engine {
 			.Remove = &RemoveComponentOp<T>,
 			.Patch = &PatchComponentOp<T>,
 			.CollectCanonical = &CollectCanonicalComponentOp<T>,
+			.Storage = &StorageComponentOp<T>,
 		};
 
 	}

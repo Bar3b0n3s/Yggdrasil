@@ -21,6 +21,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <format>
 #include <optional>
@@ -529,15 +530,25 @@ namespace Engine {
 		{
 			if (!fingerprints)
 				return Lua::RaiseError(call, fingerprints.error());
+			// FormatEntityFingerprint's 16 lowercase hex digits, pushed from the stack (no heap string per entity; the W71.2
+			// review).
+			const auto push = [&call](uint64_t fingerprint)
+			{
+				constexpr std::string_view Digits = "0123456789abcdef";
+				std::array<char, 16> text{};
+				for (size_t i = 0; i < text.size(); ++i)
+					text[i] = Digits[(fingerprint >> ((text.size() - 1 - i) * 4)) & 0xfu];
+				lua_pushlstring(call.State, text.data(), text.size());
+			};
 			if (single)
 			{
-				Lua::PushString(call, FormatEntityFingerprint(fingerprints->front()));
+				push(fingerprints->front());
 				return 1;
 			}
 			lua_createtable(call.State, static_cast<int>(fingerprints->size()), 0);
 			for (size_t i = 0; i < fingerprints->size(); ++i)
 			{
-				Lua::PushString(call, FormatEntityFingerprint((*fingerprints)[i]));
+				push((*fingerprints)[i]);
 				lua_rawseti(call.State, -2, static_cast<int>(i + 1));
 			}
 			return 1;

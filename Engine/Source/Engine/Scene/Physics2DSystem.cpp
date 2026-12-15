@@ -482,6 +482,9 @@ namespace Engine {
 		// RigidBody2D's or an implicit static one) before the implicit sensor body.
 		constexpr std::array<PhysicsBodyOrigin, 3> Body2DOrigins = { PhysicsBodyOrigin::RigidBody, PhysicsBodyOrigin::ImplicitStatic,
 			PhysicsBodyOrigin::ImplicitSensor };
+		// In enumerator order, so an owner's entries of State::BodiesByOwner (ordered by owner, then origin) walk in this
+		// order from the first (Append2DBodiesPart, M71).
+		static_assert(std::ranges::is_sorted(Body2DOrigins) && Body2DOrigins.front() == PhysicsBodyOrigin{}, "Body2DOrigins must be the first origins in enumerator order");
 
 	}
 
@@ -2760,21 +2763,27 @@ namespace Engine {
 
 	void Physics2DSystem::State::Append2DBodiesPart(UUID owner, PhysicsStateSink& sink) const
 	{
-		for (const PhysicsBodyOrigin origin : Utils::Body2DOrigins)
+		// The owner's bodies in Body2DOrigins order: one walk of its entries (the map orders them by origin) rather than a
+		// lookup each; under a Pose sink, no velocity or sleep read (M71, the W71.2 review).
+		for (auto found = BodiesByOwner.lower_bound({ owner, Utils::Body2DOrigins.front() });
+			found != BodiesByOwner.end() && found->first.first == owner && found->first.second <= Utils::Body2DOrigins.back(); ++found)
 		{
-			const Physics2DBodyEntry* entry = FindOwnedBody(owner, origin);
+			const Physics2DBodyEntry* entry = FindBody(found->second);
 			if (entry == nullptr)
 				continue;
 			const Physics2DPose pose = World->GetPose(entry->Handle);
-			const glm::vec2 linear = World->GetLinearVelocity(entry->Handle);
 			sink.Owner(owner);
 			sink.PoseFloat(pose.Position.x);
 			sink.PoseFloat(pose.Position.y);
 			sink.PoseFloat(pose.Angle);
-			sink.StateFloat(linear.x);
-			sink.StateFloat(linear.y);
-			sink.StateFloat(World->GetAngularVelocity(entry->Handle));
-			sink.StateByte(World->IsSleeping(entry->Handle) ? 1 : 0);
+			if (sink.WritesState())
+			{
+				const glm::vec2 linear = World->GetLinearVelocity(entry->Handle);
+				sink.StateFloat(linear.x);
+				sink.StateFloat(linear.y);
+				sink.StateFloat(World->GetAngularVelocity(entry->Handle));
+				sink.StateByte(World->IsSleeping(entry->Handle) ? 1 : 0);
+			}
 		}
 	}
 

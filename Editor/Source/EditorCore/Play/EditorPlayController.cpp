@@ -196,6 +196,8 @@ namespace Engine {
 		uint64_t ImportEventCursor = 0;
 		ScriptErrorStream Errors{};
 		ScriptEnvironment Environment{ .IsEditor = true, .Version = std::string(EngineVersionString) };
+		// M71 (decision 3G): this editor's build as scripts read it, formatted once (the W71.3 review).
+		std::string BuildText = FormatBuildId(GetBuildId());
 		uint64_t ReplayInputSerial = 0;
 		ClientId RecordingOwner = NoClient;
 		EditorFeatureTestHost* TestOwner = nullptr; // borrowed exclusive lease, released before controller destruction
@@ -239,7 +241,7 @@ namespace Engine {
 			game.Label.clear();
 			game.Development = true;
 			game.EngineVersion = result.Version;
-			game.Build = FormatBuildId(GetBuildId());
+			game.Build = BuildText;
 			game.SetVersion(Editor->HasProject() ? std::string_view(Editor->GetProject().GetSettings().Export.Version) : std::string_view());
 			return result;
 		}
