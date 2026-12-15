@@ -204,22 +204,6 @@ namespace Engine {
 			return RenderedPose{ .Matrix = ComposeMatrix(glm::vec3(translation), rotation, scale), .Translation = translation };
 		}
 
-		// M68 (decision 3C): the StaticCellSize cell of a foliage's precise translation, floor(translation / StaticCellSize) per
-		// axis (exact: a division by a power of two), a non-finite coordinate in cell 0 and a huge one clamped to the int32 range.
-		static glm::ivec3 ComputeFoliageCell(const glm::dvec3& translation)
-		{
-			const auto coordinate = [](double value)
-			{
-				if (!std::isfinite(value))
-					return 0;
-				const double cell = std::floor(value / static_cast<double>(StaticCellSize));
-				constexpr double Lowest = static_cast<double>(std::numeric_limits<int32_t>::min());
-				constexpr double Highest = static_cast<double>(std::numeric_limits<int32_t>::max());
-				return static_cast<int32_t>(std::clamp(cell, Lowest, Highest));
-			};
-			return glm::ivec3(coordinate(translation.x), coordinate(translation.y), coordinate(translation.z));
-		}
-
 		// M68 (decision 3C): `pose` in the render space of `origin`: its matrix with the translation less `origin`, rounded once.
 		static glm::mat4 ToRelativeMatrix(const RenderedPose& pose, const glm::dvec3& origin)
 		{
@@ -874,7 +858,7 @@ namespace Engine {
 				if (!IsEffectivelyEnabled(entity) || !foliage.Instances.IsValid())
 					continue;
 				const RenderedPose pose = ComputeRenderedPose(entity, request.Alpha);
-				const glm::ivec3 cell = ComputeFoliageCell(pose.Translation);
+				const glm::ivec3 cell = ComputeStaticCell(pose.Translation);
 				FoliageItem item{ .Entity = entity.GetUUID(), .Instances = foliage.Instances.GetHandle(), .World = ToRelativeMatrix(pose, glm::dvec3(cell) * static_cast<double>(StaticCellSize)), .Layers = {} };
 				item.Cell = cell;
 				item.Layers.reserve(foliage.Layers.size());

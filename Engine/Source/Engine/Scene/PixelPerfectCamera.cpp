@@ -22,11 +22,6 @@ namespace Engine {
 			return edgePixels / pixelsPerUnit + halfExtent;
 		}
 
-		static float SnapToPixelGrid(float coordinate, float halfExtent, double pixelsPerUnit)
-		{
-			return static_cast<float>(SnapToPixelGridPrecise(static_cast<double>(coordinate), halfExtent, pixelsPerUnit));
-		}
-
 	}
 
 	PixelPerfectView ComputePixelPerfectView(const PixelPerfectCameraComponent& camera, const glm::vec3& position)
@@ -43,18 +38,17 @@ namespace Engine {
 			.SceneHeight = camera.ReferenceHeight,
 			.PixelArt = true,
 			.LetterboxColor = camera.LetterboxColor };
-		// The half extents of the view in world units, as the orthographic projection takes them (a float half height).
+		// The half height of the view in world units, as the orthographic projection takes it (a float).
 		view.OrthographicSize = static_cast<float>(camera.ReferenceHeight) / (2.0f * camera.PixelsPerUnit);
-		const float halfWidth = static_cast<float>(camera.ReferenceWidth) / (2.0f * camera.PixelsPerUnit);
-		const double pixelsPerUnit = camera.PixelsPerUnit;
-		view.Position = glm::vec3(Utils::SnapToPixelGrid(position.x, halfWidth, pixelsPerUnit),
-			Utils::SnapToPixelGrid(position.y, view.OrthographicSize, pixelsPerUnit), position.z);
+		// M68 (decision 3H): the one snap, SnapPixelPerfectPosition's, rounded once (z, a float, passes through exactly).
+		view.Position = glm::vec3(SnapPixelPerfectPosition(camera, glm::dvec3(position)));
 		return view;
 	}
 
 	glm::dvec3 SnapPixelPerfectPosition(const PixelPerfectCameraComponent& camera, const glm::dvec3& position)
 	{
-		// ComputePixelPerfectView's half extents and snap, in double from the precise position.
+		// The view's half extents in world units, as the orthographic projection takes them (float), and the snap in double
+		// from the precise position.
 		const float orthographicSize = static_cast<float>(camera.ReferenceHeight) / (2.0f * camera.PixelsPerUnit);
 		const float halfWidth = static_cast<float>(camera.ReferenceWidth) / (2.0f * camera.PixelsPerUnit);
 		const double pixelsPerUnit = camera.PixelsPerUnit;

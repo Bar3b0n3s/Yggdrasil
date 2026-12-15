@@ -115,8 +115,8 @@ namespace Engine {
 		[[nodiscard]] virtual std::optional<glm::vec3> GetExtractedPosition(UUID entity) const = 0;
 		// M68 (decision 3L): the entity's rendered origin in the last render snapshot (its camera, mesh item, static item or text,
 		// as GetExtractedPosition searches) projected through that snapshot's camera with the vertex shader's float operations in
-		// render space: x and y in scene pixels (top-left origin), z its view depth; empty when it is not drawn or lies at or
-		// behind the camera's plane.
+		// render space (ProjectRenderSpacePoint): x and y in scene pixels (top-left origin), z its view depth; empty when it is
+		// not drawn or lies nearer than the camera's near plane (the view's own camera always does).
 		[[nodiscard]] virtual std::optional<glm::vec3> GetProjectedPosition(UUID entity) const = 0;
 		virtual void OnDebugBreak() = 0;
 	};

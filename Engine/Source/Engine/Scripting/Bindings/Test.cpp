@@ -860,10 +860,10 @@ namespace Engine {
 				.Function("GetLastExtraction", Utils::GetLastExtraction, "() -> TestExtraction", "Read the last completed render extraction.", pure)
 				.Function("GetExtractedPosition", Utils::GetExtractedPosition, "(entity: Entity) -> vector?", "Read an entity's position in the last render snapshot.", pure)
 				.Function("GetProjectedPosition", Utils::GetProjectedPosition, "(entity: Entity) -> vector?",
-					"Read where an entity's rendered origin (its camera, mesh, static mesh or text) lies on screen in the last render snapshot: x and "
-					"y in scene pixels from the top-left corner and z its distance along the view, projected in render space with the vertex "
-					"shader's float operations, so a suite measures how steadily an object draws far from the origin; nil when it is not drawn or "
-					"lies behind the camera.",
+					"Read where an entity's rendered origin (its mesh, static mesh or text) lies on screen in the last render snapshot: x and y in "
+					"scene pixels from the top-left corner and z its distance along the view, projected in render space with the vertex shader's "
+					"float operations, so a suite measures how steadily an object draws far from the origin; nil when it is not drawn or lies "
+					"nearer than the camera's near plane.",
 					pure)
 				.Function("GetScriptErrors", Utils::GetScriptErrors, "(since: number?) -> {ScriptError}", std::format("Read the current scene's VM's error occurrences newer than an exclusive error cursor; claimed errors remain visible. The VM keeps the {} distinct errors with the latest occurrences. A scene transition (Scene.Load, Scene.Reload) replaces the VM, so the next scene's list starts empty: an error the previous scene raised, in the transition's frame too, is read only by a case that ran in that scene (the case that requested the transition reads those raised before it returned), and the suite's scriptErrors count in the run's report counts it.", MaxScriptErrorEntries), pure)
 				.Function("GetAudioClipDigest", Utils::GetAudioClipDigest, "(clip: AssetRef) -> string",

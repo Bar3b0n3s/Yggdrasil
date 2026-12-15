@@ -20,7 +20,9 @@ namespace Engine {
 		const glm::vec4 position(point, 1.0f);
 		const float depth = -(camera.View * position).z;
 		const glm::vec4 clip = (camera.Projection * camera.View) * position;
-		if (!(depth > 0.0f) || !(clip.w != 0.0f))
+		// The near plane clips what lies nearer (the camera's own position included, whose depth is a rounding residual of
+		// either sign), so the vertex stage never draws it.
+		if (!(depth > 0.0f) || !(depth >= camera.NearClip) || !(clip.w != 0.0f))
 			return std::nullopt;
 		const glm::vec3 projected((clip.x / clip.w * 0.5f + 0.5f) * static_cast<float>(camera.ViewportWidth),
 			(0.5f - clip.y / clip.w * 0.5f) * static_cast<float>(camera.ViewportHeight), depth);

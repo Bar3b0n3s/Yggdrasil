@@ -72,14 +72,14 @@
 // reviewed by their contract owner; no member here changes meaning, but for M68's one reviewed change of meaning below.
 //
 // Render space (M68, Docs/Decisions/0092-m68-camera-relative-rendering.md decisions 3B to 3D, amending ADR 0012 decision 6's
-// rule; Architecture §8.2): every position and matrix of a snapshot's own members is relative to its Origin, a double that
+// rule): every position and matrix of a snapshot's own members is relative to its Origin, a double that
 // render extraction snaps to the RenderOriginGrid (SelectRenderOrigin): the camera (View, Position, PreviousViewProjection),
 // every item's World, PreviousWorld, JointPalette and Position, DebugDraw, AnnotationDraw, the Ui's World canvases, Icons,
 // a texture view's Camera, and RenderFog::BaseHeight; directions, sizes and times are unchanged. An Origin of 0, which every
 // snapshot built by hand has, is the meaning before M68. The members that stay anchored to the world, origin-independent,
 // are the static set's (RenderStaticSet.h: absolute float World and the precise Translations) and FoliageItem's (its World
 // relative to its Cell), since the renderer caches them across frames and views. Render space's six rules, which every
-// renderer change from M68 on follows, are Architecture §8.2's: the origin is exact; per-frame positions are computed once
+// renderer change from M68 on follows, are ADR 0092 decision 3D's: the origin is exact; per-frame positions are computed once
 // in double as (absolute - Origin) and rounded once; cross-frame GPU data is cell-anchored and rebased on the GPU only by
 // one GPU function; world-anchored patterns are computed from AnchorOrigin in double; previous-frame data lives in
 // the current origin; caches keyed on render-space data include the origin or are cell-anchored.
@@ -213,6 +213,13 @@ namespace Engine {
 	// M68 (decision 3J): a texture view whose camera lies farther than this from its parent's origin (on any axis) gets a
 	// snapshot of its own (TextureViewItem::Snapshot), extracted at its own origin.
 	inline constexpr double RenderTextureViewOwnOriginDistance = 2048.0;
+
+	// M68 (decision 3B): the snap-within-reach rule of the render origin (SelectRenderOrigin) and of Scene's particle and trail
+	// anchors (ParticleSimulation.h's SelectParticleAnchor): `current` while `position` lies within `reach` of it on every axis
+	// (inclusive), else `grid` times position / grid rounded to the nearest integer on each axis (halves away from zero); the
+	// plain rounding without `current`. `grid` is a positive power of two, so the division and the product are exact. Pure,
+	// IEEE-exact operations only.
+	[[nodiscard]] glm::dvec3 SnapWithinReach(const glm::dvec3& position, const std::optional<glm::dvec3>& current, double grid, double reach);
 
 	// M68 (decision 3B): the render origin of a view whose camera's rendered absolute translation is `camera` (in double):
 	// `previous` (the view's last origin) while the camera lies within RenderOriginReach of it on every axis, else
@@ -1452,8 +1459,9 @@ namespace Engine {
 	// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3L): the render-space point `point` as the camera draws
 	// it, with the vertex shader's float operations: (Projection * View) * point (MakeViewConstants' unjittered
 	// ViewProjection), divided by w and mapped to scene pixels of Camera.ViewportWidth x ViewportHeight (x right and y down
-	// from the top-left corner), and z its view depth, -(View * point).z; empty when that depth is not positive (at or behind
-	// the camera's plane) or the result is not finite. Test.GetProjectedPosition's projection. Pure, thread-safe.
+	// from the top-left corner), and z its view depth, -(View * point).z; empty when that depth is not positive or lies
+	// nearer than Camera.NearClip (a point the near plane clips, which the vertex stage never draws: the camera's own position
+	// among them), or the result is not finite. Test.GetProjectedPosition's projection. Pure, thread-safe.
 	[[nodiscard]] std::optional<glm::vec3> ProjectRenderSpacePoint(const CameraData& camera, const glm::vec3& point);
 
 	// M18 (C18.1, decision 6): the output stage's mapping for a view of `viewWidth` x `viewHeight` (both >= 1, asserted) and

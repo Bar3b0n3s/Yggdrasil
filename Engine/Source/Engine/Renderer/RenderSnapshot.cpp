@@ -100,17 +100,22 @@ namespace Engine {
 		// Meshes is declared first, so every later container takes its checked resource.
 	}
 
-	glm::dvec3 SelectRenderOrigin(const glm::dvec3& camera, const std::optional<glm::dvec3>& previous)
+	glm::dvec3 SnapWithinReach(const glm::dvec3& position, const std::optional<glm::dvec3>& current, double grid, double reach)
 	{
-		if (previous.has_value())
+		ENGINE_CORE_ASSERT(grid > 0.0, "a snap grid is positive, got {}", grid);
+		if (current.has_value())
 		{
-			const glm::dvec3 offset = camera - *previous;
-			if (std::abs(offset.x) <= RenderOriginReach && std::abs(offset.y) <= RenderOriginReach && std::abs(offset.z) <= RenderOriginReach)
-				return *previous;
+			const glm::dvec3 offset = position - *current;
+			if (std::abs(offset.x) <= reach && std::abs(offset.y) <= reach && std::abs(offset.z) <= reach)
+				return *current;
 		}
 		// Halves away from zero: std::round, exact for any double (the grid is a power of two, so the division and product are too).
-		return glm::dvec3(RenderOriginGrid * std::round(camera.x / RenderOriginGrid), RenderOriginGrid * std::round(camera.y / RenderOriginGrid),
-			RenderOriginGrid * std::round(camera.z / RenderOriginGrid));
+		return glm::dvec3(grid * std::round(position.x / grid), grid * std::round(position.y / grid), grid * std::round(position.z / grid));
+	}
+
+	glm::dvec3 SelectRenderOrigin(const glm::dvec3& camera, const std::optional<glm::dvec3>& previous)
+	{
+		return SnapWithinReach(camera, previous, RenderOriginGrid, RenderOriginReach);
 	}
 
 	glm::vec3 ToRenderSpace(const glm::vec3& position, const glm::dvec3& origin)

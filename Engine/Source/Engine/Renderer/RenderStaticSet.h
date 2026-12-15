@@ -6,7 +6,9 @@
 
 #include <glm/glm.hpp>
 
+#include <cmath>
 #include <cstdint>
+#include <limits>
 #include <vector>
 
 // The render static set (M43, Docs/Decisions/0061-m43-static-scenery.md decision 3; Architecture §8.2, §8.3): the meshes of a
@@ -73,6 +75,23 @@ namespace Engine {
 	[[nodiscard]] inline glm::dvec3 GetStaticItemTranslation(const RenderStaticCell& cell, size_t index)
 	{
 		return index < cell.Translations.size() ? cell.Translations[index] : glm::dvec3(glm::vec3(cell.Items[index].World[3]));
+	}
+
+	// M68 (decision 3C): the StaticCellSize cell of a precise translation, floor(translation / StaticCellSize) per axis (exact:
+	// a division by a power of two), a non-finite coordinate in cell 0 and a huge one clamped to the int32 range: a Foliage
+	// item's Cell (render extraction, and the editor's world context when it places one).
+	[[nodiscard]] inline glm::ivec3 ComputeStaticCell(const glm::dvec3& translation)
+	{
+		const auto coordinate = [](double value) -> int32_t
+		{
+			if (!std::isfinite(value))
+				return 0;
+			const double cell = std::floor(value / static_cast<double>(StaticCellSize));
+			constexpr double Lowest = static_cast<double>(std::numeric_limits<int32_t>::min());
+			constexpr double Highest = static_cast<double>(std::numeric_limits<int32_t>::max());
+			return static_cast<int32_t>(cell < Lowest ? Lowest : (cell > Highest ? Highest : cell));
+		};
+		return glm::ivec3(coordinate(translation.x), coordinate(translation.y), coordinate(translation.z));
 	}
 
 	// The static set of a scene: its cells in key order (x, then z), and a Version that moves whenever a cell is added,

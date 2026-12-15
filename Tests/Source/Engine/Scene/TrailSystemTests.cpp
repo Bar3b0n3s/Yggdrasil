@@ -21,6 +21,9 @@
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <cstdint>
+#include <optional>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 // Trails (M59, Docs/Decisions/0080-m59-decals-and-trails.md decision 3C): the Particles phase's recording through
@@ -300,9 +303,29 @@ namespace Engine {
 				CHECK(jetState.Anchor + glm::dvec3(jetState.Points[index].Position) == glm::dvec3(jetPath[index]));
 			}
 			CHECK(jetState.Anchor + glm::dvec3(jetState.LastPosition) == glm::dvec3(jetPath.back()));
-			// Its digest holds the anchor; the wake's, at home, is the digest of its points alone, as before M68.
-			CHECK(FindTrailDigest(jet).has_value());
-			CHECK(FindTrailDigest(wake).has_value());
+			// The digest hashes the anchor away from home only: the jet's state with an anchor of 0 hashes otherwise than the
+			// jet's, and so does the wake's with only its anchor moved to a grid point, while an exact copy of the wake's hashes
+			// as the wake's. At home the anchor is left out, so a home trail's digest is that of its points alone, as before
+			// M68: DUST_DIGEST (Decals.test.luau), which the feature suite reads, pins one committed before M68.
+			const auto copyTrail = [&scene](std::string_view name, Entity source, const glm::dvec3& anchor)
+			{
+				Entity copy = scene.CreateEntity(name);
+				copy.AddComponent<TrailComponent>(source.GetComponent<TrailComponent>());
+				TrailStateComponent state = source.GetComponent<TrailStateComponent>();
+				state.Anchor = anchor;
+				copy.AddComponent<TrailStateComponent>(std::move(state));
+				return copy;
+			};
+			const Entity jetHome = copyTrail("JetHome", jet, glm::dvec3(0.0));
+			const Entity wakeMoved = copyTrail("WakeMoved", wake, glm::dvec3(256.0, 0.0, 0.0));
+			const Entity wakeCopy = copyTrail("WakeCopy", wake, glm::dvec3(0.0));
+			const std::optional<uint64_t> jetDigest = FindTrailDigest(jet);
+			const std::optional<uint64_t> wakeDigest = FindTrailDigest(wake);
+			REQUIRE(jetDigest.has_value());
+			REQUIRE(wakeDigest.has_value());
+			CHECK(FindTrailDigest(jetHome) != jetDigest);
+			CHECK(FindTrailDigest(wakeMoved) != wakeDigest);
+			CHECK(FindTrailDigest(wakeCopy) == wakeDigest);
 		}
 	}
 

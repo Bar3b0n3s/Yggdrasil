@@ -38,8 +38,8 @@ namespace Engine {
 
 		static ViewportCameraResult MakeViewportCameraResult(const ExplicitRenderCamera& camera)
 		{
-			return ViewportCameraResult{ .Position = camera.Position,
-				.Target = camera.Target,
+			return ViewportCameraResult{ .Position = glm::vec3(camera.Position),
+				.Target = glm::vec3(camera.Target),
 				.Projection = camera.Projection == RenderProjection::Orthographic ? ProjectionType::Orthographic : ProjectionType::Perspective,
 				.VerticalFov = camera.VerticalFov,
 				.OrthographicSize = camera.OrthographicSize,
@@ -182,8 +182,8 @@ namespace Engine {
 			ENGINE_TRY_ASSIGN(camera, EditorCamera::Make2D(camera));
 		}
 		ENGINE_TRY(viewport.SetCamera(camera));
-		result.Position = camera.Position;
-		result.Target = camera.Target;
+		result.Position = glm::vec3(camera.Position);
+		result.Target = glm::vec3(camera.Target);
 		return result;
 	}
 

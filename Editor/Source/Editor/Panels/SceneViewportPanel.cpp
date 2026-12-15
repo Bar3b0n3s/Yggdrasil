@@ -128,7 +128,7 @@ namespace Engine {
 		{
 			// A sprite where the cursor's ray meets the plane z = 0 (M21, decision 14), through the displayed image's camera,
 			// or at the camera's target when the ray meets no point of the plane in front of it.
-			glm::vec3 position = context.Editor.GetViewportState().GetCamera().Target;
+			glm::vec3 position = glm::vec3(context.Editor.GetViewportState().GetCamera().Target);
 			const ImVec2 pointer = ImGui::GetIO().MousePos;
 			if (const std::optional<EditorViewportPixel> pixel = ToViewportPixel(rectangle, { pointer.x, pointer.y }))
 			{

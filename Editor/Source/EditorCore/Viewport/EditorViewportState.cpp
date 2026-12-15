@@ -89,7 +89,7 @@ namespace Engine {
 		// this length, computed in float. EditorCamera's pan and framing always use forward x +Y, so a camera inside that
 		// band would pan and frame along axes rotated against the displayed image: refuse it like an exactly vertical one.
 		constexpr float RendererDegenerateAxisLength = 1e-6f;
-		const glm::vec3 forward = glm::normalize(camera.Target - camera.Position);
+		const glm::vec3 forward = glm::normalize(glm::vec3(camera.Target) - glm::vec3(camera.Position));
 		if (!(glm::length(glm::cross(forward, glm::vec3(0.0f, 1.0f, 0.0f))) >= RendererDegenerateAxisLength))
 			return std::unexpected(Error(ErrorCode::InvalidArgument, "Camera direction must not be within 1e-6 of +Y or -Y")
 					.WithHint("move the camera position or target horizontally"));

@@ -67,16 +67,7 @@ namespace Engine {
 			world[3] = glm::dvec4(glm::dvec3(item.Cell) * cellSize + glm::dvec3(glm::vec3(item.World[3])), 1.0);
 			const glm::dmat4 placed = glm::dmat4(placement) * world;
 			const glm::dvec3 translation(placed[3]);
-			// Render extraction's cell rule: a non-finite coordinate in cell 0, a huge one clamped to the int32 range.
-			const auto coordinate = [cellSize](double value)
-			{
-				if (!std::isfinite(value))
-					return 0;
-				constexpr double Lowest = static_cast<double>(std::numeric_limits<int32_t>::min());
-				constexpr double Highest = static_cast<double>(std::numeric_limits<int32_t>::max());
-				return static_cast<int32_t>(std::clamp(std::floor(value / cellSize), Lowest, Highest));
-			};
-			item.Cell = glm::ivec3(coordinate(translation.x), coordinate(translation.y), coordinate(translation.z));
+			item.Cell = ComputeStaticCell(translation); // render extraction's cell rule
 			item.World = glm::mat4(placed);
 			item.World[3] = glm::vec4(glm::vec3(translation - glm::dvec3(item.Cell) * cellSize), 1.0f);
 		}

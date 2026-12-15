@@ -42,9 +42,9 @@
 //   - Trails: a Surface wake widening along its length behind a boat on M47's water, and an Additive Camera trail far off
 //     in the fog. Edit scenes step no trails, so the test moves each trail's entity along its path for TrailTicks ticks of
 //     FeatureTest's 64 Hz, as a lockstep session's transform update leaves it (its WorldTransform and the tick before's
-//     PreviousWorldTransform, both runtime components), stepping the Particles phase's system each tick, and ends each
-//     path at the entity's authored pose. Both trails take their keys by Length: the golden view extracts at
-//     SimulationTime 0, where every point's age is 0.
+//     PreviousWorldTransform, both runtime components, each with its precise translation, which M68's trails record from),
+//     stepping the Particles phase's system each tick, and ends each path at the entity's authored pose. Both trails take
+//     their keys by Length: the golden view extracts at SimulationTime 0, where every point's age is 0.
 // Each test renders its scene twice to the same bytes, and once without its decals or trails to check that they changed
 // the image.
 
@@ -163,17 +163,24 @@ namespace Engine {
 			return {};
 		}
 
-		// Puts `entity` at `position` this tick and `previous` the tick before, keeping its authored rotation and scale.
+		// Puts `entity` at `position` this tick and `previous` the tick before, keeping its authored rotation and scale, as a
+		// lockstep session's transform update leaves it: its WorldTransform and the tick before's PreviousWorldTransform, each
+		// with its precise translation (M68, Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3A), which a root's
+		// float translation is exactly and which the trail system records from.
 		void PoseTrail(Entity entity, const glm::mat4& authored, const glm::vec3& position, const glm::vec3& previous)
 		{
 			glm::mat4 world = authored;
 			world[3] = glm::vec4(position, 1.0f);
 			glm::mat4 before = authored;
 			before[3] = glm::vec4(previous, 1.0f);
-			entity.GetComponent<WorldTransformComponent>().Matrix = world;
+			WorldTransformComponent& current = entity.GetComponent<WorldTransformComponent>();
+			current.Matrix = world;
+			current.Translation = glm::dvec3(position);
 			if (!entity.HasComponent<PreviousWorldTransformComponent>())
 				entity.AddComponent<PreviousWorldTransformComponent>();
-			entity.GetComponent<PreviousWorldTransformComponent>().Matrix = before;
+			PreviousWorldTransformComponent& last = entity.GetComponent<PreviousWorldTransformComponent>();
+			last.Matrix = before;
+			last.Translation = glm::dvec3(previous);
 		}
 
 		// The Wake's position `ticks` before the last: back along the boat's course (toward -Z, curving to its left), so the

@@ -5,6 +5,7 @@
 
 #include <glm/gtc/matrix_transform.hpp>
 
+#include <cmath>
 #include <limits>
 #include <optional>
 
@@ -56,13 +57,15 @@ namespace Engine {
 			}
 		}
 		// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3L): Test.GetProjectedPosition's projection. A point
-		// on the ray through a pixel's centre projects to that centre at its view depth; nothing projects at or behind the
-		// camera's plane.
-		TEST_CASE("ViewProjection: a render-space point projects to the pixel whose ray holds it, and nothing at or behind the camera")
+		// on the ray through a pixel's centre projects to that centre at its view depth; nothing the near plane clips projects:
+		// not the camera's own position, whose view depth is a rounding residual of either sign for a turned camera, nor a point
+		// at half the near distance, nor one behind the camera.
+		TEST_CASE("ViewProjection: a render-space point projects to the pixel whose ray holds it, and nothing nearer than the near plane")
 		{
 			CameraData camera;
 			camera.ViewportWidth = 320;
 			camera.ViewportHeight = 180;
+			camera.NearClip = 0.1f;
 			camera.View = glm::lookAt(glm::vec3(1.0f, 2.0f, 5.0f), glm::vec3(0.5f, 1.5f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f));
 			camera.Position = glm::vec3(1.0f, 2.0f, 5.0f);
 			camera.Projection = ComputeReverseZProjection(RenderProjection::Perspective, 60.0f, 10.0f, 0.1f, 1000.0f, 320, 180);
@@ -76,6 +79,25 @@ namespace Engine {
 			CHECK(projected->z == doctest::Approx(-(camera.View * glm::vec4(point, 1.0f)).z));
 			CHECK_FALSE(ProjectRenderSpacePoint(camera, camera.Position).has_value());
 			CHECK_FALSE(ProjectRenderSpacePoint(camera, camera.Position - ray->Direction).has_value());
+
+			// Turned cameras at many poses: the eye and the point at half the near distance ahead never project; a point twice
+			// the near distance ahead does, at the view's centre.
+			for (int pose = 0; pose < 256; ++pose)
+			{
+				const float yaw = 0.37f * static_cast<float>(pose);
+				const float pitch = 0.9f * std::sin(0.61f * static_cast<float>(pose));
+				const glm::vec3 eye(1.7f * static_cast<float>(pose) - 200.0f, 3.0f + 0.11f * static_cast<float>(pose), 12.0f - 0.93f * static_cast<float>(pose));
+				const glm::vec3 forward(std::cos(pitch) * std::sin(yaw), std::sin(pitch), -std::cos(pitch) * std::cos(yaw));
+				camera.Position = eye;
+				camera.View = glm::lookAt(eye, eye + forward, glm::vec3(0.0f, 1.0f, 0.0f));
+				CAPTURE(pose);
+				CHECK_FALSE(ProjectRenderSpacePoint(camera, eye).has_value());
+				CHECK_FALSE(ProjectRenderSpacePoint(camera, eye + forward * (camera.NearClip * 0.5f)).has_value());
+				const std::optional<glm::vec3> ahead = ProjectRenderSpacePoint(camera, eye + forward * (camera.NearClip * 2.0f));
+				REQUIRE(ahead.has_value());
+				CHECK(ahead->x == doctest::Approx(160.0f).epsilon(1e-3));
+				CHECK(ahead->y == doctest::Approx(90.0f).epsilon(1e-3));
+			}
 		}
 
 		TEST_CASE("ViewProjection: invalid pixels and nonfinite singular cameras fail")

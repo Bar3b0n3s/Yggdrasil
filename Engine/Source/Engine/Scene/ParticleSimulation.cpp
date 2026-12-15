@@ -4,6 +4,7 @@
 #include "Engine/Core/Assert.h"
 #include "Engine/Core/DetMath.h"
 #include "Engine/Core/Hash.h"
+#include "Engine/Renderer/RenderSnapshot.h"
 #include "Engine/Scene/Wind.h"
 
 #include <glm/gtc/matrix_inverse.hpp>
@@ -270,11 +271,7 @@ namespace Engine {
 
 	glm::dvec3 SelectParticleAnchor(const glm::dvec3& translation, const glm::dvec3& anchor)
 	{
-		const glm::dvec3 offset = translation - anchor;
-		if (std::abs(offset.x) <= ParticleAnchorGrid && std::abs(offset.y) <= ParticleAnchorGrid && std::abs(offset.z) <= ParticleAnchorGrid)
-			return anchor;
-		return glm::dvec3(ParticleAnchorGrid * std::round(translation.x / ParticleAnchorGrid), ParticleAnchorGrid * std::round(translation.y / ParticleAnchorGrid),
-			ParticleAnchorGrid * std::round(translation.z / ParticleAnchorGrid));
+		return SnapWithinReach(translation, anchor, ParticleAnchorGrid, ParticleAnchorGrid); // the render origin's rule
 	}
 
 	uint64_t MakeParticleLookSeed(uint64_t seed)
