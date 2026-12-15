@@ -1348,6 +1348,16 @@ Returns the number of live entities, excluding pending destruction.
 
 All modes; Runtime|Test; pure/read.
 
+### Scene.GetFingerprints
+
+`(entities: {Entity}, options: FingerprintOptions?) -> {string}`
+
+Returns the fingerprints of up to 4096 entities under one FingerprintOptions, in order, as Entity:GetFingerprint gives each: one filter resolution and one call for a town's citizens and props. Raises as GetFingerprint does, naming the entity's index; the entities must be live (one pending destruction is refused).
+
+All modes; Runtime|Test; pure/read.
+
+Argument 2's Body: FingerprintBody (optional); default Full.
+
 ### Scene.GetLoadParameters
 
 `() -> {[string]: any}`
@@ -3953,6 +3963,16 @@ All modes; Runtime|Test; pure/read.
 Get a component proxy, or nil when absent.
 
 All modes; Runtime|Test; pure/read.
+
+### Entity.GetFingerprint
+
+`(self: Entity, options: FingerprintOptions?) -> string`
+
+Returns the entity's fingerprint, or its subtree's with Subtree, as 16 lowercase hex digits: a 64-bit value of its simulated state (its members, the components the options keep, field by field, and its physics state as Body says), without the tick, the world's other state or its own id, so equal state gives an equal value at any tick, in every configuration. Script tables are in no fingerprint. Reads a play session only: an edit evaluation raises, as do an unknown component name, a list over the limit and a non-finite value; an entity pending destruction is read until the flush, with its subtree.
+
+All modes; Runtime|Test; pure/read.
+
+Argument 2's Body: FingerprintBody (optional); default Full.
 
 ### Entity.GetParent
 
@@ -10194,6 +10214,16 @@ The underlying reflected value kind.
 
 - `Variant`: A reflected Variant value.
 
+## FingerprintBody
+
+What physics state an entity fingerprint holds (Entity:GetFingerprint, Scene.GetFingerprints).
+
+- `Full`: Every byte of its physics state but its own id, as the state hash reads it: its bodies' poses, velocities and sleep flags, its character, kept joint and vehicle frames, a placed wheel's authored pose and its foliage bodies.
+
+- `Pose`: Only its bodies' positions and rotations: no velocity, sleep flag or kept state, so a prop at rest in either loop compares by where it lies.
+
+- `None`: No physics state: its components and members alone.
+
 ## FoliageCollider
 
 The static collider each instance of a foliage layer gives its Foliage's physics bodies.
@@ -11467,6 +11497,12 @@ A request of Application.SetDisplaySettings: the DisplaySettings members to chan
 `{Min: number?, Max: number?, Step: number?, Tooltip: string?}`
 
 Editor metadata and numeric validation bounds for a field.
+
+## FingerprintOptions
+
+`{Subtree: boolean?, Include: {string}?, Exclude: {string}?, Members: boolean?, Body: FingerprintBody?}`
+
+What a fingerprint covers: Subtree the entity and its descendants (default false: the entity alone); Include only these components and Exclude these, by registry name, at most 64 each (default: every component, unknown preserved ones included); Members its name, parent, active flag and tags (default true); Body its physics state, Full (the default), Pose or None.
 
 ## GamepadRumble
 

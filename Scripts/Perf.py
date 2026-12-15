@@ -30,6 +30,15 @@ then a --renderer none editor measures:
     render "None", after a warm-up, all 200 moving through the crowd's avoidance, separation and surface moves; budget
     3.0 ms;
   - replay/Determinism/tickMs: Assets/Tests/Replays/Determinism.replay replayed 3 times;
+  - fingerprint/Town275/tickMs and fingerprint/Lens12/tickMs (M71, Docs/Decisions/0095-m71-entity-fingerprints-and-game-
+    version.md decision 3J; Ninth Bell's brief N01 item 5): a generated town, Assets/Scenes/PerfFingerprintTown.scene,
+    of 25 ten-entity citizens (a Kinematic root the town's script walks round a square, with an Animator and nine mesh
+    parts carrying MaterialParameters), 250 Dynamic props asleep on a ground (five nudged every 2,250 ticks), 50 gears
+    the script turns and 45 buildings of 20 static parts; in a lockstep session, the play.step time per tick of 8 calls
+    of 30 ticks with render "None" while every tick calls Scene.GetFingerprints of the 25 citizens' subtrees and the 250
+    props (Town275) or of 12 citizens' subtrees (Lens12), with the lens's filter (Body Pose; NavAgent,
+    MaterialParameters, RenderLayer, Animator and AnimatorIk excluded), less the same chunks without the call, the three
+    sets interleaved chunk by chunk in one session (the script's Mode, set by script.eval); budgets 0.5 ms and 0.05 ms;
 and (M32, Docs/Decisions/0047-m32-fog-ssr.md Acceptance 5 and 6; the "look" part) a --headless-game-view editor whose
 game view renders at 1920 x 1080 measures, over LOOK_SAMPLES samples each (a GPU sample: below), the GPU time fog adds
 to the passes it reaches in Assets/Scenes/Fog.scene, whose Fog sets every field (distance and height fog, the ambient
@@ -423,6 +432,102 @@ return Script.Define("PerfLure", PerfLure)
 WATER_BUOYANCY_METRIC = "water/Buoyancy64/tickMs"
 WATER_PERF_SCENE = "Assets/Scenes/PerfWaterBuoyancy64.scene"
 WATER_BOATS = 64
+# M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decision 3J; phase 14's ledger: the part replay):
+# the lens's cost in a generated town, in the replay part's --renderer none editor (module docstring).
+FINGERPRINT_TOWN_METRIC = "fingerprint/Town275/tickMs"
+FINGERPRINT_LENS_METRIC = "fingerprint/Lens12/tickMs"
+FINGERPRINT_SCENE = "Assets/Scenes/PerfFingerprintTown.scene"
+FINGERPRINT_SCRIPT = "Assets/Scripts/Perf/FingerprintLens.luau"
+FINGERPRINT_CITIZENS = 25
+FINGERPRINT_CITIZEN_PARTS = 9
+FINGERPRINT_PROPS = 250
+FINGERPRINT_GEARS = 50
+FINGERPRINT_BUILDINGS = 45
+FINGERPRINT_BUILDING_PARTS = 20
+FINGERPRINT_LENS_CITIZENS = 12
+FINGERPRINT_CLIP = "Assets/Models/Animation/Skinned.gltf#animation:0:Wave"
+# The modes the town's script reads (FINGERPRINT_SOURCE), in the order each round of chunks runs them.
+FINGERPRINT_MODES = ("None", "Town275", "Lens12")
+FINGERPRINT_SOURCE = """--!strict
+-- Perf.py's fingerprint town (M71, Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decision 3J): every
+-- fixed step walks the citizens round a square, turns the gears, nudges five props every 2,250 ticks and, by Mode
+-- (None, Town275, Lens12), fingerprints the town's 275 or the lens's 12 with the lens's filter.
+local LENS: FingerprintOptions = {
+\tSubtree = true,
+\tBody = "Pose",
+\tExclude = { "NavAgent", "MaterialParameters", "RenderLayer", "Animator", "AnimatorIk" },
+}
+
+local Lens = {}
+
+local function find(name: string): Entity
+\treturn Scene.FindByName(name) :: Entity
+end
+
+function Lens.OnStart(self: any)
+\tself.Mode = "None"
+\tself.Tick = 0
+\tself.Citizens = {}
+\tself.Homes = {}
+\tfor index = 0, CITIZENS - 1 do
+\t\tlocal citizen = find(string.format("Citizen%02d", index))
+\t\ttable.insert(self.Citizens, citizen)
+\t\ttable.insert(self.Homes, (citizen.Transform :: Transform).Translation)
+\tend
+\tself.Props = {}
+\tfor index = 0, PROPS - 1 do
+\t\ttable.insert(self.Props, find(string.format("Prop%03d", index)))
+\tend
+\tself.Gears = {}
+\tfor index = 0, GEARS - 1 do
+\t\ttable.insert(self.Gears, find(string.format("Gear%02d", index)))
+\tend
+\tself.Town = table.clone(self.Citizens)
+\tfor _, prop in self.Props do
+\t\ttable.insert(self.Town, prop)
+\tend
+\tself.Lens = table.move(self.Citizens, 1, LENS_CITIZENS, 1, {})
+end
+
+-- The offset of a walk round a 2 m square in 240 ticks, linear on each side.
+local function walk(tick: number): vector
+\tlocal t = (tick % 240) / 60
+\tif t < 1 then
+\t\treturn vector.create(2 * t, 0, 0)
+\telseif t < 2 then
+\t\treturn vector.create(2, 0, 2 * (t - 1))
+\telseif t < 3 then
+\t\treturn vector.create(2 - 2 * (t - 2), 0, 2)
+\tend
+\treturn vector.create(0, 0, 2 - 2 * (t - 3))
+end
+
+function Lens.OnFixedUpdate(self: any)
+\tself.Tick += 1
+\tlocal offset = walk(self.Tick)
+\tfor index, citizen in self.Citizens do
+\t\t(citizen.Transform :: Transform).Translation = self.Homes[index] + offset
+\tend
+\tlocal turn = Quat.FromEuler(0, self.Tick % 360, 0)
+\tfor _, gear in self.Gears do
+\t\t(gear.Transform :: Transform).Rotation = turn
+\tend
+\tif self.Tick % 2250 == 0 then
+\t\tfor index = 1, 5 do
+\t\t\tlocal prop: Entity = self.Props[((self.Tick // 2250) * 5 + index) % #self.Props + 1]
+\t\t\tlocal body = prop.RigidBody :: RigidBody
+\t\t\tbody:SetLinearVelocity(vector.create(0.5, 0, 0))
+\t\tend
+\tend
+\tif self.Mode == "Town275" then
+\t\tScene.GetFingerprints(self.Town, LENS)
+\telseif self.Mode == "Lens12" then
+\t\tScene.GetFingerprints(self.Lens, LENS)
+\tend
+end
+
+return Script.Define("FingerprintLens", Lens)
+"""
 GENERATED_SCENE = "Assets/Perf/Entities1000.scene"
 GENERATED_EMPTY_SCENE = "Assets/Perf/Empty.scene"
 GENERATED_ENTITIES = 1000
@@ -2841,6 +2946,56 @@ class Capture:
         self.metrics.append(metric)
         self.console.print(f"  replay/Determinism/tickMs: median {metric.median:.3f} ms per tick")
 
+    def fingerprint(self, client: Any) -> None:
+        """fingerprint/Town275/tickMs and fingerprint/Lens12/tickMs (module docstring): the town written into the copy,
+        then SCENE_CHUNKS rounds of one chunk in each FINGERPRINT_MODES mode, each metric its mode's chunks less the
+        median of the None chunks; an engine error makes both a warning."""
+        metrics = (FINGERPRINT_TOWN_METRIC, FINGERPRINT_LENS_METRIC)
+        playing = False
+        samples: dict[str, list[float]] = {mode: [] for mode in FINGERPRINT_MODES}
+        try:
+            self.call(client, "script.write", {"path": FINGERPRINT_SCRIPT, "source": fingerprint_source()},
+                      timeout=STEP_TIMEOUT_SECONDS)
+            self.call(client, "scene.new", {"path": FINGERPRINT_SCENE, "template": "Empty", "discardChanges": True},
+                      timeout=STEP_TIMEOUT_SECONDS)
+            for batch in fingerprint_town_batches():
+                self.call(client, "edit.batch", {"label": "Perf: the fingerprint town", "ops": batch},
+                          timeout=STEP_TIMEOUT_SECONDS)
+            self.call(client, "scene.save", {})
+            self.call(client, "play.start", {"lockstep": True})
+            playing = True
+            self.call(client, "play.step", {"ticks": WARM_UP_TICKS, "render": "None"}, timeout=STEP_TIMEOUT_SECONDS)
+            for _ in range(SCENE_CHUNKS):
+                for mode in FINGERPRINT_MODES:
+                    self.call(client, "script.eval", {"context": "play", "code":
+                                                      f'Scene.FindByName("Lens"):GetScript().Mode = "{mode}"'})
+                    started = time.perf_counter()
+                    result = self.call(client, "play.step", {"ticks": SCENE_CHUNK_TICKS, "render": "None"},
+                                       timeout=STEP_TIMEOUT_SECONDS)
+                    elapsed = time.perf_counter() - started
+                    ticks = int(result.get("ticks", 0))
+                    if ticks <= 0:
+                        raise ValueError("play.step ran no tick (the session stopped)")
+                    samples[mode].append(elapsed * 1000.0 / ticks)
+        except (self.engine_client.EngineError, ValueError) as error:
+            engine_error = isinstance(error, self.engine_client.EngineError)
+            detail = f"{error.method}: {error.detail}" if engine_error else str(error)
+            for name in metrics:
+                self.warnings.append(f"{name}: {detail}; not captured")
+            return
+        finally:
+            if playing:
+                try:
+                    self.call(client, "play.stop", {})
+                except self.engine_client.EngineError as error:
+                    self.warnings.append(f"{FINGERPRINT_TOWN_METRIC}: play.stop failed: {error.detail}")
+        baseline = statistics.median(samples["None"])
+        for name, mode in zip(metrics, FINGERPRINT_MODES[1:]):
+            metric = perf.summarize(name, "ms", [value - baseline for value in samples[mode]])
+            self.metrics.append(metric)
+            self.console.print(f"  {name}: median {metric.median:.3f} ms per tick over the town without the call "
+                               f"({baseline:.3f} ms)")
+
 
 def game_view(stats: dict[str, Any]) -> dict[str, Any]:
     """The game view of a stats.get result, or an empty dict without one."""
@@ -3403,6 +3558,62 @@ def navigation_crowd_ops() -> list[dict[str, Any]]:
                                        "components": {"Transform": {"Translation": [round(x, 4), 0.0, round(z, 4)]},
                                                       "NavAgent": agent}}})
     return ops
+
+
+def fingerprint_source() -> str:
+    """The town's script: FINGERPRINT_SOURCE with the town's counts."""
+    return (FINGERPRINT_SOURCE.replace("CITIZENS - 1", str(FINGERPRINT_CITIZENS - 1))
+            .replace("PROPS - 1", str(FINGERPRINT_PROPS - 1))
+            .replace("GEARS - 1", str(FINGERPRINT_GEARS - 1))
+            .replace("LENS_CITIZENS", str(FINGERPRINT_LENS_CITIZENS)))
+
+
+def fingerprint_town_ops() -> list[dict[str, Any]]:
+    """The edit.batch ops of the fingerprint town (module docstring): a ground, the Lens (the town's script), the
+    citizens (a Kinematic root with an Animator and FINGERPRINT_CITIZEN_PARTS mesh parts with MaterialParameters) on a
+    5-column grid 8 m apart, the props on a 25-column grid 1.5 m apart, the gears in a row and the buildings of
+    FINGERPRINT_BUILDING_PARTS static boxes each on a 9-column grid 12 m apart."""
+    ops: list[dict[str, Any]] = [
+        {"method": "entity.create", "params": {"name": "Ground", "components": {
+            "Transform": {"Translation": [0, -0.5, 0]}, "BoxCollider": {"HalfExtents": [200, 0.5, 200]}}}},
+        {"method": "entity.create", "params": {"name": "Lens", "components": {
+            "Script": {"Scripts": [{"Script": FINGERPRINT_SCRIPT}]}}}},
+    ]
+    for index in range(FINGERPRINT_CITIZENS):
+        name = f"Citizen{index:02}"
+        ops.append({"method": "entity.create", "params": {"name": name, "components": {
+            "Transform": {"Translation": [(index % 5) * 8.0, 0.9, (index // 5) * 8.0]},
+            "RigidBody": {"Type": "Kinematic"}, "BoxCollider": {"HalfExtents": [0.3, 0.9, 0.3]},
+            "Animator": {"Layers": [{"Clip": FINGERPRINT_CLIP, "Loop": True}]}}}})
+        for part in range(FINGERPRINT_CITIZEN_PARTS):
+            ops.append({"method": "entity.create", "params": {
+                "name": f"Part{part}", "parent": f"/{name}", "components": {
+                "Transform": {"Translation": [0.1 * part - 0.4, 0.2 * part - 0.8, 0], "Scale": [0.2, 0.2, 0.2]},
+                "MeshRenderer": {"Mesh": BUILTIN_CUBE_MESH}, "MaterialParameters": {}}}})
+    for index in range(FINGERPRINT_PROPS):
+        ops.append({"method": "entity.create", "params": {"name": f"Prop{index:03}", "components": {
+            "Transform": {"Translation": [-60 + (index % 25) * 1.5, 0.25, 60 + (index // 25) * 1.5]},
+            "RigidBody": {"Type": "Dynamic"}, "BoxCollider": {"HalfExtents": [0.25, 0.25, 0.25]}}}})
+    for index in range(FINGERPRINT_GEARS):
+        ops.append({"method": "entity.create", "params": {"name": f"Gear{index:02}", "components": {
+            "Transform": {"Translation": [-60 + index * 2.0, 1.0, -60]}, "RigidBody": {"Type": "Kinematic"},
+            "BoxCollider": {"HalfExtents": [0.8, 0.8, 0.1]}}}})
+    for index in range(FINGERPRINT_BUILDINGS):
+        name = f"Building{index:02}"
+        ops.append({"method": "entity.create", "params": {"name": name, "components": {
+            "Transform": {"Translation": [60 + (index % 9) * 12.0, 0, -60 + (index // 9) * 12.0]}}}})
+        for part in range(FINGERPRINT_BUILDING_PARTS):
+            ops.append({"method": "entity.create", "params": {
+                "name": f"Part{part:02}", "parent": f"/{name}", "components": {
+                "Transform": {"Translation": [(part % 4) * 2.0, 1.0 + (part // 4) * 2.0, 0]},
+                "BoxCollider": {"HalfExtents": [1, 1, 1]}, "MeshRenderer": {"Mesh": BUILTIN_CUBE_MESH}}}})
+    return ops
+
+
+def fingerprint_town_batches() -> list[list[dict[str, Any]]]:
+    """fingerprint_town_ops in order, in edit.batch calls of at most EDIT_BATCH_OPS ops."""
+    ops = fingerprint_town_ops()
+    return [ops[start:start + EDIT_BATCH_OPS] for start in range(0, len(ops), EDIT_BATCH_OPS)]
 
 
 def water_buoyancy_ops() -> list[dict[str, Any]]:
@@ -4146,6 +4357,7 @@ def capture_perf(config: str, output: Path, gpu_optional: bool, console: Console
                     capture.navigation_crowd(client)
                 if "replay" in parts:
                     capture.replay(client)
+                    capture.fingerprint(client)
                 if "water" in parts:
                     capture.water(client)
                 if "audio" in parts:

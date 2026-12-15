@@ -113,6 +113,33 @@ namespace Engine {
 		uint32_t ActivationTick = 0; // the world tick its pending or last load places, or placed, the island at
 	};
 
+	// M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decision 3D): play.state's fingerprints request,
+	// EntityFingerprintOptions in camelCase over entities named by path or id (§13.4's EntityRef), at most
+	// MaxFingerprintEntities of them.
+	struct PlayStateFingerprintsRequest
+	{
+		std::vector<std::string> Entities{};
+		bool Subtree = false;
+		std::vector<std::string> Include{}; // absent (HasParam): every component
+		std::vector<std::string> Exclude{};
+		bool Members = true;
+		std::string Body = "Full"; // FingerprintBody's name: Full, Pose or None
+	};
+
+	// play.state {fingerprints?} (M71; an empty call is unchanged).
+	struct PlayStateParams
+	{
+		PlayStateFingerprintsRequest Fingerprints{};
+	};
+
+	// M71: one requested entity's fingerprint (PlayStateResult::Fingerprints).
+	struct PlayStateFingerprint
+	{
+		std::string Entity{};      // its id, 16 lowercase hex digits
+		std::string Path{};        // its entity path
+		std::string Fingerprint{}; // FormatEntityFingerprint
+	};
+
 	// play.state's result, and the result of play.start, play.pause, play.resume and play.setTimeScale (the state after the
 	// call).
 	struct PlayStateResult
@@ -149,6 +176,10 @@ namespace Engine {
 		// M50 (decision 3H; phase 9's ledger: after M38's locale): the play scene's SubScene anchors in canonical order; empty in
 		// Edit.
 		std::vector<PlaySubSceneSummary> SubScenes{};
+		// M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decision 3D; phase 14's ledger: after M50's
+		// SubScenes): play.state {fingerprints}'s answer in request order; empty without the parameter and in the results of
+		// play.start, play.pause, play.resume and play.setTimeScale.
+		std::vector<PlayStateFingerprint> Fingerprints{};
 	};
 
 	// play.stop's result: where the session ended.
@@ -221,7 +252,7 @@ namespace Engine {
 		// range and for an event whose tick is >= ticks (located at /input/<i>/tick); the event errors of input.inject.
 		[[nodiscard]] Result<Scope<PendingOperation>> PlayStep(AutomationMethodContext& context, const PlayStepParams& params);
 		// play.state; Edit without a session.
-		[[nodiscard]] Result<PlayStateResult> PlayState(AutomationMethodContext& context, const NoParams& params);
+		[[nodiscard]] Result<PlayStateResult> PlayState(AutomationMethodContext& context, const PlayStateParams& params);
 		// play.setTimeScale. Errors: InvalidState "not playing" or for another client of a lockstep session; InvalidParams for
 		// a scale out of range.
 		[[nodiscard]] Result<PlayStateResult> PlaySetTimeScale(AutomationMethodContext& context, const PlaySetTimeScaleParams& params);

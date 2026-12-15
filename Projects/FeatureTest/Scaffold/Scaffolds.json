@@ -950,6 +950,11 @@
 			]
 		},
 		{
+			"File": "Fingerprints.jsonl",
+			"IdSeed": 6801,
+			"Renderer": "none"
+		},
+		{
 			"File": "Suites.jsonl",
 			"IdSeed": 1515,
 			"Renderer": "none"

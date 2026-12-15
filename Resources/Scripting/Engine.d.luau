@@ -77,6 +77,9 @@ export type ExposureMode = "Manual" | "Auto"
 -- The underlying reflected value kind.
 export type FieldType = "Bool" | "Int32" | "UInt32" | "Float" | "Vec2" | "Vec3" | "Vec4" | "Quat" | "Color3" | "Color4" | "Bool3" | "String" | "EntityRef" | "AssetRef" | "Enum" | "Array" | "Struct" | "Map" | "Variant"
 
+-- What physics state an entity fingerprint holds (Entity:GetFingerprint, Scene.GetFingerprints).
+export type FingerprintBody = "Full" | "Pose" | "None"
+
 -- The static collider each instance of a foliage layer gives its Foliage's physics bodies.
 export type FoliageCollider = "None" | "Capsule" | "Box" | "Mesh"
 
@@ -370,6 +373,9 @@ export type DisplaySettingsRequest = {WindowMode: ("Windowed" | "Borderless" | "
 
 -- Editor metadata and numeric validation bounds for a field.
 export type FieldOptions = {Min: number?, Max: number?, Step: number?, Tooltip: string?}
+
+-- What a fingerprint covers: Subtree the entity and its descendants (default false: the entity alone); Include only these components and Exclude these, by registry name, at most 64 each (default: every component, unknown preserved ones included); Members its name, parent, active flag and tags (default true); Body its physics state, Full (the default), Pose or None.
+export type FingerprintOptions = {Subtree: boolean?, Include: {string}?, Exclude: {string}?, Members: boolean?, Body: FingerprintBody?}
 
 -- A gamepad's running rumble request (Input.GetGamepadRumble): the low-frequency (left) and high-frequency (right) motor speeds from 0 to 1, and the seconds left at the fixed rate.
 export type GamepadRumble = {Low: number, High: number, Remaining: number}
@@ -1122,6 +1128,8 @@ declare extern type Entity with
 	function GetComponent(self, name: "Decal"): Decal?
 	function GetComponent(self, name: "DecalSet"): DecalSet?
 	function GetComponent(self, name: "Weather"): Weather?
+	-- Returns the entity's fingerprint, or its subtree's with Subtree, as 16 lowercase hex digits: a 64-bit value of its simulated state (its members, the components the options keep, field by field, and its physics state as Body says), without the tick, the world's other state or its own id, so equal state gives an equal value at any tick, in every configuration. Script tables are in no fingerprint. Reads a play session only: an edit evaluation raises, as do an unknown component name, a list over the limit and a non-finite value; an entity pending destruction is read until the flush, with its subtree. [All modes; Runtime|Test; pure/read]
+	GetFingerprint: (self: Entity, options: FingerprintOptions?) -> string
 	-- Get the parent, or nil for a root. [All modes; Runtime|Test; pure/read]
 	GetParent: (self: Entity) -> Entity?
 	-- Get the instance of the first script slot whose behaviour has this name, or of the first slot without a name; nil when there is none. [All modes; Runtime|Test; pure/read]
@@ -3166,6 +3174,8 @@ declare Scene: {
 	GetCurrent: () -> AssetRef?,
 	-- Returns the number of live entities, excluding pending destruction. [All modes; Runtime|Test; pure/read]
 	GetEntityCount: () -> number,
+	-- Returns the fingerprints of up to 4096 entities under one FingerprintOptions, in order, as Entity:GetFingerprint gives each: one filter resolution and one call for a town's citizens and props. Raises as GetFingerprint does, naming the entity's index; the entities must be live (one pending destruction is refused). [All modes; Runtime|Test; pure/read]
+	GetFingerprints: (entities: {Entity}, options: FingerprintOptions?) -> {string},
 	-- Returns a detached copy of the parameters passed to the current scene. [All modes; Runtime|Test; pure/read]
 	GetLoadParameters: () -> {[string]: any},
 	-- Returns the scene name. [All modes; Runtime|Test; pure/read]

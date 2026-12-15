@@ -24022,6 +24022,13 @@
 							"$ref": "#/$defs/PlaySubSceneSummary"
 						}
 					},
+					"fingerprints": {
+						"description": "play.state {fingerprints}'s entities with their fingerprints, in request order; empty without the parameter and in the results of play.start, pause, resume and setTimeScale.",
+						"type": "array",
+						"items": {
+							"$ref": "#/$defs/PlayStateFingerprint"
+						}
+					},
 					"_meta": {
 						"description": "The diagnostics delta every response carries: revision, dirty, undoLabel, tick, playState, diagnostics. The editor's revision advances with every change to the open scene or the project settings; asset and script files are outside it, so writing one alone leaves it unchanged. The Runtime's is its play scene's.",
 						"type": "object"
@@ -24093,6 +24100,25 @@
 								"type": "integer",
 								"minimum": 0,
 								"maximum": 4294967295
+							}
+						},
+						"additionalProperties": false
+					},
+					"PlayStateFingerprint": {
+						"description": "One requested entity's fingerprint (M71).",
+						"type": "object",
+						"properties": {
+							"entity": {
+								"description": "The entity's id (16 lowercase hex digits).",
+								"type": "string"
+							},
+							"path": {
+								"description": "The entity's path.",
+								"type": "string"
+							},
+							"fingerprint": {
+								"description": "Its fingerprint, 16 lowercase hex digits (Entity:GetFingerprint's).",
+								"type": "string"
 							}
 						},
 						"additionalProperties": false
@@ -24229,6 +24255,13 @@
 							"$ref": "#/$defs/PlaySubSceneSummary"
 						}
 					},
+					"fingerprints": {
+						"description": "play.state {fingerprints}'s entities with their fingerprints, in request order; empty without the parameter and in the results of play.start, pause, resume and setTimeScale.",
+						"type": "array",
+						"items": {
+							"$ref": "#/$defs/PlayStateFingerprint"
+						}
+					},
 					"_meta": {
 						"description": "The diagnostics delta every response carries: revision, dirty, undoLabel, tick, playState, diagnostics. The editor's revision advances with every change to the open scene or the project settings; asset and script files are outside it, so writing one alone leaves it unchanged. The Runtime's is its play scene's.",
 						"type": "object"
@@ -24300,6 +24333,25 @@
 								"type": "integer",
 								"minimum": 0,
 								"maximum": 4294967295
+							}
+						},
+						"additionalProperties": false
+					},
+					"PlayStateFingerprint": {
+						"description": "One requested entity's fingerprint (M71).",
+						"type": "object",
+						"properties": {
+							"entity": {
+								"description": "The entity's id (16 lowercase hex digits).",
+								"type": "string"
+							},
+							"path": {
+								"description": "The entity's path.",
+								"type": "string"
+							},
+							"fingerprint": {
+								"description": "Its fingerprint, 16 lowercase hex digits (Entity:GetFingerprint's).",
+								"type": "string"
 							}
 						},
 						"additionalProperties": false
@@ -24443,6 +24495,13 @@
 							"$ref": "#/$defs/PlaySubSceneSummary"
 						}
 					},
+					"fingerprints": {
+						"description": "play.state {fingerprints}'s entities with their fingerprints, in request order; empty without the parameter and in the results of play.start, pause, resume and setTimeScale.",
+						"type": "array",
+						"items": {
+							"$ref": "#/$defs/PlayStateFingerprint"
+						}
+					},
 					"_meta": {
 						"description": "The diagnostics delta every response carries: revision, dirty, undoLabel, tick, playState, diagnostics. The editor's revision advances with every change to the open scene or the project settings; asset and script files are outside it, so writing one alone leaves it unchanged. The Runtime's is its play scene's.",
 						"type": "object"
@@ -24514,6 +24573,25 @@
 								"type": "integer",
 								"minimum": 0,
 								"maximum": 4294967295
+							}
+						},
+						"additionalProperties": false
+					},
+					"PlayStateFingerprint": {
+						"description": "One requested entity's fingerprint (M71).",
+						"type": "object",
+						"properties": {
+							"entity": {
+								"description": "The entity's id (16 lowercase hex digits).",
+								"type": "string"
+							},
+							"path": {
+								"description": "The entity's path.",
+								"type": "string"
+							},
+							"fingerprint": {
+								"description": "Its fingerprint, 16 lowercase hex digits (Entity:GetFingerprint's).",
+								"type": "string"
 							}
 						},
 						"additionalProperties": false
@@ -24661,6 +24739,13 @@
 							"$ref": "#/$defs/PlaySubSceneSummary"
 						}
 					},
+					"fingerprints": {
+						"description": "play.state {fingerprints}'s entities with their fingerprints, in request order; empty without the parameter and in the results of play.start, pause, resume and setTimeScale.",
+						"type": "array",
+						"items": {
+							"$ref": "#/$defs/PlayStateFingerprint"
+						}
+					},
 					"_meta": {
 						"description": "The diagnostics delta every response carries: revision, dirty, undoLabel, tick, playState, diagnostics. The editor's revision advances with every change to the open scene or the project settings; asset and script files are outside it, so writing one alone leaves it unchanged. The Runtime's is its play scene's.",
 						"type": "object"
@@ -24732,6 +24817,25 @@
 								"type": "integer",
 								"minimum": 0,
 								"maximum": 4294967295
+							}
+						},
+						"additionalProperties": false
+					},
+					"PlayStateFingerprint": {
+						"description": "One requested entity's fingerprint (M71).",
+						"type": "object",
+						"properties": {
+							"entity": {
+								"description": "The entity's id (16 lowercase hex digits).",
+								"type": "string"
+							},
+							"path": {
+								"description": "The entity's path.",
+								"type": "string"
+							},
+							"fingerprint": {
+								"description": "Its fingerprint, 16 lowercase hex digits (Entity:GetFingerprint's).",
+								"type": "string"
 							}
 						},
 						"additionalProperties": false
@@ -24910,6 +25014,13 @@
 							"$ref": "#/$defs/PlaySubSceneSummary"
 						}
 					},
+					"fingerprints": {
+						"description": "play.state {fingerprints}'s entities with their fingerprints, in request order; empty without the parameter and in the results of play.start, pause, resume and setTimeScale.",
+						"type": "array",
+						"items": {
+							"$ref": "#/$defs/PlayStateFingerprint"
+						}
+					},
 					"_meta": {
 						"description": "The diagnostics delta every response carries: revision, dirty, undoLabel, tick, playState, diagnostics. The editor's revision advances with every change to the open scene or the project settings; asset and script files are outside it, so writing one alone leaves it unchanged. The Runtime's is its play scene's.",
 						"type": "object"
@@ -24984,6 +25095,25 @@
 							}
 						},
 						"additionalProperties": false
+					},
+					"PlayStateFingerprint": {
+						"description": "One requested entity's fingerprint (M71).",
+						"type": "object",
+						"properties": {
+							"entity": {
+								"description": "The entity's id (16 lowercase hex digits).",
+								"type": "string"
+							},
+							"path": {
+								"description": "The entity's path.",
+								"type": "string"
+							},
+							"fingerprint": {
+								"description": "Its fingerprint, 16 lowercase hex digits (Entity:GetFingerprint's).",
+								"type": "string"
+							}
+						},
+						"additionalProperties": false
 					}
 				}
 			},
@@ -25000,7 +25130,7 @@
 		{
 			"name": "play.state",
 			"domain": "play",
-			"description": "The play state (Edit without a session), with the tick, the state hash, lockstep and the input the last tick saw.",
+			"description": "The play state (Edit without a session), with the tick, the state hash, lockstep and the input the last tick saw, and with fingerprints the named entities' fingerprints (a play session only).",
 			"exposeAsTool": false,
 			"mutates": false,
 			"supportsDryRun": false,
@@ -25011,10 +25141,14 @@
 			"requiredParams": [],
 			"params": {
 				"$schema": "https://json-schema.org/draft/2020-12/schema",
-				"title": "NoParams",
-				"description": "The params of a method that takes none: an empty object.",
+				"title": "PlayStateParams",
+				"description": "The params of play.state (M71).",
 				"type": "object",
 				"properties": {
+					"fingerprints": {
+						"description": "Named entities whose fingerprints the result lists (fingerprints), as gameplay reads them with Entity:GetFingerprint; refused in Edit. Absent: none.",
+						"$ref": "#/$defs/PlayStateFingerprintsRequest"
+					},
 					"ifRevision": {
 						"description": "Optimistic concurrency: fail with Conflict unless the revision (_meta.revision) of the scene the request addresses (in the editor, the open scene its scene target names, else the active one) still equals this value.",
 						"type": "integer",
@@ -25022,7 +25156,48 @@
 					}
 				},
 				"additionalProperties": false,
-				"$defs": {}
+				"$defs": {
+					"PlayStateFingerprintsRequest": {
+						"description": "play.state's fingerprints request (M71): the entities and the options of their fingerprints (Entity:GetFingerprint's).",
+						"type": "object",
+						"properties": {
+							"entities": {
+								"description": "The entities, each by path or 16-hex id (§13.4), in the order the answer lists them; at most 4096.",
+								"type": "array",
+								"items": {
+									"type": "string"
+								}
+							},
+							"subtree": {
+								"description": "Fingerprint each entity's subtree (the entity and its descendants) rather than the entity alone.",
+								"type": "boolean"
+							},
+							"include": {
+								"description": "Only these components, by registry name (at most 64); absent: every component, unknown preserved ones included.",
+								"type": "array",
+								"items": {
+									"type": "string"
+								}
+							},
+							"exclude": {
+								"description": "These components left out, by registry name (at most 64).",
+								"type": "array",
+								"items": {
+									"type": "string"
+								}
+							},
+							"members": {
+								"description": "Hold each entity's name, parent, active flag and tags (default true).",
+								"type": "boolean"
+							},
+							"body": {
+								"description": "The physics state held, a FingerprintBody name: Full (every byte but the entity's id), Pose (positions and rotations) or None.",
+								"type": "string"
+							}
+						},
+						"additionalProperties": false
+					}
+				}
 			},
 			"result": {
 				"$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -25120,6 +25295,13 @@
 							"$ref": "#/$defs/PlaySubSceneSummary"
 						}
 					},
+					"fingerprints": {
+						"description": "play.state {fingerprints}'s entities with their fingerprints, in request order; empty without the parameter and in the results of play.start, pause, resume and setTimeScale.",
+						"type": "array",
+						"items": {
+							"$ref": "#/$defs/PlayStateFingerprint"
+						}
+					},
 					"_meta": {
 						"description": "The diagnostics delta every response carries: revision, dirty, undoLabel, tick, playState, diagnostics. The editor's revision advances with every change to the open scene or the project settings; asset and script files are outside it, so writing one alone leaves it unchanged. The Runtime's is its play scene's.",
 						"type": "object"
@@ -25191,6 +25373,25 @@
 								"type": "integer",
 								"minimum": 0,
 								"maximum": 4294967295
+							}
+						},
+						"additionalProperties": false
+					},
+					"PlayStateFingerprint": {
+						"description": "One requested entity's fingerprint (M71).",
+						"type": "object",
+						"properties": {
+							"entity": {
+								"description": "The entity's id (16 lowercase hex digits).",
+								"type": "string"
+							},
+							"path": {
+								"description": "The entity's path.",
+								"type": "string"
+							},
+							"fingerprint": {
+								"description": "Its fingerprint, 16 lowercase hex digits (Entity:GetFingerprint's).",
+								"type": "string"
 							}
 						},
 						"additionalProperties": false

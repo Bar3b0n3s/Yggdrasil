@@ -112,6 +112,14 @@ namespace Engine {
 		// are registration bugs, not a second map. For an omitted optional argument without a default, callers test
 		// IsNoneOrNil and do not call CheckEnum; calling it anyway raises a type error rather than inventing an enum value.
 		[[nodiscard]] int64_t CheckEnum(ScriptCall& call, int index, std::string_view enumName);
+		// M71: the enum the member `key` of the table argument `index` holds, for the calling member's slot with that Key
+		// (ScriptEnumParameter::Key): an absent or nil argument, or a table without the key, gives the slot's DefaultValue (and
+		// raises without one); a present argument that is no table raises "argument #N expected table"; a value that is no
+		// string, or names no value of the enum, raises naming the argument, the key and the expected values. A raw read; the
+		// stack is unchanged.
+		[[nodiscard]] int64_t CheckEnumField(ScriptCall& call, int index, std::string_view key, std::string_view enumName);
+		// M71: whether the argument `index` is a table holding a non-nil `key` (a raw read; the stack is unchanged).
+		[[nodiscard]] bool HasTableField(ScriptCall& call, int index, std::string_view key);
 		// Reflection-driven recursive marshalling; conversion does not write a component or increment proxy counters.
 		// Field validation/setters still run at WriteField. A struct member the table leaves out (nil) takes its registered
 		// default (M57: a table written before a field was added still converts), except an EntityRef or AssetRef member,

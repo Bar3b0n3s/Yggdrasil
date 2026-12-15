@@ -49,6 +49,8 @@ namespace Engine {
 			REQUIRE(fixture.Start().has_value());
 			const auto result = fixture.Evaluate(R"(
 assert(Scene.GetName() == "Test" and Scene.GetEntityCount() == 0)
+assert(#Scene.GetFingerprints({}) == 0 and #Scene.GetFingerprints({}, { Body = "Full" }) == 0)
+assert(#Scene.GetFingerprints({}, { Body = "Pose" }) == 0 and #Scene.GetFingerprints({}, { Body = "None" }) == 0)
 local root = Scene.CreateEntity("Root")
 local a = Scene.CreateEntity("Duplicate", root)
 local b = Scene.CreateEntity("Duplicate", root)
@@ -362,6 +364,79 @@ return true
 			REQUIRE_MESSAGE(secondPass.has_value(), (secondPass ? "" : secondPass.error().ToString()));
 			CHECK(secondPass->Value.Get() == Json(true));
 			CHECK(fixture.Errors.empty());
+		}
+
+		TEST_CASE("SceneBindings: GetFingerprints fingerprints many entities in one call, in order")
+		{
+			Test::ScriptTestFixture fixture({ .TestMode = true });
+			REQUIRE(fixture.Start());
+			const auto result = fixture.Evaluate(R"(
+local a, b, c = Scene.CreateEntity("A"), Scene.CreateEntity("B"), Scene.CreateEntity("C")
+b.Transform.Translation = vector.create(0, 1, 0)
+local options: FingerprintOptions = { Members = false, Body = "Pose" }
+local listed = Scene.GetFingerprints({ c, a, b }, options)
+assert(#listed == 3)
+assert(listed[1] == c:GetFingerprint(options) and listed[2] == a:GetFingerprint(options) and listed[3] == b:GetFingerprint(options))
+-- Equal content under other names and ids is equal without members; B's moved Transform is not.
+assert(listed[1] == listed[2] and listed[3] ~= listed[1])
+assert(#Scene.GetFingerprints({}) == 0)
+local many = {}
+for i = 1, 4096 do many[i] = a end
+assert(#Scene.GetFingerprints(many) == 4096)
+return true
+)");
+			REQUIRE_MESSAGE(result.has_value(), (result ? "" : result.error().ToString()));
+			CHECK(result->Value.Get() == Json(true));
+		}
+
+		TEST_CASE("SceneBindings: fingerprints raise in an edit evaluation, for a destroyed entity and for bad options")
+		{
+			Test::ScriptTestFixture fixture({ .TestMode = true });
+			REQUIRE(fixture.Start());
+			const auto result = fixture.Evaluate(R"(
+local a = Scene.CreateEntity("A")
+local function raises(call: () -> (), text: string): boolean
+	local ok, message = pcall(call)
+	return not ok and string.find(tostring(message), text, 1, true) ~= nil
+end
+assert(raises(function() a:GetFingerprint({ Include = { "MaterialParameter" } }) end, "MaterialParameters"))
+assert(raises(function() a:GetFingerprint({ Exclude = { "Name" } }) end, "Name"))
+assert(raises(function() a:GetFingerprint({ Body = "Velocity" } :: any) end, "Body"))
+assert(raises(function() a:GetFingerprint({ Body = 3 } :: any) end, "'Body'"))
+assert(raises(function() a:GetFingerprint(5 :: any) end, "argument #2"))
+assert(raises(function() a:GetFingerprint({ Members = "yes" } :: any) end, "Members"))
+assert(raises(function() a:GetFingerprint({ Colour = true } :: any) end, "Colour"))
+assert(raises(function() a:GetFingerprint({ Include = { 1 } } :: any) end, "Include"))
+assert(raises(function() a:GetFingerprint({ Exclude = { Transform = true } } :: any) end, "array"))
+local tooMany = {}
+for i = 1, 65 do tooMany[i] = "Transform" end
+assert(raises(function() a:GetFingerprint({ Exclude = tooMany }) end, "64"))
+local many = {}
+for i = 1, 4097 do many[i] = a end
+assert(raises(function() Scene.GetFingerprints(many) end, "4096"))
+assert(raises(function() Scene.GetFingerprints({ a, 5 } :: any) end, "entities[2]"))
+local gone = Scene.CreateEntity("Gone")
+local before = gone:GetFingerprint()
+Scene.Destroy(gone)
+-- Pending destruction: an Entity read until the flush (M20), refused by Scene.GetFingerprints, which takes live entities.
+assert(gone:GetFingerprint() == before)
+assert(raises(function() Scene.GetFingerprints({ a, gone }) end, "entities[2]"))
+return true
+)");
+			REQUIRE_MESSAGE(result.has_value(), (result ? "" : result.error().ToString()));
+			CHECK(result->Value.Get() == Json(true));
+
+			// An edit evaluation's host has no play session.
+			fixture.Fingerprints = false;
+			const auto edit = fixture.Evaluate(R"(
+local ok, message = pcall(function() Scene.FindByName("A"):GetFingerprint() end)
+assert(not ok and string.find(tostring(message), "fingerprints read a play session", 1, true), tostring(message))
+ok, message = pcall(function() Scene.GetFingerprints({ Scene.FindByName("A") }) end)
+assert(not ok and string.find(tostring(message), "fingerprints read a play session", 1, true), tostring(message))
+return true
+)");
+			REQUIRE_MESSAGE(edit.has_value(), (edit ? "" : edit.error().ToString()));
+			CHECK(edit->Value.Get() == Json(true));
 		}
 	}
 

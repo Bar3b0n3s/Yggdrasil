@@ -15,8 +15,10 @@
 #include "Engine/Scripting/ScriptEngine.h"
 #include "Engine/Scripting/ScriptHost.h"
 #include "Engine/Scripting/ScriptLimits.h"
+#include "Engine/Scripting/ScriptProxy.h"
 
 #include <lua.h>
+#include <lualib.h>
 #include <nlohmann/json.hpp>
 
 #include <array>
@@ -310,6 +312,46 @@ namespace Engine {
 
 	}
 
+	namespace Utils {
+
+		// M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decision 3C): Scene.GetFingerprints(entities,
+		// options?): one filter resolution and one host crossing for up to MaxFingerprintEntities entities.
+		static int SceneGetFingerprints(ScriptCall& call)
+		{
+			if (!lua_istable(call.State, 1))
+				return Lua::RaiseError(call, std::format("argument #1 expected {{Entity}}, got {}", luaL_typename(call.State, 1)));
+			const size_t count = static_cast<size_t>(lua_objlen(call.State, 1));
+			if (count > MaxFingerprintEntities)
+				return Lua::RaiseError(call, std::format("{} entities requested; at most {} are fingerprinted in one call", count, MaxFingerprintEntities));
+			size_t members = 0;
+			lua_pushnil(call.State);
+			while (lua_next(call.State, 1) != 0)
+			{
+				++members;
+				lua_pop(call.State, 1);
+			}
+			if (members != count)
+				return Lua::RaiseError(call, "argument #1 must be an array of entities");
+			IScriptHost& host = call.Engine->GetHost();
+			std::vector<UUID> ids;
+			ids.reserve(count);
+			for (size_t i = 1; i <= count; ++i)
+			{
+				lua_rawgeti(call.State, 1, static_cast<int>(i));
+				if (lua_userdatatag(call.State, -1) != std::to_underlying(Detail::ScriptValueTag::Entity))
+					return Lua::RaiseError(call, std::format("entities[{}] expected Entity, got {}", i, luaL_typename(call.State, -1)));
+				const auto identity = Lua::Check<ScriptEntityIdentity>(call, lua_gettop(call.State));
+				if (const Status live = ScriptProxy::ValidateEntity(host, identity); !live)
+					return Lua::RaiseError(call, std::format("entities[{}]: {}", i, live.error().GetMessageText()));
+				ids.push_back(identity.ID);
+				lua_pop(call.State, 1);
+			}
+			const EntityFingerprintOptions options = Detail::CheckFingerprintOptions(call, 2);
+			return Detail::PushFingerprints(call, host.ComputeEntityFingerprints(ids, options), false);
+		}
+
+	}
+
 	namespace ScriptBindings {
 
 		Status RegisterScene(ScriptApiRegistry& api)
@@ -332,7 +374,13 @@ namespace Engine {
 				.Function("Load", &Utils::SceneLoad, "(scene: AssetRef, parameters: {[string]: any}?) -> ()", "Requests a scene/VM replacement with copied JSON parameters; never destroys the calling VM inline. Requested in a fixed step (OnFixedUpdate, an OnStart there, a physics, animation or UI callback, a task, a test case), it applies after that tick: the frame runs no further fixed step and replaces the scene at its end, whatever the frame rate; requested by a scene's startup OnCreate or OnStart, after the next tick; requested in OnUpdate or OnLateUpdate, at that frame's end. Until then another Scene.Load or Scene.Reload raises InvalidState: keep a flag once a transition is requested (two behaviours may request in one tick) and request nothing more.")
 				.Function("Reload", &Utils::SceneReload, "(parameters: {[string]: any}?) -> ()", "Requests a restart of the current scene from the document it started from; parameters replace the load parameters, absent keeps them. It applies when Scene.Load's request would: after the requesting tick for a fixed step's request, after the next tick for a startup callback's, at that frame's end for OnUpdate's or OnLateUpdate's. Until then another Scene.Load or Scene.Reload raises InvalidState: keep a flag once a transition is requested and request nothing more.")
 				.Function("GetCurrent", &Utils::SceneCurrent, "() -> AssetRef?", "Returns the scene asset the current scene came from, or nil for a scene without one.", read)
-				.Function("GetLoadParameters", &Utils::SceneParameters, "() -> {[string]: any}", "Returns a detached copy of the parameters passed to the current scene.", read);
+				.Function("GetLoadParameters", &Utils::SceneParameters, "() -> {[string]: any}", "Returns a detached copy of the parameters passed to the current scene.", read)
+				.Function("GetFingerprints", &Utils::SceneGetFingerprints, "(entities: {Entity}, options: FingerprintOptions?) -> {string}",
+					std::format("Returns the fingerprints of up to {} entities under one FingerprintOptions, in order, as Entity:GetFingerprint gives "
+								"each: one filter resolution and one call for a town's citizens and props. Raises as GetFingerprint does, naming the "
+								"entity's index; the entities must be live (one pending destruction is refused).",
+						MaxFingerprintEntities),
+					{ .Mutates = false, .EnumParameters = { Detail::MakeFingerprintBodySlot(2) } });
 			return {};
 		}
 

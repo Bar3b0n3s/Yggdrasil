@@ -126,6 +126,11 @@ namespace Engine {
 			}
 			// M40 (Docs/Decisions/0057-m40-music.md decision 5): the music the Audio module's music calls drive.
 			[[nodiscard]] SessionMusic* GetMusic() override { return Music; }
+			// M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decision 3C): fingerprints over GetScene() and
+			// the optional physics systems, as a play session computes them (no native module); with Fingerprints false the
+			// IScriptHost default, Unsupported, as in an edit evaluation.
+			[[nodiscard]] Result<std::vector<uint64_t>> ComputeEntityFingerprints(std::span<const UUID> entities,
+				const EntityFingerprintOptions& options) const override;
 
 			ScriptFrameState Frame{};
 			std::optional<bool> WorldPaused{};          // M35: the recorded world pause; nullopt for a host without a world
@@ -153,6 +158,7 @@ namespace Engine {
 			CursorMode Cursor = CursorMode::Normal;
 			uint32_t EntityLimit = 1000;
 			bool ReloadDeferred = false;
+			bool Fingerprints = true; // M71: false answers fingerprints as an edit evaluation does
 			bool PauseRequested = false;
 			std::optional<int32_t> QuitCode{};
 			AssetHandle RequestedScene{};

@@ -99,8 +99,10 @@ namespace Engine {
 		const Physics2DSystem* Physics2D = nullptr;
 	};
 
-	// The fingerprints of `entities` under `filter`, in order. Errors: InvalidArgument for more than MaxFingerprintEntities
-	// entities; NotFound for an entity that does not exist or is pending destruction, located at "/<index>"; Validation for a
+	// The fingerprints of `entities` under `filter`, in order. An entity pending destruction is read until the flush, as every
+	// read of one is (Scene.h), with its pending descendants; a live entity's subtree leaves pending members out. Errors:
+	// InvalidArgument for more than MaxFingerprintEntities entities; NotFound for an entity that does not exist, located at
+	// "/<index>"; Validation for a
 	// non-finite value, naming the entity, its component and the field, located at "/<index>/Components/<Name>/<field>".
 	[[nodiscard]] Result<std::vector<uint64_t>> ComputeEntityFingerprints(const EntityFingerprintSources& sources, std::span<const UUID> entities,
 		const EntityFingerprintFilter& filter);

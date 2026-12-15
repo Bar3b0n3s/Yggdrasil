@@ -254,6 +254,8 @@ return true
 				{ "Entity.GetChildren", "assert(d:GetChildren()[1] == child)" },
 				{ "Entity.FindChild", "assert(d:FindChild(\"Child\") == child)" },
 				{ "Entity.GetWorldBounds", "local low, high = d:GetWorldBounds(); assert(vector.magnitude(low - vector.create(0.5, 1.5, -0.5)) < 0.0001 and vector.magnitude(high - vector.create(1.5, 2.5, 0.5)) < 0.0001)" },
+				// M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md, the W71.2 record): with its pending subtree.
+				{ "Entity.GetFingerprint", "assert(#d:GetFingerprint() == 16 and d:GetFingerprint({ Subtree = true }) ~= d:GetFingerprint())" },
 				{ "Transform.Forward", "assert(d.Transform:Forward() == vector.create(0, 0, -1))" },
 				{ "Transform.Right", "assert(d.Transform:Right() == vector.create(1, 0, 0))" },
 				{ "Transform.Up", "assert(d.Transform:Up() == vector.create(0, 1, 0))" },

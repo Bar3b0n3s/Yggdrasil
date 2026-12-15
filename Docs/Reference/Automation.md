@@ -1942,6 +1942,7 @@ Param: none.
 | `worldTick` | `UInt32` | The world's clock: the ticks the world ran (tick less the ticks the world pause held), what Time.GetTick reads. |
 | `locale` | `String` | The session's locale, which Loc.Get reads: the one it started in (play.start's locale, the project's Localization.Locale) or the last Loc.SetLocale's; empty in Edit and for the empty locale. |
 | `subScenes` | `Array<PlaySubSceneSummary>` | The play scene's SubScene anchors in canonical order, each with its island's scene, state and activation tick; empty in Edit. |
+| `fingerprints` | `Array<PlayStateFingerprint>` | play.state {fingerprints}'s entities with their fingerprints, in request order; empty without the parameter and in the results of play.start, pause, resume and setTimeScale. |
 
 Example: Pause.
 
@@ -1980,6 +1981,7 @@ Param: none.
 | `worldTick` | `UInt32` | The world's clock: the ticks the world ran (tick less the ticks the world pause held), what Time.GetTick reads. |
 | `locale` | `String` | The session's locale, which Loc.Get reads: the one it started in (play.start's locale, the project's Localization.Locale) or the last Loc.SetLocale's; empty in Edit and for the empty locale. |
 | `subScenes` | `Array<PlaySubSceneSummary>` | The play scene's SubScene anchors in canonical order, each with its island's scene, state and activation tick; empty in Edit. |
+| `fingerprints` | `Array<PlayStateFingerprint>` | play.state {fingerprints}'s entities with their fingerprints, in request order; empty without the parameter and in the results of play.start, pause, resume and setTimeScale. |
 
 Example: Resume.
 
@@ -2021,6 +2023,7 @@ Sets the time scale of the play session (0 to 100, 1 is real time). Returns the 
 | `worldTick` | `UInt32` | The world's clock: the ticks the world ran (tick less the ticks the world pause held), what Time.GetTick reads. |
 | `locale` | `String` | The session's locale, which Loc.Get reads: the one it started in (play.start's locale, the project's Localization.Locale) or the last Loc.SetLocale's; empty in Edit and for the empty locale. |
 | `subScenes` | `Array<PlaySubSceneSummary>` | The play scene's SubScene anchors in canonical order, each with its island's scene, state and activation tick; empty in Edit. |
+| `fingerprints` | `Array<PlayStateFingerprint>` | play.state {fingerprints}'s entities with their fingerprints, in request order; empty without the parameter and in the results of play.start, pause, resume and setTimeScale. |
 
 Example: Half speed.
 
@@ -2063,6 +2066,7 @@ Pauses or resumes the play session's world from its next tick on, as Time.PauseW
 | `worldTick` | `UInt32` | The world's clock: the ticks the world ran (tick less the ticks the world pause held), what Time.GetTick reads. |
 | `locale` | `String` | The session's locale, which Loc.Get reads: the one it started in (play.start's locale, the project's Localization.Locale) or the last Loc.SetLocale's; empty in Edit and for the empty locale. |
 | `subScenes` | `Array<PlaySubSceneSummary>` | The play scene's SubScene anchors in canonical order, each with its island's scene, state and activation tick; empty in Edit. |
+| `fingerprints` | `Array<PlayStateFingerprint>` | play.state {fingerprints}'s entities with their fingerprints, in request order; empty without the parameter and in the results of play.start, pause, resume and setTimeScale. |
 
 Example: Pause the world, holding its sounds.
 
@@ -2111,6 +2115,7 @@ Starts a play session of the open scene (or of scene) through the serializer cop
 | `worldTick` | `UInt32` | The world's clock: the ticks the world ran (tick less the ticks the world pause held), what Time.GetTick reads. |
 | `locale` | `String` | The session's locale, which Loc.Get reads: the one it started in (play.start's locale, the project's Localization.Locale) or the last Loc.SetLocale's; empty in Edit and for the empty locale. |
 | `subScenes` | `Array<PlaySubSceneSummary>` | The play scene's SubScene anchors in canonical order, each with its island's scene, state and activation tick; empty in Edit. |
+| `fingerprints` | `Array<PlayStateFingerprint>` | play.state {fingerprints}'s entities with their fingerprints, in request order; empty without the parameter and in the results of play.start, pause, resume and setTimeScale. |
 
 Example: Play in lockstep with seed 42.
 
@@ -2120,12 +2125,14 @@ Example: Play in lockstep with seed 42.
 
 ### play.state
 
-The play state (Edit without a session), with the tick, the state hash, lockstep and the input the last tick saw.
+The play state (Edit without a session), with the tick, the state hash, lockstep and the input the last tick saw, and with fingerprints the named entities' fingerprints (a play session only).
 
 - Flags: runtime
 - Timeout: 60 s
 
-Param: none.
+| Param | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `fingerprints` | `PlayStateFingerprintsRequest` |  | `{"entities":[],"subtree":false,"include":[],"exclude":[],"members":true,"body":"Full"}` | Named entities whose fingerprints the result lists (fingerprints), as gameplay reads them with Entity:GetFingerprint; refused in Edit. Absent: none. |
 
 | Result | Type | Description |
 |---|---|---|
@@ -2149,6 +2156,7 @@ Param: none.
 | `worldTick` | `UInt32` | The world's clock: the ticks the world ran (tick less the ticks the world pause held), what Time.GetTick reads. |
 | `locale` | `String` | The session's locale, which Loc.Get reads: the one it started in (play.start's locale, the project's Localization.Locale) or the last Loc.SetLocale's; empty in Edit and for the empty locale. |
 | `subScenes` | `Array<PlaySubSceneSummary>` | The play scene's SubScene anchors in canonical order, each with its island's scene, state and activation tick; empty in Edit. |
+| `fingerprints` | `Array<PlayStateFingerprint>` | play.state {fingerprints}'s entities with their fingerprints, in request order; empty without the parameter and in the results of play.start, pause, resume and setTimeScale. |
 
 Example: Read the play state.
 

@@ -476,6 +476,59 @@ class PerfTests(unittest.TestCase):
         self.assertEqual(len(failed.warnings), 1)
         self.assertIn("the replay cannot be read", failed.warnings[0])
 
+    def test_the_replay_part_fingerprints_a_town_against_its_two_budgets(self) -> None:
+        """M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decision 3J): the fingerprint town, its
+        script, its two metrics interleaved with the call-free chunks, and their budgets after M66's (phase 14's
+        ledger)."""
+        self.assertEqual(perf.BUDGETS[Perf.FINGERPRINT_TOWN_METRIC], 0.5)
+        self.assertEqual(perf.BUDGETS[Perf.FINGERPRINT_LENS_METRIC], 0.05)
+        budgets = list(perf.BUDGETS)
+        self.assertEqual(budgets[budgets.index(Perf.VOLUMETRIC_ULTRA_METRIC) + 1], Perf.FINGERPRINT_TOWN_METRIC)
+        self.assertEqual(budgets[budgets.index(Perf.FINGERPRINT_TOWN_METRIC) + 1], Perf.FINGERPRINT_LENS_METRIC)
+        ops = Perf.fingerprint_town_ops()
+        names = [op["params"]["name"] for op in ops]
+        citizens = [name for name in names if name.startswith("Citizen")]
+        props = [name for name in names if name.startswith("Prop")]
+        gears = [name for name in names if name.startswith("Gear")]
+        buildings = [op for op in ops if op["params"]["name"].startswith("Building")]
+        self.assertEqual(len(citizens), Perf.FINGERPRINT_CITIZENS)
+        self.assertEqual(len(props), Perf.FINGERPRINT_PROPS)
+        self.assertEqual(len(gears), Perf.FINGERPRINT_GEARS)
+        self.assertEqual(len(buildings), Perf.FINGERPRINT_BUILDINGS)
+        # 25 citizens of ten entities and the 250 props: the town's 275 fingerprints.
+        parts = [op for op in ops if op["params"].get("parent", "").startswith("/Citizen")]
+        self.assertEqual(len(parts), Perf.FINGERPRINT_CITIZENS * Perf.FINGERPRINT_CITIZEN_PARTS)
+        self.assertTrue(all("MaterialParameters" in op["params"]["components"] for op in parts))
+        self.assertEqual(Perf.FINGERPRINT_CITIZENS + Perf.FINGERPRINT_PROPS, 275)
+        batches = Perf.fingerprint_town_batches()
+        self.assertEqual(sum(len(batch) for batch in batches), len(ops))
+        self.assertTrue(all(len(batch) <= Perf.EDIT_BATCH_OPS for batch in batches))
+        source = Perf.fingerprint_source()
+        self.assertIn("for index = 0, 24 do", source)
+        self.assertIn("for index = 0, 249 do", source)
+        self.assertIn("table.move(self.Citizens, 1, 12, 1, {})", source)
+        self.assertEqual(Perf.FINGERPRINT_MODES, ("None", "Town275", "Lens12"))
+
+        class FakeEditor:
+            def __init__(self) -> None:
+                self.calls: list[str] = []
+                self.modes: list[str] = []
+
+            def call(self, method: str, params: dict[str, Any], timeout: float) -> dict[str, Any]:
+                self.calls.append(method)
+                if method == "script.eval":
+                    self.modes.append(params["code"].split('"')[-2])
+                return {"ticks": params["ticks"]} if method == "play.step" else {}
+
+        capture = Perf.Capture(Console(json_mode=True), engine_client, "none")
+        editor = FakeEditor()
+        capture.fingerprint(editor)
+        self.assertEqual(editor.modes, list(Perf.FINGERPRINT_MODES) * Perf.SCENE_CHUNKS)
+        self.assertEqual([metric.name for metric in capture.metrics],
+                         [Perf.FINGERPRINT_TOWN_METRIC, Perf.FINGERPRINT_LENS_METRIC])
+        self.assertEqual(editor.calls[-1], "play.stop")
+        self.assertEqual(capture.warnings, [])
+
     def test_the_water_part_floats_64_four_pontoon_boats_against_its_budget(self) -> None:
         """M47 (Docs/Decisions/0065-m47-water.md decision 3): water/Buoyancy64/tickMs's scene and budget."""
         self.assertIn("water", Perf.CAPTURE_PARTS)

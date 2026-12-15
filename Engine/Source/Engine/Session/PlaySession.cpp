@@ -31,6 +31,7 @@
 #include "Engine/Scene/Components/ScriptComponent.h"
 #include "Engine/Scene/Components/TilemapColliderComponent.h"
 #include "Engine/Scene/Entity.h"
+#include "Engine/Scene/EntityFingerprint.h"
 #include "Engine/Scene/LoadReport.h"
 #include "Engine/Scene/NavigationValidation.h"
 #include "Engine/Scene/ParticleSystem.h"
@@ -875,6 +876,12 @@ namespace Engine {
 		[[nodiscard]] Result<std::optional<PhotoState>> GetPhotoState(std::string_view name) const override { return Photos->GetState(name); }
 		[[nodiscard]] Result<bool> DeletePhoto(std::string_view name) override { return Photos->Delete(name); }
 		[[nodiscard]] Result<std::vector<std::string>> ListPhotos() const override { return Photos->List(); }
+		// M71 (decision 3C): the session's own fingerprints.
+		[[nodiscard]] Result<std::vector<uint64_t>> ComputeEntityFingerprints(std::span<const UUID> entities,
+			const EntityFingerprintOptions& options) const override
+		{
+			return Session.ComputeEntityFingerprints(entities, options);
+		}
 		// M60 (decision 3B): the end of a frame phase serves the oldest waiting photo through the host's capture.
 		void ServePhoto(PlaySession& session);
 		// M50: a sub-scene system over the session's assets, schemas and cap.

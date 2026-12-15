@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -26,6 +27,7 @@ namespace Engine {
 	class AssetManager;
 	class AudioSystem;
 	class DebugDrawList;
+	struct EntityFingerprintOptions; // Scene/EntityFingerprint.h
 	class IFieldSchemaSource;
 	class InputActionMap;
 	class NavigationWorld;
@@ -330,10 +332,21 @@ namespace Engine {
 		}
 		[[nodiscard]] virtual Result<bool> DeletePhoto(std::string_view /*name*/) { return MakeError(ErrorCode::Unsupported, "{}", NoPhotosReason); }
 		[[nodiscard]] virtual Result<std::vector<std::string>> ListPhotos() const { return MakeError(ErrorCode::Unsupported, "{}", NoPhotosReason); }
+		// M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decision 3C): the fingerprints of `entities`
+		// under `options` (Scene/EntityFingerprint.h), in order, for Entity:GetFingerprint and Scene.GetFingerprints. A play
+		// session's host answers through PlaySession::ComputeEntityFingerprints; every other host (the edit evaluation) keeps
+		// the default, Unsupported, which the bindings raise. Errors: ResolveEntityFingerprintFilter's and
+		// ComputeEntityFingerprints'. Pure.
+		[[nodiscard]] virtual Result<std::vector<uint64_t>> ComputeEntityFingerprints(std::span<const UUID> /*entities*/,
+			const EntityFingerprintOptions& /*options*/) const
+		{
+			return MakeError(ErrorCode::Unsupported, "{}", NoFingerprintsReason);
+		}
 	private:
 		static constexpr std::string_view NoSaveDataReason = "this host has no save data: SaveData works in a play session";
 		static constexpr std::string_view NoRebindingReason = "this host has no input actions to rebind: rebinding works in a play session";
 		static constexpr std::string_view NoPhotosReason = "this host takes no photos: Photos works in a play session";
+		static constexpr std::string_view NoFingerprintsReason = "this host has no play session: fingerprints read a play session";
 	};
 
 }

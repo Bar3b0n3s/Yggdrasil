@@ -61,6 +61,27 @@ namespace Engine {
 				Lua::RaiseError(call, std::format("argument #{} expected {}, got {}", index, lua_typename(call.State, type), luaL_typename(call.State, index)));
 		}
 
+		// The value of `table`'s entry named `name` (ASCII letters compared without case); raises "unknown <enum> '<name>'<where>;
+		// expected one of ..." for none.
+		static int64_t ResolveEnumName(ScriptCall& call, const ScriptApiEnum& table, std::string_view name, std::string_view where)
+		{
+			for (const auto& entry : table.Values)
+				if (entry.Name.size() == name.size() && std::equal(entry.Name.begin(), entry.Name.end(), name.begin(), [](char a, char b)
+				{
+					return (a >= 'A' && a <= 'Z' ? a + ('a' - 'A') : a) == (b >= 'A' && b <= 'Z' ? b + ('a' - 'A') : b);
+				}))
+					return entry.Value;
+			std::string choices;
+			for (const auto& entry : table.Values)
+			{
+				if (!choices.empty())
+					choices += ", ";
+				choices += entry.Name;
+			}
+			Lua::RaiseError(call, std::format("unknown {} '{}'{}; expected one of {}", table.Name, name, where, choices));
+			return 0;
+		}
+
 		static void Finite(ScriptCall& call, double value, int index)
 		{
 			if (!std::isfinite(value))
@@ -1705,7 +1726,7 @@ namespace Engine {
 			}
 			const ScriptEnumParameter* slot = nullptr;
 			for (const auto& item : call.Member->Options.EnumParameters)
-				if (item.ArgumentIndex == index && item.EnumName == enumName)
+				if (item.ArgumentIndex == index && item.EnumName == enumName && item.Key.empty())
 					slot = &item;
 			if (!slot)
 			{
@@ -1713,21 +1734,59 @@ namespace Engine {
 				return 0;
 			}
 			std::string name = IsNoneOrNil(call, index) && slot->Optional && !slot->DefaultValue.empty() ? slot->DefaultValue : Check<std::string>(call, index);
-			for (const auto& entry : table->Values)
-				if (entry.Name.size() == name.size() && std::equal(entry.Name.begin(), entry.Name.end(), name.begin(), [](char a, char b)
-				{
-					return (a >= 'A' && a <= 'Z' ? a + ('a' - 'A') : a) == (b >= 'A' && b <= 'Z' ? b + ('a' - 'A') : b);
-				}))
-					return entry.Value;
-			std::string choices;
-			for (const auto& entry : table->Values)
+			return Utils::ResolveEnumName(call, *table, name, {});
+		}
+		bool HasTableField(ScriptCall& call, int index, std::string_view key)
+		{
+			if (!lua_istable(call.State, index))
+				return false;
+			const std::string field(key);
+			lua_rawgetfield(call.State, index, field.c_str());
+			const bool present = !lua_isnil(call.State, -1);
+			lua_pop(call.State, 1);
+			return present;
+		}
+		int64_t CheckEnumField(ScriptCall& call, int index, std::string_view key, std::string_view enumName)
+		{
+			const auto* table = Utils::Api(call).FindEnum(enumName);
+			if (!table || !call.Member)
 			{
-				if (!choices.empty())
-					choices += ", ";
-				choices += entry.Name;
+				RaiseError(call, "unregistered enum argument");
+				return 0;
 			}
-			RaiseError(call, std::format("unknown {} '{}'; expected one of {}", enumName, name, choices));
-			return 0;
+			const ScriptEnumParameter* slot = nullptr;
+			for (const auto& item : call.Member->Options.EnumParameters)
+				if (item.ArgumentIndex == index && item.EnumName == enumName && item.Key == key)
+					slot = &item;
+			if (!slot)
+			{
+				RaiseError(call, "enum argument does not match registration");
+				return 0;
+			}
+			const auto fallback = [&call, slot, index, key]() -> std::string
+			{
+				if (!slot->Optional || slot->DefaultValue.empty())
+					RaiseError(call, std::format("argument #{} field '{}' expected string, got nil", index, key));
+				return slot->DefaultValue;
+			};
+			if (IsNoneOrNil(call, index))
+				return Utils::ResolveEnumName(call, *table, fallback(), {});
+			Utils::RequireType(call, index, LUA_TTABLE);
+			const std::string field(key);
+			lua_rawgetfield(call.State, index, field.c_str());
+			std::string name;
+			if (lua_isnil(call.State, -1))
+				name = fallback();
+			else if (lua_type(call.State, -1) != LUA_TSTRING)
+				RaiseError(call, std::format("argument #{} field '{}' expected string, got {}", index, key, luaL_typename(call.State, -1)));
+			else
+			{
+				size_t length = 0;
+				const char* text = lua_tolstring(call.State, -1, &length);
+				name.assign(text, length);
+			}
+			lua_pop(call.State, 1);
+			return Utils::ResolveEnumName(call, *table, name, std::format(" in argument #{} field '{}'", index, key));
 		}
 		Json CheckJson(ScriptCall& call, int index)
 		{

@@ -14,7 +14,6 @@
 #include "Engine/Reflection/FieldType.h"
 #include "Engine/Reflection/VariantValue.h"
 #include "Engine/Renderer/RenderSnapshot.h"
-#include "Engine/Scene/EntityFingerprint.h"
 #include "Engine/Scripting/ScriptHost.h"
 #include "Engine/Session/PhotoAlbumSpecification.h"
 #include "Engine/Session/PlayInput.h"
@@ -49,6 +48,7 @@ namespace Engine {
 	class AudioSystem;
 	class SessionMusic;
 	class Entity;
+	struct EntityFingerprintOptions; // Scene/EntityFingerprint.h
 	class Physics2DSystem;
 	class PhysicsSystem;
 	class ReplayRecorder;

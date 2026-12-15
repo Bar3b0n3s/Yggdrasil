@@ -205,7 +205,7 @@ namespace Engine {
 		{
 			const std::string below = error.GetLocation().JsonPointer.value_or(std::string());
 			const std::string pointer = JsonReader::AppendPointer("", index) + below;
-			const std::string message = std::format("cannot fingerprint entity '{}' ({}): {} {}", scene.GetEntityPath(entity), entity.GetUUID().ToString(),
+			const std::string message = std::format("cannot fingerprint entity '{}' ({}): {} {}", entity.IsValid() ? scene.GetEntityPath(entity) : entity.GetName(), entity.GetUUID().ToString(),
 				below, error.GetMessageText());
 			return Error(error.GetCode(), message).WithLocation(MakeFingerprintLocation(pointer, entity.GetUUID()));
 		}
@@ -264,8 +264,11 @@ namespace Engine {
 		std::vector<std::pair<ConstEntity, uint32_t>> members;
 		for (size_t index = 0; index < entities.size(); ++index)
 		{
-			const ConstEntity entity = scene.FindEntityByID(entities[index]);
-			if (!entity.IsValid())
+			// An entity pending destruction is read until the flush, as every read of one is (M20; Scene.h), its pending
+			// subtree with it.
+			const ConstEntity entity = scene.FindReadableEntityByID(entities[index]);
+			const bool pending = entity.IsReadable() && !entity.IsValid();
+			if (!entity.IsReadable())
 			{
 				return std::unexpected(Error(ErrorCode::NotFound, std::format("entity {} does not exist", entities[index].ToString()))
 						.WithLocation(Utils::MakeFingerprintLocation(JsonReader::AppendPointer("", index))));
@@ -291,7 +294,7 @@ namespace Engine {
 				const std::span<const UUID> children = member.GetChildren();
 				for (auto child = children.rbegin(); child != children.rend(); ++child)
 				{
-					if (const ConstEntity found = scene.FindEntityByID(*child); found.IsValid())
+					if (const ConstEntity found = pending ? scene.FindReadableEntityByID(*child) : scene.FindEntityByID(*child); found.IsReadable())
 						stack.emplace_back(found, depth + 1);
 				}
 			}
