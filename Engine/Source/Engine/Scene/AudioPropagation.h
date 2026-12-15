@@ -172,17 +172,23 @@ namespace Engine {
 	// holding an AudioPortal, asserted) has a degenerate pose or extents.
 	[[nodiscard]] std::optional<std::array<UUID, 2>> FindAudioPortalRooms(ConstEntity portal);
 
-	// One gameplay query: from `From` to the listener point `To`, the entities whose own bodies the casts leave out, and the
-	// poses' rule.
+	// One gameplay query: from `From` to the listener point `To`, the entities whose own colliders the casts leave out, the
+	// poses' rule and the caller's tick (the play session's; the queries' memo holds for one tick).
 	struct AudioPropagationRequest
 	{
 		glm::vec3 From{ 0.0f };
 		glm::vec3 To{ 0.0f };
 		std::array<UUID, 2> IgnoredEntities{};
 		AudioPoseRule Poses = AudioPoseRule::Simulation;
+		uint64_t Tick = 0;
 	};
 
-	// An AudioPropagationGraph built at `request.To` and asked for `request.From` (its errors).
+	// An AudioPropagationGraph built at `request.To` and asked for `request.From` (its errors). M72's W72.3 (decision 3G's
+	// per-tick lever, taken for Perf's audio/Audibility25/tickMs): the graph is memoized in the scene's registry context and
+	// built again unless the tick, the scene's revision and structure revision, the model, the listener point and the poses'
+	// rule all equal the memo's, so a tick's subtitles sharing a listener build the listener side once; a pure function of
+	// its key, so a query's result never depends on the queries before it. The rooms and portals the build visits count in
+	// the scene's EntitiesVisited once per build.
 	[[nodiscard]] Result<AudioPropagation> ComputeAudioPropagation(Scene& scene, const PhysicsSystem& physics, const AudioOcclusionModel& model,
 		const AudioPropagationRequest& request);
 

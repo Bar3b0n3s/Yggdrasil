@@ -2,8 +2,9 @@
 
 M56 (Architecture §10.1 "Effects", §10.2 "Effects, zones and offsets") adds filters, reverb sends and one reverb at the
 listener to the mixer, a fixed `Ambience` group, and start offsets; M72 (§10.1 "Group pitch and the voice's gain") adds a
-pitch per group, one-shot options and the music's pitch. Audio is presentation: nothing here reaches the state hash, so
-a replay verifies whatever the mix does.
+pitch per group, one-shot options and the music's pitch, and sound through walls (§10.2 "Sound through walls"). Audio
+is presentation: nothing here reaches the state hash, so a replay verifies whatever the mix does; the gameplay queries
+`Audio.GetPropagation` and `Audio.GetAudibility` are simulation state, for the subtitles a replay hashes.
 
 ## Groups, filters and sends
 
@@ -64,6 +65,70 @@ and `Wet`, each 0 to 1). Overlapping zones blend by `Priority`, the highest firs
 Gameplay never reads a playback position. A test suite reads a source's voice with `Test.GetAudioSource(entity)`
 (`StartFrame`, `CursorFrames`, `LengthFrames` in the clip's frames, its cutoffs and `Send`) and the reverb with
 `Test.GetReverb()`; both are deterministic in a test run, which owns audio time.
+
+## Sound through walls
+
+Only physics colliders occlude. A voice is occluded when it is spatial and its source's `AudioOcclusion` says
+`Occluded` (`Audio.PlayOneShot`'s `{Occluded = true}`), or, without that, the project's `Audio.Occlusion.Enabled`;
+an `AudioOcclusion` with `Occluded = false` is the opt-out. An occluded voice is muffled by every collider between it
+and the listener, cast both ways (a single-sided wall still counts): each one's material is its `AudioOccluder`'s (a
+preset, `Stone` quietest, then `Metal`, `Wood`, `Glass`, `Cloth`, or `Custom`), else its body entity's, else its
+layer's `LayerMaterials` entry, else the project's `Default`. Rooms are `AudioRoom` boxes; from another room a sound
+also comes round through open `AudioPortal`s (at most `MaxPortals` of them, within `MaxDistance`), heard from the
+doorway at the path's length when that is louder. Between two outdoor points (no room, or `Outdoor` rooms) the direct
+path never drops below the project's `Diffraction`.
+
+- **A door is a portal on its frame.** Keep the `AudioPortal` on the doorway's frame (its Z through the wall, its
+  depth about half the wall's) and write its `Openness` from the door's script as the leaf swings; the leaf itself is a
+  collider with its own `AudioOccluder`. A navigation door (M73's `NavPassage`) is a separate component on the same
+  frame.
+- **Subtitles read the model in `OnFixedUpdate`.** `Audio.GetAudibility(speaker)` is the path's gain times the
+  speaker's distance law, 0 to 1; it reads the simulation's transforms and the physics world, so it is the same in
+  every configuration provided the listener is simulation state too: an `AudioListener` on an entity moved only in the
+  fixed step, or the player's position passed as `listener`. A camera moved in `OnLateUpdate` to its `RenderPosition`
+  would make the subtitles depend on the frame rate, and a recording would not verify.
+
+```luau
+--!strict
+export type Subtitles = ScriptInstance & {
+	Speaker: Entity?,
+	State: string,
+}
+
+local Subtitles = {}
+
+Subtitles.Fields = {
+	Speaker = Field.Entity(),
+}
+
+function Subtitles.OnCreate(self: Subtitles)
+	self.State = ""
+end
+
+function Subtitles.OnFixedUpdate(self: Subtitles, dt: number)
+	local speaker = self.Speaker
+	local text = self.Entity.UiText
+	if speaker == nil or text == nil then
+		return
+	end
+	local heard = Audio.GetAudibility(speaker)
+	local state = if heard >= 0.5 then "Full" elseif heard >= 0.15 then "Faded" elseif heard > 0.02 then "Muffled" else ""
+	if state == self.State then
+		return
+	end
+	self.State = state
+	text.Text = if state == "Full" then "The ninth bell rings at nine."
+		elseif state == "Faded" then "(faint) The ninth bell rings at nine."
+		elseif state == "Muffled" then "[muffled voices]"
+		else ""
+end
+
+return Script.Define("Subtitles", Subtitles)
+```
+
+`Audio.GetPropagation(from, to?)` gives the path itself (`Gain`, `LowPass`, `Distance`, `Position`, `Portal`,
+`Direct`). A test suite reads what a voice plays with `Test.GetAudioSource(entity)` (`Gain`, `OcclusionLowPass`,
+`OcclusionDistance`, `OcclusionPortal`); FeatureTest's `AudioOcclusion` suite and replay are the pattern.
 
 ## Recipes
 
@@ -155,5 +220,10 @@ return NinthBell
 - A cutoff between 0 and 10 Hz is refused (`SetGroupFilter` raises; an `AudioSourceEffects` with one fails
   validation).
 - One reverb: two zones in different places never echo at once; the listener hears only where it stands.
+- A listener inside a collider is muffled by it: the source's and the listener's own colliders are left out, a
+  player's body round a camera is not. Keep the `AudioListener` outside colliders, or pass `listener`.
+- A portal's width and height are drawn, never heard: a doorway and a keyhole carry sound alike, as `Openness` says.
+- Preset materials are engine constants a listening check may retune: a replay whose subtitles hear through a preset
+  re-records after a retune; a `Custom` occluder's and `LayerMaterials`' values are the game's own.
 - A group's pitch multiplies the voice: a source at `Pitch = 2` in a group at 0.25 plays at 0.5. Read the result with
   `Test.GetAudioSource(entity).Pitch` in a test run, or `audio.stats`' `effectivePitch`.

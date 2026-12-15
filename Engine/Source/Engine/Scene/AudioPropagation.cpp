@@ -12,8 +12,11 @@
 #include "Engine/Scene/Scene.h"
 #include "Engine/Scene/TransformSystem.h"
 
+#include <entt/entity/registry.hpp>
+
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <limits>
 #include <span>
 #include <vector>
@@ -27,6 +30,21 @@ namespace Engine {
 	namespace Utils {
 
 		constexpr double Unreached = std::numeric_limits<double>::infinity();
+
+		// ComputeAudioPropagation's memo of one listener side (AudioPropagation.h), in the scene's registry context: its key
+		// (the tick, the scene's revisions, a copy of the model, the listener point, the poses' rule) and the graph it built,
+		// whose model back-reference is the memo's own copy.
+		struct PropagationMemo
+		{
+			bool Built = false;
+			uint64_t Tick = 0;
+			uint64_t Revision = 0;
+			uint64_t StructureRevision = 0;
+			AudioOcclusionModel Model{};
+			glm::vec3 Listener{ 0.0f };
+			AudioPoseRule Poses = AudioPoseRule::Simulation;
+			AudioPropagationGraph Graph;
+		};
 
 		[[nodiscard]] static bool IsEffectivelyEnabled(ConstEntity entity)
 		{
@@ -364,9 +382,25 @@ namespace Engine {
 	Result<AudioPropagation> ComputeAudioPropagation(Scene& scene, const PhysicsSystem& physics, const AudioOcclusionModel& model,
 		const AudioPropagationRequest& request)
 	{
-		AudioPropagationGraph graph;
-		graph.Build(scene, model, request.To, request.Poses);
-		return graph.Compute(physics, request.From, request.IgnoredEntities);
+		entt::registry& registry = scene.GetRegistry();
+		Utils::PropagationMemo* memo = registry.ctx().find<Utils::PropagationMemo>();
+		if (memo == nullptr)
+			memo = &registry.ctx().emplace<Utils::PropagationMemo>();
+		const bool current = memo->Built && memo->Tick == request.Tick && memo->Revision == scene.GetRevision()
+			&& memo->StructureRevision == scene.GetStructureRevision() && memo->Model == model && memo->Listener == request.To
+			&& memo->Poses == request.Poses;
+		if (!current)
+		{
+			memo->Tick = request.Tick;
+			memo->Revision = scene.GetRevision();
+			memo->StructureRevision = scene.GetStructureRevision();
+			memo->Model = model;
+			memo->Listener = request.To;
+			memo->Poses = request.Poses;
+			memo->Graph.Build(scene, memo->Model, request.To, request.Poses);
+			memo->Built = true;
+		}
+		return memo->Graph.Compute(physics, request.From, request.IgnoredEntities);
 	}
 
 	float ComputeAudioAudibility(const AudioPropagation& propagation, const AudioSpatialization& spatialization)

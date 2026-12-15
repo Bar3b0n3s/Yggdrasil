@@ -376,5 +376,67 @@ class AudioTests(AutomationTestCase):
         self.assertEqual([group["pitch"] for group in idle["groups"]], [1, 1, 1, 1])
 
 
+    def test_audio_stats_reports_a_voice_occluded_behind_a_wall_and_one_opted_out(self) -> None:
+        # M72 (Docs/Decisions/0096-m72-sound-through-walls-and-group-pitch.md decisions 3G and 3L): with the project's
+        # Audio.Occlusion.Enabled on, a spatial source behind a box wall plays occluded (the project's Default material,
+        # 0.25 and 1,200 Hz; the Hall room around them keeps them indoors, where no Diffraction floor applies), and one
+        # beside it whose AudioOcclusion opts it out plays as before.
+        client, _ = self.open_editor_with_scene()
+        client.call("project.setSettings", {"patch": {"Audio": {"Occlusion": {"Enabled": True}}}})
+        client.call("asset.create", {"type": "SoundEffect", "path": "Assets/Audio/Hum.sfx", "values": MUSIC_SOUND})
+        client.call("entity.create", {"name": "Ear", "components": {"Transform": {"Translation": [0, 1, 0]},
+                                                                    "AudioListener": {"Primary": True}}})
+        client.call("entity.create", {"name": "Hall", "components": {"Transform": {"Translation": [0, 1.5, 5]},
+                                                                     "AudioRoom": {"HalfExtents": [10, 5, 10]}}})
+        client.call("entity.create", {"name": "Wall", "components": {
+            "Transform": {"Translation": [0, 1.5, 5]}, "BoxCollider": {"HalfExtents": [5, 3, 0.1]},
+            "RigidBody": {"Type": "Static"}}})
+        source = {"Clip": "Assets/Audio/Hum.sfx", "PlayOnStart": True, "Loop": True}
+        client.call("entity.create", {"name": "Talker", "components": {"Transform": {"Translation": [0, 1, 10]},
+                                                                       "AudioSource": source}})
+        client.call("entity.create", {"name": "Radio", "components": {"Transform": {"Translation": [1, 1, 10]},
+                                                                      "AudioSource": source,
+                                                                      "AudioOcclusion": {"Occluded": False}}})
+        client.call("play.start", {"lockstep": True})
+        client.call("play.step", {"ticks": 2})
+        voices = {voice["entity"]["name"]: voice for voice in client.call("audio.stats")["voices"]}
+        talker = voices["Talker"]
+        self.assertTrue(talker["occluded"])
+        self.assertAlmostEqual(talker["occlusionGain"], 0.25, places=6)
+        self.assertEqual(talker["occlusionLowPass"], 1200)
+        self.assertEqual(talker["lowPass"], 1200)
+        self.assertAlmostEqual(talker["occlusionDistance"], 10, places=4)
+        self.assertEqual(talker["occlusionPortal"]["id"], "")
+        radio = voices["Radio"]
+        self.assertFalse(radio["occluded"])
+        self.assertEqual((radio["occlusionGain"], radio["occlusionLowPass"], radio["lowPass"]), (1, 0, 0))
+        client.call("play.stop")
+
+    def test_audio_occlusion_settings_round_trip_refuse_out_of_range_and_name_unknown_layers(self) -> None:
+        # M72 (decisions 3E, 3H and 3L): the Audio section through project.setSettings and getSettings, a value out of
+        # its range refused with nothing changed, and an occluding layer Physics.Layers does not declare reported.
+        client, _ = self.open_editor_with_scene()
+        occlusion = {"Enabled": True, "Layers": ["Default"], "Default": {"Transmission": 0.125, "LowPass": 900},
+                     "LayerMaterials": {"Default": {"Transmission": 0.0625, "LowPass": 500}},
+                     "Diffraction": {"Transmission": 0.5, "LowPass": 3000}, "MaxDistance": 80, "MaxPortals": 6}
+        client.call("project.setSettings", {"patch": {"Audio": {"Occlusion": occlusion}}})
+        self.assertEqual(client.call("project.getSettings")["settings"]["Audio"]["Occlusion"], occlusion)
+        with self.assertRaises(engine_client.EngineError):
+            client.call("project.setSettings", {"patch": {"Audio": {"Occlusion": {"MaxPortals": 9}}}})
+        self.assertEqual(client.call("project.getSettings")["settings"]["Audio"]["Occlusion"]["MaxPortals"], 6)
+
+        def unknown_layers() -> list[dict]:
+            report = client.call("project.validate", {"scope": "Project"})
+            return [diagnostic for diagnostic in report["diagnostics"]
+                    if diagnostic["code"] == "AUDIO_OCCLUSION_UNKNOWN_LAYER"]
+
+        self.assertEqual(unknown_layers(), [])
+        client.call("project.setSettings", {"patch": {"Audio": {"Occlusion": {"Layers": ["Default", "Wals"]}}}})
+        unknown = unknown_layers()
+        self.assertEqual([diagnostic["field"] for diagnostic in unknown], ["Audio.Occlusion.Layers[1]"])
+        self.assertEqual(unknown[0]["severity"], "Warning")
+        self.assertFalse(unknown[0]["autoFixable"])
+
+
 if __name__ == "__main__":
     unittest.main()

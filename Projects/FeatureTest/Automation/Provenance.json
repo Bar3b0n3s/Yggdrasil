@@ -67,6 +67,38 @@
 			"TranscriptLine": null
 		},
 		{
+			"Path": "Assets/Audio/AudioOcclusion/Chime.sfx",
+			"XXH64": "7d040030d635dca6",
+			"Method": "asset.create",
+			"RequestId": 3,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Audio/AudioOcclusion/Chime.sfx.meta",
+			"XXH64": "7feb60ebef42047c",
+			"Method": "asset.create",
+			"RequestId": 3,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Audio/AudioOcclusion/Talk.sfx",
+			"XXH64": "140778d7d7114bf1",
+			"Method": "asset.create",
+			"RequestId": 2,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Audio/AudioOcclusion/Talk.sfx.meta",
+			"XXH64": "0601a0388313b1fc",
+			"Method": "asset.create",
+			"RequestId": 2,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
 			"Path": "Assets/Audio/AudioPitch/Bell.sfx",
 			"XXH64": "cc6479e57ae1b67b",
 			"Method": "asset.create",
@@ -4755,6 +4787,22 @@
 			"TranscriptLine": null
 		},
 		{
+			"Path": "Assets/Scenes/AudioOcclusion.scene",
+			"XXH64": "e38e4d303588d320",
+			"Method": "scene.save",
+			"RequestId": 11,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Scenes/AudioOcclusion.scene.meta",
+			"XXH64": "fafe1c2b810610eb",
+			"Method": "edit.batch",
+			"RequestId": 10,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
 			"Path": "Assets/Scenes/BoneAttachments.scene",
 			"XXH64": "ee0dc8fbc326620b",
 			"Method": "scene.save",
@@ -7263,6 +7311,70 @@
 			"XXH64": "7fea2609e1a85af0",
 			"Method": "script.write",
 			"RequestId": 5,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Scripts/AudioOcclusion/Bell.luau",
+			"XXH64": "04acd0c39bcf7cdd",
+			"Method": "script.write",
+			"RequestId": 7,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Scripts/AudioOcclusion/Bell.luau.meta",
+			"XXH64": "d06198c67dad1795",
+			"Method": "script.write",
+			"RequestId": 7,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Scripts/AudioOcclusion/Doors.luau",
+			"XXH64": "58cd12c00a40886f",
+			"Method": "script.write",
+			"RequestId": 5,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Scripts/AudioOcclusion/Doors.luau.meta",
+			"XXH64": "d6e94c2b638098c9",
+			"Method": "script.write",
+			"RequestId": 5,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Scripts/AudioOcclusion/Subtitles.luau",
+			"XXH64": "cd73c0b870e09699",
+			"Method": "script.write",
+			"RequestId": 6,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Scripts/AudioOcclusion/Subtitles.luau.meta",
+			"XXH64": "ca45781a8a64280a",
+			"Method": "script.write",
+			"RequestId": 6,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Scripts/AudioOcclusion/Walker.luau",
+			"XXH64": "ab82a52000534f39",
+			"Method": "script.write",
+			"RequestId": 4,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Scripts/AudioOcclusion/Walker.luau.meta",
+			"XXH64": "3b12e0262d5e438f",
+			"Method": "script.write",
+			"RequestId": 4,
 			"Client": "batch",
 			"TranscriptLine": null
 		},
@@ -10035,6 +10147,22 @@
 			"TranscriptLine": null
 		},
 		{
+			"Path": "Assets/Tests/AudioOcclusion/AudioOcclusion.test.luau",
+			"XXH64": "91abd1d883bf84a4",
+			"Method": "script.write",
+			"RequestId": 12,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Tests/AudioOcclusion/AudioOcclusion.test.luau.meta",
+			"XXH64": "a07ad8e72993189e",
+			"Method": "script.write",
+			"RequestId": 12,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
 			"Path": "Assets/Tests/BoneAttachments/BoneAttachments.test.luau",
 			"XXH64": "cc557bdfdcb2bd03",
 			"Method": "script.write",
@@ -11039,6 +11167,22 @@
 			"XXH64": "3fcf7d3843a39e7e",
 			"Method": "test.run",
 			"RequestId": 4,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Tests/Replays/AudioOcclusion.replay",
+			"XXH64": "140e09688c282608",
+			"Method": "input.record",
+			"RequestId": 3,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Tests/Replays/AudioOcclusion.replay.meta",
+			"XXH64": "db858b702f82a230",
+			"Method": "input.record",
+			"RequestId": 3,
 			"Client": "batch",
 			"TranscriptLine": null
 		},
@@ -12724,7 +12868,7 @@
 		},
 		{
 			"Path": "FeatureTest.eproj",
-			"XXH64": "7819899ca8c3009d",
+			"XXH64": "0dc47af73a8680bb",
 			"Method": "project.setSettings",
 			"RequestId": 1,
 			"Client": "batch",

@@ -443,6 +443,48 @@ namespace Engine {
 			CHECK(propagation.Gain == doctest::Approx(0.35f));
 		}
 
+		// M72's W72.3 (decision 3G's per-tick lever, taken for Perf's audio/Audibility25/tickMs): the gameplay query's memo of
+		// the listener side is a pure function of its key, never a stale copy.
+		TEST_CASE("AudioPropagation: the gameplay query builds the listener side once per tick and listener, and follows every change")
+		{
+			Test::SceneTestFixture fixture;
+			AddRoomsInARow(fixture.GetScene());
+			Scope<PlaySession> session = StartSession(fixture);
+			Scene& scene = session->GetScene();
+			const glm::vec3 ear(0.0f, 1.0f, 1.0f);
+			const auto query = [&session, &scene](const glm::vec3& to, uint64_t tick, const AudioOcclusionModel& model)
+			{
+				const Result<AudioPropagation> propagation = ComputeAudioPropagation(scene, session->GetPhysics(), model,
+					AudioPropagationRequest{ .From = glm::vec3(0.0f, 1.0f, 6.0f), .To = to, .Tick = tick });
+				REQUIRE_MESSAGE(propagation.has_value(), propagation.error().ToString());
+				return *propagation;
+			};
+			const AudioOcclusionModel model;
+			const AudioPropagation first = query(ear, 7, model);
+			CHECK_FALSE(first.Direct);
+			// The same tick and listener: the memo answers, visiting no room or portal again.
+			const uint64_t visited = scene.GetEntitiesVisited();
+			CHECK(query(ear, 7, model) == first);
+			CHECK(scene.GetEntitiesVisited() == visited);
+			// Another tick builds it again, to the same answer.
+			CHECK(query(ear, 8, model) == first);
+			CHECK(scene.GetEntitiesVisited() > visited);
+			// A door shut within the tick is heard at once.
+			SetOpenness(*session, "/Door1", 0.0f);
+			const AudioPropagation shut = query(ear, 8, model);
+			CHECK(shut.Direct);
+			CHECK(shut.Gain == doctest::Approx(0.25f));
+			// The model and the listener are part of the key.
+			AudioOcclusionModel softer;
+			softer.Default.Transmission = 0.5f;
+			CHECK(query(ear, 8, softer).Gain == doctest::Approx(0.5f));
+			CHECK(query(ear, 8, model).Gain == doctest::Approx(0.25f));
+			const glm::vec3 nearer(0.0f, 1.0f, 2.0f);
+			CHECK(query(nearer, 8, model).Distance == doctest::Approx(4.0f));
+			SetOpenness(*session, "/Door1", 1.0f);
+			CHECK(query(ear, 8, model) == first);
+		}
+
 		TEST_CASE("AudioPropagation: the audibility follows the source's distance law as miniaudio's three laws do")
 		{
 			const AudioPropagation at10{ .Gain = 1.0f, .Distance = 10.0f };

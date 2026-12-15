@@ -980,6 +980,26 @@ return Audio.GetAudibility(Scene.FindByName("Talker")) == 1
 			CHECK_FALSE(fixture.Script.Evaluate("Audio.GetPropagation(vector.zero)"));
 		}
 
+		// M72's W72.3 (decision 3G's per-tick lever): the queries of one tick share the listener side, built once.
+		TEST_CASE("AudioBindings: GetPropagation and GetAudibility of one tick and listener build the listener side once")
+		{
+			OcclusionBindingFixture fixture;
+			REQUIRE(fixture.Start());
+			Scene& scene = fixture.Script.GetScene();
+			const uint64_t before = scene.GetEntitiesVisited();
+			CheckAudioBinding(fixture.Script, R"(
+local talker = Scene.FindByName("Talker")
+local first = Audio.GetAudibility(talker)
+return Audio.GetAudibility(talker) == first and Audio.GetPropagation(talker).Gain == 1
+)");
+			const uint64_t once = scene.GetEntitiesVisited() - before;
+			CHECK(once > 0);
+			CheckAudioBinding(fixture.Script, R"(
+return Audio.GetAudibility(Scene.FindByName("Talker")) > 0
+)");
+			CHECK(scene.GetEntitiesVisited() - before == once);
+		}
+
 		TEST_CASE("AudioBindings: GetAudibility's listener argument replaces the listener")
 		{
 			OcclusionBindingFixture fixture;

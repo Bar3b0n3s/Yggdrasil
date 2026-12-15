@@ -2392,6 +2392,21 @@
 				"Locale": ""
 			},
 			{
+				"Script": "Assets/Tests/AudioOcclusion/AudioOcclusion.test.luau",
+				"Scene": "Assets/Scenes/AudioOcclusion.scene",
+				"Parameters": null,
+				"Isolation": "Case",
+				"Clock": [],
+				"Overrides": {
+					"CallbackBudgetMs": 0,
+					"MemoryLimitMB": 0,
+					"PauseOnError": "Inherit"
+				},
+				"ExpectQuit": -1,
+				"Modes": ["Editor", "Release", "Dist"],
+				"Locale": ""
+			},
+			{
 				"Script": "Assets/Tests/Audio/AudioPitch.test.luau",
 				"Scene": "Assets/Scenes/Audio.scene",
 				"Parameters": null,
@@ -2440,16 +2455,21 @@
 			"Enabled": false,
 			"Layers": [],
 			"Default": {
-				"Transmission": 0.25,
-				"LowPass": 1200
+				"Transmission": 0.3,
+				"LowPass": 1500
 			},
-			"LayerMaterials": {},
+			"LayerMaterials": {
+				"Default": {
+					"Transmission": 0.06,
+					"LowPass": 350
+				}
+			},
 			"Diffraction": {
-				"Transmission": 0.35,
-				"LowPass": 2500
+				"Transmission": 0.4,
+				"LowPass": 2000
 			},
-			"MaxDistance": 100,
-			"MaxPortals": 4
+			"MaxDistance": 60,
+			"MaxPortals": 3
 		}
 	}
 }

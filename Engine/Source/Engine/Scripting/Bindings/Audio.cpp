@@ -294,7 +294,10 @@ namespace Engine {
 				CheckPropagationPosition(call, listener.Position, "the listener point");
 			}
 			Result<AudioPropagation> propagation = ComputeAudioPropagation(host.GetScene(), *physics, *model,
-				AudioPropagationRequest{ .From = from.Position, .To = listener.Position, .IgnoredEntities = { from.Entity, listener.Entity } });
+				AudioPropagationRequest{ .From = from.Position,
+					.To = listener.Position,
+					.IgnoredEntities = { from.Entity, listener.Entity },
+					.Tick = host.GetFrameState().Tick });
 			if (!propagation)
 			{
 				Lua::RaiseError(call, propagation.error());
