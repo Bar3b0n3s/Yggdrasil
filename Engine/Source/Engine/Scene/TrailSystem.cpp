@@ -9,6 +9,7 @@
 #include "Engine/Scene/Components/TrailComponent.h"
 #include "Engine/Scene/Components/TrailStateComponent.h"
 #include "Engine/Scene/Entity.h"
+#include "Engine/Scene/ParticleSimulation.h"
 #include "Engine/Scene/Scene.h"
 #include "Engine/Scene/TransformSystem.h"
 
@@ -60,11 +61,12 @@ namespace Engine {
 		// The entity's world position this frame (its WorldTransformComponent, which the frame's transform update has just
 		// written; computed for an entity without one) and at the tick before (its PreviousWorldTransformComponent, or this
 		// frame's without one).
-		static glm::vec3 GetCurrentPosition(Entity entity)
+		// M68 (decision 3I): the precise translation, in double.
+		static glm::dvec3 GetCurrentPosition(Entity entity)
 		{
 			if (const WorldTransformComponent* world = entity.TryGetComponent<WorldTransformComponent>())
-				return glm::vec3(world->Matrix[3]);
-			return glm::vec3(TransformSystem::ComputeWorldMatrix(entity)[3]);
+				return world->Translation;
+			return TransformSystem::ComputeWorldTranslation(entity);
 		}
 
 		static bool ShouldRecord(const TrailComponent& trail, const TrailStateComponent& state, const glm::vec3& position, uint64_t tick, float fixedDelta)
@@ -100,7 +102,18 @@ namespace Engine {
 		{
 			TrailStateComponent* found = entity.TryGetComponent<TrailStateComponent>();
 			TrailStateComponent& state = found != nullptr ? *found : entity.AddComponent<TrailStateComponent>();
-			const glm::vec3 current = GetCurrentPosition(entity);
+			// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3I): the anchor follows the precise translation, the
+			// recorded positions shifted by its exact move, and every position is taken in its space.
+			const glm::dvec3 precise = GetCurrentPosition(entity);
+			if (const glm::dvec3 anchor = SelectParticleAnchor(precise, state.Anchor); anchor != state.Anchor)
+			{
+				const glm::vec3 shift(state.Anchor - anchor);
+				for (TrailPoint& point : state.Points)
+					point.Position += shift;
+				state.LastPosition += shift;
+				state.Anchor = anchor;
+			}
+			const glm::vec3 current(precise - state.Anchor);
 			if (!state.LastTick.has_value())
 			{
 				Record(trail, state, current, tick, fixedDelta);
@@ -109,7 +122,7 @@ namespace Engine {
 			{
 				const uint64_t last = *state.LastTick;
 				const PreviousWorldTransformComponent* previousWorld = entity.TryGetComponent<PreviousWorldTransformComponent>();
-				const glm::vec3 previous = previousWorld != nullptr ? glm::vec3(previousWorld->Matrix[3]) : current;
+				const glm::vec3 previous = previousWorld != nullptr ? glm::vec3(previousWorld->Translation - state.Anchor) : current;
 				const uint64_t first = tick - last > MaxTrailStepsPerPhase ? tick - MaxTrailStepsPerPhase + 1 : last + 1;
 				for (uint64_t at = first; at <= tick; ++at)
 				{
@@ -257,6 +270,13 @@ namespace Engine {
 		}
 		hasher.UpdateU64(*state->LastTick);
 		Utils::HashVector(hasher, state->LastPosition);
+		// M68 (decision 3I): the anchor, only away from home, so a trail at home hashes as before M68.
+		if (state->Anchor != glm::dvec3(0.0))
+		{
+			hasher.UpdateU64(std::bit_cast<uint64_t>(state->Anchor.x));
+			hasher.UpdateU64(std::bit_cast<uint64_t>(state->Anchor.y));
+			hasher.UpdateU64(std::bit_cast<uint64_t>(state->Anchor.z));
+		}
 		return hasher.Digest();
 	}
 

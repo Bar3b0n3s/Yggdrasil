@@ -138,7 +138,10 @@ namespace Engine {
 		AppendUiRenderAnnotations(scene, snapshot);
 		if (!snapshot.HasCamera)
 			return {};
+		// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3C, the one rebase point): every drawing below is
+		// built absolute, as its producers emit it, and is rebased into the snapshot's render space at the end.
 		DebugDrawList debug = snapshot.AnnotationDraw;
+		const size_t existing = debug.GetSize();
 		// A copy from the snapshot's memory resource (RenderSnapshot.h), so the assignment below moves it back without copying.
 		std::pmr::vector<RenderIcon> icons(snapshot.Icons, snapshot.Icons.get_allocator());
 		const bool addIcons = HasFlag(snapshot.Flags, RenderViewFlags::EditorOverlays) && HasFlag(snapshot.Flags, RenderViewFlags::Icons);
@@ -151,7 +154,9 @@ namespace Engine {
 			const glm::vec3 position(world[3]);
 			if (!Utils::IsFiniteAnnotationVector(position))
 				continue;
-			const bool inFront = (snapshot.Camera.View * glm::vec4(position, 1)).z < 0;
+			// M68: the icons and the in-front test in the snapshot's render space.
+			const glm::vec3 relative = ToRenderSpace(position, snapshot.Origin);
+			const bool inFront = (snapshot.Camera.View * glm::vec4(relative, 1)).z < 0;
 			const bool label = options.Labels == RenderAnnotationLabels::All
 				|| (options.Labels == RenderAnnotationLabels::Selected && std::ranges::find(snapshot.SelectedEntities, id) != snapshot.SelectedEntities.end())
 				|| (options.Labels == RenderAnnotationLabels::Explicit && std::ranges::find(options.LabelEntities, id) != options.LabelEntities.end());
@@ -172,9 +177,9 @@ namespace Engine {
 				}
 			if (addIcons && inFront)
 			{
-				const auto add = [&icons, position, id](RenderIconKind kind, const glm::vec4& color)
+				const auto add = [&icons, relative, id](RenderIconKind kind, const glm::vec4& color)
 				{
-					icons.push_back({ .Kind = kind, .Position = position, .Color = color, .Entity = id });
+					icons.push_back({ .Kind = kind, .Position = relative, .Color = color, .Entity = id });
 				};
 				if (entity.HasComponent<CameraComponent>())
 					add(RenderIconKind::Camera, glm::vec4(0.5f, 0.8f, 1, 1));
@@ -224,6 +229,7 @@ namespace Engine {
 		// at their own colour: the mesh has no pose, so the snapshot's interpolation alpha does not apply to it.
 		if (HasFlag(snapshot.Flags, RenderViewFlags::Navigation))
 			static_cast<void>(AppendNavigationDebugDraw(scene, assets, debug, navigationLog));
+		debug.Rebase(snapshot.Origin, existing); // M68
 		snapshot.AnnotationDraw = std::move(debug);
 		snapshot.Icons = std::move(icons);
 		return {};

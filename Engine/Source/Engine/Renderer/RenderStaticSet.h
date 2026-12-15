@@ -17,7 +17,10 @@
 // 3F): the renderer builds the scatter's cells of this type too (Renderer/RenderFoliage.h), one per Foliage layer and 32 m
 // square of the terrain's local plane, their Key that local square and every PickTable entry the Foliage's entity, and
 // prepares and draws them with the static set's. M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision
-// 3C; after M49) added the cell's LayerMask after Dissolving (a foliage cell's is its Foliage's render layer).
+// 3C; after M49) added the cell's LayerMask after Dissolving (a foliage cell's is its Foliage's render layer). M68
+// (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3C) added the items' precise translations after LayerMask: a
+// cell stays anchored to the world (absolute World, never relative to a snapshot's Origin), since every renderer, view and
+// frame shares it, and the renderer writes each item's GPU record cell-anchored from its precise translation.
 
 namespace Engine {
 
@@ -58,7 +61,19 @@ namespace Engine {
 		// that draws all of them tests none of its items. Its default is the Default layer's, the OR of items that keep
 		// MeshDrawItem's default mask (a cell built of them without the cache).
 		uint32_t LayerMask = DefaultRenderLayerMask;
+		// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3C): each item's precise absolute translation, by
+		// item index (its entity's WorldTransformComponent::Translation), from which the renderer writes the item's record; the
+		// items' World stays the absolute float matrix, which the prepared cells' boxes, centres and signatures take. Empty, a
+		// cell built by hand: each item's translation is dvec3(World[3]).
+		std::vector<glm::dvec3> Translations{};
 	};
+
+	// M68 (decision 3C): the precise absolute translation of item `index` of `cell` (Translations, or its World's translation
+	// when the cell has none).
+	[[nodiscard]] inline glm::dvec3 GetStaticItemTranslation(const RenderStaticCell& cell, size_t index)
+	{
+		return index < cell.Translations.size() ? cell.Translations[index] : glm::dvec3(glm::vec3(cell.Items[index].World[3]));
+	}
 
 	// The static set of a scene: its cells in key order (x, then z), and a Version that moves whenever a cell is added,
 	// removed or replaced: unique only within the scene, for change detection within it, as a cell's.

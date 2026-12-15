@@ -27,6 +27,11 @@
 //      position lies at least Interval metres from the last point (Distance) or k lies at least Interval seconds after it
 //      (Time, (k - its tick) fixed steps);
 //   3. drops the points at least Lifetime old at `tick` ((tick - point's tick) fixed steps) and the oldest past MaxPoints.
+// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3I): the positions are the entity's precise translations
+// (WorldTransformComponent::Translation and PreviousWorldTransformComponent::Translation) less the state's Anchor, rounded
+// once; before step 2 the Anchor follows the entity's precise translation by SelectParticleAnchor (Scene/ParticleSimulation.h),
+// the points and LastPosition shifted by its exact move, so a trail far from the origin keeps the precision it has at home,
+// where its Anchor stays 0.
 // A world pause runs no Particles phase, so it holds every trail; the phase's tick is the world's. Everything written is
 // runtime state outside the state hash ("PlaySession: decals and trails never change the state hash"). Main thread only.
 
@@ -67,8 +72,9 @@ namespace Engine {
 	// Intensity. Pure.
 	[[nodiscard]] glm::vec4 EvaluateTrailColor(const TrailComponent& trail, float position);
 
-	// The trail's hash (Test.GetTrailDigest): the XXH64 of its points (position and tick each), its LastTick and LastPosition;
-	// nullopt without a Trail or before its first Particles phase. The same in every configuration. Pure read.
+	// The trail's hash (Test.GetTrailDigest): the XXH64 of its points (position and tick each), its LastTick and LastPosition,
+	// and (M68) its Anchor's three doubles only when it is not 0; nullopt without a Trail or before its first Particles phase.
+	// The same in every configuration. Pure read.
 	[[nodiscard]] std::optional<uint64_t> FindTrailDigest(const ConstEntity& entity);
 
 }

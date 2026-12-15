@@ -555,7 +555,7 @@ namespace Engine {
 			const glm::mat4 current = staff.GetComponent<WorldTransformComponent>().Matrix;
 			glm::mat4 previous = current;
 			previous[3] -= glm::vec4(0.0f, 1.0f, 0.0f, 0.0f);
-			staff.AddComponent<PreviousWorldTransformComponent>(PreviousWorldTransformComponent{ .Matrix = previous });
+			staff.AddComponent<PreviousWorldTransformComponent>(PreviousWorldTransformComponent{ .Matrix = previous, .Translation = glm::dvec3(glm::vec3(previous[3])) });
 			scene.SetInterpolationAlpha(0.5f);
 			const glm::vec3 halfway = glm::vec3(current[3]) - glm::vec3(0.0f, 0.5f, 0.0f);
 			CHECK_FALSE(FindAttachedRenderAnimator(staff).IsValid());

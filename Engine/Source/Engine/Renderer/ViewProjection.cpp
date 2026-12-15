@@ -6,12 +6,27 @@
 #include <array>
 #include <cmath>
 #include <limits>
+#include <optional>
 
 namespace Engine {
 
 	static bool IsFiniteViewVector(const glm::dvec4& value)
 	{
 		return std::isfinite(value.x) && std::isfinite(value.y) && std::isfinite(value.z) && std::isfinite(value.w);
+	}
+
+	std::optional<glm::vec3> ProjectRenderSpacePoint(const CameraData& camera, const glm::vec3& point)
+	{
+		const glm::vec4 position(point, 1.0f);
+		const float depth = -(camera.View * position).z;
+		const glm::vec4 clip = (camera.Projection * camera.View) * position;
+		if (!(depth > 0.0f) || !(clip.w != 0.0f))
+			return std::nullopt;
+		const glm::vec3 projected((clip.x / clip.w * 0.5f + 0.5f) * static_cast<float>(camera.ViewportWidth),
+			(0.5f - clip.y / clip.w * 0.5f) * static_cast<float>(camera.ViewportHeight), depth);
+		if (!std::isfinite(projected.x) || !std::isfinite(projected.y) || !std::isfinite(projected.z))
+			return std::nullopt;
+		return projected;
 	}
 
 	Result<RenderRay> ComputeViewPixelRay(const CameraData& camera, uint32_t x, uint32_t y)

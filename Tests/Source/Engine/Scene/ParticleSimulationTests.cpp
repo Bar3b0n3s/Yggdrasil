@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstdint>
 #include <format>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -437,6 +438,75 @@ namespace Engine {
 			CHECK(state.Particles[0].Serial == 3);
 			CHECK(state.Particles[2].Serial == 5);
 			CHECK(state.Emitted == 6);
+		}
+
+		// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3I): a World emitter's particles step relative to
+		// its Anchor. At home the Anchor stays 0 and every step is the one before M68 (the committed digest above); a fountain
+		// 21 km out, whose anchored position is its home position, steps bit for bit as at home (before M68 each float step there
+		// rounded by a millimetre); an emitter that leaves its anchor's reach moves it by whole grid steps, every particle shifted
+		// by the move, so none moves in the world by more than half a float step at its new distance from the anchor (exactly
+		// none when the move brings it nearer).
+		TEST_CASE("ParticleSimulation: world-space particles step relative to their anchor, bit-identical at home and as precise far out")
+		{
+			const ParticleEmitterComponent emitter = MakeFountain();
+			const UUID entity(0x68a1);
+			const auto run = [&emitter, entity](const glm::dvec3& place, bool precise)
+			{
+				ParticleEmitterState state(MakeParticleEmitterSeed(entity, emitter.Seed));
+				for (uint32_t step = 0; step < 240; ++step)
+				{
+					const glm::dvec3 translation = place + glm::dvec3(0.125 * static_cast<double>(step), 1.0, 0.0);
+					const glm::mat4 world = glm::translate(glm::mat4(1.0f), glm::vec3(translation));
+					StepParticleEmitter(emitter, world, FixedDelta, state, nullptr, nullptr, precise ? std::optional(translation) : std::nullopt);
+				}
+				return state;
+			};
+			const glm::dvec3 home(100.0, 0.0, -100.0);
+			const ParticleEmitterState atHome = run(home, true);
+			CHECK(atHome.Anchor == glm::dvec3(0.0));
+			CHECK_FALSE(atHome.Particles.empty());
+			// The float translation is the precise one for a root at home: the same steps without it, bit for bit.
+			const ParticleEmitterState unanchored = run(home, false);
+			CHECK(unanchored.Particles == atHome.Particles);
+			CHECK(ComputeParticleDigest(unanchored) == ComputeParticleDigest(atHome));
+
+			// 80 grid steps east and 58 south: the anchored frame is the home frame, so every particle is the home one.
+			const ParticleEmitterState far = run(home + glm::dvec3(80.0 * ParticleAnchorGrid, 0.0, -58.0 * ParticleAnchorGrid), true);
+			CHECK(far.Anchor == glm::dvec3(80.0 * ParticleAnchorGrid, 0.0, -58.0 * ParticleAnchorGrid));
+			CHECK(far.Particles == atHome.Particles);
+			CHECK(ComputeParticleDigest(far) != ComputeParticleDigest(atHome)); // the anchor is hashed away from home
+
+			// Resting particles of an emitter that jumps 430 m: the anchor moves by two grid steps, away from the particles, which
+			// stay put within half a float step at about 412 m (2^-15 m).
+			ParticleEmitterComponent resting = MakeBurst(ParticleEmitterShape::Box, 8, 0.0f);
+			resting.SimulationSpace = ParticleSimulationSpace::World;
+			resting.BoxHalfExtents = glm::vec3(1.5f, 0.5f, 2.0f);
+			ParticleEmitterState state(MakeParticleEmitterSeed(entity, resting.Seed));
+			const glm::dvec3 start(20580.0, 1.0, -14948.0);
+			StepParticleEmitter(resting, glm::translate(glm::mat4(1.0f), glm::vec3(start)), FixedDelta, state, nullptr, nullptr, start);
+			REQUIRE(state.Particles.size() == 8);
+			CHECK(state.Anchor == glm::dvec3(20480.0, 0.0, -14848.0));
+			std::vector<glm::dvec3> placed;
+			for (const Particle& particle : state.Particles)
+				placed.push_back(state.Anchor + glm::dvec3(particle.Position));
+			const glm::dvec3 jumped = start + glm::dvec3(430.0, 0.0, 0.0);
+			StepParticleEmitter(resting, glm::translate(glm::mat4(1.0f), glm::vec3(jumped)), FixedDelta, state, nullptr, nullptr, jumped);
+			CHECK(state.Anchor == glm::dvec3(20992.0, 0.0, -14848.0));
+			REQUIRE(state.Particles.size() == 8);
+			for (size_t index = 0; index < placed.size(); ++index)
+			{
+				CAPTURE(index);
+				CHECK(glm::length(state.Anchor + glm::dvec3(state.Particles[index].Position) - placed[index]) <= 0.5 * 0x1p-15 * std::sqrt(3.0));
+				CHECK(state.Particles[index].PreviousPosition == state.Particles[index].Position);
+			}
+			// The emitter returns: the anchor moves back toward the particles, which keep their world positions exactly.
+			std::vector<glm::dvec3> moved;
+			for (const Particle& particle : state.Particles)
+				moved.push_back(state.Anchor + glm::dvec3(particle.Position));
+			StepParticleEmitter(resting, glm::translate(glm::mat4(1.0f), glm::vec3(start)), FixedDelta, state, nullptr, nullptr, start);
+			CHECK(state.Anchor == glm::dvec3(20480.0, 0.0, -14848.0));
+			for (size_t index = 0; index < moved.size(); ++index)
+				CHECK(state.Anchor + glm::dvec3(state.Particles[index].Position) == moved[index]);
 		}
 	}
 

@@ -10,8 +10,12 @@
 #include "Support/GlmApprox.h"
 #include "Support/SceneTestFixture.h"
 
+#include <array>
 #include <cstring>
 #include <limits>
+#include <map>
+#include <set>
+#include <utility>
 #include <vector>
 
 namespace Engine {
@@ -541,6 +545,147 @@ namespace Engine {
 			parent.AddComponent<InterpolationResetTag>();
 			CHECK(Test::ApproxEqual(TransformSystem::GetRenderPosition(entity), glm::vec3(4.0f, 0.0f, 0.0f)));
 			CHECK(Test::ApproxEqual(TransformSystem::GetRenderRotation(entity), RotationY90(), 1e-6f));
+		}
+
+		// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3A): beside each float world matrix, the precise
+		// translation in double: a root's its float translation, a child's its parent's plus the parent's float linear part
+		// times its local translation, the chain composed exactly where the float product rounds at the chain's magnitude.
+		TEST_CASE("TransformSystem: a precise translation equals the exact composition of its chain in double")
+		{
+			Test::SceneTestFixture fixture;
+			Scene& scene = fixture.GetScene();
+			const Entity aircraft = scene.CreateEntity("Aircraft");
+			const Entity cockpit = scene.CreateEntity("Cockpit", aircraft);
+			const Entity panel = scene.CreateEntity("Panel", cockpit);
+			const glm::vec3 home(15000.123f, 312.25f, -7900.456f);
+			const glm::vec3 seat(0.25f, 1.5f, -3.125f);
+			const glm::vec3 ahead(0.1f, -0.2f, -0.7f);
+			SetLocal(aircraft, home, TransformSystem::QuaternionFromEulerDegrees(glm::vec3(3.0f, 37.0f, -2.0f)), glm::vec3(2.0f, 2.0f, 2.0f));
+			SetLocal(cockpit, seat, TransformSystem::QuaternionFromEulerDegrees(glm::vec3(0.0f, -11.0f, 0.0f)), glm::vec3(1.0f));
+			SetLocal(panel, ahead, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.0f));
+			TransformSystem::Update(scene);
+
+			// The rule, composed here from the chain's float world matrices.
+			const glm::dvec3 rootTranslation(home);
+			const glm::dvec3 cockpitTranslation = rootTranslation + glm::dmat3(glm::mat3(TransformSystem::ComputeWorldMatrix(aircraft))) * glm::dvec3(seat);
+			const glm::dvec3 panelTranslation = cockpitTranslation + glm::dmat3(glm::mat3(TransformSystem::ComputeWorldMatrix(cockpit))) * glm::dvec3(ahead);
+			const std::array<std::pair<Entity, glm::dvec3>, 3> expected{ std::pair(aircraft, rootTranslation), std::pair(cockpit, cockpitTranslation),
+				std::pair(panel, panelTranslation) };
+			for (const auto& [entity, translation] : expected)
+			{
+				CAPTURE(entity.GetName());
+				const glm::dvec3& cached = entity.GetComponent<WorldTransformComponent>().Translation;
+				CHECK(std::memcmp(&cached, &translation, sizeof(glm::dvec3)) == 0);
+				const glm::dvec3 walked = TransformSystem::ComputeWorldTranslation(entity);
+				CHECK(std::memcmp(&walked, &translation, sizeof(glm::dvec3)) == 0);
+			}
+
+			// Unrotated and unscaled, the composition is the exact sum of the local translations, which the float matrix rounds at
+			// the chain's magnitude (a float's step is about 1 mm at 15 km) and the precise translation keeps.
+			SetLocal(aircraft, home, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.0f));
+			SetLocal(cockpit, seat, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.0f));
+			TransformSystem::Update(scene);
+			const glm::dvec3 exact = glm::dvec3(home) + glm::dvec3(seat) + glm::dvec3(ahead);
+			CHECK(panel.GetComponent<WorldTransformComponent>().Translation == exact);
+			CHECK(TransformSystem::ComputeWorldTranslation(panel) == exact);
+			CHECK(glm::dvec3(glm::vec3(panel.GetComponent<WorldTransformComponent>().Matrix[3])) != exact);
+			CHECK(CheckWorldMatricesBitIdentical(scene) == 3);
+		}
+
+		// M68 (decision 3A, the bit-identity proof): a rig 21.2 km out whose child moves by less than a float's step there every
+		// tick. The float world matrices stay the float chain walk's bit for bit, a Simulation list receives exactly the written
+		// entities and those whose matrix changed its bits, a Render list those and the entities whose precise translation alone
+		// changed, and Transform.RenderPosition stays the float lerp of the previous and current float matrices.
+		TEST_CASE("TransformSystem: precise translations leave the float world matrices, the change lists and RenderPosition bit-identical")
+		{
+			Test::SceneTestFixture fixture(1, true);
+			Scene& scene = fixture.GetScene();
+			const Entity rig = scene.CreateEntity("Rig");
+			const Entity arm = scene.CreateEntity("Arm", rig);
+			const Entity hand = scene.CreateEntity("Hand", arm);
+			const Entity finger = scene.CreateEntity("Finger", hand);
+			const Entity bystander = scene.CreateEntity("Bystander");
+			const std::array<Entity, 5> entities{ rig, arm, hand, finger, bystander };
+			SetLocal(rig, glm::vec3(15000.0f, 40.0f, 15000.0f), TransformSystem::QuaternionFromEulerDegrees(glm::vec3(0.0f, 45.0f, 0.0f)), glm::vec3(1.0f));
+			SetLocal(arm, glm::vec3(0.0f, 1.2f, 0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.0f));
+			SetLocal(hand, glm::vec3(0.7f, 0.0f, -0.3f), TransformSystem::QuaternionFromEulerDegrees(glm::vec3(10.0f, 0.0f, 0.0f)), glm::vec3(1.0f));
+			SetLocal(finger, glm::vec3(0.0f, 0.0f, -0.1f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.0f));
+			SetLocal(bystander, glm::vec3(-3.0f, 0.0f, 2.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.0f));
+			TransformSystem::Update(scene);
+			const uint32_t simulation = scene.OpenWorldChangeList();
+			const uint32_t render = scene.OpenWorldChangeList(WorldChangeListKind::Render);
+
+			Random random(0x6801);
+			bool renderOnlySeen = false;
+			for (int tick = 0; tick < 60; ++tick)
+			{
+				CAPTURE(tick);
+				// The session's interpolation snapshot, then this tick's writes: the arm by a sub-step amount every tick, the rig
+				// by whole centimetres every tenth.
+				std::map<entt::entity, glm::mat4> matrices;
+				std::map<entt::entity, glm::dvec3> translations;
+				for (const Entity entity : entities)
+				{
+					const WorldTransformComponent& world = entity.GetComponent<WorldTransformComponent>();
+					matrices[entity.GetHandle()] = world.Matrix;
+					translations[entity.GetHandle()] = world.Translation;
+					scene.GetRegistry().emplace_or_replace<PreviousWorldTransformComponent>(entity.GetHandle(), world.Matrix, world.Translation);
+				}
+				std::set<entt::entity> written{ arm.GetHandle() };
+				arm.Patch<TransformComponent>([&random](TransformComponent& transform)
+				{
+					transform.Translation.x += static_cast<float>(random.RangeDouble(-0.0004, 0.0004));
+				});
+				if (tick % 10 == 9)
+				{
+					rig.Patch<TransformComponent>([](TransformComponent& transform)
+					{
+						transform.Translation.z += 0.01f;
+					});
+					written.insert(rig.GetHandle());
+				}
+				TransformSystem::Update(scene);
+				CHECK(CheckWorldMatricesBitIdentical(scene) == entities.size());
+
+				std::set<entt::entity> expectedSimulation = written;
+				std::set<entt::entity> expectedRender = written;
+				for (const Entity entity : entities)
+				{
+					const WorldTransformComponent& world = entity.GetComponent<WorldTransformComponent>();
+					if (std::memcmp(&world.Matrix, &matrices[entity.GetHandle()], sizeof(glm::mat4)) != 0)
+					{
+						expectedSimulation.insert(entity.GetHandle());
+						expectedRender.insert(entity.GetHandle());
+					}
+					if (std::memcmp(&world.Translation, &translations[entity.GetHandle()], sizeof(glm::dvec3)) != 0)
+						expectedRender.insert(entity.GetHandle());
+				}
+				std::vector<entt::entity> taken;
+				REQUIRE(scene.TakeWorldChanges(simulation, taken));
+				CHECK(std::set<entt::entity>(taken.begin(), taken.end()) == expectedSimulation);
+				CHECK(taken.size() == expectedSimulation.size());
+				taken.clear();
+				REQUIRE(scene.TakeWorldChanges(render, taken));
+				CHECK(std::set<entt::entity>(taken.begin(), taken.end()) == expectedRender);
+				CHECK(taken.size() == expectedRender.size());
+				renderOnlySeen = renderOnlySeen || expectedRender.size() > expectedSimulation.size();
+
+				// Transform.RenderPosition: the float lerp of the float matrices, whatever the precise translations say.
+				scene.SetInterpolationAlpha(0.375f);
+				for (const Entity entity : entities)
+				{
+					CAPTURE(entity.GetName());
+					const glm::vec3 start(entity.GetComponent<PreviousWorldTransformComponent>().Matrix[3]);
+					const glm::vec3 current(entity.GetComponent<WorldTransformComponent>().Matrix[3]);
+					const glm::vec3 lerped = start + (current - start) * 0.375f;
+					const glm::vec3 rendered = TransformSystem::GetRenderPosition(entity);
+					CHECK(std::memcmp(&rendered, &lerped, sizeof(glm::vec3)) == 0);
+				}
+			}
+			// The run moved precise translations whose float matrices kept their bits, which only the Render list saw.
+			CHECK(renderOnlySeen);
+			scene.CloseWorldChangeList(simulation);
+			scene.CloseWorldChangeList(render);
 		}
 	}
 

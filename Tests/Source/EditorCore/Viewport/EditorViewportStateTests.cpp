@@ -66,7 +66,7 @@ namespace Engine {
 				if (failure == 0)
 					bad.Target = bad.Position;
 				if (failure == 1)
-					bad.Target = bad.Position + glm::vec3(0.0f, 1.0f, 0.0f);
+					bad.Target = bad.Position + glm::dvec3(0.0, 1.0, 0.0);
 				if (failure == 2)
 					bad.Position.x = std::numeric_limits<float>::infinity();
 				if (failure == 3)

@@ -53,6 +53,16 @@ namespace Engine {
 		[[nodiscard]] auto operator<=>(const CanonicalKey&) const = default;
 	};
 
+	// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3A): what a world-change list collects
+	// (Scene::OpenWorldChangeList). Simulation: the entities whose world matrix changed its bits and the written ones (physics,
+	// 2D physics). Render: those and the entities whose precise translation alone changed (the render static cache, the play
+	// session's interpolation snapshot and references), so a double-only change never reaches the simulation.
+	enum class WorldChangeListKind : uint8_t
+	{
+		Simulation,
+		Render
+	};
+
 	// M65 (Docs/Decisions/0087-m65-island-streaming.md decision 3B): how an entity's place in the structure changed
 	// (Scene::TakeStructureChanges).
 	enum class StructureChangeKind : uint8_t
@@ -240,8 +250,10 @@ namespace Engine {
 
 		// A consumer's list of world-matrix changes: every TransformSystem::Update appends to every open list the entities
 		// whose world matrix it changed, and the written ones whose matrix kept its bits. Ids are reused after
-		// CloseWorldChangeList.
-		[[nodiscard]] uint32_t OpenWorldChangeList();
+		// CloseWorldChangeList. M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3A): a Render list also
+		// receives the entities whose precise translation (WorldTransformComponent::Translation) changed while their matrix
+		// kept its bits; a Simulation list (physics') receives exactly the matrix changes above.
+		[[nodiscard]] uint32_t OpenWorldChangeList(WorldChangeListKind kind = WorldChangeListKind::Simulation);
 		void CloseWorldChangeList(uint32_t list);
 		// Appends to `entities` what the open list `list` (asserted) collected since its last take, and empties it: in no
 		// particular order, possibly repeated, possibly destroyed since (callers check the handle). Returns false instead,
@@ -386,6 +398,7 @@ namespace Engine {
 			std::vector<entt::entity> Entities{};
 			bool Open = false;
 			bool Overflowed = false;
+			WorldChangeListKind Kind = WorldChangeListKind::Simulation; // M68
 		};
 		// M65: one consumer's structure changes since its last take, or "everything".
 		struct StructureChangeList
@@ -417,8 +430,9 @@ namespace Engine {
 		[[nodiscard]] bool IsTransformWritten(entt::entity entity) const;
 		// Empties m_TransformWrites and m_TransformWritten's entries for it (the end of TransformSystem::Update).
 		void ClearTransformWrites();
-		// TransformSystem::Update's report: `changed` appended to every open world-change list, `recomputed` counted.
-		void PublishWorldChanges(std::span<const entt::entity> changed, size_t recomputed);
+		// TransformSystem::Update's report: `changed` appended to every open world-change list, (M68) `renderChanged` to every
+		// open Render list after it, `recomputed` counted.
+		void PublishWorldChanges(std::span<const entt::entity> changed, std::span<const entt::entity> renderChanged, size_t recomputed);
 		// M65: appends a change to every open structure change list (a full one overflows to "everything"), and marks every
 		// open list "everything".
 		void RecordStructureChange(UUID entity, StructureChangeKind kind, UUID formerParent = UUID());
@@ -445,6 +459,7 @@ namespace Engine {
 		std::vector<WorldChangeList> m_WorldChangeLists;
 		std::vector<StructureChangeList> m_StructureChangeLists; // M65
 		std::vector<entt::entity> m_LastWorldChanges;            // TransformSystem::Update's result, until the next update
+		std::vector<entt::entity> m_LastRenderWorldChanges;      // M68: its precise-translation-only changes, until the next update
 		uint64_t m_StructureRevision = 0;
 		uint64_t m_TransformsUpdated = 0;
 		uint64_t m_EntitiesVisited = 0;

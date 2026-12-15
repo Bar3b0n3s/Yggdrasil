@@ -35,11 +35,17 @@ namespace Engine {
 				cell->Version = firstVersion + cells.size();
 				cell->LayerMask = item.LayerMask; // M52's merge: the OR of its items' masks, every one the Foliage's
 				cell->Items.reserve(range.Count);
+				cell->Translations.reserve(range.Count); // M68
 				cell->PickTable.assign(range.Count, item.Entity);
+				const glm::dvec3 cellOrigin = glm::dvec3(item.Cell) * static_cast<double>(StaticCellSize);
 				for (uint32_t index = range.First; index < range.First + range.Count && index < instances.size(); ++index)
 				{
 					MeshDrawItem draw;
+					// M68 (decision 3C): composed relative to the item's cell, its translation taken absolute in double.
 					draw.World = ComputeFoliageInstanceWorld(item.World, instances[index]);
+					const glm::dvec3 translation = cellOrigin + glm::dvec3(glm::vec3(draw.World[3]));
+					draw.World[3] = glm::vec4(glm::vec3(translation), 1.0f);
+					cell->Translations.push_back(translation);
 					draw.Mesh = layer.Mesh;
 					draw.Materials = layer.Materials;
 					draw.CastShadows = layer.CastShadows;

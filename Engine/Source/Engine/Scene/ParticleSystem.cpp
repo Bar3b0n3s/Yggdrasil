@@ -48,6 +48,14 @@ namespace Engine {
 			return TransformSystem::ComputeWorldMatrix(entity);
 		}
 
+		// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3I): its precise world translation, as GetEmitterWorld.
+		static glm::dvec3 GetEmitterTranslation(Entity entity)
+		{
+			if (const WorldTransformComponent* world = entity.TryGetComponent<WorldTransformComponent>())
+				return world->Translation;
+			return TransformSystem::ComputeWorldTranslation(entity);
+		}
+
 		// A ParticleEmitter entity's state, made seeded and unanchored when it has none.
 		static ParticleStateComponent& EnsureState(Entity entity, const ParticleEmitterComponent& emitter)
 		{
@@ -215,6 +223,7 @@ namespace Engine {
 			if (steps > 0)
 			{
 				step.World = Utils::GetEmitterWorld(entity);
+				step.Translation = Utils::GetEmitterTranslation(entity); // M68
 				// M33 (Docs/Decisions/0048-m33-particle-look.md decision 2): the look draws its particles' angles and frames.
 				step.Look = entity.TryGetComponent<ParticleLookComponent>();
 				step.ParticleWorld = entity.TryGetComponent<ParticleWorldComponent>();
@@ -261,7 +270,7 @@ namespace Engine {
 					m_StepWorld.SubEmitted = 0;
 					stepWorld = &m_StepWorld;
 				}
-				StepParticleEmitter(emitter, step.World, m_FixedDelta, step.State->State, step.Look, stepWorld);
+				StepParticleEmitter(emitter, step.World, m_FixedDelta, step.State->State, step.Look, stepWorld, step.Translation);
 				if (stepWorld == nullptr)
 					continue;
 				m_Stats.Collisions = Utils::SaturatingAdd(m_Stats.Collisions, stepWorld->Contacts.size());

@@ -131,6 +131,22 @@ namespace Engine {
 			CHECK(ComputePixelPerfectView(even, glm::vec3(5.5f, -5.5f, 0.0f)).Position == glm::vec3(5.5f, -5.5f, 0.0f));
 		}
 
+		// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3H): the precise snap (render extraction's, in double)
+		// is the float snap at a float position, and keeps a view's edges on the world's pixel grid far from the origin, where a
+		// float could not hold the snapped position.
+		TEST_CASE("PixelPerfectCamera: the precise snap is the float snap at a float position and keeps the world's pixel grid far out")
+		{
+			const PixelPerfectCameraComponent camera{ .ReferenceWidth = 21, .ReferenceHeight = 20, .PixelsPerUnit = 16.0f };
+			const glm::vec3 home(1.01f, -2.02f, 3.0f);
+			CHECK(glm::vec3(SnapPixelPerfectPosition(camera, glm::dvec3(home))) == ComputePixelPerfectView(camera, home).Position);
+			const glm::dvec3 far = SnapPixelPerfectPosition(camera, glm::dvec3(21200.0101, 15000.0202, -7900.5));
+			const double left = (far.x - 21.0 / 32.0) * 16.0;
+			const double bottom = (far.y - 20.0 / 32.0) * 16.0;
+			CHECK(left == std::round(left));
+			CHECK(bottom == std::round(bottom));
+			CHECK(far.z == -7900.5);
+		}
+
 		TEST_CASE("PixelPerfectCamera: at scale 3 the scene renders its reference resolution in a letterbox, and picks through it"
 			* doctest::test_suite(Test::GpuSuite))
 		{

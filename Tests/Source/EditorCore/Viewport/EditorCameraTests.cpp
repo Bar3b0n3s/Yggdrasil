@@ -81,9 +81,9 @@ namespace Engine {
 					const glm::vec3 maximum(9.0f, 6.0f, 18.0f);
 					const auto fitted = EditorCamera::FrameBounds(camera, minimum, maximum, static_cast<float>(size.x) / size.y);
 					REQUIRE(fitted.has_value());
-					CHECK(fitted->Target == (minimum + maximum) * 0.5f);
+					CHECK(glm::vec3(fitted->Target) == (minimum + maximum) * 0.5f);
 					CHECK(glm::length(glm::normalize(fitted->Target - fitted->Position) - glm::normalize(camera.Target - camera.Position)) < 1.0e-5f);
-					const glm::mat4 view = glm::lookAt(fitted->Position, fitted->Target, glm::vec3(0.0f, 1.0f, 0.0f));
+					const glm::mat4 view = glm::lookAt(glm::vec3(fitted->Position), glm::vec3(fitted->Target), glm::vec3(0.0f, 1.0f, 0.0f));
 					const glm::mat4 matrix = ComputeReverseZProjection(projection, fitted->VerticalFov, fitted->OrthographicSize,
 												 fitted->NearClip, fitted->FarClip, size.x, size.y)
 						* view;
@@ -114,7 +114,7 @@ namespace Engine {
 			CHECK(fitted->FarClip >= camera.FarClip);
 			// A ground plane or another object 50 m behind the framed cube is still inside the range.
 			const glm::vec3 forward = glm::normalize(fitted->Target - fitted->Position);
-			const float behind = glm::dot((fitted->Target + forward * 50.0f) - fitted->Position, forward);
+			const float behind = glm::dot((glm::vec3(fitted->Target) + forward * 50.0f) - glm::vec3(fitted->Position), forward);
 			CHECK(behind > fitted->NearClip);
 			CHECK(behind < fitted->FarClip);
 			// Zooming out (wheel away) never pushes the framed cube beyond the far plane.
@@ -129,7 +129,7 @@ namespace Engine {
 			for (int corner = 0; corner < 8; ++corner)
 			{
 				const glm::vec3 point((corner & 1) ? maximum.x : minimum.x, (corner & 2) ? maximum.y : minimum.y, (corner & 4) ? maximum.z : minimum.z);
-				const float depth = glm::dot(point - zoomed.Position, direction);
+				const float depth = glm::dot(point - glm::vec3(zoomed.Position), direction);
 				CHECK(depth > zoomed.NearClip);
 				CHECK(depth < zoomed.FarClip);
 			}
@@ -158,7 +158,7 @@ namespace Engine {
 			const auto panned = EditorCamera::Navigate(camera, { .PointerDelta = { 10.0f, 0.0f }, .Pan = true });
 			REQUIRE(panned.has_value());
 			// Dragging the image to the right moves the camera along the image's left: the axes agree.
-			CHECK(glm::dot(glm::normalize(panned->Position - camera.Position), renderedRight) == doctest::Approx(-1.0f).epsilon(1e-3));
+			CHECK(glm::dot(glm::normalize(glm::vec3(panned->Position - camera.Position)), renderedRight) == doctest::Approx(-1.0f).epsilon(1e-3));
 		}
 
 		TEST_CASE("EditorCamera: a point bound and a vertical view are handled without nonfinite output")
@@ -198,8 +198,8 @@ namespace Engine {
 			const Result<ExplicitRenderCamera> flat = EditorCamera::Make2D(perspective);
 			REQUIRE_MESSAGE(flat.has_value(), flat.error().ToString());
 			CHECK(flat->Projection == RenderProjection::Orthographic);
-			CHECK(flat->Target == glm::vec3(4.0f, 1.0f, 0.0f));
-			CHECK(flat->Position == glm::vec3(4.0f, 1.0f, EditorCamera::Make2DDistance));
+			CHECK(glm::vec3(flat->Target) == glm::vec3(4.0f, 1.0f, 0.0f));
+			CHECK(glm::vec3(flat->Position) == glm::vec3(4.0f, 1.0f, EditorCamera::Make2DDistance));
 			CHECK(flat->OrthographicSize > 0.0f);
 
 			// Orbit and fly are ignored; pan moves both points in X and Y; the wheel zooms.
@@ -233,7 +233,7 @@ namespace Engine {
 			const Result<ExplicitRenderCamera> flat = EditorCamera::Make2D(side);
 			REQUIRE(flat.has_value());
 			CHECK(flat->OrthographicSize == 3.5f);
-			CHECK(flat->Target == glm::vec3(0.0f, 2.0f, 0.0f));
+			CHECK(glm::vec3(flat->Target) == glm::vec3(0.0f, 2.0f, 0.0f));
 			const Result<ExplicitRenderCamera> again = EditorCamera::Make2D(*flat);
 			REQUIRE(again.has_value());
 			CHECK(again->Position == flat->Position);
@@ -250,7 +250,7 @@ namespace Engine {
 			const Result<ExplicitRenderCamera> made = EditorCamera::Navigate2D(ahead, {}, 360.0f);
 			REQUIRE(made.has_value());
 			CHECK(made->Projection == RenderProjection::Orthographic);
-			CHECK(made->Position == glm::vec3(0.0f, 0.0f, EditorCamera::Make2DDistance));
+			CHECK(glm::vec3(made->Position) == glm::vec3(0.0f, 0.0f, EditorCamera::Make2DDistance));
 
 			// Invalid cameras, views and input are refused.
 			const Result<ExplicitRenderCamera> coincident = EditorCamera::Make2D({ .Position = glm::vec3(1.0f), .Target = glm::vec3(1.0f) });

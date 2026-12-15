@@ -70,12 +70,13 @@ namespace Engine {
 			});
 		}
 
-		// Every entity's current world matrix as its previous pose (the play session's interpolation snapshot, phase 0).
+		// Every entity's current world matrix as its previous pose (the play session's interpolation snapshot, phase 0; M68: with
+		// its precise translation).
 		void SnapshotPreviousPoses(Scene& scene)
 		{
 			entt::registry& registry = scene.GetRegistry();
 			for (const auto [entity, world] : registry.view<WorldTransformComponent>().each())
-				registry.emplace_or_replace<PreviousWorldTransformComponent>(entity, world.Matrix);
+				registry.emplace_or_replace<PreviousWorldTransformComponent>(entity, world.Matrix, world.Translation);
 		}
 
 	}

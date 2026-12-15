@@ -224,7 +224,10 @@ namespace Engine {
 		RenderSky& sky = snapshot.Sky;
 		if (!sky.Enabled || !sky.DriveLights)
 			return;
-		const double altitude = ComputeSkyCameraAltitude(snapshot.HasCamera ? snapshot.Camera.Position : glm::vec3(0.0f));
+		// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3C): the camera's absolute height, the snapshot's
+		// AnchorOrigin plus its render-space height (exactly the height at an anchor of 0).
+		const glm::vec3 camera = snapshot.HasCamera ? snapshot.Camera.Position : glm::vec3(0.0f);
+		const double altitude = ComputeSkyCameraAltitude(glm::vec3(camera.x, static_cast<float>(snapshot.AnchorOrigin.y + static_cast<double>(camera.y)), camera.z));
 		const SkyAtmosphere atmosphere = MakeSkyAtmosphere(sky.Haze, sky.Overcast, sky.GroundAlbedo);
 		const double radius = SkyBottomRadius + altitude;
 		std::optional<glm::dvec3> toSun;

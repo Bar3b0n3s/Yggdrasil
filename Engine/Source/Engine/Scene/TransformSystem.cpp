@@ -206,30 +206,48 @@ namespace Engine {
 			return std::memcmp(&first, &second, sizeof(glm::mat4)) == 0;
 		}
 
+		// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3A): whether two precise translations hold the same
+		// bits (Update's change test for the render lists and its Debug check).
+		static bool SameTranslationBits(const glm::dvec3& first, const glm::dvec3& second)
+		{
+			return std::memcmp(&first, &second, sizeof(glm::dvec3)) == 0;
+		}
+
+		// M68 (decision 3A): a child's precise world translation, its parent's precise translation plus the parent world matrix's
+		// linear part times its local translation, in double (the float product's terms, each exact in double, summed once).
+		static glm::dvec3 ComposeTranslation(const glm::dvec3& parentTranslation, const glm::mat4& parentWorld, const glm::vec3& localTranslation)
+		{
+			return parentTranslation + glm::dmat3(glm::mat3(parentWorld)) * glm::dvec3(localTranslation);
+		}
+
 #if defined(ENGINE_DEBUG)
 		// M43's Debug full-recompute check: every entity's world matrix computed afresh in canonical order, as the full pass
 		// before change tracking did, must equal the incremental one bit for bit.
 		static void VerifyWorldMatrices(Scene& scene)
 		{
 			const entt::registry& registry = scene.GetRegistry();
-			std::unordered_map<entt::entity, glm::mat4> computed;
+			std::unordered_map<entt::entity, std::pair<glm::mat4, glm::dvec3>> computed;
 			computed.reserve(scene.GetEntityCount());
 			for (const UUID id : scene.GetCanonicalOrder())
 			{
 				const ConstEntity entity = std::as_const(scene).FindEntityByID(id);
 				const entt::entity handle = entity.GetHandle();
-				glm::mat4 world = TransformSystem::ComputeLocalMatrix(registry.get<TransformComponent>(handle));
+				const TransformComponent& local = registry.get<TransformComponent>(handle);
+				glm::mat4 world = TransformSystem::ComputeLocalMatrix(local);
+				glm::dvec3 translation(local.Translation);
 				const UUID parent = registry.get<RelationshipComponent>(handle).Parent;
 				if (parent.IsValid())
 				{
 					// Parents precede their children in canonical order.
 					const auto parentWorld = computed.find(std::as_const(scene).FindEntityByID(parent).GetHandle());
 					ENGINE_CORE_VERIFY(parentWorld != computed.end(), "The parent of entity {} follows it in canonical order", id);
-					world = parentWorld->second * world;
+					translation = ComposeTranslation(parentWorld->second.second, parentWorld->second.first, local.Translation);
+					world = parentWorld->second.first * world;
 				}
-				computed.emplace(handle, world);
+				computed.emplace(handle, std::pair(world, translation));
 				const WorldTransformComponent* cached = registry.try_get<WorldTransformComponent>(handle);
-				ENGINE_CORE_VERIFY(cached != nullptr && SameMatrixBits(cached->Matrix, world),
+				// M68 (decision 3A): the precise translation too.
+				ENGINE_CORE_VERIFY(cached != nullptr && SameMatrixBits(cached->Matrix, world) && SameTranslationBits(cached->Translation, translation),
 					"Stale world matrix of entity '{}' ({}) in scene '{}': a TransformComponent was written past change tracking (write it "
 					"through Entity::Patch, or call Scene::MarkTransformWritten after a direct write; Lint banned-transform-write)",
 					scene.GetEntityPath(entity), id, scene.GetName());
@@ -277,23 +295,43 @@ namespace Engine {
 				tops.push_back(entity);
 		}
 
-		// Each subtree depth-first, parents first: World = ParentWorld * Local, the full pass's products in its order.
+		// Each subtree depth-first, parents first: World = ParentWorld * Local, the full pass's products in its order. M68 (decision
+		// 3A): beside it the precise translation in double; an entity whose float bits held while its precise translation moved
+		// is a render change only (renderChanged), which the simulation lists never see.
 		size_t recomputed = 0;
-		std::vector<std::pair<entt::entity, glm::mat4>> stack;
+		std::vector<entt::entity>& renderChanged = scene.m_LastRenderWorldChanges;
+		renderChanged.clear();
+		struct Pending
+		{
+			entt::entity Handle{ entt::null };
+			glm::mat4 Matrix{ 1.0f };
+			glm::dvec3 Translation{ 0.0 };
+		};
+		std::vector<Pending> stack;
 		for (const entt::entity top : tops)
 		{
 			const UUID parent = registry.get<RelationshipComponent>(top).Parent;
-			glm::mat4 world = ComputeLocalMatrix(registry.get<TransformComponent>(top));
+			const TransformComponent& topLocal = registry.get<TransformComponent>(top);
+			glm::mat4 world = ComputeLocalMatrix(topLocal);
+			glm::dvec3 translation(topLocal.Translation);
 			if (parent.IsValid())
-				world = registry.get<WorldTransformComponent>(scene.FindHandle(parent)).Matrix * world;
-			stack.emplace_back(top, world);
+			{
+				const WorldTransformComponent& parentWorld = registry.get<WorldTransformComponent>(scene.FindHandle(parent));
+				translation = Utils::ComposeTranslation(parentWorld.Translation, parentWorld.Matrix, topLocal.Translation);
+				world = parentWorld.Matrix * world;
+			}
+			stack.push_back(Pending{ .Handle = top, .Matrix = world, .Translation = translation });
 			while (!stack.empty())
 			{
-				const auto [handle, matrix] = stack.back();
+				const Pending entry = stack.back();
 				stack.pop_back();
+				const entt::entity handle = entry.Handle;
+				const glm::mat4& matrix = entry.Matrix;
 				++recomputed;
 				if (WorldTransformComponent* current = registry.try_get<WorldTransformComponent>(handle))
 				{
+					const bool sameTranslation = Utils::SameTranslationBits(current->Translation, entry.Translation);
+					current->Translation = entry.Translation;
 					if (!Utils::SameMatrixBits(current->Matrix, matrix))
 					{
 						current->Matrix = matrix;
@@ -303,23 +341,30 @@ namespace Engine {
 					{
 						changed.push_back(handle);
 					}
+					else if (!sameTranslation)
+					{
+						renderChanged.push_back(handle);
+					}
 				}
 				else
 				{
-					registry.emplace<WorldTransformComponent>(handle, matrix);
+					registry.emplace<WorldTransformComponent>(handle, WorldTransformComponent{ .Matrix = matrix, .Translation = entry.Translation });
 					changed.push_back(handle);
 				}
 				const std::vector<UUID>& children = registry.get<RelationshipComponent>(handle).Children;
 				for (auto child = children.rbegin(); child != children.rend(); ++child)
 				{
 					const entt::entity childHandle = scene.FindHandle(*child);
-					stack.emplace_back(childHandle, matrix * ComputeLocalMatrix(registry.get<TransformComponent>(childHandle)));
+					const TransformComponent& local = registry.get<TransformComponent>(childHandle);
+					stack.push_back(Pending{ .Handle = childHandle,
+						.Matrix = matrix * ComputeLocalMatrix(local),
+						.Translation = Utils::ComposeTranslation(entry.Translation, matrix, local.Translation) });
 				}
 			}
 		}
 
 		scene.ClearTransformWrites();
-		scene.PublishWorldChanges(changed, recomputed);
+		scene.PublishWorldChanges(changed, renderChanged, recomputed);
 #if defined(ENGINE_DEBUG)
 		Utils::VerifyWorldMatrices(scene);
 		VerifyHierarchyStaticTags(scene);
@@ -348,6 +393,23 @@ namespace Engine {
 		for (size_t index = 1; index < chain.size(); ++index)
 			world = world * ComputeLocalMatrix(chain[index].GetComponent<TransformComponent>());
 		return world;
+	}
+
+	glm::dvec3 TransformSystem::ComputeWorldTranslation(ConstEntity entity)
+	{
+		ENGINE_CORE_ASSERT(entity.IsReadable(), "ComputeWorldTranslation needs a readable entity");
+		// Update's products in its order: the float world matrices of the chain, and beside them the precise translation.
+		const std::vector<ConstEntity> chain = Utils::CollectChain(entity);
+		const TransformComponent& root = chain.front().GetComponent<TransformComponent>();
+		glm::mat4 world = ComputeLocalMatrix(root);
+		glm::dvec3 translation(root.Translation);
+		for (size_t index = 1; index < chain.size(); ++index)
+		{
+			const TransformComponent& local = chain[index].GetComponent<TransformComponent>();
+			translation = Utils::ComposeTranslation(translation, world, local.Translation);
+			world = world * ComputeLocalMatrix(local);
+		}
+		return translation;
 	}
 
 	Result<TransformDecomposition> TransformSystem::DecomposeMatrix(const glm::mat4& matrix)

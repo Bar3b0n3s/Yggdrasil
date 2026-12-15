@@ -639,18 +639,18 @@ namespace Engine {
 		RecordTransformWrite(entity.GetHandle());
 	}
 
-	uint32_t Scene::OpenWorldChangeList()
+	uint32_t Scene::OpenWorldChangeList(WorldChangeListKind kind)
 	{
 		AssertMainThread();
 		for (size_t index = 0; index < m_WorldChangeLists.size(); ++index)
 		{
 			if (!m_WorldChangeLists[index].Open)
 			{
-				m_WorldChangeLists[index] = WorldChangeList{ .Open = true };
+				m_WorldChangeLists[index] = WorldChangeList{ .Open = true, .Kind = kind };
 				return static_cast<uint32_t>(index);
 			}
 		}
-		m_WorldChangeLists.push_back(WorldChangeList{ .Open = true });
+		m_WorldChangeLists.push_back(WorldChangeList{ .Open = true, .Kind = kind });
 		return static_cast<uint32_t>(m_WorldChangeLists.size() - 1);
 	}
 
@@ -1088,23 +1088,30 @@ namespace Engine {
 		m_TransformWrites.clear();
 	}
 
-	void Scene::PublishWorldChanges(std::span<const entt::entity> changed, size_t recomputed)
+	void Scene::PublishWorldChanges(std::span<const entt::entity> changed, std::span<const entt::entity> renderChanged, size_t recomputed)
 	{
 		m_TransformsUpdated += recomputed;
-		if (changed.empty())
+		if (changed.empty() && renderChanged.empty())
 			return;
 		const size_t capacity = std::max(Utils::MinWorldChangeEntries, Utils::WorldChangeEntriesPerEntity * m_EntityIndex.size());
 		for (WorldChangeList& list : m_WorldChangeLists)
 		{
 			if (!list.Open || list.Overflowed)
 				continue;
-			if (list.Entities.size() + changed.size() > capacity)
+			// M68 (decision 3A): a Render list takes the precise-translation-only changes after the matrix changes.
+			const bool render = list.Kind == WorldChangeListKind::Render;
+			const size_t added = changed.size() + (render ? renderChanged.size() : 0);
+			if (added == 0)
+				continue;
+			if (list.Entities.size() + added > capacity)
 			{
 				list.Overflowed = true;
 				list.Entities = {};
 				continue;
 			}
 			list.Entities.insert(list.Entities.end(), changed.begin(), changed.end());
+			if (render)
+				list.Entities.insert(list.Entities.end(), renderChanged.begin(), renderChanged.end());
 		}
 	}
 

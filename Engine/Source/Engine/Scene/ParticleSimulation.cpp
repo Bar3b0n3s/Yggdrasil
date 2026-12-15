@@ -156,7 +156,8 @@ namespace Engine {
 		{
 			const bool world = emitter.SimulationSpace == ParticleSimulationSpace::World;
 			glm::mat4 placed = emitterWorld;
-			placed[3] = glm::vec4(point, 1.0f);
+			// M68 (decision 3I): a World emitter's particles are relative to its anchor, the world point exact less it.
+			placed[3] = glm::vec4(world ? glm::vec3(glm::dvec3(point) - state.Anchor) : point, 1.0f);
 			const glm::vec3 local = glm::vec3(inverseWorld * glm::vec4(point, 1.0f));
 			uint32_t spawned = 0;
 			for (; count > 0 && state.Particles.size() < cap; --count)
@@ -232,6 +233,14 @@ namespace Engine {
 			HashFloat(hasher, value.z);
 		}
 
+		// M68: the little-endian bits of each double of `value`.
+		static void HashDoubleVector(XXH64Hasher& hasher, const glm::dvec3& value)
+		{
+			hasher.UpdateU64(std::bit_cast<uint64_t>(value.x));
+			hasher.UpdateU64(std::bit_cast<uint64_t>(value.y));
+			hasher.UpdateU64(std::bit_cast<uint64_t>(value.z));
+		}
+
 		// One over-life curve at `normalizedAge`: the first key's value at or before its Time, the last key's after its Time,
 		// linear between keys; `fallback` without keys. A NaN age reads as 0.
 		template<typename Key, typename T, typename Read>
@@ -259,6 +268,15 @@ namespace Engine {
 
 	}
 
+	glm::dvec3 SelectParticleAnchor(const glm::dvec3& translation, const glm::dvec3& anchor)
+	{
+		const glm::dvec3 offset = translation - anchor;
+		if (std::abs(offset.x) <= ParticleAnchorGrid && std::abs(offset.y) <= ParticleAnchorGrid && std::abs(offset.z) <= ParticleAnchorGrid)
+			return anchor;
+		return glm::dvec3(ParticleAnchorGrid * std::round(translation.x / ParticleAnchorGrid), ParticleAnchorGrid * std::round(translation.y / ParticleAnchorGrid),
+			ParticleAnchorGrid * std::round(translation.z / ParticleAnchorGrid));
+	}
+
 	uint64_t MakeParticleLookSeed(uint64_t seed)
 	{
 		XXH64Hasher hasher;
@@ -275,7 +293,7 @@ namespace Engine {
 		return hasher.Digest();
 	}
 
-	std::optional<ParticleGround> FindParticleGround(const ParticleWorldComponent& particleWorld, const ParticleWorldContext& context, const glm::vec3& point,
+	std::optional<ParticleGround> FindParticleGround(const ParticleWorldComponent& particleWorld, const ParticleWorldContext& context, const glm::dvec3& point,
 		double time)
 	{
 		std::optional<ParticleGround> ground;
@@ -291,7 +309,10 @@ namespace Engine {
 				const Aabb& bounds = terrain.Bounds;
 				if (!(point.x >= bounds.Min.x && point.x <= bounds.Max.x && point.z >= bounds.Min.z && point.z <= bounds.Max.z && point.y <= bounds.Max.y))
 					continue;
-				const glm::vec3 local = glm::vec3(terrain.InverseWorld * glm::vec4(point, 1.0f));
+				// M68 (decision 3I): in double, rounded once, so a point far from the origin keeps its place on the terrain. A point
+				// that is a float (an unanchored particle's) takes the float product it took before M68.
+				const glm::vec3 local = point == glm::dvec3(glm::vec3(point)) ? glm::vec3(terrain.InverseWorld * glm::vec4(glm::vec3(point), 1.0f))
+																			  : glm::vec3(glm::dmat4(terrain.InverseWorld) * glm::dvec4(point, 1.0));
 				const std::optional<TerrainSurfaceSample> surface =
 					SampleValidatedTerrainSurface(*terrain.Heightfield, terrain.Extent, glm::vec2(local.x, local.z));
 				if (!surface.has_value())
@@ -302,9 +323,9 @@ namespace Engine {
 				take(onSurface.y, length > 0.0f ? glm::vec3(normal.x / length, normal.y / length, normal.z / length) : glm::vec3(0.0f, 1.0f, 0.0f));
 			}
 		}
-		if (particleWorld.CollideWater && static_cast<double>(point.y) <= context.WaterCrest)
+		if (particleWorld.CollideWater && point.y <= context.WaterCrest)
 		{
-			if (const std::optional<SceneWaterSample> water = SampleSceneWater(context.Waters, glm::dvec3(point), time); water.has_value())
+			if (const std::optional<SceneWaterSample> water = SampleSceneWater(context.Waters, point, time); water.has_value())
 				take(static_cast<float>(water->Height), glm::vec3(water->Normal));
 		}
 		if (particleWorld.CollidePlane)
@@ -312,8 +333,8 @@ namespace Engine {
 		return ground;
 	}
 
-	void StepParticleEmitter(const ParticleEmitterComponent& emitter, const glm::mat4& emitterWorld, float deltaTime, ParticleEmitterState& state,
-		const ParticleLookComponent* look, ParticleStepWorld* world)
+	void StepParticleEmitter(const ParticleEmitterComponent& emitter, const glm::mat4& posedWorld, float deltaTime, ParticleEmitterState& state,
+		const ParticleLookComponent* look, ParticleStepWorld* world, const std::optional<glm::dvec3>& emitterTranslation)
 	{
 		ENGINE_CORE_ASSERT(std::isfinite(deltaTime) && deltaTime > 0.0f, "A particle step of {} s", deltaTime);
 		ENGINE_CORE_ASSERT(world == nullptr || world->World == nullptr || world->Context != nullptr, "A ParticleWorld step needs its phase's context");
@@ -323,6 +344,27 @@ namespace Engine {
 		// M61: the world the step meets. A Local emitter's particles reach it through its world matrix and that matrix's inverse;
 		// one whose inverse is not finite meets nothing.
 		const bool local = emitter.SimulationSpace == ParticleSimulationSpace::Local;
+		// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3I): a World emitter's anchor follows its precise
+		// translation, its particles shifted by the anchor's exact move, and the step runs in the anchor's space: emitterWorld's
+		// translation is the precise translation less the anchor, rounded once (the float translation itself at an anchor of 0
+		// for a root, so the step is the one before M68).
+		glm::mat4 emitterWorld = posedWorld;
+		if (!local)
+		{
+			const glm::dvec3 translation = emitterTranslation.value_or(glm::dvec3(glm::vec3(posedWorld[3])));
+			const glm::dvec3 anchor = SelectParticleAnchor(translation, state.Anchor);
+			if (anchor != state.Anchor)
+			{
+				const glm::vec3 shift(state.Anchor - anchor);
+				for (Particle& particle : state.Particles)
+				{
+					particle.Position += shift;
+					particle.PreviousPosition += shift;
+				}
+				state.Anchor = anchor;
+			}
+			emitterWorld[3] = glm::vec4(glm::vec3(translation - state.Anchor), 1.0f);
+		}
 		const glm::mat4 inverseWorld = glm::affineInverse(emitterWorld);
 		const ParticleWorldComponent* particleWorld = world != nullptr ? world->World : nullptr;
 		const ParticleWorldContext* context = world != nullptr ? world->Context : nullptr;
@@ -347,8 +389,9 @@ namespace Engine {
 			particle.Velocity *= drag;
 			if (wind != nullptr)
 			{
-				const glm::vec3 position = local ? glm::vec3(emitterWorld * glm::vec4(particle.Position, 1.0f)) : particle.Position;
-				const glm::vec3 blow = glm::vec3(SampleWind(*wind, glm::dvec3(position), time));
+				// M68: a World particle's world position is its anchor plus its position, in double.
+				const glm::dvec3 position = local ? glm::dvec3(glm::vec3(emitterWorld * glm::vec4(particle.Position, 1.0f))) : state.Anchor + glm::dvec3(particle.Position);
+				const glm::vec3 blow = glm::vec3(SampleWind(*wind, position, time));
 				glm::vec3 velocity = local ? toWorld * particle.Velocity : particle.Velocity;
 				velocity.x += (blow.x - velocity.x) * windShare;
 				velocity.z += (blow.z - velocity.z) * windShare;
@@ -360,11 +403,12 @@ namespace Engine {
 			particle.Rotation += particle.Spin * deltaTime;
 			if (!collides || !(particle.Age < particle.Lifetime))
 				continue;
-			const glm::vec3 position = local ? glm::vec3(emitterWorld * glm::vec4(particle.Position, 1.0f)) : particle.Position;
+			const glm::dvec3 position = local ? glm::dvec3(glm::vec3(emitterWorld * glm::vec4(particle.Position, 1.0f))) : state.Anchor + glm::dvec3(particle.Position);
 			const std::optional<ParticleGround> ground = FindParticleGround(*particleWorld, *context, position, time);
-			if (!ground.has_value() || !(position.y < ground->Height))
+			if (!ground.has_value() || !(position.y < static_cast<double>(ground->Height)))
 				continue;
-			const glm::vec3 contact(position.x, ground->Height, position.z);
+			// The contact as a world point (a float, as a positioned emit takes it), and for a World particle in its anchor's space.
+			const glm::vec3 contact(glm::dvec3(position.x, static_cast<double>(ground->Height), position.z));
 			world->Contacts.push_back(contact);
 			if (particleWorld->Response == ParticleCollisionResponse::Kill)
 			{
@@ -373,7 +417,8 @@ namespace Engine {
 			}
 			const glm::vec3 velocity = Utils::BounceVelocity(local ? toWorld * particle.Velocity : particle.Velocity, ground->Normal,
 				particleWorld->Bounce, particleWorld->Friction);
-			particle.Position = local ? glm::vec3(inverseWorld * glm::vec4(contact, 1.0f)) : contact;
+			particle.Position = local ? glm::vec3(inverseWorld * glm::vec4(contact, 1.0f))
+									  : glm::vec3(particle.Position.x, static_cast<float>(static_cast<double>(ground->Height) - state.Anchor.y), particle.Position.z);
 			particle.Velocity = local ? fromWorld * velocity : velocity;
 		}
 		std::erase_if(state.Particles, [](const Particle& particle)
@@ -492,6 +537,9 @@ namespace Engine {
 				Utils::HashU32(hasher, entry.Count);
 			}
 		}
+		// M68 (decision 3I): the anchor, only away from home, so a state at home hashes as before M68.
+		if (state.Anchor != glm::dvec3(0.0))
+			Utils::HashDoubleVector(hasher, state.Anchor);
 		return hasher.Digest();
 	}
 

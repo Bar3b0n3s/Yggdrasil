@@ -17,16 +17,24 @@ namespace Engine {
 
 	// The entity's world matrix, kept by TransformSystem::Update: recomputed for the subtrees whose transforms were written
 	// since the last update (M43's change tracking, §5.2), parents before children.
+	// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3A): Translation is the entity's precise world
+	// translation, composed in double beside the float product (a root's is its float translation, exact; a child's is its
+	// parent's plus the parent Matrix's linear part times its local translation, in double). Presentation only: render
+	// extraction and the render static cache read it, nothing on the simulation path does, and it is never serialized or
+	// hashed. Matrix stays the float product, bit for bit.
 	struct WorldTransformComponent
 	{
 		glm::mat4 Matrix = glm::mat4(1.0f);
+		glm::dvec3 Translation = glm::dvec3(0.0);
 	};
 
 	// The world matrix at the previous fixed step: copied from WorldTransformComponent for every entity at step 0 of each
-	// fixed step (§5.7), and interpolated towards the current one by render extraction (M7).
+	// fixed step (§5.7), and interpolated towards the current one by render extraction (M7). M68: with its precise
+	// translation (WorldTransformComponent::Translation), which render extraction interpolates from.
 	struct PreviousWorldTransformComponent
 	{
 		glm::mat4 Matrix = glm::mat4(1.0f);
+		glm::dvec3 Translation = glm::dvec3(0.0);
 	};
 
 	// The entity renders at its current world pose this frame instead of interpolating (§5.2): its transform was written

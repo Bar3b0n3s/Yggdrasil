@@ -551,7 +551,10 @@ namespace Engine {
 			const FoliageItem& placed = view->Foliage[1];
 			CHECK(placed.Entity == DeriveSubSceneEntityID(landfall.GetUUID(), meadow.GetUUID()));
 			CHECK(placed.Instances == MeadowHandle);
-			CHECK(glm::vec3(placed.World[3]) == glm::vec3(102.0f, 0.0f, 0.0f));
+			// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3C, amended): a Foliage item's World is relative to
+			// its Cell, the 32 m cell of its placed translation (102 m: cell 3, 6 m into it).
+			CHECK(placed.Cell == glm::ivec3(3, 0, 0));
+			CHECK(glm::vec3(placed.World[3]) == glm::vec3(6.0f, 0.0f, 0.0f));
 			REQUIRE(placed.Layers.size() == 1);
 			CHECK(placed.Layers[0].Mesh == BuiltinAssetHandles::CubeMesh);
 

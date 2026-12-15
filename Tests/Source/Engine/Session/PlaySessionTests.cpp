@@ -35,6 +35,7 @@
 #include "Support/ScriptTestFixture.h"
 
 #include <algorithm>
+#include <cstring>
 #include <iterator>
 #include <limits>
 #include <string>
@@ -390,6 +391,61 @@ namespace Engine {
 			CHECK_FALSE(runtime.HasComponent<InterpolationResetTag>());
 			REQUIRE(runtime.HasComponent<PreviousWorldTransformComponent>());
 			CHECK(runtime.GetComponent<PreviousWorldTransformComponent>().Matrix[3].x == 4.0f);
+		}
+
+		// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3A): the interpolation snapshot copies each entity's
+		// precise translation with its matrix, also for an entity whose precise translation alone changed (a grandchild 21.2 km
+		// out whose parent moved by a tenth of a millimetre, its float matrix's bits kept), which the session's Render list
+		// gives it; the reference detection, which compares float matrices, tags nothing for it.
+		TEST_CASE("PlaySession: the interpolation snapshot keeps each entity's previous precise translation")
+		{
+			Test::SceneTestFixture fixture;
+			Scene& scene = fixture.GetScene();
+			Entity root = scene.CreateEntity("Root");
+			root.Patch<TransformComponent>([](TransformComponent& transform)
+			{
+				transform.Translation = glm::vec3(21200.0f, 0.0f, 0.0f);
+			});
+			Entity child = scene.CreateEntity("Child", root);
+			child.Patch<TransformComponent>([](TransformComponent& transform)
+			{
+				transform.Translation = glm::vec3(0.0001f, 0.0f, 0.0f);
+			});
+			Entity grandchild = scene.CreateEntity("Grandchild", child);
+			grandchild.Patch<TransformComponent>([](TransformComponent& transform)
+			{
+				transform.Translation = glm::vec3(0.7f, 0.0f, 0.0f);
+			});
+			Result<Scope<PlaySession>> created = PlaySession::CreateFromScene(MakeSpecification(fixture), scene);
+			REQUIRE_MESSAGE(created.has_value(), created.error().ToString());
+			PlaySession& session = **created;
+			session.Tick();
+			session.Tick();
+			Entity runtimeChild = session.GetScene().FindEntityByPath("/Root/Child");
+			const Entity runtimeGrandchild = session.GetScene().FindEntityByPath("/Root/Child/Grandchild");
+			REQUIRE(runtimeGrandchild.HasComponent<PreviousWorldTransformComponent>());
+			const glm::dvec3 first = runtimeGrandchild.GetComponent<WorldTransformComponent>().Translation;
+			CHECK(runtimeGrandchild.GetComponent<PreviousWorldTransformComponent>().Translation == first);
+			const glm::mat4 matrix = runtimeGrandchild.GetComponent<WorldTransformComponent>().Matrix;
+
+			// A frame-phase write moves the grandchild's precise translation alone.
+			session.FixedStep();
+			runtimeChild.Patch<TransformComponent>([](TransformComponent& transform)
+			{
+				transform.Translation = glm::vec3(0.0002f, 0.0f, 0.0f);
+			});
+			session.FrameUpdate(FrameTime{ .DeltaTime = session.GetFixedDelta(), .Alpha = 0.5 });
+			const glm::dvec3 second = runtimeGrandchild.GetComponent<WorldTransformComponent>().Translation;
+			REQUIRE(second != first);
+			REQUIRE(std::memcmp(&runtimeGrandchild.GetComponent<WorldTransformComponent>().Matrix, &matrix, sizeof(glm::mat4)) == 0);
+			CHECK_FALSE(runtimeGrandchild.HasComponent<InterpolationResetTag>());
+			CHECK(runtimeGrandchild.GetComponent<PreviousWorldTransformComponent>().Translation == first);
+
+			// The next step's snapshot takes it as the previous precise translation, its matrix unchanged.
+			session.FixedStep();
+			const PreviousWorldTransformComponent& previous = runtimeGrandchild.GetComponent<PreviousWorldTransformComponent>();
+			CHECK(previous.Translation == second);
+			CHECK(std::memcmp(&previous.Matrix, &matrix, sizeof(glm::mat4)) == 0);
 		}
 
 		TEST_CASE("PlaySession: explicit capture quality does not replace game-view quality or advance simulation")

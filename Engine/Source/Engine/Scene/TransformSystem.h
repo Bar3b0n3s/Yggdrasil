@@ -51,6 +51,11 @@ namespace Engine {
 		// identity for roots. Returns the entities whose world matrix changed its bits (a new one included) and the written
 		// entities whose matrix kept them, valid until the scene's next update; the scene's open world-change lists receive
 		// them too (Scene::TakeWorldChanges). Callers that only need the matrices ignore the result.
+		// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3A): beside each float matrix, in the same walk, the
+		// precise translation (WorldTransformComponent::Translation, in double): a root's is its float translation, a child's its
+		// parent's plus the parent's world matrix's linear part times its local translation. The float matrices, the result and
+		// the simulation lists are exactly as without it; an entity whose precise translation changed while its matrix kept its
+		// bits (and that was not written) goes to the open render lists only (WorldChangeListKind::Render).
 		static std::span<const entt::entity> Update(Scene& scene);
 
 		// T(Translation) * R(Rotation) * S(Scale).
@@ -58,6 +63,9 @@ namespace Engine {
 
 		// The entity's world matrix computed now by walking the parent chain (independent of WorldTransformComponent).
 		[[nodiscard]] static glm::mat4 ComputeWorldMatrix(ConstEntity entity);
+		// M68 (decision 3A): the entity's precise world translation computed now by walking the parent chain, Update's double
+		// composition (independent of WorldTransformComponent): ComputeWorldMatrix's double twin. Presentation only.
+		[[nodiscard]] static glm::dvec3 ComputeWorldTranslation(ConstEntity entity);
 
 		// Translation, rotation and scale of an affine matrix without shear, the rotation a unit quaternion with w >= 0.
 		// Errors: InvalidArgument when a scale component's magnitude is below MinTransformScaleMagnitude or the matrix is not

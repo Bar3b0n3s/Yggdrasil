@@ -14,7 +14,9 @@
 #include "Support/GlmApprox.h"
 #include "Support/SceneTestFixture.h"
 
+#include <cstring>
 #include <utility>
+#include <vector>
 
 namespace Engine {
 
@@ -922,6 +924,62 @@ namespace Engine {
 			});
 			CHECK_FALSE(mill.HasComponent<HierarchyStaticTag>());
 #endif
+		}
+
+		// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3A): a grandchild 21.2 km out whose parent moves by a
+		// tenth of a millimetre keeps its float world matrix's bits (a float's step is about 2 mm there) while its precise
+		// translation moves: only the Render lists receive it, so physics never sees a change the simulation did not make.
+		TEST_CASE("Scene: a change of an entity's precise translation alone reaches the render lists and never the simulation lists")
+		{
+			Test::SceneTestFixture fixture;
+			Scene& scene = fixture.GetScene();
+			Entity root = scene.CreateEntity("Root");
+			Entity child = scene.CreateEntity("Child", root);
+			const Entity grandchild = scene.CreateEntity("Grandchild", child);
+			root.Patch<TransformComponent>([](TransformComponent& transform)
+			{
+				transform.Translation = glm::vec3(21200.0f, 0.0f, 0.0f);
+			});
+			child.Patch<TransformComponent>([](TransformComponent& transform)
+			{
+				transform.Translation = glm::vec3(0.0001f, 0.0f, 0.0f);
+			});
+			grandchild.Patch<TransformComponent>([](TransformComponent& transform)
+			{
+				transform.Translation = glm::vec3(0.7f, 0.0f, 0.0f);
+			});
+			TransformSystem::Update(scene);
+			const uint32_t physics = scene.OpenWorldChangeList(); // the default kind: Simulation
+			const uint32_t render = scene.OpenWorldChangeList(WorldChangeListKind::Render);
+			const glm::mat4 before = grandchild.GetComponent<WorldTransformComponent>().Matrix;
+			const glm::dvec3 preciseBefore = grandchild.GetComponent<WorldTransformComponent>().Translation;
+
+			child.Patch<TransformComponent>([](TransformComponent& transform)
+			{
+				transform.Translation = glm::vec3(0.0002f, 0.0f, 0.0f);
+			});
+			TransformSystem::Update(scene);
+			const WorldTransformComponent& after = grandchild.GetComponent<WorldTransformComponent>();
+			REQUIRE(std::memcmp(&after.Matrix, &before, sizeof(glm::mat4)) == 0);
+			REQUIRE(after.Translation != preciseBefore);
+			CHECK(after.Translation.x - preciseBefore.x == doctest::Approx(0.0001).epsilon(1e-3));
+			std::vector<entt::entity> simulated;
+			REQUIRE(scene.TakeWorldChanges(physics, simulated));
+			CHECK(simulated == std::vector<entt::entity>{ child.GetHandle() }); // written, its bits kept: today's rule
+			std::vector<entt::entity> rendered;
+			REQUIRE(scene.TakeWorldChanges(render, rendered));
+			CHECK(rendered == std::vector<entt::entity>{ child.GetHandle(), grandchild.GetHandle() });
+
+			// An update that changes nothing reaches neither.
+			TransformSystem::Update(scene);
+			simulated.clear();
+			rendered.clear();
+			REQUIRE(scene.TakeWorldChanges(physics, simulated));
+			REQUIRE(scene.TakeWorldChanges(render, rendered));
+			CHECK(simulated.empty());
+			CHECK(rendered.empty());
+			scene.CloseWorldChangeList(physics);
+			scene.CloseWorldChangeList(render);
 		}
 	}
 

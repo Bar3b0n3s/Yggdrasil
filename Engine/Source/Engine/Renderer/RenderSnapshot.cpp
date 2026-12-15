@@ -5,6 +5,7 @@
 #include "Engine/Core/DetMath.h"
 
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <memory_resource>
 #include <utility>
@@ -97,6 +98,36 @@ namespace Engine {
 		: Meshes(Utils::CheckMemoryResource(resource)), Lights(Meshes.get_allocator().resource()), Texts(Meshes.get_allocator().resource()), DebugDraw(Meshes.get_allocator().resource()), AnnotationDraw(Meshes.get_allocator().resource()), PickTable(Meshes.get_allocator().resource()), Icons(Meshes.get_allocator().resource()), Sprites(Meshes.get_allocator().resource()), Tilemaps(Meshes.get_allocator().resource()), Lights2D(Meshes.get_allocator().resource()), Ui(Meshes.get_allocator().resource()), ParticleEmitters(Meshes.get_allocator().resource()), Particles(Meshes.get_allocator().resource()), IrradianceVolumes(Meshes.get_allocator().resource()), ReflectionProbes(Meshes.get_allocator().resource()), Terrains(Meshes.get_allocator().resource()), PlanarReflections(Meshes.get_allocator().resource()), Waters(Meshes.get_allocator().resource()), Foliage(Meshes.get_allocator().resource()), TextureViews(Meshes.get_allocator().resource()), Decals(Meshes.get_allocator().resource()), Trails(Meshes.get_allocator().resource()), TrailPoints(Meshes.get_allocator().resource())
 	{
 		// Meshes is declared first, so every later container takes its checked resource.
+	}
+
+	glm::dvec3 SelectRenderOrigin(const glm::dvec3& camera, const std::optional<glm::dvec3>& previous)
+	{
+		if (previous.has_value())
+		{
+			const glm::dvec3 offset = camera - *previous;
+			if (std::abs(offset.x) <= RenderOriginReach && std::abs(offset.y) <= RenderOriginReach && std::abs(offset.z) <= RenderOriginReach)
+				return *previous;
+		}
+		// Halves away from zero: std::round, exact for any double (the grid is a power of two, so the division and product are too).
+		return glm::dvec3(RenderOriginGrid * std::round(camera.x / RenderOriginGrid), RenderOriginGrid * std::round(camera.y / RenderOriginGrid),
+			RenderOriginGrid * std::round(camera.z / RenderOriginGrid));
+	}
+
+	glm::vec3 ToRenderSpace(const glm::vec3& position, const glm::dvec3& origin)
+	{
+		return glm::vec3(glm::dvec3(position) - origin);
+	}
+
+	void AppendRebasedDebugDraw(DebugDrawList& target, const DebugDrawList& source, const glm::dvec3& origin)
+	{
+		if (origin == glm::dvec3(0.0))
+		{
+			target.Append(source);
+			return;
+		}
+		DebugDrawList rebased = source;
+		rebased.Rebase(origin);
+		target.Append(rebased);
 	}
 
 	glm::mat4 ComputeReverseZProjection(RenderProjection projection, float verticalFovDegrees, float orthographicSize, float nearClip, float farClip,

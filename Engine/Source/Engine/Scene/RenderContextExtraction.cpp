@@ -24,6 +24,8 @@
 #include "Engine/Scene/SubScenes.h"
 
 #include <algorithm>
+#include <cmath>
+#include <cstdint>
 #include <limits>
 #include <optional>
 #include <set>
@@ -34,6 +36,50 @@
 namespace Engine {
 
 	namespace Utils {
+
+		// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decisions 3C and 3K): the render origin a context scene is
+		// extracted at: the view's under the identity placement, else the view's origin taken into the scene's space by the
+		// placement's inverse, in double, on the grid, so the scene's items are relative to an origin near where they draw.
+		static glm::dvec3 SelectContextOrigin(const glm::mat4& placement, const glm::dvec3& viewOrigin)
+		{
+			if (placement == glm::mat4(1.0f))
+				return viewOrigin;
+			return SelectRenderOrigin(glm::dvec3(glm::inverse(glm::dmat4(placement)) * glm::dvec4(viewOrigin, 1.0)), std::nullopt);
+		}
+
+		// M68 (decisions 3C and 3K): the placement from a context scene's render space (origin `sourceOrigin`) into the view's
+		// (origin `viewOrigin`), T(-viewOrigin) * placement * T(sourceOrigin) in double, rounded once: the placement itself at
+		// equal origins of 0, and the identity under the identity placement.
+		static glm::mat4 MakeRenderSpacePlacement(const glm::mat4& placement, const glm::dvec3& sourceOrigin, const glm::dvec3& viewOrigin)
+		{
+			glm::dmat4 matrix(placement);
+			matrix[3] = glm::dvec4(glm::dvec3(matrix * glm::dvec4(sourceOrigin, 1.0)) - viewOrigin, 1.0);
+			return glm::mat4(matrix);
+		}
+
+		// M68 (decision 3C): a foliage item of a context scene placed by `placement` (absolute, in double) into the view, its World
+		// relative to its new cell: the item's absolute matrix (its World's translation plus Cell times StaticCellSize) placed, the
+		// cell of its translation taken, the rest relative to it.
+		static void PlaceFoliageItem(FoliageItem& item, const glm::mat4& placement)
+		{
+			const double cellSize = static_cast<double>(StaticCellSize);
+			glm::dmat4 world(item.World);
+			world[3] = glm::dvec4(glm::dvec3(item.Cell) * cellSize + glm::dvec3(glm::vec3(item.World[3])), 1.0);
+			const glm::dmat4 placed = glm::dmat4(placement) * world;
+			const glm::dvec3 translation(placed[3]);
+			// Render extraction's cell rule: a non-finite coordinate in cell 0, a huge one clamped to the int32 range.
+			const auto coordinate = [cellSize](double value)
+			{
+				if (!std::isfinite(value))
+					return 0;
+				constexpr double Lowest = static_cast<double>(std::numeric_limits<int32_t>::min());
+				constexpr double Highest = static_cast<double>(std::numeric_limits<int32_t>::max());
+				return static_cast<int32_t>(std::clamp(std::floor(value / cellSize), Lowest, Highest));
+			};
+			item.Cell = glm::ivec3(coordinate(translation.x), coordinate(translation.y), coordinate(translation.z));
+			item.World = glm::mat4(placed);
+			item.World[3] = glm::vec4(glm::vec3(translation - glm::dvec3(item.Cell) * cellSize), 1.0f);
+		}
 
 		// M59 (the W59.1 review's finding 3): ReceiveDecals of `snapshot`'s mesh, terrain and Foliage items, each resolved on its
 		// entity in `scene` (ResolveReceiveDecals; an item whose entity `scene` does not hold receives decals).
@@ -275,8 +321,16 @@ namespace Engine {
 		std::vector<Ref<const RenderStaticCell>> considered(cells.begin(), cells.end());
 		std::vector<uint64_t> shape;
 		std::vector<UUID> hiddenRoots;
+		// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decisions 3C and 3K): each scene's placement from its render
+		// space into the view's.
+		std::vector<glm::mat4> placements;
+		placements.reserve(scenes.size());
 		for (const RenderContextScene& context : scenes)
 		{
+			// M68: extracted at an origin near where it draws (SelectContextOrigin), placed by the render-space placement.
+			contextRequest.Origin = Utils::SelectContextOrigin(context.Placement, view.Origin);
+			contextRequest.PreviousOrigin.reset();
+			placements.push_back(Utils::MakeRenderSpacePlacement(context.Placement, *contextRequest.Origin, view.Origin));
 			// A context scene that does not extract is left out (an empty snapshot); the view's own scene draws as before.
 			bool extracted = false;
 			if (context.Source != nullptr)
@@ -371,6 +425,7 @@ namespace Engine {
 			const RenderContextScene& context = scenes[index];
 			const RenderSnapshot& source = sources[index];
 			const std::set<UUID>& hidden = hiddenSets[index];
+			const glm::mat4& placement = placements[index]; // M68: from the scene's render space into the view's
 			const uint32_t pickId = context.PickAs.IsValid() ? Utils::GetContextPickId(view, context.PickAs) : 0;
 			// The mask of an item of `entity` whose own is `own`: the one its island inherits where no RenderLayer is above it there.
 			const auto layerOf = [&context, inheritedMask = inherited[index], layered = layeredScenes[index] != 0](UUID entity, uint32_t own)
@@ -378,12 +433,12 @@ namespace Engine {
 				const bool inherits = inheritedMask != DefaultRenderLayerMask && Utils::InheritsAnchorLayer(*context.Source, layered, entity);
 				return inherits ? inheritedMask : own;
 			};
-			const auto addMesh = [&view, &context, &result, &hidden, &layerOf, pickId](const MeshDrawItem& item)
+			const auto addMesh = [&view, &context, &result, &hidden, &layerOf, pickId, &placement](const MeshDrawItem& item)
 			{
 				if (hidden.contains(item.Entity))
 					return;
 				MeshDrawItem placed = item;
-				placed.World = context.Placement * item.World;
+				placed.World = placement * item.World;
 				placed.PreviousWorld.reset();
 				placed.LayerMask = layerOf(item.Entity, item.LayerMask);
 				placed.Entity = Utils::SaltContextEntity(context.Salt, item.Entity);
@@ -398,7 +453,7 @@ namespace Engine {
 				if (hidden.contains(item.Entity))
 					continue;
 				TerrainItem placed = item;
-				placed.World = context.Placement * item.World;
+				placed.World = placement * item.World;
 				placed.LayerMask = layerOf(item.Entity, item.LayerMask);
 				placed.Entity = Utils::SaltContextEntity(context.Salt, item.Entity);
 				placed.PickId = pickId;
@@ -413,7 +468,7 @@ namespace Engine {
 				if (hidden.contains(item.Entity))
 					continue;
 				FoliageItem placed = item;
-				placed.World = context.Placement * item.World;
+				Utils::PlaceFoliageItem(placed, context.Placement); // M68: cell-anchored, placed absolute
 				placed.LayerMask = layerOf(item.Entity, item.LayerMask);
 				placed.Entity = Utils::SaltContextEntity(context.Salt, item.Entity);
 				view.Foliage.push_back(std::move(placed));
@@ -426,7 +481,7 @@ namespace Engine {
 				if (hidden.contains(item.Entity))
 					continue;
 				DecalItem placed = item;
-				placed.World = context.Placement * item.World;
+				placed.World = placement * item.World;
 				placed.LayerMask = layerOf(item.Entity, item.LayerMask);
 				placed.Entity = Utils::SaltContextEntity(context.Salt, item.Entity);
 				view.Decals.push_back(placed);
@@ -449,8 +504,13 @@ namespace Engine {
 						result.Items += static_cast<uint32_t>(std::min<size_t>(cell->Items.size(), std::numeric_limits<uint32_t>::max()));
 						continue;
 					}
-					for (const MeshDrawItem& item : cell->Items)
-						addMesh(item);
+					// M68 (decision 3C): a cell's items are absolute, its precise translations taken into the scene's render space.
+					for (size_t item = 0; item < cell->Items.size(); ++item)
+					{
+						MeshDrawItem relative = cell->Items[item];
+						relative.World[3] = glm::vec4(glm::vec3(GetStaticItemTranslation(*cell, item) - source.Origin), 1.0f);
+						addMesh(relative);
+					}
 				}
 			}
 			if (!context.LendsSettings || context.Source == nullptr)
@@ -477,7 +537,7 @@ namespace Engine {
 			if (!Utils::HasEnabled<FogComponent>(viewScene))
 			{
 				view.Fog = source.Fog;
-				view.Fog.BaseHeight += context.Placement[3].y;
+				view.Fog.BaseHeight += placement[3].y;
 				view.VolumetricFog = source.VolumetricFog;
 			}
 			if (!Utils::HasEnabled<WindComponent>(viewScene))
@@ -498,7 +558,7 @@ namespace Engine {
 					if (hidden.contains(item.Entity))
 						continue;
 					WaterItem placed = item;
-					placed.World = context.Placement * item.World;
+					placed.World = placement * item.World;
 					placed.PreviousWorld.reset();
 					placed.PreviousPhases.reset();
 					placed.Entity = Utils::SaltContextEntity(context.Salt, item.Entity);
@@ -516,7 +576,7 @@ namespace Engine {
 					if (data.Type != RenderLightType::Directional || hidden.contains(data.Entity))
 						continue;
 					LightData placed = data;
-					placed.Position = glm::vec3(context.Placement * glm::vec4(data.Position, 1.0f));
+					placed.Position = glm::vec3(placement * glm::vec4(data.Position, 1.0f));
 					placed.Direction = turn(data.Direction);
 					const uint32_t sourceIndex = static_cast<uint32_t>(light);
 					if (source.Sky.SunLight == sourceIndex)

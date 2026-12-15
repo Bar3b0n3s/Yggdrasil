@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <map>
 #include <memory_resource>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -91,6 +92,16 @@
 // extracts as before. A static item renders at its entity's current world matrix, without interpolation (decision 1's
 // accepted limit).
 //
+// Render space (M68, Docs/Decisions/0092-m68-camera-relative-rendering.md decisions 3A to 3C; RenderSnapshot.h's file
+// comment). Every position and matrix extraction writes is relative to the snapshot's Origin (RenderExtractionRequest::Origin,
+// else the view's selection), computed in double from the precise translations (WorldTransformComponent::Translation, and the
+// previous pose's for interpolation; ComputeRenderedRelativeMatrix) less the origin and rounded once: the camera, every item,
+// the lights, the World canvases, the texture views' cameras, a skinned palette (inverse(World) * the Animator's render-space
+// matrix * Skin, in double) and the fog's BaseHeight; a world-space particle's and a trail point's from their anchor
+// (Scene/ParticleSimulation.h, Scene/TrailSystem.h) less the origin; a DecalSet placement's float position less it. A Foliage's
+// item is relative to its Cell instead (origin-independent), and the static set stays absolute with its precise Translations
+// (RenderStaticSet.h). A water's waves resolve at its absolute float matrix, as before. AnchorOrigin is the Origin.
+//
 // The sky (M45, Docs/Decisions/0063-m45-sky-and-time-of-day.md decision 3): after the canonical loop, the scene's one
 // effectively enabled Sky gives RenderSnapshot::Sky in every view (an edit scene's included), its Sun and Moon resolved against
 // the extracted lights and, with DriveLights, their rendered colours driven by the atmosphere (Scene/SkyExtraction.h); a scene
@@ -120,10 +131,12 @@ namespace Engine {
 	// A camera that is not an entity: the editor's scene view (§8.13). Until the editor camera of M10 (viewport.camera) the
 	// editor renders its scene view through the default below (Docs/Decisions/0012-m7-decisions.md decision 9): a perspective
 	// camera at (0, 3, 10) looking at the origin with +Y up.
+	// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3A): Position and Target are absolute world positions
+	// in double, so the editor's scene view, thumbnails and bakes are precise far from the origin.
 	struct ExplicitRenderCamera
 	{
-		glm::vec3 Position = glm::vec3(0.0f, 3.0f, 10.0f);
-		glm::vec3 Target = glm::vec3(0.0f); // must differ from Position; the camera looks from Position at Target, +Y up
+		glm::dvec3 Position = glm::dvec3(0.0, 3.0, 10.0);
+		glm::dvec3 Target = glm::dvec3(0.0); // must differ from Position; the camera looks from Position at Target, +Y up
 		RenderProjection Projection = RenderProjection::Perspective;
 		float VerticalFov = 60.0f;      // degrees
 		float OrthographicSize = 10.0f; // half height, metres
@@ -180,6 +193,13 @@ namespace Engine {
 		// M60 (decision 3D): whether the view draws its Screen canvases; false (a photo without UI, PhotoRequest::Ui) draws only
 		// the World canvases, as the Explicit source does.
 		bool ScreenUi = true;
+		// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3B; after M60's ScreenUi): the view's last render
+		// origin, which SelectRenderOrigin keeps while the camera stays within reach of it (a host passes its view's last
+		// origin; empty for a capture, a reset, a bake), and an override of the origin (a multiple of RenderOriginGrid on every
+		// axis: a bake's probe volume, a test), which replaces the selection. ExtractRenderSnapshot refuses either when it is
+		// not a finite multiple of the grid (InvalidArgument).
+		std::optional<glm::dvec3> PreviousOrigin{};
+		std::optional<glm::dvec3> Origin{};
 	};
 
 	// M31 (Docs/Decisions/0046-m31-material-parameters.md decision 3): `component` as the renderer draws it at `time` seconds
@@ -198,8 +218,21 @@ namespace Engine {
 	[[nodiscard]] ConstEntity FindPrimaryCamera(const Scene& scene);
 
 	// The rendered world matrix of `entity` (valid, asserted) at `alpha` in [0, 1] (asserted): the interpolation rule of the
-	// file comment, over the entity's WorldTransformComponent as it is (callers refresh it first). Pure.
+	// file comment, over the entity's WorldTransformComponent as it is (callers refresh it first). Pure. Float at world
+	// magnitude: audio, raycasts and scripts read it; M68's render extraction takes ComputeRenderedRelativeMatrix.
 	[[nodiscard]] glm::mat4 ComputeRenderedWorldMatrix(ConstEntity entity, float alpha);
+
+	// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3A): the rendered world matrix of `entity` at `alpha`
+	// in the render space of `origin`, by ComputeRenderedWorldMatrix's rule with the translation from the precise translations
+	// (WorldTransformComponent::Translation and PreviousWorldTransformComponent::Translation, the chain walk's
+	// TransformSystem::ComputeWorldTranslation before the first update): lerped in double, less `origin`, rounded once to
+	// float; the rotation slerped and the scale lerped as there. An attached subtree's (M41) is its Animator's relative matrix
+	// times its pose relative to that Animator's entity, composed in double. Pure.
+	[[nodiscard]] glm::mat4 ComputeRenderedRelativeMatrix(ConstEntity entity, float alpha, const glm::dvec3& origin);
+
+	// M68 (decision 3A): the rendered absolute translation of `entity` at `alpha`, in double: ComputeRenderedRelativeMatrix's
+	// translation before the origin is taken off. Pure.
+	[[nodiscard]] glm::dvec3 ComputeRenderedTranslation(ConstEntity entity, float alpha);
 
 	// M22's landing (Docs/Decisions/0033-m22-contract.md decisions 3 and 24, "Landing"; ADR 0028's phase-2 ledger): the
 	// output-stage settings render extraction gives a view through `camera` (a valid entity, asserted): its

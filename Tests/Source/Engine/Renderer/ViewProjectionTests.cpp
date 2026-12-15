@@ -6,6 +6,7 @@
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <limits>
+#include <optional>
 
 namespace Engine {
 
@@ -54,6 +55,29 @@ namespace Engine {
 				CHECK(Test::ApproxEqual(turned->Ray.Origin, camera.Position + (projection == RenderProjection::Perspective ? glm::vec3(0) : glm::vec3(2, 0, 0)), 2.0e-6f));
 			}
 		}
+		// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3L): Test.GetProjectedPosition's projection. A point
+		// on the ray through a pixel's centre projects to that centre at its view depth; nothing projects at or behind the
+		// camera's plane.
+		TEST_CASE("ViewProjection: a render-space point projects to the pixel whose ray holds it, and nothing at or behind the camera")
+		{
+			CameraData camera;
+			camera.ViewportWidth = 320;
+			camera.ViewportHeight = 180;
+			camera.View = glm::lookAt(glm::vec3(1.0f, 2.0f, 5.0f), glm::vec3(0.5f, 1.5f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+			camera.Position = glm::vec3(1.0f, 2.0f, 5.0f);
+			camera.Projection = ComputeReverseZProjection(RenderProjection::Perspective, 60.0f, 10.0f, 0.1f, 1000.0f, 320, 180);
+			const Result<RenderRay> ray = ComputeViewPixelRay(camera, 200, 40);
+			REQUIRE(ray.has_value());
+			const glm::vec3 point = ray->Origin + ray->Direction * 7.0f;
+			const std::optional<glm::vec3> projected = ProjectRenderSpacePoint(camera, point);
+			REQUIRE(projected.has_value());
+			CHECK(projected->x == doctest::Approx(200.5f).epsilon(1e-4));
+			CHECK(projected->y == doctest::Approx(40.5f).epsilon(1e-4));
+			CHECK(projected->z == doctest::Approx(-(camera.View * glm::vec4(point, 1.0f)).z));
+			CHECK_FALSE(ProjectRenderSpacePoint(camera, camera.Position).has_value());
+			CHECK_FALSE(ProjectRenderSpacePoint(camera, camera.Position - ray->Direction).has_value());
+		}
+
 		TEST_CASE("ViewProjection: invalid pixels and nonfinite singular cameras fail")
 		{
 			CameraData camera;

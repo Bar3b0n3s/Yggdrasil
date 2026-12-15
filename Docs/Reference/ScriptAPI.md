@@ -1576,6 +1576,14 @@ Returns the digest of an Animator entity's pose sampled in the last fixed step (
 
 All modes; Test; pure/read.
 
+### Test.GetProjectedPosition
+
+`(entity: Entity) -> vector?`
+
+Read where an entity's rendered origin (its camera, mesh, static mesh or text) lies on screen in the last render snapshot: x and y in scene pixels from the top-left corner and z its distance along the view, projected in render space with the vertex shader's float operations, so a suite measures how steadily an object draws far from the origin; nil when it is not drawn or lies behind the camera.
+
+All modes; Test; pure/read.
+
 ### Test.GetReverb
 
 `() -> TestReverb?`

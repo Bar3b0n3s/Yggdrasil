@@ -244,7 +244,7 @@ namespace Engine {
 			REQUIRE(log.LastSnapshot.has_value());
 			CHECK(log.LastSnapshot->HasCamera);
 			CHECK_FALSE(log.LastSnapshot->Camera.Entity.IsValid());
-			CHECK(Test::ApproxEqual(log.LastSnapshot->Camera.Position, setup.GetFixture().GetEditor().GetSceneViewCamera().Position, 1e-6f));
+			CHECK(Test::ApproxEqual(log.LastSnapshot->Camera.Position, glm::vec3(setup.GetFixture().GetEditor().GetSceneViewCamera().Position), 1e-6f));
 			CHECK(log.LastSnapshot->Camera.ViewportWidth == 320);
 			CHECK(log.LastSnapshot->Camera.ViewportHeight == 200);
 			CHECK(log.LastSnapshot->Alpha == 1.0f);

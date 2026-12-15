@@ -61,9 +61,12 @@ namespace Engine {
 	// M60 (Docs/Decisions/0081-m60-photo-mode.md decision 3D): `images` (the play session's loaded presentation images, by
 	// element id; null elsewhere) gives an element's UiRawImage item its photo (UiDrawItem::PresentationImage), drawn in place
 	// of its Texture and its camera's texture view; an element without a loaded image draws as authored. `worldOnly` also
-	// serves a request without Screen UI (RenderExtractionRequest::ScreenUi false).
+	// serves a request without Screen UI (RenderExtractionRequest::ScreenUi false). M68
+	// (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3C): a World canvas's matrix is in the render space of
+	// `origin` (the snapshot's Origin), from its entity's precise rendered translation (ComputeRenderedRelativeMatrix).
 	void AppendUiDrawItems(const Scene& scene, const UiLayoutTable& table, UiDrawList& list, const UiInteractionState* interaction = nullptr,
-		bool worldOnly = false, float alpha = 1.0f, const UiPresentationTexts* presentation = nullptr, const UiPresentationImages* images = nullptr);
+		bool worldOnly = false, float alpha = 1.0f, const UiPresentationTexts* presentation = nullptr, const UiPresentationImages* images = nullptr,
+		const glm::dvec3& origin = glm::dvec3(0.0));
 
 	// The UI's capture annotations (viewport.screenshot's annotations, §8.13): with snapshot.Annotations.Bounds, an Outline in
 	// yellow (1, 1, 0, 1) around every element that has a draw item in snapshot.Ui; with a label mode other than None, a

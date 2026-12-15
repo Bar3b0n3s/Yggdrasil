@@ -4,6 +4,7 @@
 
 #include "Engine/Asset/BuiltinAssets.h"
 #include "Engine/Renderer/RenderSnapshot.h"
+#include "Engine/Renderer/RenderStaticSet.h"
 #include "Engine/Scene/Components/FoliageComponent.h"
 #include "Engine/Scene/Components/RenderLayerComponent.h"
 #include "Engine/Scene/Components/TerrainComponent.h"
@@ -81,8 +82,15 @@ namespace Engine {
 			CHECK(meadow.Entity == first.GetUUID());
 			CHECK(snapshot->Foliage[1].Entity == second.GetUUID());
 			CHECK(meadow.Instances == AssetHandle(0xf01));
+			// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3C, amended): World's translation is relative to
+			// its Cell (the 32 m cell of the precise translation, (0, 0, -1) for (10, 0, -5)), Cell * 32 + World[3] in double is
+			// the entity's translation, and the rest of World is the world matrix byte for byte.
 			const glm::mat4 world = TransformSystem::ComputeWorldMatrix(first);
-			CHECK(std::memcmp(&meadow.World, &world, sizeof(glm::mat4)) == 0);
+			CHECK(meadow.Cell == glm::ivec3(0, 0, -1));
+			const glm::dvec3 cellOrigin = glm::dvec3(meadow.Cell) * static_cast<double>(StaticCellSize);
+			CHECK(cellOrigin + glm::dvec3(glm::vec3(meadow.World[3])) == glm::dvec3(glm::vec3(world[3])));
+			CHECK(std::memcmp(&meadow.World, &world, 3 * sizeof(glm::vec4)) == 0);
+			CHECK(meadow.World[3].w == 1.0f);
 			REQUIRE(meadow.Layers.size() == 2);
 			const FoliageLayerItem& grass = meadow.Layers[0];
 			CHECK(grass.Mesh == BuiltinAssetHandles::QuadMesh);

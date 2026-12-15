@@ -185,7 +185,7 @@ namespace Engine {
 		[[nodiscard]] const EntitySlot* FindSlot(entt::entity entity) const;
 		// The slot of `entity`, (re)claimed for it: a previous holder's item at the same index leaves its cell.
 		[[nodiscard]] EntitySlot& ClaimSlot(entt::entity entity);
-		[[nodiscard]] uint32_t AllocateItem(MeshDrawItem item);
+		[[nodiscard]] uint32_t AllocateItem(MeshDrawItem item, const glm::dvec3& translation);
 		void ReleaseItem(EntitySlot& slot);
 		void MarkCellDirty(const glm::ivec2& key);
 		// Whether the entities of the clean cell `cell` are no longer in canonical order.
@@ -200,7 +200,8 @@ namespace Engine {
 		Scene* m_Scene = nullptr; // back-reference: the owning scene outlives its cache
 		uint32_t m_WorldChangeList = 0;
 		std::vector<EntitySlot> m_Slots;
-		std::vector<MeshDrawItem> m_Items; // the items by slot, reused through m_FreeItems
+		std::vector<MeshDrawItem> m_Items;      // the items by slot, reused through m_FreeItems
+		std::vector<glm::dvec3> m_Translations; // M68: each item's precise translation, by m_Items' index
 		std::vector<uint32_t> m_FreeItems;
 		std::vector<entt::entity> m_Dirty; // marked since the last refresh, possibly repeated or destroyed since
 		// Entities whose items took TransformSystem::ComputeWorldMatrix (no WorldTransformComponent yet): evaluated again at

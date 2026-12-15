@@ -21,7 +21,10 @@
 // PickTable names the Foliage's entity for every item, so a static pick id of an instance resolves to the terrain. At M52's
 // merge (the LayerMask rule, ADR 0060 decision 2) every item and the cell take the item's LayerMask, the Foliage's render
 // layer, so the static path's layer filter leaves the scatter out of a camera whose layers miss it. M59
-// (Docs/Decisions/0080-m59-decals-and-trails.md decision 3D): every item takes the item's ReceiveDecals.
+// (Docs/Decisions/0080-m59-decals-and-trails.md decision 3D): every item takes the item's ReceiveDecals. M68
+// (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3C): the item's World is relative to its Cell, so each
+// instance's matrix is composed relative to the cell (precise) and its translation then taken absolute in double: the cell's
+// Translations hold it, and each item's World is the absolute matrix rounded once, as a static cell's.
 
 namespace Engine {
 

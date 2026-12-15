@@ -302,7 +302,7 @@ namespace Engine {
 			REQUIRE(off.has_value());
 			CHECK((*off)["mode2D"] == false);
 			CHECK(editor.GetViewportState().GetCamera().Projection == RenderProjection::Orthographic);
-			CHECK(editor.GetViewportState().GetCamera().Position == glm::vec3(0.0f, 0.0f, 500.0f));
+			CHECK(glm::vec3(editor.GetViewportState().GetCamera().Position) == glm::vec3(0.0f, 0.0f, 500.0f));
 
 			// Framing in the 2D mode keeps a 2D camera on the entity's X and Y.
 			REQUIRE(setup.Call("viewport.setOptions", Json{ { "mode2D", true } }).has_value());

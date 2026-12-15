@@ -503,6 +503,10 @@ namespace Engine {
 		RenderSnapshot LastExtraction{};
 		uint64_t ExtractionCount = 0;
 		bool ExtractionErrorLogged = false;
+		// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3B): the game view's last render origin, which its
+		// next extraction keeps while the camera stays within reach of it (RenderExtractionRequest::PreviousOrigin): presentation
+		// state outside the state hash, reset with the scene.
+		std::optional<glm::dvec3> GameViewOrigin{};
 		// GetViewAlpha: the last frame phase's alpha, and whether it ran through Tick().
 		float LastFrameAlpha = 1.0f;
 		bool LastFrameFromTick = false;
@@ -1450,6 +1454,7 @@ namespace Engine {
 		DebugDraw.Clear();
 		LastExtraction = {};
 		ExtractionErrorLogged = false;
+		GameViewOrigin.reset(); // M68
 		// M22 (C22.2, decision 24): the replaced scene's focus, hover, press and queued UI events go with it, before the new
 		// scene's scripts start. Decision 3 (the review of W22.2): the new scene is laid out before its startup callbacks, so
 		// the Ui module never reads the replaced scene's layout from them, and again once they ran (below).
@@ -1508,7 +1513,9 @@ namespace Engine {
 
 	void PlaySession::State::TrackWorldChanges()
 	{
-		WorldChanges = RuntimeScene->OpenWorldChangeList();
+		// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3A): a Render list, so the interpolation snapshot
+		// also takes the entities whose precise translation alone changed; the reference detection still compares float matrices.
+		WorldChanges = RuntimeScene->OpenWorldChangeList(WorldChangeListKind::Render);
 		SnapshotChanges.clear();
 		ReferenceChanges.clear();
 		SnapshotChangesAll = true;
@@ -1555,7 +1562,7 @@ namespace Engine {
 		if (SnapshotChangesAll)
 		{
 			for (const auto [entity, world] : registry.view<WorldTransformComponent>().each())
-				registry.emplace_or_replace<PreviousWorldTransformComponent>(entity, world.Matrix);
+				registry.emplace_or_replace<PreviousWorldTransformComponent>(entity, world.Matrix, world.Translation);
 			SnapshotChangesAll = false;
 		}
 		else
@@ -1565,7 +1572,7 @@ namespace Engine {
 				if (!registry.valid(entity))
 					continue;
 				if (const WorldTransformComponent* world = registry.try_get<WorldTransformComponent>(entity))
-					registry.emplace_or_replace<PreviousWorldTransformComponent>(entity, world->Matrix);
+					registry.emplace_or_replace<PreviousWorldTransformComponent>(entity, world->Matrix, world->Translation);
 			}
 		}
 		SnapshotChanges.clear();
@@ -1811,11 +1818,14 @@ namespace Engine {
 			// M22 (C22.2, decision 25): the widgets' tints follow the session's interaction state.
 			.UiInteraction = &Ui.GetInteraction(),
 			.UiPresentation = &Ui.GetPresentationTexts(),
-			.UiPresentationImages = &ShownPhotos };
+			.UiPresentationImages = &ShownPhotos,
+			.PreviousOrigin = GameViewOrigin }; // M68
 		Result<RenderSnapshot> snapshot = ExtractRenderSnapshot(*RuntimeScene, request);
 		if (snapshot)
 		{
-			snapshot->DebugDraw.Append(DebugDraw);
+			// M68 (decision 3C): the scripts' debug drawings, absolute, enter the snapshot rebased into its render space.
+			AppendRebasedDebugDraw(snapshot->DebugDraw, DebugDraw, snapshot->Origin);
+			GameViewOrigin = snapshot->Origin;
 			LastExtraction = std::move(*snapshot);
 			return;
 		}
@@ -3094,7 +3104,7 @@ namespace Engine {
 		m_State->Photos->ResolveShown(m_State->Ui.GetPresentationImages(), m_State->ShownPhotos);
 		view.UiPresentationImages = &m_State->ShownPhotos;
 		ENGINE_TRY_ASSIGN(auto snapshot, ExtractRenderSnapshot(*m_State->RuntimeScene, view));
-		snapshot.DebugDraw.Append(m_State->DebugDraw);
+		AppendRebasedDebugDraw(snapshot.DebugDraw, m_State->DebugDraw, snapshot.Origin); // M68 (decision 3C)
 		return snapshot;
 	}
 

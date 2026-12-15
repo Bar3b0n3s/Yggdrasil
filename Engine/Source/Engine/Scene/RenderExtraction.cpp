@@ -70,6 +70,9 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
+#include <initializer_list>
+#include <limits>
 #include <memory_resource>
 #include <optional>
 #include <span>
@@ -152,6 +155,79 @@ namespace Engine {
 			return TransformSystem::ComputeWorldMatrix(entity);
 		}
 
+		// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3A): the precise translation extraction reads, as
+		// GetCurrentWorldMatrix: the WorldTransformComponent's, or the chain walk's before the first update.
+		static glm::dvec3 GetCurrentWorldTranslation(ConstEntity entity)
+		{
+			if (const WorldTransformComponent* world = entity.TryGetComponent<WorldTransformComponent>())
+				return world->Translation;
+			return TransformSystem::ComputeWorldTranslation(entity);
+		}
+
+		// M68 (decision 3A): an entity's rendered pose: the float matrix of ComputeRenderedWorldMatrix's rule (its rotation and
+		// scale; its translation unused) and its precise absolute translation, which the render space takes once.
+		struct RenderedPose
+		{
+			glm::mat4 Matrix{ 1.0f };
+			glm::dvec3 Translation{ 0.0 };
+		};
+
+		// M68 (decision 3A): ComputeRenderedWorldMatrix's rule with the translation in double: lerped from the previous precise
+		// translation to the current one; an attached subtree's (M41) its Animator's pose times its pose relative to that Animator's
+		// entity, the translation composed in double.
+		static RenderedPose ComputeRenderedPose(ConstEntity entity, float alpha)
+		{
+			if (alpha < 1.0f)
+			{
+				if (const ConstEntity animator = FindAttachedRenderAnimator(entity); animator.IsValid())
+				{
+					const RenderedPose parent = ComputeRenderedPose(animator, alpha);
+					const glm::mat4 relative = ComputeAttachedRelativeMatrix(animator, entity);
+					return RenderedPose{ .Matrix = parent.Matrix * relative,
+						.Translation = parent.Translation + glm::dmat3(glm::mat3(parent.Matrix)) * glm::dvec3(glm::vec3(relative[3])) };
+				}
+			}
+			const glm::mat4 current = GetCurrentWorldMatrix(entity);
+			const glm::dvec3 currentTranslation = GetCurrentWorldTranslation(entity);
+			const PreviousWorldTransformComponent* previous = FindInterpolationStart(entity);
+			if (previous == nullptr || alpha >= 1.0f)
+				return RenderedPose{ .Matrix = current, .Translation = currentTranslation };
+			const glm::dvec3 translation = previous->Translation + (currentTranslation - previous->Translation) * static_cast<double>(alpha);
+			if (previous->Matrix == current)
+				return RenderedPose{ .Matrix = current, .Translation = translation };
+			const Result<TransformDecomposition> start = TransformSystem::DecomposeMatrix(previous->Matrix);
+			const Result<TransformDecomposition> end = TransformSystem::DecomposeMatrix(current);
+			if (!start.has_value() || !end.has_value())
+				return RenderedPose{ .Matrix = current, .Translation = translation };
+			const glm::quat rotation = alpha <= 0.0f ? start->Rotation : SlerpRotation(start->Rotation, end->Rotation, alpha);
+			const glm::vec3 scale = start->Scale + (end->Scale - start->Scale) * alpha;
+			return RenderedPose{ .Matrix = ComposeMatrix(glm::vec3(translation), rotation, scale), .Translation = translation };
+		}
+
+		// M68 (decision 3C): the StaticCellSize cell of a foliage's precise translation, floor(translation / StaticCellSize) per
+		// axis (exact: a division by a power of two), a non-finite coordinate in cell 0 and a huge one clamped to the int32 range.
+		static glm::ivec3 ComputeFoliageCell(const glm::dvec3& translation)
+		{
+			const auto coordinate = [](double value)
+			{
+				if (!std::isfinite(value))
+					return 0;
+				const double cell = std::floor(value / static_cast<double>(StaticCellSize));
+				constexpr double Lowest = static_cast<double>(std::numeric_limits<int32_t>::min());
+				constexpr double Highest = static_cast<double>(std::numeric_limits<int32_t>::max());
+				return static_cast<int32_t>(std::clamp(cell, Lowest, Highest));
+			};
+			return glm::ivec3(coordinate(translation.x), coordinate(translation.y), coordinate(translation.z));
+		}
+
+		// M68 (decision 3C): `pose` in the render space of `origin`: its matrix with the translation less `origin`, rounded once.
+		static glm::mat4 ToRelativeMatrix(const RenderedPose& pose, const glm::dvec3& origin)
+		{
+			glm::mat4 matrix = pose.Matrix;
+			matrix[3] = glm::vec4(glm::vec3(pose.Translation - origin), 1.0f);
+			return matrix;
+		}
+
 		static bool IsEffectivelyEnabled(ConstEntity entity)
 		{
 			return !entity.HasComponent<HierarchyDisabledTag>();
@@ -162,16 +238,22 @@ namespace Engine {
 		// palette, each skin matrix taken into the item's space at the rendered poses (inverse(World) * the Animator entity's
 		// rendered world matrix * Skin[j]), and the morph weights of the entity's path from the Animator, which replace the
 		// component's at their indices; without a pose the item has no palette (its bind pose) and the component's weights.
-		static void ExtractSkinnedItem(ConstEntity entity, const SkinnedMeshComponent& skinned, float alpha, MeshDrawItem& item)
+		// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3A): the palette in double, inverse(item.World) times
+		// the Animator's rendered matrix in render space at its precise translation less `origin`, times each skin matrix, rounded
+		// once, so a skin far from the origin is as precise as at home.
+		static void ExtractSkinnedItem(ConstEntity entity, const SkinnedMeshComponent& skinned, float alpha, const glm::dvec3& origin, MeshDrawItem& item)
 		{
 			std::span<const float> animated;
 			const ConstEntity animator = FindDrivingAnimator(entity);
 			if (const AnimationPoseComponent* pose = animator.IsValid() ? animator.TryGetComponent<AnimationPoseComponent>() : nullptr)
 			{
-				const glm::mat4 toItem = glm::inverse(item.World) * ComputeRenderedWorldMatrix(animator, alpha);
+				const RenderedPose animatorPose = ComputeRenderedPose(animator, alpha);
+				glm::dmat4 animatorMatrix(animatorPose.Matrix);
+				animatorMatrix[3] = glm::dvec4(animatorPose.Translation - origin, 1.0);
+				const glm::dmat4 toItem = glm::inverse(glm::dmat4(item.World)) * animatorMatrix;
 				item.JointPalette.reserve(pose->Skin.size());
 				for (const glm::mat4& skin : pose->Skin)
-					item.JointPalette.push_back(toItem * skin);
+					item.JointPalette.push_back(glm::mat4(toItem * glm::dmat4(skin)));
 				if (const std::optional<std::string> target = Detail::GetAnimationTargetPath(animator, entity))
 				{
 					if (const AnimationMorphWeights* morph = Detail::FindPoseMorphWeights(pose->Morphs, *target))
@@ -215,11 +297,14 @@ namespace Engine {
 		// particle also takes its angle at `alpha` between its last two steps', its world velocity, its flipbook phase and its
 		// serial, and its colour's RGB times the look's Intensity; the item takes the look's flipbook, alignment, stretch and
 		// soft distance, and for Flat the plane of `emitterWorld`'s local +X and -Z axes.
+		// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3I): `emitterWorld` in render space; a World
+		// particle's position, relative to its state's Anchor, taken into render space as (Anchor - origin) + position in double.
 		static void AppendParticleItems(const ParticleEmitterComponent& emitter, const ParticleLookComponent* look, const ParticleStateComponent& state,
-			const glm::mat4& emitterWorld, float alpha, UUID entity, RenderSnapshot& snapshot)
+			const glm::mat4& emitterWorld, float alpha, UUID entity, const glm::dvec3& origin, RenderSnapshot& snapshot)
 		{
 			const auto first = static_cast<uint32_t>(snapshot.Particles.size());
 			const bool local = emitter.SimulationSpace == ParticleSimulationSpace::Local;
+			const glm::dvec3 toRender = state.State.Anchor - origin;
 			const bool random = look != nullptr && look->FrameMode == ParticleFrameMode::Random;
 			const float frameCycles = look != nullptr ? look->FrameCycles : 1.0f;
 			for (const Particle& particle : state.State.Particles)
@@ -230,6 +315,10 @@ namespace Engine {
 				{
 					position = glm::vec3(emitterWorld * glm::vec4(position, 1.0f));
 					velocity = glm::vec3(emitterWorld * glm::vec4(velocity, 0.0f));
+				}
+				else
+				{
+					position = glm::vec3(toRender + glm::dvec3(position));
 				}
 				// A NaN ratio (a zero age over a zero lifetime, which the fields' range excludes) takes the curves' start.
 				const float ratio = particle.Age / particle.Lifetime;
@@ -496,11 +585,14 @@ namespace Engine {
 		// resolution's aspect whatever the Camera's own Projection and OrthographicSize, with the reference resolution as the
 		// viewport (the scene resolution), and `output` set to the view's output stage; otherwise `output` is left as it is.
 		// M52: a texture view's camera (`pixelPerfect` false) ignores the PixelPerfectCamera and keeps its target's size.
-		static CameraData MakeEntityCameraData(ConstEntity entity, const CameraComponent& camera, const glm::mat4& world, uint32_t width,
-			uint32_t height, RenderOutputSettings& output, bool pixelPerfect = true)
+		// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decisions 3C and 3H): in the render space of `origin`, from the
+		// camera's rendered pose `pose`: its Position the precise translation less `origin` (a PixelPerfectCamera's snapped to the
+		// world's pixel grid in double first, SnapPixelPerfectPosition), rounded once.
+		static CameraData MakeEntityCameraData(ConstEntity entity, const CameraComponent& camera, const RenderedPose& pose, const glm::dvec3& origin,
+			uint32_t width, uint32_t height, RenderOutputSettings& output, bool pixelPerfect = true)
 		{
 			CameraData data;
-			data.Position = glm::vec3(world[3]);
+			data.Position = glm::vec3(pose.Translation - origin);
 			data.ProjectionKind = ToRenderProjection(camera.Projection);
 			data.VerticalFov = camera.VerticalFov;
 			data.OrthographicSize = camera.OrthographicSize;
@@ -508,8 +600,8 @@ namespace Engine {
 			data.ViewportHeight = height;
 			if (const PixelPerfectCameraComponent* pixelCamera = pixelPerfect ? entity.TryGetComponent<PixelPerfectCameraComponent>() : nullptr)
 			{
-				const PixelPerfectView view = ComputePixelPerfectView(*pixelCamera, data.Position);
-				data.Position = view.Position;
+				const PixelPerfectView view = ComputePixelPerfectView(*pixelCamera, glm::vec3(pose.Translation));
+				data.Position = glm::vec3(SnapPixelPerfectPosition(*pixelCamera, pose.Translation) - origin);
 				data.ProjectionKind = RenderProjection::Orthographic;
 				data.OrthographicSize = view.OrthographicSize;
 				// M22's landing: the output stage's settings from the one function the play session's UI takes them from too.
@@ -517,7 +609,7 @@ namespace Engine {
 				data.ViewportWidth = output.SceneWidth;
 				data.ViewportHeight = output.SceneHeight;
 			}
-			data.View = MakeEntityViewMatrix(world, data.Position);
+			data.View = MakeEntityViewMatrix(pose.Matrix, data.Position);
 			data.NearClip = camera.NearClip;
 			data.FarClip = camera.FarClip;
 			data.Projection = ComputeReverseZProjection(data.ProjectionKind, data.VerticalFov, data.OrthographicSize, data.NearClip, data.FarClip,
@@ -549,11 +641,12 @@ namespace Engine {
 				.VignetteSmoothness = lens->VignetteSmoothness };
 		}
 
-		static CameraData MakeExplicitCameraData(const ExplicitRenderCamera& camera, uint32_t width, uint32_t height)
+		// M68 (decision 3C): in the render space of `origin`, the position and target less it, each rounded once.
+		static CameraData MakeExplicitCameraData(const ExplicitRenderCamera& camera, const glm::dvec3& origin, uint32_t width, uint32_t height)
 		{
 			CameraData data;
-			data.View = MakeLookAtViewMatrix(camera.Position, camera.Target);
-			data.Position = camera.Position;
+			data.Position = glm::vec3(camera.Position - origin);
+			data.View = MakeLookAtViewMatrix(data.Position, glm::vec3(camera.Target - origin));
 			data.ProjectionKind = camera.Projection;
 			data.VerticalFov = camera.VerticalFov;
 			data.OrthographicSize = camera.OrthographicSize;
@@ -710,12 +803,14 @@ namespace Engine {
 		// view's `time`: its waves resolved at its WaveScale (Physics/WaterWaves.h: ResolveWaterSurface, so the drawn surface
 		// is the one the queries sample) with their phases at `time`, its detail drift at `time` wrapped by DetailScale, and its
 		// look; its PickId is assigned after the canonical loop (AssignWaterPickIds).
-		static WaterItem MakeWaterItem(const WaterComponent& water, const glm::mat4& world, UUID id, double time)
+		// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3C): its waves resolved at its absolute rendered matrix
+		// `world` as before M68, the item at `relativeWorld`, the same matrix in render space.
+		static WaterItem MakeWaterItem(const WaterComponent& water, const glm::mat4& world, const glm::mat4& relativeWorld, UUID id, double time)
 		{
 			const ResolvedWater resolved = ResolveWater(water, world, id);
 			const std::array<double, MaxWaterSurfaceWaves> phases = ComputeWaterWavePhases(resolved.Surface, time);
 			WaterItem item;
-			item.World = world;
+			item.World = relativeWorld;
 			item.Shape = water.Shape == WaterShape::Rectangle ? RenderWaterShape::Rectangle : RenderWaterShape::Ocean;
 			item.Size = water.Size;
 			item.Depth = water.Depth;
@@ -762,6 +857,8 @@ namespace Engine {
 		// rendered world matrix: its layers' look and distance, never its placement rules or colliders. M52, at its
 		// merge (the LayerMask rule, ADR 0060 decision 2): with its entity's render layer, resolved only in a scene
 		// that holds a RenderLayer (Default otherwise), as the other items' are.
+		// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3C): the item's World relative to its Cell, the
+		// StaticCellSize cell of the precise rendered translation, so it does not change with the snapshot's Origin.
 		static void AppendFoliageItems(const Scene& scene, const RenderExtractionRequest& request, RenderSnapshot& snapshot)
 		{
 			if (scene.GetRegistry().view<FoliageComponent>().empty())
@@ -776,7 +873,10 @@ namespace Engine {
 				const FoliageComponent& foliage = entity.GetComponent<FoliageComponent>();
 				if (!IsEffectivelyEnabled(entity) || !foliage.Instances.IsValid())
 					continue;
-				FoliageItem item{ .Entity = entity.GetUUID(), .Instances = foliage.Instances.GetHandle(), .World = ComputeRenderedWorldMatrix(entity, request.Alpha), .Layers = {} };
+				const RenderedPose pose = ComputeRenderedPose(entity, request.Alpha);
+				const glm::ivec3 cell = ComputeFoliageCell(pose.Translation);
+				FoliageItem item{ .Entity = entity.GetUUID(), .Instances = foliage.Instances.GetHandle(), .World = ToRelativeMatrix(pose, glm::dvec3(cell) * static_cast<double>(StaticCellSize)), .Layers = {} };
+				item.Cell = cell;
 				item.Layers.reserve(foliage.Layers.size());
 				for (const FoliageLayer& layer : foliage.Layers)
 				{
@@ -795,10 +895,12 @@ namespace Engine {
 		// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3D): the decal items, every effectively enabled Decal with a
 		// Material in canonical order, then every effectively enabled DecalSet's live placements oldest first, in canonical order
 		// of their entities, at the request's alpha (a Decal's rendered matrix) and SimulationTime (a placement's fades).
+		// M68 (decision 3C): in the render space of snapshot.Origin, a placement's float world position less it, rounded once.
 		static void AppendDecalItems(const Scene& scene, const RenderExtractionRequest& request, RenderSnapshot& snapshot)
 		{
 			if (!HasDecals(scene))
 				return;
+			const glm::dvec3 origin = snapshot.Origin;
 			const bool layered = HasRenderLayers(scene);
 			const auto affect = [](const auto& component)
 			{
@@ -822,7 +924,7 @@ namespace Engine {
 				if (!IsEffectivelyEnabled(entity) || !decal.Material.IsValid())
 					continue;
 				snapshot.Decals.push_back(DecalItem{
-					.World = glm::scale(ComputeRenderedWorldMatrix(entity, request.Alpha), decal.Size),
+					.World = glm::scale(ComputeRenderedRelativeMatrix(entity, request.Alpha, origin), decal.Size),
 					.Material = decal.Material.GetHandle(),
 					.Opacity = decal.Opacity,
 					.AngleFadeStart = decal.AngleFadeStart,
@@ -853,7 +955,7 @@ namespace Engine {
 					if (!opacity.has_value())
 						return;
 					snapshot.Decals.push_back(DecalItem{
-						.World = glm::scale(glm::translate(glm::mat4(1.0f), placement.Position) * glm::mat4_cast(placement.Rotation), placement.Size),
+						.World = glm::scale(glm::translate(glm::mat4(1.0f), ToRenderSpace(placement.Position, origin)) * glm::mat4_cast(placement.Rotation), placement.Size),
 						.Material = set.Material.GetHandle(),
 						.Opacity = *opacity,
 						.AngleFadeStart = set.AngleFadeStart,
@@ -876,10 +978,13 @@ namespace Engine {
 		// SimulationTime) or at its distance over the trail's length (CurveAxis). A trail that is not Emitting keeps its points
 		// without a head. The W59.1 review's finding 1: the head lies between the poses of the trail's last two ticks at an
 		// alpha below 1, so the points recorded at its last tick (at the newer pose, ahead of the head) are left out then.
+		// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3I): in the render space of snapshot.Origin: the head
+		// from the entity's rendered pose, the points, relative to the trail's Anchor, as (Anchor - Origin) + position in double.
 		static void AppendTrailItems(const Scene& scene, const RenderExtractionRequest& request, RenderSnapshot& snapshot)
 		{
 			if (scene.GetRegistry().view<TrailStateComponent>().empty())
 				return;
+			const glm::dvec3 origin = snapshot.Origin;
 			const bool layered = HasRenderLayers(scene);
 			std::vector<entt::entity> holders;
 			std::vector<double> ages;
@@ -904,12 +1009,13 @@ namespace Engine {
 				};
 				const bool ahead = trail.Emitting && request.Alpha < 1.0f && state->LastTick.has_value();
 				if (trail.Emitting)
-					append(glm::vec3(ComputeRenderedWorldMatrix(entity, request.Alpha)[3]), 0.0);
+					append(glm::vec3(ComputeRenderedTranslation(entity, request.Alpha) - origin), 0.0);
+				const glm::dvec3 toRender = state->Anchor - origin;
 				for (auto point = state->Points.rbegin(); point != state->Points.rend(); ++point)
 				{
 					if (ahead && point->Tick >= *state->LastTick)
 						continue;
-					append(point->Position, std::max(request.SimulationTime - point->Time, 0.0));
+					append(glm::vec3(toRender + glm::dvec3(point->Position)), std::max(request.SimulationTime - point->Time, 0.0));
 				}
 				const auto count = static_cast<uint32_t>(snapshot.TrailPoints.size()) - first;
 				// The width and colour of each, by its age over Lifetime or its distance over the trail's length.
@@ -955,6 +1061,26 @@ namespace Engine {
 			}
 		}
 
+		// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3B): whether `origin` is a render origin, a finite
+		// multiple of RenderOriginGrid on every axis.
+		static bool IsRenderOrigin(const glm::dvec3& origin)
+		{
+			for (glm::length_t axis = 0; axis < 3; ++axis)
+			{
+				const double cells = origin[axis] / RenderOriginGrid;
+				if (!std::isfinite(origin[axis]) || cells != std::floor(cells))
+					return false;
+			}
+			return true;
+		}
+
+		// M68 (decision 3B): the view's render origin: the request's override, else 0, the world origin (the record of ADR 0092's
+		// first wave: the renderer's static, foliage and world-anchored paths still read absolute positions in this tree).
+		static glm::dvec3 ChooseRenderOrigin(const RenderExtractionRequest& request)
+		{
+			return request.Origin.value_or(glm::dvec3(0.0));
+		}
+
 		// The camera of `request` in `snapshot`. Errors: those of ExtractRenderSnapshot for Entity and Explicit requests.
 		static Status ExtractCamera(const Scene& scene, const RenderExtractionRequest& request, RenderSnapshot& snapshot)
 		{
@@ -967,7 +1093,7 @@ namespace Engine {
 					const ConstEntity camera = FindPrimaryCamera(scene);
 					if (!camera.IsValid())
 						return {}; // a game view without a primary camera: no camera, the default clear colour
-					snapshot.Camera = MakeEntityCameraData(camera, camera.GetComponent<CameraComponent>(), ComputeRenderedWorldMatrix(camera, request.Alpha),
+					snapshot.Camera = MakeEntityCameraData(camera, camera.GetComponent<CameraComponent>(), ComputeRenderedPose(camera, request.Alpha), snapshot.Origin,
 						request.Width, request.Height, snapshot.Output);
 					snapshot.Camera.LayerMask = ComputeCameraLayerMask(camera, request.RenderLayers); // M52
 					snapshot.Camera.Lens = MakeRenderLens(camera);                                    // M60
@@ -986,7 +1112,7 @@ namespace Engine {
 							std::format("entity {} '{}' has no Camera component, so it cannot render a view", request.CameraEntity, camera.GetName()))
 								.WithHint("add a Camera component to it, or name a camera entity"));
 					}
-					snapshot.Camera = MakeEntityCameraData(camera, *component, ComputeRenderedWorldMatrix(camera, request.Alpha), request.Width,
+					snapshot.Camera = MakeEntityCameraData(camera, *component, ComputeRenderedPose(camera, request.Alpha), snapshot.Origin, request.Width,
 						request.Height, snapshot.Output);
 					snapshot.Camera.LayerMask = ComputeCameraLayerMask(camera, request.RenderLayers); // M52
 					snapshot.Camera.Lens = MakeRenderLens(camera);                                    // M60
@@ -1001,7 +1127,7 @@ namespace Engine {
 						return MakeError(ErrorCode::InvalidArgument, "an explicit camera must look at a target other than its position ({}, {}, {})",
 							camera.Position.x, camera.Position.y, camera.Position.z);
 					}
-					snapshot.Camera = MakeExplicitCameraData(camera, request.Width, request.Height);
+					snapshot.Camera = MakeExplicitCameraData(camera, snapshot.Origin, request.Width, request.Height);
 					snapshot.Camera.LayerMask = camera.LayerMask; // M52
 					snapshot.HasCamera = true;
 					return {};
@@ -1059,7 +1185,7 @@ namespace Engine {
 				const CameraTargetComponent& target = camera.GetComponent<CameraTargetComponent>();
 				RenderOutputSettings unused;
 				TextureViewItem view{
-					.Camera = MakeEntityCameraData(camera, camera.GetComponent<CameraComponent>(), ComputeRenderedWorldMatrix(camera, request.Alpha),
+					.Camera = MakeEntityCameraData(camera, camera.GetComponent<CameraComponent>(), ComputeRenderedPose(camera, request.Alpha), snapshot.Origin,
 						target.Width, target.Height, unused, false),
 					.Width = target.Width,
 					.Height = target.Height,
@@ -1148,6 +1274,20 @@ namespace Engine {
 		return Utils::ComposeMatrix(translation, rotation, scale);
 	}
 
+	glm::mat4 ComputeRenderedRelativeMatrix(ConstEntity entity, float alpha, const glm::dvec3& origin)
+	{
+		ENGINE_CORE_ASSERT(entity.IsValid(), "ComputeRenderedRelativeMatrix needs a valid entity");
+		ENGINE_CORE_ASSERT(alpha >= 0.0f && alpha <= 1.0f, "ComputeRenderedRelativeMatrix needs an alpha in [0, 1], got {}", alpha);
+		return Utils::ToRelativeMatrix(Utils::ComputeRenderedPose(entity, alpha), origin);
+	}
+
+	glm::dvec3 ComputeRenderedTranslation(ConstEntity entity, float alpha)
+	{
+		ENGINE_CORE_ASSERT(entity.IsValid(), "ComputeRenderedTranslation needs a valid entity");
+		ENGINE_CORE_ASSERT(alpha >= 0.0f && alpha <= 1.0f, "ComputeRenderedTranslation needs an alpha in [0, 1], got {}", alpha);
+		return Utils::ComputeRenderedPose(entity, alpha).Translation;
+	}
+
 	MeshMaterialParameters ResolveMaterialParameters(const MaterialParametersComponent& component, double time)
 	{
 		// One offset component scrolled to `time` and wrapped into [0, 1).
@@ -1194,6 +1334,15 @@ namespace Engine {
 			return MakeError(ErrorCode::InvalidArgument, "a render extraction needs an interpolation alpha in [0, 1], got {}", request.Alpha);
 		if (!std::isfinite(request.SimulationTime) || request.SimulationTime < 0.0)
 			return MakeError(ErrorCode::InvalidArgument, "a render extraction needs a finite simulation time of at least 0 s, got {}", request.SimulationTime);
+		// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3B): an origin is exact, a multiple of the grid.
+		for (const std::optional<glm::dvec3>& origin : { request.PreviousOrigin, request.Origin })
+		{
+			if (origin.has_value() && !Utils::IsRenderOrigin(*origin))
+			{
+				return MakeError(ErrorCode::InvalidArgument, "a render origin must be a finite multiple of {} m on every axis, got ({}, {}, {})", RenderOriginGrid,
+					origin->x, origin->y, origin->z);
+			}
+		}
 
 		RenderSnapshot snapshot(resource != nullptr ? resource : std::pmr::get_default_resource());
 		snapshot.Alpha = request.Alpha;
@@ -1212,6 +1361,11 @@ namespace Engine {
 		};
 		canonicalize(snapshot.SelectedEntities);
 		canonicalize(snapshot.Annotations.LabelEntities);
+		// M68 (decisions 3B and 3C): the render origin every position and matrix below is relative to, and the anchor of the
+		// world-anchored patterns, which extraction sets to it.
+		const glm::dvec3 origin = Utils::ChooseRenderOrigin(request);
+		snapshot.Origin = origin;
+		snapshot.AnchorOrigin = origin;
 		ENGINE_TRY(Utils::ExtractCamera(scene, request, snapshot));
 
 		std::optional<RenderEnvironment> environment;
@@ -1240,18 +1394,19 @@ namespace Engine {
 		// only in a scene that holds a Decal or a DecalSet.
 		const bool decaled = HasDecals(scene);
 		const auto extractEntity = [&snapshot, &environment, &post, &fog, &volumetricFog, &request, &spriteKeys, &tilemapPositions, &canonicalPosition, staticCache, &ocean,
-									   layered, decaled](ConstEntity entity)
+									   layered, decaled, &origin](ConstEntity entity)
 		{
 			if (!Utils::IsEffectivelyEnabled(entity))
 				return;
 			const uint32_t position = canonicalPosition++;
 			const UUID id = entity.GetUUID();
-			// The rendered matrix is computed once per entity, and only for entities that draw or light.
+			// The rendered matrix is computed once per entity, and only for entities that draw or light. M68 (decision 3C): in
+			// render space, from the precise rendered translation less the origin.
 			std::optional<glm::mat4> world;
-			const auto getWorld = [&world, entity, &request]() -> const glm::mat4&
+			const auto getWorld = [&world, entity, &request, &origin]() -> const glm::mat4&
 			{
 				if (!world.has_value())
-					world = ComputeRenderedWorldMatrix(entity, request.Alpha);
+					world = ComputeRenderedRelativeMatrix(entity, request.Alpha, origin);
 				return *world;
 			};
 			// M52: the entity's render layer, resolved once and only for entities that draw, beside the rendered matrix.
@@ -1279,7 +1434,7 @@ namespace Engine {
 				item.ReceiveShadows = renderer->ReceiveShadows;
 				item.Entity = id;
 				if (const SkinnedMeshComponent* skinned = entity.TryGetComponent<SkinnedMeshComponent>())
-					Utils::ExtractSkinnedItem(entity, *skinned, request.Alpha, item);
+					Utils::ExtractSkinnedItem(entity, *skinned, request.Alpha, origin, item);
 				if (const MaterialParametersComponent* parameters = entity.TryGetComponent<MaterialParametersComponent>())
 					item.Parameters = ResolveMaterialParameters(*parameters, request.SimulationTime);
 				// M46 (decision 3C): the entity's RenderDistance, or its defaults.
@@ -1381,7 +1536,8 @@ namespace Engine {
 					.MaxOpacity = component->MaxOpacity,
 					.HeightDensity = component->HeightDensity,
 					.HeightFalloff = component->HeightFalloff,
-					.BaseHeight = component->BaseHeight,
+					// M68 (decision 3C): in render space.
+					.BaseHeight = static_cast<float>(static_cast<double>(component->BaseHeight) - origin.y),
 					.SunGlow = component->SunGlow,
 					.SunGlowExponent = component->SunGlowExponent,
 					.FogSkybox = component->FogSkybox,
@@ -1430,7 +1586,7 @@ namespace Engine {
 					const ParticleLookComponent* look = entity.TryGetComponent<ParticleLookComponent>();
 					const bool posed = emitter->SimulationSpace == ParticleSimulationSpace::Local || (look != nullptr && look->Alignment == ParticleAlignment::Flat);
 					const size_t emitters = snapshot.ParticleEmitters.size();
-					Utils::AppendParticleItems(*emitter, look, *particles, posed ? getWorld() : glm::mat4(1.0f), request.Alpha, id, snapshot);
+					Utils::AppendParticleItems(*emitter, look, *particles, posed ? getWorld() : glm::mat4(1.0f), request.Alpha, id, origin, snapshot);
 					for (size_t index = emitters; index < snapshot.ParticleEmitters.size(); ++index)
 						snapshot.ParticleEmitters[index].LayerMask = getLayer(); // M52
 				}
@@ -1469,7 +1625,7 @@ namespace Engine {
 			if (const WaterComponent* water = entity.TryGetComponent<WaterComponent>(); water != nullptr && (water->Shape != WaterShape::Ocean || !ocean))
 			{
 				ocean = ocean || water->Shape == WaterShape::Ocean;
-				snapshot.Waters.push_back(Utils::MakeWaterItem(*water, getWorld(), id, request.SimulationTime));
+				snapshot.Waters.push_back(Utils::MakeWaterItem(*water, ComputeRenderedWorldMatrix(entity, request.Alpha), getWorld(), id, request.SimulationTime));
 				snapshot.Waters.back().LayerMask = getLayer(); // M52
 				// The planar opt-in (decision 3, W47.3): a PlanarReflection on a drawn water reflects in its base plane, level at
 				// its rendered position (the water draws level whatever its entity's pitch or roll), Normal +Y and Offset 0: the
@@ -1526,7 +1682,7 @@ namespace Engine {
 		// M60 (Docs/Decisions/0081-m60-photo-mode.md decision 3D): a request without Screen UI (a photo without UI) draws the
 		// World canvases alone, as the Explicit source does; the session's presentation images replace their raw images'.
 		AppendUiDrawItems(scene, ComputeUiLayout(scene, glm::uvec2(mapping.SceneWidth, mapping.SceneHeight)), snapshot.Ui, request.UiInteraction,
-			request.Camera == RenderCameraSource::Explicit || !request.ScreenUi, request.Alpha, request.UiPresentation, request.UiPresentationImages);
+			request.Camera == RenderCameraSource::Explicit || !request.ScreenUi, request.Alpha, request.UiPresentation, request.UiPresentationImages, origin);
 		// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3D): the World canvases' layers, then the
 		// texture views the drawn raw images name.
 		if (layered)

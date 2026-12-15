@@ -775,7 +775,8 @@ namespace Engine {
 			AddElement(scene, "Sign", board, glm::vec2(8.0f), glm::vec2(16.0f)).AddComponent<UiImageComponent>(UiImageComponent{});
 			TransformSystem::Update(scene);
 			// The previous tick's pose at the origin, the latest at x = 4, as the session's interpolation snapshot leaves them.
-			board.AddComponent<PreviousWorldTransformComponent>(PreviousWorldTransformComponent{ .Matrix = board.GetComponent<WorldTransformComponent>().Matrix });
+			board.AddComponent<PreviousWorldTransformComponent>(PreviousWorldTransformComponent{ .Matrix = board.GetComponent<WorldTransformComponent>().Matrix,
+				.Translation = board.GetComponent<WorldTransformComponent>().Translation });
 			board.Patch<TransformComponent>([](TransformComponent& transform)
 			{
 				transform.Translation = glm::vec3(4.0f, 0.0f, 0.0f);

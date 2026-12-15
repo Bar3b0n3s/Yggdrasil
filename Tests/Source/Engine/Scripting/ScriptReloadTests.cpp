@@ -50,6 +50,7 @@ namespace Engine {
 			uint64_t ComputeStateHash() const override { return 0; }
 			ScriptExtractionState GetLastExtraction() const override { return {}; }
 			std::optional<glm::vec3> GetExtractedPosition(UUID) const override { return std::nullopt; }
+			std::optional<glm::vec3> GetProjectedPosition(UUID) const override { return std::nullopt; }
 			void OnDebugBreak() override {}
 
 			ScriptEngine* Engine = nullptr; // borrowed only while the fixture's engine is alive

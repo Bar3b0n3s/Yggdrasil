@@ -15,10 +15,16 @@ namespace Engine {
 		// `coordinate` moved so that `coordinate - halfExtent`, the view's left or bottom edge, is a whole number of pixels of
 		// 1 / `pixelsPerUnit` units (round half away from zero). A non-finite coordinate stays non-finite, and the renderer
 		// refuses a camera at it.
+		// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3H): in double, from a precise coordinate.
+		static double SnapToPixelGridPrecise(double coordinate, float halfExtent, double pixelsPerUnit)
+		{
+			const double edgePixels = std::round((coordinate - halfExtent) * pixelsPerUnit);
+			return edgePixels / pixelsPerUnit + halfExtent;
+		}
+
 		static float SnapToPixelGrid(float coordinate, float halfExtent, double pixelsPerUnit)
 		{
-			const double edgePixels = std::round((static_cast<double>(coordinate) - halfExtent) * pixelsPerUnit);
-			return static_cast<float>(edgePixels / pixelsPerUnit + halfExtent);
+			return static_cast<float>(SnapToPixelGridPrecise(static_cast<double>(coordinate), halfExtent, pixelsPerUnit));
 		}
 
 	}
@@ -44,6 +50,16 @@ namespace Engine {
 		view.Position = glm::vec3(Utils::SnapToPixelGrid(position.x, halfWidth, pixelsPerUnit),
 			Utils::SnapToPixelGrid(position.y, view.OrthographicSize, pixelsPerUnit), position.z);
 		return view;
+	}
+
+	glm::dvec3 SnapPixelPerfectPosition(const PixelPerfectCameraComponent& camera, const glm::dvec3& position)
+	{
+		// ComputePixelPerfectView's half extents and snap, in double from the precise position.
+		const float orthographicSize = static_cast<float>(camera.ReferenceHeight) / (2.0f * camera.PixelsPerUnit);
+		const float halfWidth = static_cast<float>(camera.ReferenceWidth) / (2.0f * camera.PixelsPerUnit);
+		const double pixelsPerUnit = camera.PixelsPerUnit;
+		return glm::dvec3(Utils::SnapToPixelGridPrecise(position.x, halfWidth, pixelsPerUnit),
+			Utils::SnapToPixelGridPrecise(position.y, orthographicSize, pixelsPerUnit), position.z);
 	}
 
 }

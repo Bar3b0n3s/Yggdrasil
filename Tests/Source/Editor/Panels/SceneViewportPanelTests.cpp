@@ -385,22 +385,22 @@ namespace Engine {
 			ScenePanelHarness test("SceneOrbit");
 			const ImVec2 origin = ScenePanelHarness::SceneWindow()->Pos;
 			const ExplicitRenderCamera initial = test.Camera();
-			const float distance = glm::length(initial.Position - initial.Target);
+			const auto distance = static_cast<float>(glm::length(initial.Position - initial.Target));
 			test.MoveTo(test.Center());
 			ImGui::GetIO().AddKeyEvent(ImGuiMod_Alt, true);
 			test.FrameOk();
 			ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, true);
 			test.FrameOk();
-			glm::vec3 previous = test.Camera().Position;
+			glm::vec3 previous(test.Camera().Position);
 			for (int frame = 1; frame <= 30; ++frame)
 			{
 				CAPTURE(frame);
 				test.MoveTo(ImVec2(test.Center().x + 6.0f * static_cast<float>(frame), test.Center().y + 2.0f * static_cast<float>(frame)));
 				const ExplicitRenderCamera& camera = test.Camera();
-				CHECK(camera.Position != previous);
+				CHECK(glm::vec3(camera.Position) != previous);
 				CHECK(camera.Target == initial.Target);
 				CHECK(glm::length(camera.Position - camera.Target) == doctest::Approx(distance).epsilon(1e-4));
-				previous = camera.Position;
+				previous = glm::vec3(camera.Position);
 			}
 			ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, false);
 			test.FrameOk();
@@ -452,8 +452,8 @@ namespace Engine {
 			test.FrameOk();
 			const ExplicitRenderCamera flown = test.Camera();
 			const glm::vec3 forward = glm::normalize(panned.Target - panned.Position);
-			CHECK(glm::dot(flown.Position - panned.Position, forward) > 0.1f);
-			CHECK(glm::length(glm::normalize(flown.Target - flown.Position) - forward) < 1.0e-4f);
+			CHECK(glm::dot(glm::vec3(flown.Position - panned.Position), forward) > 0.1f);
+			CHECK(glm::length(glm::normalize(glm::vec3(flown.Target - flown.Position)) - forward) < 1.0e-4f);
 			CHECK(test.Viewport.Clicks.empty());
 		}
 
@@ -466,7 +466,7 @@ namespace Engine {
 			REQUIRE(test.GetEditor().GetViewportState().GetOptions().Mode2D);
 			const ExplicitRenderCamera flat = test.Camera();
 			CHECK(flat.Projection == RenderProjection::Orthographic);
-			CHECK(flat.Position == glm::vec3(flat.Target.x, flat.Target.y, EditorCamera::Make2DDistance));
+			CHECK(flat.Position == glm::dvec3(flat.Target.x, flat.Target.y, EditorCamera::Make2DDistance));
 			CHECK(flat.Target.z == 0.0f);
 			test.RefreshCamera();
 
@@ -684,7 +684,7 @@ namespace Engine {
 			press(ImGuiKey_F);
 			test.GetContext().Actions.Pump();
 			test.FrameOk();
-			CHECK(test.Camera().Target == glm::vec3(4.0f, 1.0f, -3.0f));
+			CHECK(glm::vec3(test.Camera().Target) == glm::vec3(4.0f, 1.0f, -3.0f));
 			// Unhovered, the same keys reach neither the gizmo nor the camera.
 			test.MoveTo(ImVec2(test.Viewport.Rectangle.Min.x - 5.0f, test.Viewport.Rectangle.Min.y - 5.0f));
 			press(ImGuiKey_E);

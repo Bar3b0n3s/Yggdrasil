@@ -178,6 +178,14 @@ namespace Engine {
 		// dropped and counted.
 		void Append(const DebugDrawList& other);
 
+		// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3C, the one rebase point of the debug drawings): moves
+		// the positions of the commands from index `first` on into the render space of `origin` (RenderSnapshot.h), each
+		// position less `origin` in double, rounded once to float, exact for a float position when `origin` is a multiple of
+		// RenderOriginGrid: a line's and an arrow's ends, a ray's origin, a box's and a sphere's centre, a capsule's ends, a
+		// frustum's corners and a text's position. Directions, sizes, rotations, durations and remaining times are unchanged;
+		// an origin of 0 changes nothing.
+		void Rebase(const glm::dvec3& origin, size_t first = 0);
+
 		// Ages the list by `deltaSeconds` (>= 0 and finite, asserted) of simulation time: first removes every command whose
 		// Remaining is <= 0, then subtracts `deltaSeconds` from the others. The owner of a persistent list calls it once per
 		// simulation step before that step's producers add commands, so a command is extracted at least once and stays for

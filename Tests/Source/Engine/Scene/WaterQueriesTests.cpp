@@ -60,7 +60,8 @@ namespace Engine {
 		// Gives `entity` its current world matrix as its previous pose, as the play session's interpolation snapshot does.
 		void SnapshotPreviousPose(Entity entity)
 		{
-			entity.AddComponent<PreviousWorldTransformComponent>(PreviousWorldTransformComponent{ .Matrix = entity.GetComponent<WorldTransformComponent>().Matrix });
+			entity.AddComponent<PreviousWorldTransformComponent>(PreviousWorldTransformComponent{ .Matrix = entity.GetComponent<WorldTransformComponent>().Matrix,
+				.Translation = entity.GetComponent<WorldTransformComponent>().Translation });
 		}
 
 		// An entity `name` with a Water of `shape` at `translation`, turned `yawDegrees` about +Y and scaled by `scale`.

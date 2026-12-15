@@ -127,11 +127,18 @@ namespace Engine {
 		// with (ComputeRenderedWorldMatrix at the extraction's interpolation alpha, the milestone review: never the scene's,
 		// which is the frame's only inside the play session's RenderExtraction phase), times the canvas's own placement
 		// (Private/UiWorldCanvas.h); the layout's simulated matrix for a canvas the scene no longer holds.
-		static glm::mat4 GetUiWorldCanvasRenderMatrix(const UiCanvasLayout& canvas, ConstEntity entity, const UiCanvasComponent* component, float alpha)
+		// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3C): in the render space of `origin`, the layout's
+		// simulated matrix's translation less it in double.
+		static glm::mat4 GetUiWorldCanvasRenderMatrix(const UiCanvasLayout& canvas, ConstEntity entity, const UiCanvasComponent* component, float alpha,
+			const glm::dvec3& origin)
 		{
 			if (!entity.IsValid() || component == nullptr)
-				return canvas.World;
-			return ComputeRenderedWorldMatrix(entity, std::clamp(alpha, 0.0f, 1.0f)) * MakeUiWorldCanvasLocalMatrix(canvas.SceneSize, component->PixelsPerUnit);
+			{
+				glm::mat4 world = canvas.World;
+				world[3] = glm::vec4(ToRenderSpace(glm::vec3(world[3]), origin), 1.0f);
+				return world;
+			}
+			return ComputeRenderedRelativeMatrix(entity, std::clamp(alpha, 0.0f, 1.0f), origin) * MakeUiWorldCanvasLocalMatrix(canvas.SceneSize, component->PixelsPerUnit);
 		}
 
 		// An item's rectangle [min, max] as its four corners in its canvas's pixels (top-left, top-right, bottom-right,
@@ -264,7 +271,7 @@ namespace Engine {
 	}
 
 	void AppendUiDrawItems(const Scene& scene, const UiLayoutTable& table, UiDrawList& list, const UiInteractionState* interaction, bool worldOnly,
-		float alpha, const UiPresentationTexts* presentation, const UiPresentationImages* images)
+		float alpha, const UiPresentationTexts* presentation, const UiPresentationImages* images, const glm::dvec3& origin)
 	{
 		for (const UiCanvasLayout& canvas : table.Canvases)
 		{
@@ -284,7 +291,7 @@ namespace Engine {
 				worldCanvas = static_cast<uint32_t>(list.WorldCanvases.size());
 				list.WorldCanvases.push_back(UiWorldCanvas{ .Canvas = canvas.Canvas,
 					.Size = canvas.SceneSize,
-					.World = Utils::GetUiWorldCanvasRenderMatrix(canvas, canvasEntity, canvasComponent, alpha) });
+					.World = Utils::GetUiWorldCanvasRenderMatrix(canvas, canvasEntity, canvasComponent, alpha, origin) });
 			}
 			const UiTheme theme = canvasComponent != nullptr ? canvasComponent->Theme : UiTheme{};
 			const AssetHandle canvasFont = canvasComponent != nullptr ? canvasComponent->Font.GetHandle() : AssetHandle();

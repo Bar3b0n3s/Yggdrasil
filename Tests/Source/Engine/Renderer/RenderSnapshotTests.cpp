@@ -4,8 +4,12 @@
 
 #include <glm/glm.hpp>
 
+#include <array>
+#include <cmath>
+#include <optional>
 #include <string>
 #include <string_view>
+#include <variant>
 
 // The render snapshot's reverse-Z projection (Architecture §8.3; Docs/Decisions/0012-m7-decisions.md decision 6).
 
@@ -87,6 +91,110 @@ namespace Engine {
 			CHECK(text.Alignment == RenderTextAlignment::Center);
 			CHECK(text.Anchor == glm::vec2(0.5f));
 			CHECK_FALSE(text.Font.IsValid());
+			// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3C): a snapshot built by hand is in the render
+			// space of origin 0, the meaning before M68.
+			CHECK(snapshot.Origin == glm::dvec3(0.0));
+			CHECK(snapshot.AnchorOrigin == glm::dvec3(0.0));
+			CHECK(FoliageItem{}.Cell == glm::ivec3(0));
+			CHECK(TextureViewItem{}.Snapshot == nullptr);
+		}
+
+		// M68 (decision 3B): the snap, the reach (inclusive, on every axis on its own), the hysteresis of a camera that wanders
+		// back inside the reach of an origin it already moved away from, and the capture path without a previous origin. Halves
+		// round away from zero; every result is an exact multiple of the grid.
+		TEST_CASE("RenderSnapshot: SelectRenderOrigin keeps its origin within reach and snaps to the grid beyond it")
+		{
+			static_assert(RenderOriginGrid == 256.0 && RenderOriginReach == RenderOriginGrid);
+			// Without a previous origin: the plain rounding (a capture, a reset, a bake).
+			CHECK(SelectRenderOrigin(glm::dvec3(0.0), std::nullopt) == glm::dvec3(0.0));
+			CHECK(SelectRenderOrigin(glm::dvec3(127.9, -127.9, 95.0), std::nullopt) == glm::dvec3(0.0));
+			CHECK(SelectRenderOrigin(glm::dvec3(128.0, -128.0, 383.9), std::nullopt) == glm::dvec3(256.0, -256.0, 256.0));
+			CHECK(SelectRenderOrigin(glm::dvec3(7900.0, 0.0, 7900.0), std::nullopt) == glm::dvec3(7936.0, 0.0, 7936.0));
+			CHECK(SelectRenderOrigin(glm::dvec3(15000.0, 0.0, 15000.0), std::nullopt) == glm::dvec3(15104.0, 0.0, 15104.0));
+			CHECK(SelectRenderOrigin(glm::dvec3(24576.4, 50.0, 24576.4), std::nullopt) == glm::dvec3(24576.0, 0.0, 24576.0));
+			CHECK(SelectRenderOrigin(glm::dvec3(100000.0, 0.0, 0.0), std::nullopt) == glm::dvec3(100096.0, 0.0, 0.0));
+			CHECK(SelectRenderOrigin(glm::dvec3(99967.0, 0.0, 0.0), std::nullopt) == glm::dvec3(99840.0, 0.0, 0.0));
+			// Within reach of the previous origin on every axis (256 m included): kept.
+			const glm::dvec3 origin(15104.0, 0.0, 15104.0);
+			CHECK(SelectRenderOrigin(glm::dvec3(15360.0, 256.0, 14848.0), origin) == origin);
+			CHECK(SelectRenderOrigin(glm::dvec3(15300.0, -200.0, 15000.0), origin) == origin);
+			// Beyond it on one axis: snapped afresh, to the grid point nearest the camera.
+			CHECK(SelectRenderOrigin(glm::dvec3(15360.5, 0.0, 15104.0), origin) == glm::dvec3(15360.0, 0.0, 15104.0));
+			CHECK(SelectRenderOrigin(glm::dvec3(15104.0, -256.25, 15104.0), origin) == glm::dvec3(15104.0, -256.0, 15104.0));
+			// Hysteresis: a camera 200 m on is still within reach of the origin it left at 128 m, which the plain rounding would
+			// already have moved, so an origin moves at most once per grid step of travel.
+			CHECK(SelectRenderOrigin(glm::dvec3(15304.0, 0.0, 15104.0), origin) == origin);
+			CHECK(SelectRenderOrigin(glm::dvec3(15304.0, 0.0, 15104.0), std::nullopt) == glm::dvec3(15360.0, 0.0, 15104.0));
+			// Every result is a multiple of the grid, exact in double far beyond the stated limit.
+			const glm::dvec3 far = SelectRenderOrigin(glm::dvec3(-1234567.891, 9876.5, 31415926.5), std::nullopt);
+			for (glm::length_t axis = 0; axis < 3; ++axis)
+				CHECK(far[axis] / RenderOriginGrid == std::floor(far[axis] / RenderOriginGrid));
+			CHECK(far == glm::dvec3(-1234688.0, 9984.0, 31415808.0));
+		}
+
+		// M68 (decision 3C, the one rebase point): a debug drawing's positions enter render space once, each less the origin in
+		// double and rounded once, exact for float positions (a float less a grid multiple), directions, sizes, rotations and
+		// remaining times unchanged (DebugDrawList::Rebase); at origin 0 the list is appended as it is.
+		TEST_CASE("RenderSnapshot: a debug drawing enters the render space of its snapshot's origin exactly")
+		{
+			DebugDrawList source;
+			const glm::quat turned = glm::normalize(glm::quat(0.9f, 0.1f, 0.3f, 0.0f));
+			source.AddLine(glm::vec3(21200.5f, 3.25f, -7936.0f), glm::vec3(21201.0f, 4.0f, -7935.5f), glm::vec4(1.0f), 2.0f);
+			source.AddRay(glm::vec3(21200.0f, 1.0f, -7900.0f), glm::vec3(0.0f, 0.0f, -1.0f), 3.0f, glm::vec4(1.0f), 1.0f);
+			source.AddBox(glm::vec3(21250.125f, 2.0f, -7950.0f), glm::vec3(0.5f, 1.0f, 2.0f), turned, glm::vec4(1.0f), 1.0f);
+			source.AddSphere(glm::vec3(21300.0f, 0.5f, -8000.0f), 0.75f, glm::vec4(1.0f), 1.0f);
+			source.AddCapsule(glm::vec3(21200.0f, 0.0f, -7900.0f), glm::vec3(21200.0f, 2.0f, -7900.0f), 0.4f, glm::vec4(1.0f), 1.0f);
+			source.AddArrow(glm::vec3(21210.0f, 1.0f, -7910.0f), glm::vec3(21212.0f, 1.0f, -7910.0f), 0.2f, glm::vec4(1.0f), 1.0f);
+			std::array<glm::vec3, 8> corners{};
+			for (size_t index = 0; index < corners.size(); ++index)
+				corners[index] = glm::vec3(21200.0f + static_cast<float>(index), 1.0f, -7900.0f);
+			source.AddFrustum(corners, glm::vec4(1.0f), 1.0f);
+			source.AddText(glm::vec3(21199.75f, 5.0f, -7901.0f), "label", 18.0f, glm::vec4(1.0f), 1.0f);
+			source.Advance(0.5f); // the line keeps 1.5 s of its 2, the rest 0.5 s of 1
+
+			const glm::dvec3 origin(21248.0, 0.0, -7936.0); // a grid point near the drawings
+			DebugDrawList target;
+			AppendRebasedDebugDraw(target, source, origin);
+			REQUIRE(target.GetSize() == source.GetSize());
+			const auto moved = [&origin](const glm::vec3& position)
+			{
+				const glm::vec3 relative = ToRenderSpace(position, origin);
+				CHECK(glm::dvec3(relative) == glm::dvec3(position) - origin); // exact
+				return relative;
+			};
+			const auto commands = target.GetCommands();
+			const auto original = source.GetCommands();
+			const DebugLine& line = std::get<DebugLine>(commands[0].Shape);
+			CHECK(line.From == moved(std::get<DebugLine>(original[0].Shape).From));
+			CHECK(line.To == moved(std::get<DebugLine>(original[0].Shape).To));
+			CHECK(commands[0].Duration == 2.0f);
+			CHECK(commands[0].Remaining == 1.5f); // the remaining time is kept
+			CHECK(commands[1].Remaining == 0.5f);
+			const DebugRay& ray = std::get<DebugRay>(commands[1].Shape);
+			CHECK(ray.Origin == moved(std::get<DebugRay>(original[1].Shape).Origin));
+			CHECK(ray.Direction == glm::vec3(0.0f, 0.0f, -1.0f));
+			CHECK(ray.Length == 3.0f);
+			const DebugBox& box = std::get<DebugBox>(commands[2].Shape);
+			CHECK(box.Center == moved(std::get<DebugBox>(original[2].Shape).Center));
+			CHECK(box.HalfExtents == glm::vec3(0.5f, 1.0f, 2.0f));
+			CHECK(box.Rotation == turned);
+			CHECK(std::get<DebugSphere>(commands[3].Shape).Center == moved(std::get<DebugSphere>(original[3].Shape).Center));
+			CHECK(std::get<DebugCapsule>(commands[4].Shape).Start == moved(std::get<DebugCapsule>(original[4].Shape).Start));
+			CHECK(std::get<DebugCapsule>(commands[4].Shape).End == moved(std::get<DebugCapsule>(original[4].Shape).End));
+			CHECK(std::get<DebugArrow>(commands[5].Shape).From == moved(std::get<DebugArrow>(original[5].Shape).From));
+			CHECK(std::get<DebugArrow>(commands[5].Shape).To == moved(std::get<DebugArrow>(original[5].Shape).To));
+			for (size_t index = 0; index < corners.size(); ++index)
+				CHECK(std::get<DebugFrustum>(commands[6].Shape).Corners[index] == moved(corners[index]));
+			const DebugText& text = std::get<DebugText>(commands[7].Shape);
+			CHECK(text.Position == moved(std::get<DebugText>(original[7].Shape).Position));
+			CHECK(text.Text == "label");
+			CHECK(text.Size == 18.0f);
+
+			// At origin 0: the list as it is, remaining times included.
+			DebugDrawList home;
+			AppendRebasedDebugDraw(home, source, glm::dvec3(0.0));
+			CHECK(home == source);
+			CHECK(home.GetCommands()[0].Remaining == 1.5f);
 		}
 	}
 
