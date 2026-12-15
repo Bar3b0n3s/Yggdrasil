@@ -621,7 +621,8 @@ namespace Engine {
 			ENGINE_TRY(api.RegisterAlias("OneShotOptions", "{Pitch: number?, Occluded: boolean?, LowPass: number?, HighPass: number?, Send: number?}",
 				std::format("Audio.PlayOneShot's options: Pitch, a multiplier of the clip's speed (at least {}; default 1; played at its pitch "
 							"times its group's, at most {}, as an AudioSource's Pitch); Occluded, whether a spatial one-shot is heard through "
-							"walls and rooms as Audio.GetPropagation describes (default nil: the project's Audio.Occlusion.Enabled); LowPass and "
+							"walls and rooms as Audio.GetPropagation describes (default nil: the project's Audio.Occlusion.Enabled; a one-shot "
+							"names no entity, so a collider its position lies inside muffles it: play it just outside the surface); LowPass and "
 							"HighPass, the one-shot's own filter cutoffs in Hz ({} to {}; nil or 0 is off; occlusion muffles further); Send, its "
 							"reverb send, a multiplier of its group's (0 to {}; default 1). No other key is accepted.",
 					MinAudioPitch, MaxAudioPitch, MinAudioFilterHz, MaxAudioFilterHz, MaxAudioReverbSend)));

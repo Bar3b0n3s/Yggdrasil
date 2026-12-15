@@ -172,7 +172,9 @@ namespace Engine {
 				"{ Pitch = 40 }", "{ Occluded = false }" };
 			AddFuzzFamily(cases, "Audio.PlayOneShot", "Audio.PlayOneShot(Assets.Load('Assets/Prefabs/FuzzBody.prefab'), nil, 1, 'Sfx', @)", invalidOneShotOptions,
 				oneShotOptions);
-			// M72 (decision 3G): a spatial one-shot's options, its occlusion computed through the session's physics at its start.
+			// M72 (decision 3G): a spatial one-shot's options, with its position, checked before the mixer as the other mixer
+			// families are (this session has no audio engine, so a valid call is checked and ignored). The occlusion at a one-shot's
+			// start is AudioSystemTests.cpp's (an occluded spatial one-shot, a voice whose propagation fails).
 			AddFuzzFamily(cases, "Audio.PlayOneShot",
 				"Audio.PlayOneShot(Assets.Load('Assets/Prefabs/FuzzBody.prefab'), vector.create(1, 2, 3), 1, 'Sfx', @)", invalidOneShotOptions,
 				oneShotOptions);

@@ -177,7 +177,6 @@ namespace Engine {
 				== AudioMaterial{ .Transmission = 1.0f, .LowPass = 0.0f });
 		}
 
-		// The regression case of the two-way cast: a single cast from one side misses a single-sided wall's back faces.
 		// The W72.2 review's finding 1: an entity whose collider is part of an ancestor's body (a radio on a static shelf, a
 		// listener's head in its player's body) owns no body, yet its own collider never occludes it.
 		TEST_CASE("AudioPropagation: the source's and the listener's own colliders never occlude them, in an ancestor's body too")
@@ -206,6 +205,7 @@ namespace Engine {
 			CHECK(propagate({ UUID(), head }).Gain == doctest::Approx(0.25f));
 		}
 
+		// The regression case of the two-way cast: a single cast from one side misses a single-sided wall's back faces.
 		TEST_CASE("AudioPropagation: a single-sided wall occludes from either side and a closed mesh counts once")
 		{
 			Test::SceneTestFixture fixture;
@@ -444,7 +444,7 @@ namespace Engine {
 		}
 
 		// M72's W72.3 (decision 3G's per-tick lever, taken for Perf's audio/Audibility25/tickMs): the gameplay query's memo of
-		// the listener side is a pure function of its key, never a stale copy.
+		// the listener side answers as a fresh build does, never a stale copy (its key: ComputeAudioPropagation's comment).
 		TEST_CASE("AudioPropagation: the gameplay query builds the listener side once per tick and listener, and follows every change")
 		{
 			Test::SceneTestFixture fixture;
@@ -483,6 +483,71 @@ namespace Engine {
 			CHECK(query(nearer, 8, model).Distance == doctest::Approx(4.0f));
 			SetOpenness(*session, "/Door1", 1.0f);
 			CHECK(query(ear, 8, model) == first);
+			// The W72.3 review's finding 1: a request at the heard poses reads the interpolation alpha, which no key follows, so
+			// it builds a graph of its own every time.
+			const uint64_t memoized = scene.GetEntitiesVisited();
+			for (int request = 0; request < 2; ++request)
+			{
+				const Result<AudioPropagation> heard = ComputeAudioPropagation(scene, session->GetPhysics(), model,
+					AudioPropagationRequest{ .From = glm::vec3(0.0f, 1.0f, 6.0f), .To = ear, .Poses = AudioPoseRule::Heard, .Tick = 8 });
+				REQUIRE(heard.has_value());
+			}
+			CHECK(scene.GetEntitiesVisited() == memoized + 2 * 5);
+			CHECK(query(ear, 8, model) == first);
+			CHECK(scene.GetEntitiesVisited() == memoized + 2 * 5);
+		}
+
+		// The W72.3 review's finding 1: physics writes a body's Transform directly (the step's write-back, MoveKinematic,
+		// Teleport), which moves no revision; the memo keys on the scene's Transform write count, so a room a body carries is
+		// read where the body put it.
+		TEST_CASE("AudioPropagation: the gameplay query's memo follows a room its body moves within the tick")
+		{
+			Test::SceneTestFixture fixture;
+			Scene& scene = fixture.GetScene();
+			static_cast<void>(AddRoom(scene, "Hall", glm::vec3(0.0f, 5.0f, 0.0f), glm::vec3(20.0f, 10.0f, 20.0f)));
+			// A kinematic lift (its own collider a floor plate under the car) carrying the Car room, a wall towards +Z and the
+			// CarDoor portal on it, half open.
+			Entity lift = Test::AddBoxBody(scene, "Lift", glm::vec3(0.0f), glm::vec3(2.0f, 0.1f, 2.0f), BodyType::Kinematic);
+			Entity car = scene.CreateEntity("Car", lift);
+			car.Patch<TransformComponent>([](TransformComponent& transform)
+			{
+				transform.Translation = glm::vec3(0.0f, 1.5f, 0.0f);
+			});
+			car.AddComponent<AudioRoomComponent>(AudioRoomComponent{ .HalfExtents = glm::vec3(2.0f, 1.4f, 2.0f), .Priority = 1 });
+			Entity wall = Test::AddBoxBody(scene, "CarWall", glm::vec3(0.0f, 1.5f, 2.0f), glm::vec3(2.0f, 1.4f, 0.1f), std::nullopt, lift);
+			wall.AddComponent<AudioOccluderComponent>(AudioOccluderComponent{ .Material = AudioOccluderMaterial::Custom, .Transmission = 0.1f, .LowPass = 0.0f });
+			Entity door = scene.CreateEntity("CarDoor", lift);
+			door.Patch<TransformComponent>([](TransformComponent& transform)
+			{
+				transform.Translation = glm::vec3(0.0f, 1.0f, 2.0f);
+			});
+			door.AddComponent<AudioPortalComponent>(AudioPortalComponent{ .Openness = 0.5f });
+			Scope<PlaySession> session = StartSession(fixture);
+			Scene& running = session->GetScene();
+
+			const AudioOcclusionModel model;
+			const auto query = [&session, &running, &model](uint64_t tick)
+			{
+				const Result<AudioPropagation> propagation = ComputeAudioPropagation(running, session->GetPhysics(), model,
+					AudioPropagationRequest{ .From = glm::vec3(0.0f, 1.0f, 0.0f), .To = glm::vec3(0.0f, 1.0f, 6.0f), .Tick = tick });
+				REQUIRE_MESSAGE(propagation.has_value(), propagation.error().ToString());
+				return *propagation;
+			};
+			// The talker in the car is heard through its half-open door.
+			const AudioPropagation inCar = query(7);
+			CHECK_FALSE(inCar.Direct);
+			CHECK(inCar.Portal == FindEntity(*session, "/Lift/CarDoor").GetUUID());
+			CHECK(inCar.Gain == 0.5f);
+
+			// The lift moves up at once (its body follows at the next step): the talker is left in the hall, behind the wall the
+			// body has not swept yet. The same tick's query answers as a fresh build does.
+			const uint64_t revision = running.GetRevision();
+			REQUIRE(session->GetPhysics().MoveKinematic(FindEntity(*session, "/Lift").GetUUID(), glm::vec3(0.0f, 50.0f, 0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f)).has_value());
+			CHECK(running.GetRevision() == revision);
+			const AudioPropagation moved = query(7);
+			CHECK(moved == query(8));
+			CHECK(moved.Direct);
+			CHECK(moved.Gain == doctest::Approx(0.1f));
 		}
 
 		TEST_CASE("AudioPropagation: the audibility follows the source's distance law as miniaudio's three laws do")

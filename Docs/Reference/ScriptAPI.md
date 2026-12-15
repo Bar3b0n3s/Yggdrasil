@@ -11704,7 +11704,7 @@ A walk along the navigation surface: Clear when nothing blocks it, Point where i
 
 `{Pitch: number?, Occluded: boolean?, LowPass: number?, HighPass: number?, Send: number?}`
 
-Audio.PlayOneShot's options: Pitch, a multiplier of the clip's speed (at least 0.01; default 1; played at its pitch times its group's, at most 16, as an AudioSource's Pitch); Occluded, whether a spatial one-shot is heard through walls and rooms as Audio.GetPropagation describes (default nil: the project's Audio.Occlusion.Enabled); LowPass and HighPass, the one-shot's own filter cutoffs in Hz (10 to 20000; nil or 0 is off; occlusion muffles further); Send, its reverb send, a multiplier of its group's (0 to 4; default 1). No other key is accepted.
+Audio.PlayOneShot's options: Pitch, a multiplier of the clip's speed (at least 0.01; default 1; played at its pitch times its group's, at most 16, as an AudioSource's Pitch); Occluded, whether a spatial one-shot is heard through walls and rooms as Audio.GetPropagation describes (default nil: the project's Audio.Occlusion.Enabled; a one-shot names no entity, so a collider its position lies inside muffles it: play it just outside the surface); LowPass and HighPass, the one-shot's own filter cutoffs in Hz (10 to 20000; nil or 0 is off; occlusion muffles further); Send, its reverb send, a multiplier of its group's (0 to 4; default 1). No other key is accepted.
 
 ## PerformanceStats
 

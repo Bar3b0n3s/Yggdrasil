@@ -39,8 +39,9 @@
 //   - The result is the path of the higher gain, ties to the direct one; in the same room the direct path only. Beyond
 //     MaxDistance from L nothing is searched or cast: gain 1, no low-pass, the straight distance.
 // Determinism: Jolt's casts (cross-platform deterministic, §9.1), products in canonical order, square roots and divisions
-// under the precise model, DetMath::Pow, canonical order for rooms and portals, UUID tie-breaks; nothing is kept between
-// calls (an AudioPropagationGraph lives for one query, or one voices' pass). Main thread, between physics steps.
+// under the precise model, DetMath::Pow, canonical order for rooms and portals, UUID tie-breaks. The voices' pass builds
+// its AudioPropagationGraph once per Update; the gameplay queries keep the listener side in a memo in the scene (see
+// ComputeAudioPropagation), whose result equals a fresh build's. Main thread, between physics steps.
 
 namespace Engine {
 
@@ -184,11 +185,14 @@ namespace Engine {
 	};
 
 	// An AudioPropagationGraph built at `request.To` and asked for `request.From` (its errors). M72's W72.3 (decision 3G's
-	// per-tick lever, taken for Perf's audio/Audibility25/tickMs): the graph is memoized in the scene's registry context and
-	// built again unless the tick, the scene's revision and structure revision, the model, the listener point and the poses'
-	// rule all equal the memo's, so a tick's subtitles sharing a listener build the listener side once; a pure function of
-	// its key, so a query's result never depends on the queries before it. The rooms and portals the build visits count in
-	// the scene's EntitiesVisited once per build.
+	// per-tick lever, taken for Perf's audio/Audibility25/tickMs): a request at the simulation poses keeps its graph in a memo
+	// in the scene's registry context, built again unless the tick, the scene's revision (every tracked write: a room's or
+	// portal's fields, a script's Transform write), its structure revision (creation, destruction, parents, enabling), its
+	// Transform write count (every Transform write, the physics' direct ones too: the step's write-back, MoveKinematic,
+	// Teleport), the model and the listener point all equal the memo's, so a tick's subtitles sharing a listener build the
+	// listener side once. Those are everything the build reads, so a query's result equals a fresh build's and never depends
+	// on the queries before it. A request at the heard poses (the interpolation alpha, which no key follows) builds a graph
+	// of its own. The rooms and portals a build visits count in the scene's EntitiesVisited once per build.
 	[[nodiscard]] Result<AudioPropagation> ComputeAudioPropagation(Scene& scene, const PhysicsSystem& physics, const AudioOcclusionModel& model,
 		const AudioPropagationRequest& request);
 

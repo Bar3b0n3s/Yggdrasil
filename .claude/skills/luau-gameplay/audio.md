@@ -80,8 +80,7 @@ path never drops below the project's `Diffraction`.
 
 - **A door is a portal on its frame.** Keep the `AudioPortal` on the doorway's frame (its Z through the wall, its
   depth about half the wall's) and write its `Openness` from the door's script as the leaf swings; the leaf itself is a
-  collider with its own `AudioOccluder`. A navigation door (M73's `NavPassage`) is a separate component on the same
-  frame.
+  collider with its own `AudioOccluder`.
 - **Subtitles read the model in `OnFixedUpdate`.** `Audio.GetAudibility(speaker)` is the path's gain times the
   speaker's distance law, 0 to 1; it reads the simulation's transforms and the physics world, so it is the same in
   every configuration provided the listener is simulation state too: an `AudioListener` on an entity moved only in the
@@ -222,6 +221,8 @@ return NinthBell
 - One reverb: two zones in different places never echo at once; the listener hears only where it stands.
 - A listener inside a collider is muffled by it: the source's and the listener's own colliders are left out, a
   player's body round a camera is not. Keep the `AudioListener` outside colliders, or pass `listener`.
+- A one-shot names no entity, so no collider is its own: a creak played at the door leaf's centre is muffled by the
+  leaf. Play it a few centimetres in front of the surface.
 - A portal's width and height are drawn, never heard: a doorway and a keyhole carry sound alike, as `Openness` says.
 - Preset materials are engine constants a listening check may retune: a replay whose subtitles hear through a preset
   re-records after a retune; a `Custom` occluder's and `LayerMaterials`' values are the game's own.

@@ -31,18 +31,18 @@ namespace Engine {
 
 		constexpr double Unreached = std::numeric_limits<double>::infinity();
 
-		// ComputeAudioPropagation's memo of one listener side (AudioPropagation.h), in the scene's registry context: its key
-		// (the tick, the scene's revisions, a copy of the model, the listener point, the poses' rule) and the graph it built,
-		// whose model back-reference is the memo's own copy.
+		// ComputeAudioPropagation's memo of one listener side at the simulation poses (AudioPropagation.h), in the scene's
+		// registry context: its key (the tick, the scene's revision, structure revision and Transform write count, a copy of
+		// the model, the listener point) and the graph it built, whose model back-reference is the memo's own copy.
 		struct PropagationMemo
 		{
 			bool Built = false;
 			uint64_t Tick = 0;
 			uint64_t Revision = 0;
 			uint64_t StructureRevision = 0;
+			uint64_t TransformWrites = 0;
 			AudioOcclusionModel Model{};
 			glm::vec3 Listener{ 0.0f };
-			AudioPoseRule Poses = AudioPoseRule::Simulation;
 			AudioPropagationGraph Graph;
 		};
 
@@ -382,22 +382,32 @@ namespace Engine {
 	Result<AudioPropagation> ComputeAudioPropagation(Scene& scene, const PhysicsSystem& physics, const AudioOcclusionModel& model,
 		const AudioPropagationRequest& request)
 	{
+		// The W72.3 review's finding 1: the heard poses read the interpolation alpha and the previous poses, which the memo's
+		// key does not follow, so a Heard request builds a graph of its own.
+		if (request.Poses != AudioPoseRule::Simulation)
+		{
+			AudioPropagationGraph graph;
+			graph.Build(scene, model, request.To, request.Poses);
+			return graph.Compute(physics, request.From, request.IgnoredEntities);
+		}
 		entt::registry& registry = scene.GetRegistry();
 		Utils::PropagationMemo* memo = registry.ctx().find<Utils::PropagationMemo>();
 		if (memo == nullptr)
 			memo = &registry.ctx().emplace<Utils::PropagationMemo>();
+		// The Transform write count follows the physics' direct writes (the step's write-back, MoveKinematic, Teleport),
+		// which move no revision.
 		const bool current = memo->Built && memo->Tick == request.Tick && memo->Revision == scene.GetRevision()
-			&& memo->StructureRevision == scene.GetStructureRevision() && memo->Model == model && memo->Listener == request.To
-			&& memo->Poses == request.Poses;
+			&& memo->StructureRevision == scene.GetStructureRevision() && memo->TransformWrites == scene.GetTransformWriteCount()
+			&& memo->Model == model && memo->Listener == request.To;
 		if (!current)
 		{
 			memo->Tick = request.Tick;
 			memo->Revision = scene.GetRevision();
 			memo->StructureRevision = scene.GetStructureRevision();
+			memo->TransformWrites = scene.GetTransformWriteCount();
 			memo->Model = model;
 			memo->Listener = request.To;
-			memo->Poses = request.Poses;
-			memo->Graph.Build(scene, memo->Model, request.To, request.Poses);
+			memo->Graph.Build(scene, memo->Model, request.To, AudioPoseRule::Simulation);
 			memo->Built = true;
 		}
 		return memo->Graph.Compute(physics, request.From, request.IgnoredEntities);

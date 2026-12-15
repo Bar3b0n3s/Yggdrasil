@@ -9,6 +9,7 @@
 #include "Engine/Core/Jobs/JobSystem.h"
 #include "Engine/Core/Jobs/MainThreadQueue.h"
 #include "Engine/Core/VirtualFileSystem.h"
+#include "Engine/Physics/PhysicsTypes.h"
 #include "Engine/Scene/Components/AudioListenerComponent.h"
 #include "Engine/Scene/Components/AudioOccluderComponent.h"
 #include "Engine/Scene/Components/AudioOcclusionComponent.h"
@@ -1932,6 +1933,78 @@ namespace Engine {
 			REQUIRE(switched.has_value());
 			CHECK(engine.GetVoiceInfo(*switched)->Settings.Gain == 0.5f);
 			CHECK_FALSE(system.GetVoiceOcclusion(*clear).has_value());
+		}
+
+		// M72 (the W72.3 record's departure (b), the W72.3 review's finding 2): a source's start carries its propagation in its
+		// description, as a one-shot's does, so its first frame is muffled before any Update refreshes it.
+		TEST_CASE("AudioSystem: an occluded source starts muffled, before its first frame plays")
+		{
+			AudioSceneFixture fixture;
+			const AssetHandle clip = fixture.AddToneClip(0xa206, 2.0);
+			AddTwoRooms(fixture, 3.0f);
+			Entity talker = fixture.AddSource("Talker", clip, glm::vec3(0.0f, 1.0f, 10.0f));
+			talker.AddComponent<AudioSourceEffectsComponent>(AudioSourceEffectsComponent{ .LowPass = 2000.0f });
+			static_cast<void>(fixture.AddSource("Later", clip, glm::vec3(1.0f, 1.0f, 10.0f), false));
+			Scope<PlaySession> session = fixture.StartPhysicsSession();
+			Scene& scene = session->GetScene();
+			AudioOcclusionModel model;
+			model.Enabled = true;
+			AudioSystem system(scene, fixture.GetSpecification(*session, model));
+
+			// PlayOnStart: muffled as Start plays it, before any Update.
+			system.Start();
+			AudioVoiceInfo info = GetSourceInfo(scene, system, "Talker");
+			CHECK(info.Settings.Gain == 0.5f);
+			CHECK(info.Settings.Filter.LowPass == 800.0f);
+			REQUIRE(system.GetVoiceOcclusion(info.Voice).has_value());
+			CHECK(system.GetVoiceOcclusion(info.Voice)->Direct);
+			// A later Play, between two Updates: muffled as it starts too.
+			REQUIRE(system.Play(FindInScene(scene, "Later")).has_value());
+			info = GetSourceInfo(scene, system, "Later");
+			CHECK(info.Settings.Gain == 0.5f);
+			CHECK(info.Settings.Filter.LowPass == 800.0f);
+		}
+
+		// M72 (the W72.3 record's departure (c), the W72.3 review's finding 2): a propagation the cast refuses (a point beyond
+		// MaxPhysicsCoordinate) leaves its voice as it would play unoccluded, and warns once per system, never every frame.
+		TEST_CASE("AudioSystem: a voice whose propagation fails plays unoccluded with one warning")
+		{
+			AudioSceneFixture fixture;
+			AudioEngine& engine = fixture.GetEngine();
+			const AssetHandle clip = fixture.AddToneClip(0xa207, 2.0);
+			Entity listener = fixture.AddListener();
+			listener.Patch<TransformComponent>([](TransformComponent& transform)
+			{
+				transform.Translation = glm::vec3(MaxPhysicsCoordinate - 100.0f, 1.0f, 0.0f);
+			});
+			Scope<PlaySession> session = fixture.StartPhysicsSession();
+			Scene& scene = session->GetScene();
+			AudioOcclusionModel model;
+			model.Enabled = true;
+			model.MaxDistance = 2000.0f;
+			AudioSystem system(scene, fixture.GetSpecification(*session, model));
+			system.Start();
+			fixture.Frame(scene, system);
+
+			const Test::ExpectLog warned(LogLevel::Warn, "its propagation failed");
+			// Finite, within MaxDistance of the listener, beyond the cast's range.
+			const glm::vec3 beyond(MaxPhysicsCoordinate + 100.0f, 1.0f, 0.0f);
+			const Result<AudioVoiceHandle> first = system.PlayOneShot(clip, beyond);
+			const Result<AudioVoiceHandle> second = system.PlayOneShot(clip, beyond);
+			REQUIRE(first.has_value());
+			REQUIRE(second.has_value());
+			for (uint32_t tick = 0; tick < 3; ++tick)
+				fixture.Frame(scene, system);
+			for (const AudioVoiceHandle voice : { *first, *second })
+			{
+				const Result<AudioVoiceInfo> info = engine.GetVoiceInfo(voice);
+				REQUIRE(info.has_value());
+				CHECK(info->Settings.Gain == 1.0f);
+				CHECK(info->Settings.Filter.LowPass == 0.0f);
+				CHECK(info->Transform.Position == beyond);
+				CHECK_FALSE(system.GetVoiceOcclusion(voice).has_value());
+			}
+			CHECK(warned.GetMatchCount() == 1);
 		}
 
 		// M72 (decision 3E, AudioOcclusion; decision 4.2: the switch off by default).
