@@ -222,6 +222,10 @@ namespace Engine {
 			const std::optional<PhysicsOverlapHit> owner = m_State->ResolveHit(crossing.Body, crossing.Collider);
 			if (!owner.has_value())
 				continue;
+			// The W72.2 review's finding 1: an ignored entity's own colliders never occlude it, also where they are part of an
+			// ancestor's body (a collider child of a RigidBody, or gathered into a parent's static body), which owns them.
+			if (std::ranges::find(ignoredEntities, owner->Entity) != ignoredEntities.end())
+				continue;
 			const uint32_t crossings = std::max(crossing.Forward, crossing.Backward);
 			const auto same = std::find_if(hits.begin(), hits.end(), [&owner, &crossing](const PhysicsOcclusionHit& hit)
 			{

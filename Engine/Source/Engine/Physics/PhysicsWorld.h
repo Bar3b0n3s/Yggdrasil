@@ -354,8 +354,9 @@ namespace Engine {
 		// M72 (decision 3F): the colliders between `from` and `to` (finite points, asserted) for sound through walls: two
 		// CastRays with Jolt's default settings (back faces of triangles ignored, convex shapes solid), from -> to and to ->
 		// from, every hit collected; sensors, character bodies, layers outside the filter's and its ignored bodies are not
-		// seen. One entry per (body, collider) crossed, with its front-face hits each way, sorted by body handle then
-		// collider; empty when the points are equal.
+		// seen. One entry per (body, collider) crossed, with its front-face crossings each way (the hits of one collider
+		// within 0.1 mm of each other along the ray counted once: a ray through an edge or vertex its triangles share
+		// pierces one surface), sorted by body handle then collider; empty when the points are equal.
 		[[nodiscard]] std::vector<PhysicsOcclusionCrossing> CastOcclusion(const glm::vec3& from, const glm::vec3& to, const PhysicsOcclusionFilter& filter) const;
 
 		// --- Stepping (§9.3) ------------------------------------------------------------------------------------------

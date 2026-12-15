@@ -6,6 +6,7 @@
 #include "Engine/Scene/AudioPropagation.h"
 #include "Engine/Scene/Components/AudioOccluderComponent.h"
 #include "Engine/Scene/Components/AudioPortalComponent.h"
+#include "Engine/Scene/Components/FoliageComponent.h"
 #include "Engine/Scene/Components/RuntimeComponents.h"
 #include "Engine/Scene/Entity.h"
 #include "Engine/Scene/PhysicsComposition.h"
@@ -72,6 +73,12 @@ namespace Engine {
 				used.insert(plan.Owner);
 			}
 		}
+		// A Foliage's instance bodies (M49), which the session makes per cell and ComposePhysicsBodies never plans, name its
+		// entity as both collider and body, so the occlusion model reads the Foliage's AudioOccluder (the W72.2 review's finding 2).
+		std::vector<entt::entity> foliages;
+		scene.CollectCanonical<FoliageComponent>(foliages);
+		for (const entt::entity handle : foliages)
+			used.insert(ConstEntity(handle, &scene).GetUUID());
 		scene.CollectCanonical<AudioOccluderComponent>(handles);
 		for (const entt::entity handle : handles)
 		{
@@ -81,11 +88,11 @@ namespace Engine {
 			issues.push_back(AudioOcclusionSceneIssue{ .Code = std::string(AudioOccluderNoColliderCode),
 				.Entity = entity.GetUUID(),
 				.Component = "AudioOccluder",
-				.Message = std::format("the AudioOccluder of '{}' names no collider: the entity holds no solid collider of a body the scene creates "
-									   "and is no such body's entity, so no sound is muffled by it",
+				.Message = std::format("the AudioOccluder of '{}' names no collider: the entity holds no solid collider of a body the scene creates, "
+									   "is no such body's entity and holds no Foliage, so no sound is muffled by it",
 					scene.GetEntityPath(entity)),
-				.Hint = "put the AudioOccluder on the wall's collider entity or on its body's entity (a RigidBody, or a static collider), or "
-						"remove it" });
+				.Hint = "put the AudioOccluder on the wall's collider entity, on its body's entity (a RigidBody, or a static collider) or on a "
+						"Foliage's entity, or give its entity a solid collider" });
 		}
 
 		std::sort(issues.begin(), issues.end(), [](const AudioOcclusionSceneIssue& a, const AudioOcclusionSceneIssue& b)

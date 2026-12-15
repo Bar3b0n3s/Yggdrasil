@@ -3,8 +3,11 @@
 #include "Engine/Asset/AssetHandle.h"
 #include "Engine/Audio/AudioEngine.h"
 #include "Engine/Core/Base.h"
+#include "Engine/Scene/AudioPropagation.h"
 
 #include <glm/glm.hpp>
+
+#include <optional>
 
 // The runtime component of an AudioSource during play (Architecture §5.3 "AudioSourceRuntime", §10.2): what
 // Scene/AudioSystem keeps per source entity of its scene. Runtime-only like the components of RuntimeComponents.h (never
@@ -22,8 +25,12 @@ namespace Engine {
 		AudioVoiceHandle Voice{};
 		// The AudioSource Clip the voice was started for: a different Clip restarts a playing voice with the new clip.
 		AssetHandle Clip{};
-		// The settings last given to the voice (PlayVoice or SetVoiceSettings), so Update sends only changes.
+		// The settings last given to the voice (PlayVoice or SetVoiceSettings), so Update sends only changes; M72: with its
+		// occlusion applied (AudioSystem.h "Occlusion").
 		AudioVoiceSettings Settings{};
+		// M72 (Docs/Decisions/0096-m72-sound-through-walls-and-group-pitch.md decision 3G): the propagation the voice plays, as
+		// its start or the last Update's occlusion pass computed it; nullopt while it is not occluded.
+		std::optional<AudioPropagation> Occlusion{};
 		// AudioSystem::Pause (script level): the voice stays paused across the session's SetPaused(false) until Resume or Play.
 		bool Paused = false;
 		// The entity was effectively enabled at the last Start, Update or Play. False for a source the system has not seen

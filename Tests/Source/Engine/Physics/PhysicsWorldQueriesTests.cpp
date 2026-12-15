@@ -423,6 +423,11 @@ namespace Engine {
 				{ .Body = *closed, .Collider = 5, .LayerIndex = 0, .Forward = 1, .Backward = 1 },
 			};
 			CHECK(crossings == expected);
+			// The W72.2 review's finding 3: through the quad's and the closed box's centres, across the edges their triangles
+			// share, each is still one crossing.
+			const std::vector<PhysicsOcclusionCrossing> centred =
+				world->CastOcclusion(glm::vec3(-5.0f, 0.0f, 0.0f), glm::vec3(5.0f, 0.0f, 0.0f), { .IgnoreBodies = { ignored, BodyHandle() } });
+			CHECK(centred == expected);
 
 			// The layer mask leaves the Track box out; without an ignored body the first box counts; the reversed cast swaps
 			// the counts; equal points cast nothing.

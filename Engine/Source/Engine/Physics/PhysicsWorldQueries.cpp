@@ -349,19 +349,31 @@ namespace Engine {
 			std::array<JPH::BodyID, 2> m_Ignored{};
 		};
 
-		// Collects every ray hit's body and sub-shape, in Jolt's order.
+		// One ray hit of an occlusion cast: its body, sub-shape and fraction along the ray.
+		struct OcclusionRayHit
+		{
+			JPH::BodyID Body{};
+			JPH::SubShapeID SubShape{};
+			float Fraction = 0.0f;
+		};
+
+		// Collects every ray hit's body, sub-shape and fraction, in Jolt's order.
 		class OcclusionRayCollector final : public JPH::CastRayCollector
 		{
 		public:
 			void AddHit(const JPH::RayCastResult& result) override
 			{
-				m_Hits.emplace_back(result.mBodyID, result.mSubShapeID2);
+				m_Hits.push_back(OcclusionRayHit{ .Body = result.mBodyID, .SubShape = result.mSubShapeID2, .Fraction = result.mFraction });
 			}
 
-			[[nodiscard]] const std::vector<std::pair<JPH::BodyID, JPH::SubShapeID>>& GetHits() const { return m_Hits; }
+			[[nodiscard]] const std::vector<OcclusionRayHit>& GetHits() const { return m_Hits; }
 		private:
-			std::vector<std::pair<JPH::BodyID, JPH::SubShapeID>> m_Hits;
+			std::vector<OcclusionRayHit> m_Hits;
 		};
+
+		// How close, in metres along a ray, two hits of one collider are one crossing (the W72.2 review's finding 3: a ray
+		// through an edge two triangles share hits both, Jolt's ray-triangle test being inclusive).
+		constexpr double OcclusionCrossingTolerance = 1.0e-4;
 
 	}
 
@@ -573,24 +585,48 @@ namespace Engine {
 		const Utils::OcclusionObjectLayerFilter objectLayers(filter.Layers, state.Specification.Layers.GetLayerCount());
 		const Utils::OcclusionBodyFilter bodies(filter);
 		std::vector<PhysicsOcclusionCrossing> crossings;
-		const auto cast = [&state, &broadPhaseLayers, &objectLayers, &bodies, &crossings, this](const glm::vec3& origin, const glm::vec3& target, bool forward)
+		// One direction's front-face crossings: per (body, collider), its hits counted once per surface pierced, hits closer
+		// than OcclusionCrossingTolerance along the ray being one (the triangles meeting at an edge the ray passes through).
+		struct ColliderHit
+		{
+			BodyHandle Body{};
+			uint32_t Collider = 0;
+			JPH::BodyID Id{};
+			float Fraction = 0.0f;
+		};
+		std::vector<ColliderHit> hits;
+		const auto cast = [&state, &broadPhaseLayers, &objectLayers, &bodies, &crossings, &hits, this](const glm::vec3& origin, const glm::vec3& target, bool forward)
 		{
 			const JPH::RRayCast ray(Detail::ToJolt(origin), Detail::ToJolt(target - origin));
 			Utils::OcclusionRayCollector collector;
 			state.System->GetNarrowPhaseQuery().CastRay(ray, JPH::RayCastSettings(), collector, broadPhaseLayers, objectLayers, bodies);
-			for (const auto& [bodyId, subShape] : collector.GetHits())
+			hits.clear();
+			for (const Utils::OcclusionRayHit& hit : collector.GetHits())
 			{
-				const BodyHandle body(bodyId.GetIndexAndSequenceNumber());
+				const BodyHandle body(hit.Body.GetIndexAndSequenceNumber());
 				const Ref<const PhysicsShape> shape = GetShape(body);
-				const uint32_t collider = shape != nullptr ? State::ResolveColliderUserData(*shape, subShape.GetValue()) : 0;
-				auto found = std::find_if(crossings.begin(), crossings.end(), [body, collider](const PhysicsOcclusionCrossing& crossing)
+				const uint32_t collider = shape != nullptr ? State::ResolveColliderUserData(*shape, hit.SubShape.GetValue()) : 0;
+				hits.push_back(ColliderHit{ .Body = body, .Collider = collider, .Id = hit.Body, .Fraction = hit.Fraction });
+			}
+			std::sort(hits.begin(), hits.end(), [](const ColliderHit& a, const ColliderHit& b)
+			{
+				return std::tie(a.Body, a.Collider, a.Fraction) < std::tie(b.Body, b.Collider, b.Fraction);
+			});
+			const double tolerance = Utils::OcclusionCrossingTolerance / static_cast<double>(glm::length(target - origin));
+			for (size_t index = 0; index < hits.size(); ++index)
+			{
+				const ColliderHit& hit = hits[index];
+				const bool sameCollider = index > 0 && hits[index - 1].Body == hit.Body && hits[index - 1].Collider == hit.Collider;
+				if (sameCollider && static_cast<double>(hit.Fraction) - static_cast<double>(hits[index - 1].Fraction) < tolerance)
+					continue;
+				auto found = std::find_if(crossings.begin(), crossings.end(), [&hit](const PhysicsOcclusionCrossing& crossing)
 				{
-					return crossing.Body == body && crossing.Collider == collider;
+					return crossing.Body == hit.Body && crossing.Collider == hit.Collider;
 				});
 				if (found == crossings.end())
 				{
-					const auto objectLayer = static_cast<PhysicsObjectLayer>(state.System->GetBodyInterfaceNoLock().GetObjectLayer(bodyId));
-					crossings.push_back(PhysicsOcclusionCrossing{ .Body = body, .Collider = collider, .LayerIndex = GetPhysicsLayerIndex(objectLayer) });
+					const auto objectLayer = static_cast<PhysicsObjectLayer>(state.System->GetBodyInterfaceNoLock().GetObjectLayer(hit.Id));
+					crossings.push_back(PhysicsOcclusionCrossing{ .Body = hit.Body, .Collider = hit.Collider, .LayerIndex = GetPhysicsLayerIndex(objectLayer) });
 					found = std::prev(crossings.end());
 				}
 				++(forward ? found->Forward : found->Backward);

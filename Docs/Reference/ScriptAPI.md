@@ -194,7 +194,7 @@ All modes; Runtime|Test; pure/read.
 
 `(from: Entity | vector, to: vector?) -> AudioPropagation`
 
-How a sound at from (an Entity's simulation position, its own body left out, or a point) reaches to (nil: the listener, the primary AudioListener's entity, else the primary camera's, at its simulation position): straight through the physics colliders between, each muffling by its AudioOccluder, its layer's material or the project's Audio.Occlusion.Default, or round through open AudioPortals from AudioRoom to AudioRoom, whichever is louder. It reads the simulation's transforms and the physics world as the last step left it, so called from OnFixedUpdate it is the same in every configuration and frame rate, provided the listener is simulation state too (an AudioListener moved only in the fixed step, or the player's position passed as to). It describes the project's model whether or not voices are occluded (Audio.Occlusion.Enabled). Works without an audio engine; raises for a point that is not finite or out of the physics range, and "audio is unavailable" outside a play session.
+How a sound at from (an Entity's simulation position, its own colliders left out, or a point) reaches to (nil: the listener, the primary AudioListener's entity, else the primary camera's, at its simulation position): straight through the physics colliders between, each muffling by its AudioOccluder, its layer's material or the project's Audio.Occlusion.Default, or round through open AudioPortals from AudioRoom to AudioRoom, whichever is louder. It reads the simulation's transforms and the physics world as the last step left it, so called from OnFixedUpdate it is the same in every configuration and frame rate, provided the listener is simulation state too (an AudioListener moved only in the fixed step, or the player's position passed as to). The from entity's and the listener's own colliders never occlude them, but any other entity's does, the one a point lies inside included (a listener camera inside its player's body: keep the AudioListener outside colliders, or pass to). It describes the project's model whether or not voices are occluded (Audio.Occlusion.Enabled). Works without an audio engine; raises for a point that is not finite or out of the physics range, and "audio is unavailable" outside a play session.
 
 All modes; Runtime|Test; pure/read.
 
@@ -210,7 +210,7 @@ All modes; Runtime|Test; mutates.
 
 `(clip: AssetRef, position: vector?, volume: number?, group: AudioGroup?, options: OneShotOptions?) -> ()`
 
-Play a non-spatial one-shot when position is nil, otherwise spatial; volume defaults 1 and group Sfx; options sets its pitch, filter and reverb send (the bell's last stroke slow and low: {Pitch = 0.5}). At most 1024 one-shots start per frame; a later call in the frame raises an error. Raises for an unknown option or one out of range. A play session without audio (a test run's discovery of its suites) checks the call and plays nothing.
+Play a non-spatial one-shot when position is nil, otherwise spatial; volume defaults 1 and group Sfx; options sets its pitch, occlusion, filter and reverb send (the bell's last stroke slow and low: {Pitch = 0.5}; a chime heard through the inn's walls: {Occluded = true}). At most 1024 one-shots start per frame; a later call in the frame raises an error. Raises for an unknown option or one out of range. A play session without audio (a test run's discovery of its suites) checks the call and plays nothing.
 
 All modes; Runtime|Test; mutates.
 
@@ -1560,7 +1560,7 @@ All modes; Test; pure/read.
 
 `(entity: Entity) -> TestAudioSource?`
 
-Returns the voice of entity's AudioSource now, or nil without one (not playing, a once-played clip that ended, no AudioSource): Voice, the engine's voice handle as 16 hexadecimal digits; CursorFrames and LengthFrames, its position and length in its clip's frames; StartFrame, the frame it started at (AudioSourceEffects' StartOffset or RandomStartOffset, or AudioSource:Play's offset); LowPass and HighPass, its filter's cutoffs in Hz (0 off); Send, its reverb send. Deterministic, since a test run owns audio time; gameplay never reads a playback position. Test suites only.
+Returns the voice of entity's AudioSource now, or nil without one (not playing, a once-played clip that ended, no AudioSource): Voice, the engine's voice handle as 16 hexadecimal digits; CursorFrames and LengthFrames, its position and length in its clip's frames; StartFrame, the frame it started at (AudioSourceEffects' StartOffset or RandomStartOffset, or AudioSource:Play's offset); LowPass and HighPass, its filter's cutoffs in Hz (0 off); Send, its reverb send; Pitch, its pitch times its group's; Gain and the Occlusion fields, what sound through walls makes of it (TestAudioSource). Deterministic, since a test run owns audio time; gameplay never reads a playback position. Test suites only.
 
 All modes; Test; pure/read.
 
@@ -11702,9 +11702,9 @@ A walk along the navigation surface: Clear when nothing blocks it, Point where i
 
 ## OneShotOptions
 
-`{Pitch: number?, LowPass: number?, HighPass: number?, Send: number?}`
+`{Pitch: number?, Occluded: boolean?, LowPass: number?, HighPass: number?, Send: number?}`
 
-Audio.PlayOneShot's options: Pitch, a multiplier of the clip's speed (at least 0.01; default 1; played at its pitch times its group's, at most 16, as an AudioSource's Pitch); LowPass and HighPass, the one-shot's own filter cutoffs in Hz (10 to 20000; nil or 0 is off); Send, its reverb send, a multiplier of its group's (0 to 4; default 1). No other key is accepted.
+Audio.PlayOneShot's options: Pitch, a multiplier of the clip's speed (at least 0.01; default 1; played at its pitch times its group's, at most 16, as an AudioSource's Pitch); Occluded, whether a spatial one-shot is heard through walls and rooms as Audio.GetPropagation describes (default nil: the project's Audio.Occlusion.Enabled); LowPass and HighPass, the one-shot's own filter cutoffs in Hz (10 to 20000; nil or 0 is off; occlusion muffles further); Send, its reverb send, a multiplier of its group's (0 to 4; default 1). No other key is accepted.
 
 ## PerformanceStats
 
@@ -11756,9 +11756,9 @@ Stereo RMS and absolute peak of the requested simulation sample interval.
 
 ## TestAudioSource
 
-`{Voice: string, CursorFrames: number, LengthFrames: number, StartFrame: number, LowPass: number, HighPass: number, Send: number, Pitch: number}`
+`{Voice: string, CursorFrames: number, LengthFrames: number, StartFrame: number, LowPass: number, HighPass: number, Send: number, Pitch: number, Gain: number, OcclusionLowPass: number, OcclusionDistance: number, OcclusionPortal: Entity?}`
 
-An AudioSource's voice now: its engine handle as 16 hexadecimal digits, its position and length and the frame it started at, in its clip's frames, its filter's cutoffs (Hz, 0 off) and reverb send, and the pitch it plays at (its own times its group's, Audio.SetGroupPitch's ramp included).
+An AudioSource's voice now: its engine handle as 16 hexadecimal digits, its position and length and the frame it started at, in its clip's frames, its filter's cutoffs (Hz, 0 off; an occluded voice's low-pass the lower of its own and its occlusion's) and reverb send, the pitch it plays at (its own times its group's, Audio.SetGroupPitch's ramp included), its gain (the level occlusion lets through, 0 to 1; 1 unoccluded) and, while it is occluded, the low-pass its occlusion muffles it to (Hz, 0 none), the length of the path it is heard along (metres) and the AudioPortal that path enters the listener's room through (nil for the direct path); 0, 0 and nil while it is not occluded.
 
 ## TestCaseOptions
 

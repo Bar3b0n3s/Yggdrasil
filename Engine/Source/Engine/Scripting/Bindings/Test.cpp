@@ -9,6 +9,7 @@
 #include "Engine/Core/Utf8.h"
 #include "Engine/Platform/Input/KeyCodes.h"
 #include "Engine/Reflection/EnumInfo.h"
+#include "Engine/Scene/AudioPropagation.h"
 #include "Engine/Scene/AudioSystem.h"
 #include "Engine/Scene/Components/AnimationPoseComponent.h"
 #include "Engine/Scene/DecalSets.h"
@@ -481,7 +482,7 @@ namespace Engine {
 				Lua::PushNil(call);
 				return 1;
 			}
-			lua_createtable(call.State, 0, 8);
+			lua_createtable(call.State, 0, 12);
 			Lua::PushString(call, std::format("{:016x}", info->Voice.GetValue()));
 			lua_setfield(call.State, -2, "Voice");
 			Lua::Push(call, static_cast<double>(info->CursorFrames));
@@ -499,6 +500,20 @@ namespace Engine {
 			// M72 (Docs/Decisions/0096-m72-sound-through-walls-and-group-pitch.md decision 3I): its pitch times its group's.
 			Lua::Push(call, info->EffectivePitch);
 			lua_setfield(call.State, -2, "Pitch");
+			// M72 (decision 3I): its gain and the occlusion it plays (AudioSystem::GetVoiceOcclusion; none: no low-pass, distance
+			// 0, no portal).
+			Lua::Push(call, info->Settings.Gain);
+			lua_setfield(call.State, -2, "Gain");
+			const std::optional<AudioPropagation> occlusion = audio->GetVoiceOcclusion(info->Voice);
+			Lua::Push(call, occlusion.has_value() ? occlusion->LowPass : 0.0f);
+			lua_setfield(call.State, -2, "OcclusionLowPass");
+			Lua::Push(call, occlusion.has_value() ? occlusion->Distance : 0.0f);
+			lua_setfield(call.State, -2, "OcclusionDistance");
+			if (occlusion.has_value() && occlusion->Portal.IsValid())
+			{
+				Lua::Push(call, ScriptEntityIdentity{ occlusion->Portal, host.GetSceneGeneration() });
+				lua_setfield(call.State, -2, "OcclusionPortal");
+			}
 			return 1;
 		}
 
@@ -762,10 +777,14 @@ namespace Engine {
 				"while InIntro), its level and the music voices still fading out."));
 			// M56 (Docs/Decisions/0076-m56-audio-effects-and-ambience.md decision 3H).
 			ENGINE_TRY(api.RegisterAlias("TestAudioSource",
-				"{Voice: string, CursorFrames: number, LengthFrames: number, StartFrame: number, LowPass: number, HighPass: number, Send: number, Pitch: number}",
+				"{Voice: string, CursorFrames: number, LengthFrames: number, StartFrame: number, LowPass: number, HighPass: number, Send: number, "
+				"Pitch: number, Gain: number, OcclusionLowPass: number, OcclusionDistance: number, OcclusionPortal: Entity?}",
 				"An AudioSource's voice now: its engine handle as 16 hexadecimal digits, its position and length and the frame it started at, "
-				"in its clip's frames, its filter's cutoffs (Hz, 0 off) and reverb send, and the pitch it plays at (its own times its "
-				"group's, Audio.SetGroupPitch's ramp included)."));
+				"in its clip's frames, its filter's cutoffs (Hz, 0 off; an occluded voice's low-pass the lower of its own and its "
+				"occlusion's) and reverb send, the pitch it plays at (its own times its group's, Audio.SetGroupPitch's ramp included), its "
+				"gain (the level occlusion lets through, 0 to 1; 1 unoccluded) and, while it is occluded, the low-pass its occlusion "
+				"muffles it to (Hz, 0 none), the length of the path it is heard along (metres) and the AudioPortal that path enters the "
+				"listener's room through (nil for the direct path); 0, 0 and nil while it is not occluded."));
 			ENGINE_TRY(api.RegisterAlias("TestReverb", "{RoomSize: number, Damping: number, Width: number, Wet: number}",
 				"The listener's reverb as the last AudioUpdate phase blended it from the scene's AudioReverbZones."));
 			ENGINE_TRY(api.RegisterAlias("ScriptError", "{id: number, kind: string, script: string, line: number, column: number, message: string, callback: string, entity: string, entityName: string, tick: number, count: number, jsonPointer: string, traceback: {{script: string, line: number, [\"function\"]: string}}}", "Owned script diagnostic with exclusive occurrence cursor."));
@@ -883,8 +902,9 @@ namespace Engine {
 					"Returns the voice of entity's AudioSource now, or nil without one (not playing, a once-played clip that ended, no "
 					"AudioSource): Voice, the engine's voice handle as 16 hexadecimal digits; CursorFrames and LengthFrames, its position and "
 					"length in its clip's frames; StartFrame, the frame it started at (AudioSourceEffects' StartOffset or RandomStartOffset, or "
-					"AudioSource:Play's offset); LowPass and HighPass, its filter's cutoffs in Hz (0 off); Send, its reverb send. Deterministic, "
-					"since a test run owns audio time; gameplay never reads a playback position. Test suites only.",
+					"AudioSource:Play's offset); LowPass and HighPass, its filter's cutoffs in Hz (0 off); Send, its reverb send; Pitch, its "
+					"pitch times its group's; Gain and the Occlusion fields, what sound through walls makes of it (TestAudioSource). "
+					"Deterministic, since a test run owns audio time; gameplay never reads a playback position. Test suites only.",
 					pure)
 				.Function("GetReverb", Utils::GetReverb, "() -> TestReverb?",
 					"Returns the listener's reverb as the last AudioUpdate phase blended it from the scene's AudioReverbZones at the "

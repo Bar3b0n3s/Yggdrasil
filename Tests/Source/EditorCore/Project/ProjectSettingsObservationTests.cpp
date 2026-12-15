@@ -8,9 +8,12 @@
 #include "EditorCore/Play/EditorPlayController.h"
 #include "EditorCore/Project/ProjectValidator.h"
 #include "Engine/App/ProjectSettingsApplication.h"
+#include "Engine/Asset/BuiltinAssets.h"
 #include "Engine/AssetPipeline/EditorAssetManager.h"
+#include "Engine/Audio/AudioEngine.h"
 #include "Engine/Core/FileSystem.h"
 #include "Engine/Core/Json/JsonReader.h"
+#include "Engine/Core/VirtualFileSystem.h"
 #include "Engine/Physics/PhysicsLayers.h"
 #include "Engine/Platform/Events.h"
 #include "Engine/Platform/Input/InputActionMap.h"
@@ -19,6 +22,8 @@
 #include "Engine/Project/ProjectSettings.h"
 #include "Engine/Reflection/TypeRegistry.h"
 #include "Engine/Renderer/RenderSnapshot.h"
+#include "Engine/Scene/AudioPropagation.h"
+#include "Engine/Scene/AudioSystem.h"
 #include "Engine/Scene/Components/UiButtonComponent.h"
 #include "Engine/Scene/Components/UiCanvasComponent.h"
 #include "Engine/Scene/Components/UiImageComponent.h"
@@ -35,7 +40,6 @@
 #include "Engine/Scripting/TrackingAllocator.h"
 #include "Engine/Session/PlayInput.h"
 #include "Engine/Session/PlaySession.h"
-#include "Engine/Scene/AudioPropagation.h"
 #include "Support/AutomationTestClient.h"
 #include "Support/DefaultFields.h"
 #include "Support/EditorTestFixture.h"
@@ -375,7 +379,18 @@ namespace Engine {
 			REQUIRE(audio.LayerMaterials.contains("Track"));
 			const AudioMaterialSettings& trackMaterial = audio.LayerMaterials.at("Track");
 			const std::optional<AudioMaterial>& track = occlusion->LayerMaterials[2];
-			observe("/Audio/Occlusion/Enabled", occlusion->Enabled && audio.Enabled);
+			// Enabled through an occluded voice: an AudioSystem over the session's scene, with its physics and model, occludes a
+			// spatial one-shot that names no Occluded option because the project's switch is on.
+			{
+				VirtualFileSystem vfs;
+				Result<Scope<AudioEngine>> audioEngine = AudioEngine::Create({ .Device = AudioDeviceKind::None, .Decoding = AudioDecoding::Deterministic }, vfs);
+				REQUIRE_MESSAGE(audioEngine.has_value(), audioEngine.error().ToString());
+				AudioSystem voices(session->GetScene(),
+					AudioSystemSpecification{ .Audio = audioEngine->get(), .Assets = &editor.GetAssets(), .Physics = &session->GetPhysics(), .Occlusion = occlusion });
+				const Result<AudioVoiceHandle> voice = voices.PlayOneShot(BuiltinAssetHandles::SilentClip, glm::vec3(0.0f, 1.0f, 0.0f));
+				REQUIRE_MESSAGE(voice.has_value(), voice.error().ToString());
+				observe("/Audio/Occlusion/Enabled", occlusion->Enabled && audio.Enabled && voices.GetVoiceOcclusion(*voice).has_value());
+			}
 			observe("/Audio/Occlusion/Layers", audio.Layers == std::vector<std::string>{ "Default", "Track" } && occlusion->LayerMask == ((1u << 0) | (1u << 2)));
 			observe("/Audio/Occlusion/Default/Transmission", occlusion->Default.Transmission == audio.Default.Transmission);
 			observe("/Audio/Occlusion/Default/LowPass", occlusion->Default.LowPass == audio.Default.LowPass);

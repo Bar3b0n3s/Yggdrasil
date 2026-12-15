@@ -3,14 +3,15 @@
 
 #include "EditorCore/Commands/ProjectSettingsCommand.h"
 #include "EditorCore/Commands/SceneEdit.h"
-#include "Engine/Core/Json/JsonReader.h"
 #include "EditorCore/EditorContext.h"
+#include "Engine/Core/Json/JsonReader.h"
 #include "Engine/Physics/PhysicsLayers.h"
 #include "Engine/Scene/AudioOcclusionValidation.h"
 #include "Engine/Scene/Components/AudioOccluderComponent.h"
 #include "Engine/Scene/Components/AudioPortalComponent.h"
 #include "Engine/Scene/Components/AudioRoomComponent.h"
 #include "Engine/Scene/Components/BoxColliderComponent.h"
+#include "Engine/Scene/Components/FoliageComponent.h"
 #include "Engine/Scene/Components/RigidBodyComponent.h"
 #include "Engine/Scene/Components/TransformComponent.h"
 #include "Engine/Scene/Entity.h"
@@ -66,19 +67,16 @@ namespace Engine {
 			CHECK(FindAudioOcclusionUnknownLayers(physics, {}, {}).empty());
 
 			// The scene checks through the validator: a portal inside one room, a portal joining two rooms, a portal with both
-			// sides outdoors and one with no depth; an occluder on a wall's collider, on a body's entity, on a trigger and on an
-			// entity without a collider.
+			// sides outdoors and one with no depth; an occluder on a wall's collider, on a body's entity, on a trigger, on an
+			// entity without a collider and on a Foliage's entity; only the trigger's and the loose one's are reported.
 			Test::EditorTestFixture fixture("ValidatorAudioOcclusion");
 			fixture.CreateAndOpenProject();
 			fixture.CreateAndOpenScene();
 			EditorContext& editor = fixture.GetEditor();
 			Scene& scene = editor.GetScene();
 			UUID inside{};
-			UUID joining{};
 			UUID outdoors{};
 			UUID flat{};
-			UUID wall{};
-			UUID owner{};
 			UUID trigger{};
 			UUID loose{};
 			{
@@ -88,9 +86,7 @@ namespace Engine {
 				Entity middle = AddPlaced(scene, "Middle", glm::vec3(0.0f, 0.0f, -10.0f));
 				middle.AddComponent<AudioPortalComponent>();
 				inside = middle.GetUUID();
-				Entity door = AddPlaced(scene, "Door", glm::vec3(0.0f, 0.0f, -15.1f));
-				door.AddComponent<AudioPortalComponent>();
-				joining = door.GetUUID();
+				AddPlaced(scene, "Door", glm::vec3(0.0f, 0.0f, -15.1f)).AddComponent<AudioPortalComponent>();
 				Entity gate = AddPlaced(scene, "Gate", glm::vec3(100.0f, 0.0f, 0.0f));
 				gate.AddComponent<AudioPortalComponent>();
 				outdoors = gate.GetUUID();
@@ -101,11 +97,9 @@ namespace Engine {
 				Entity stone = AddPlaced(scene, "Stone", glm::vec3(50.0f, 0.0f, 0.0f));
 				stone.AddComponent<BoxColliderComponent>();
 				stone.AddComponent<AudioOccluderComponent>();
-				wall = stone.GetUUID();
 				Entity body = AddPlaced(scene, "Body", glm::vec3(60.0f, 0.0f, 0.0f));
 				body.AddComponent<RigidBodyComponent>(RigidBodyComponent{ .Type = BodyType::Static });
 				body.AddComponent<AudioOccluderComponent>(AudioOccluderComponent{ .Material = AudioOccluderMaterial::Wood });
-				owner = body.GetUUID();
 				Entity plank = scene.CreateEntity("Plank", body);
 				plank.AddComponent<BoxColliderComponent>();
 				Entity sensor = AddPlaced(scene, "Sensor", glm::vec3(70.0f, 0.0f, 0.0f));
@@ -115,11 +109,13 @@ namespace Engine {
 				Entity curtain = AddPlaced(scene, "Curtain", glm::vec3(80.0f, 0.0f, 0.0f));
 				curtain.AddComponent<AudioOccluderComponent>(AudioOccluderComponent{ .Material = AudioOccluderMaterial::Cloth });
 				loose = curtain.GetUUID();
+				// The W72.2 review's finding 2: a Foliage's AudioOccluder muffles through its instances' colliders, whose bodies
+				// the session makes per cell.
+				Entity hedge = AddPlaced(scene, "Hedge", glm::vec3(90.0f, 0.0f, 0.0f));
+				hedge.AddComponent<FoliageComponent>();
+				hedge.AddComponent<AudioOccluderComponent>(AudioOccluderComponent{ .Material = AudioOccluderMaterial::Cloth });
 				REQUIRE(edit.Commit().has_value());
 			}
-			static_cast<void>(wall);
-			static_cast<void>(owner);
-			static_cast<void>(joining);
 			// The project's settings: an unknown occluding layer and an unknown layer material, on the project file.
 			{
 				Result<Json> patch = JsonReader::Parse(R"({"Audio":{"Occlusion":{"Layers":["Default","Wals"],"LayerMaterials":{"Roof":{}}}}})");

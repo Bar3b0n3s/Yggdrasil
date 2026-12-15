@@ -1506,7 +1506,9 @@ namespace Engine {
 		RecordReferenceTransforms();
 		if (Audio != nullptr)
 		{
-			SceneAudio = CreateScope<AudioSystem>(*RuntimeScene, AudioSystemSpecification{ .Audio = Audio, .Assets = Assets });
+			// M72 (Docs/Decisions/0096-m72-sound-through-walls-and-group-pitch.md decision 3G): the new scene's physics occludes.
+			SceneAudio = CreateScope<AudioSystem>(*RuntimeScene,
+				AudioSystemSpecification{ .Audio = Audio, .Assets = Assets, .Physics = Physics.get(), .Occlusion = &AudioOcclusion });
 			if (sessionMix.has_value())
 				SceneAudio->AdoptMix(*sessionMix);
 			else
@@ -2355,8 +2357,7 @@ namespace Engine {
 		// Retire the prior session before acquiring its shared engine's mixer/time. Voices remain held until AudioUpdate.
 		if (state.Audio != nullptr)
 		{
-			state.SceneAudio = CreateScope<AudioSystem>(*state.RuntimeScene,
-				AudioSystemSpecification{ .Audio = state.Audio, .Assets = state.Assets });
+			state.SceneAudio = CreateScope<AudioSystem>(*state.RuntimeScene, AudioSystemSpecification{ .Audio = state.Audio, .Assets = state.Assets, .Physics = state.Physics.get(), .Occlusion = &state.AudioOcclusion });
 			state.SceneAudio->InitializeMix();
 			state.AudioHeld = true;
 		}

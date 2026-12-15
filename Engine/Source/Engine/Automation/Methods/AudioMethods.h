@@ -57,6 +57,15 @@ namespace Engine {
 		// M72 (Docs/Decisions/0096-m72-sound-through-walls-and-group-pitch.md decision 3J): the pitch it plays at, its own times
 		// its group's within MinAudioPitch to MaxAudioPitch, before Doppler (AudioVoiceInfo::EffectivePitch).
 		float EffectivePitch = 1.0f;
+		// M72 (decision 3J): whether the play session's AudioSystem occludes the voice (AudioSystem::GetVoiceOcclusion) and, while
+		// it does, the gain and low-pass (Hz, 0 none) its propagation gives it, the length of the path it is heard along
+		// (metres) and the AudioPortal that path enters the listener's room through (empty for the direct path); 1, 0, 0 and
+		// empty for a voice that is not occluded.
+		bool Occluded = false;
+		float OcclusionGain = 1.0f;
+		float OcclusionLowPass = 0.0f;
+		float OcclusionDistance = 0.0f;
+		EntitySummary OcclusionPortal{};
 	};
 
 	// Registry struct "AudioMusicSummary" (M40, decision 7): the play session's music (Scene/SessionMusic.h). Empty (no clip,

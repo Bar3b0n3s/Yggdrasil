@@ -17,6 +17,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <format>
 #include <iterator>
 #include <span>
@@ -540,6 +541,13 @@ namespace Engine {
 			AudioOcclusionSettings layerCutoff;
 			layerCutoff.LayerMaterials["Stone"] = { .Transmission = 0.5f, .LowPass = 9.0f };
 			CHECK(pointersOf(layerCutoff) == std::vector<std::string>{ "/Occlusion/LayerMaterials/Stone/LowPass" });
+			// The W72.2 review's finding 8: the floor is the audio engine's own, MinAudioFilterHz.
+			AudioOcclusionSettings atFloor;
+			atFloor.Default.LowPass = MinAudioFilterHz;
+			CHECK(pointersOf(atFloor).empty());
+			AudioOcclusionSettings belowFloor;
+			belowFloor.Default.LowPass = std::nextafter(MinAudioFilterHz, 0.0f);
+			CHECK(pointersOf(belowFloor) == std::vector<std::string>{ "/Occlusion/Default/LowPass" });
 			for (const float distance : { 0.5f, 2001.0f })
 			{
 				AudioOcclusionSettings far;

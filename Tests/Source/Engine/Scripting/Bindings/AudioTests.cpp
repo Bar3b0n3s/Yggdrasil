@@ -6,9 +6,9 @@
 #include "Engine/Core/VirtualFileSystem.h"
 #include "Engine/Scene/AudioPropagation.h"
 #include "Engine/Scene/AudioSystem.h"
-#include "Engine/Scene/Components/AudioReverbZoneComponent.h"
 #include "Engine/Scene/Components/AudioListenerComponent.h"
 #include "Engine/Scene/Components/AudioPortalComponent.h"
+#include "Engine/Scene/Components/AudioReverbZoneComponent.h"
 #include "Engine/Scene/Components/AudioRoomComponent.h"
 #include "Engine/Scene/Components/AudioSourceComponent.h"
 #include "Engine/Scene/Components/RuntimeComponents.h"
@@ -119,7 +119,8 @@ namespace Engine {
 		// audio engine. Two rooms along +Z walled at z = 4 with Door1 in the wall; the Talker (a spatial source, the inverse law
 		// from 1 to 50 m) in R2 at (0, 1, 6), the Ear (the primary AudioListener) in R1 at (0, 1, 1). Each was elsewhere at the
 		// last fixed step (its PreviousWorldTransform), so at the scene's interpolation alpha 0.5 both are rendered at
-		// (0, 1, 3.5), in R1: the queries must read where they are.
+		// (0, 1, 3.5), in R1, and the rooms and Door1 far down +Z (the W72.2 review's finding 5), where the rooms hold neither
+		// and the door joins nothing: the queries must read where they all are.
 		class OcclusionBindingFixture
 		{
 		public:
@@ -151,6 +152,9 @@ namespace Engine {
 				};
 				previous("Talker", glm::vec3(0.0f, 1.0f, 1.0f));
 				previous("Ear", glm::vec3(0.0f, 1.0f, 6.0f));
+				previous("R1", glm::vec3(0.0f, 1.5f, 42.0f));
+				previous("R2", glm::vec3(0.0f, 1.5f, 46.0f));
+				previous("Door1", glm::vec3(0.0f, 1.0f, 40.0f));
 				scene.SetInterpolationAlpha(0.5f);
 			}
 			~OcclusionBindingFixture()
@@ -345,6 +349,8 @@ source.AudioSource:Play(0.05)
 local voice = Test.GetAudioSource(source)
 assert(voice and voice.StartFrame == 2400 and voice.CursorFrames == 2400 and voice.LengthFrames == 4800)
 assert(voice.LowPass == 0 and voice.HighPass == 0 and voice.Send == 1 and #voice.Voice == 16)
+-- M72: an unoccluded voice (this fixture's AudioSystem has no physics): its full gain, no occlusion.
+assert(voice.Gain == 1 and voice.OcclusionLowPass == 0 and voice.OcclusionDistance == 0 and voice.OcclusionPortal == nil)
 local reverb = Test.GetReverb()
 assert(reverb and reverb.Wet == 0)
 return true
@@ -860,8 +866,8 @@ return true
 			REQUIRE(fixture.Start());
 			CheckAudioBinding(fixture.Script, R"(
 local clip = Assets.Load("Assets/Tone.wav")
-Audio.PlayOneShot(clip, vector.create(0, 0, -2), 1, "Sfx", { Pitch = 0.5, LowPass = 800, HighPass = 40, Send = 2 })
-Audio.PlayOneShot(clip, nil, nil, nil, {})
+Audio.PlayOneShot(clip, vector.create(0, 0, -2), 1, "Sfx", { Pitch = 0.5, Occluded = true, LowPass = 800, HighPass = 40, Send = 2 })
+Audio.PlayOneShot(clip, nil, nil, nil, { Occluded = false })
 Audio.PlayMusic(clip, { Pitch = 1.5 })
 local music = Audio.GetMusic()
 assert(music.Pitch == 1.5)
@@ -890,6 +896,8 @@ return true
 						 "Audio.PlayOneShot(Assets.Load('Assets/Tone.wav'), nil, 1, 'Sfx', { Send = -1 })",
 						 "Audio.PlayOneShot(Assets.Load('Assets/Tone.wav'), nil, 1, 'Sfx', { Volume = 1 })",
 						 "Audio.PlayOneShot(Assets.Load('Assets/Tone.wav'), nil, 1, 'Sfx', { Pitch = '1' })",
+						 "Audio.PlayOneShot(Assets.Load('Assets/Tone.wav'), nil, 1, 'Sfx', { Occluded = 1 })",
+						 "Audio.PlayOneShot(Assets.Load('Assets/Tone.wav'), nil, 1, 'Sfx', { Occluded = 'true' })",
 						 "Audio.PlayOneShot(Assets.Load('Assets/Tone.wav'), nil, 1, 'Sfx', { [1] = 2 })",
 						 "Audio.PlayOneShot(Assets.Load('Assets/Tone.wav'), nil, 1, 'Sfx', 2)",
 						 "Audio.PlayMusic(Assets.Load('Assets/Tone.wav'), { Pitch = 0 })",

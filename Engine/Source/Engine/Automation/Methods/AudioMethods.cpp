@@ -5,6 +5,7 @@
 #include "Engine/Automation/Methods/AutomationMethodContext.h"
 #include "Engine/Automation/Protocol/MethodRegistry.h"
 #include "Engine/Reflection/TypeRegistry.h"
+#include "Engine/Scene/AudioPropagation.h"
 #include "Engine/Scene/AudioSystem.h"
 #include "Engine/Scene/Entity.h"
 #include "Engine/Scene/Scene.h"
@@ -115,6 +116,17 @@ namespace Engine {
 				summary.Send = voice.Settings.ReverbSend;
 				summary.StartFrame = ToAutomationCounter(voice.StartFrame);
 				summary.EffectivePitch = voice.EffectivePitch;
+				// M72 (decision 3J): the occlusion the session's AudioSystem plays the voice with.
+				const AudioSystem* system = session != nullptr ? session->GetAudioSystem() : nullptr;
+				if (const std::optional<AudioPropagation> occlusion = system != nullptr ? system->GetVoiceOcclusion(voice.Voice) : std::nullopt)
+				{
+					summary.Occluded = true;
+					summary.OcclusionGain = occlusion->Gain;
+					summary.OcclusionLowPass = occlusion->LowPass;
+					summary.OcclusionDistance = occlusion->Distance;
+					if (const ConstEntity portal = session->GetScene().FindEntityByID(occlusion->Portal); occlusion->Portal.IsValid() && portal.IsValid())
+						summary.OcclusionPortal = context.MakeEntitySummary(portal);
+				}
 				result.Voices.push_back(std::move(summary));
 			}
 
@@ -201,7 +213,18 @@ namespace Engine {
 			.Field("startFrame", &AudioVoiceSummary::StartFrame, "The frame of its clip it started at, at the clip's own sample rate.")
 			.Field("effectivePitch", &AudioVoiceSummary::EffectivePitch,
 				"The pitch it plays at: its own pitch times its group's (Audio.SetGroupPitch, a ramp's progress included), 0.01 to 16, "
-				"before its Doppler shift.");
+				"before its Doppler shift.")
+			.Field("occluded", &AudioVoiceSummary::Occluded,
+				"Whether the play session hears it through walls and rooms (a spatial voice whose AudioOcclusion, one-shot option or "
+				"project Audio.Occlusion.Enabled says so).")
+			.Field("occlusionGain", &AudioVoiceSummary::OcclusionGain, "The level its occlusion lets through, 0 to 1; 1 when it is not occluded.")
+			.Field("occlusionLowPass", &AudioVoiceSummary::OcclusionLowPass, "The low-pass cutoff in Hz its occlusion muffles it to; 0 none.")
+			.Field("occlusionDistance", &AudioVoiceSummary::OcclusionDistance,
+				"The length in metres of the path it is heard along (through the walls, or round through open portals); 0 when it is not "
+				"occluded.")
+			.Field("occlusionPortal", &AudioVoiceSummary::OcclusionPortal,
+				"The AudioPortal its path enters the listener's room through, where it is heard from; empty for the direct path and when "
+				"it is not occluded.");
 
 		registry.Struct<AudioMusicSummary>("AudioMusicSummary", "The play session's music (Audio.PlayMusic).")
 			.Field("clip", &AudioMusicSummary::Clip, "The clip of the current request; empty without music and outside a Play session.")

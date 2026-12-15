@@ -11,6 +11,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <cmath>
 #include <string>
 
 // audio.stats in process, through the editor's server (Architecture §13.5; ADR 0008: "an in-process round trip for every
@@ -224,6 +225,77 @@ namespace Engine {
 			REQUIRE(stopped.has_value());
 			CHECK((*stopped)["groups"][1]["pitch"] == 1.0);
 			CHECK((*stopped)["groups"][3]["pitch"] == 1.0);
+		}
+
+		// M72 (Docs/Decisions/0096-m72-sound-through-walls-and-group-pitch.md decision 3J): the occlusion fields of the session's
+		// voices, with the project's switch on: a talker beyond a stone wall (a Custom occluder: half the level, 800 Hz), first
+		// through it, then round through the doorway as it opens; a radio beside it opted out.
+		TEST_CASE("AudioMethods: audio.stats reports each voice's occlusion gain, low-pass, distance and portal")
+		{
+			Test::AutomationFixture fixture("AudioStatsOcclusion", true, TestAudio);
+			REQUIRE(fixture.Call("project.setSettings", Json{ { "patch", { { "Audio", { { "Occlusion", { { "Enabled", true } } } } } } } }).has_value());
+			const auto create = [&fixture](const std::string& name, const Json& components)
+			{
+				const Result<Json> created = fixture.Call("entity.create", Json{ { "name", name }, { "components", components } });
+				REQUIRE_MESSAGE(created.has_value(), created.error().ToString());
+			};
+			const auto at = [](double x, double y, double z)
+			{
+				return Json{ { "Translation", Json::array({ x, y, z }) } };
+			};
+			create("Ear", { { "Transform", at(0, 1, 0) }, { "AudioListener", Json::object() } });
+			create("Near", { { "Transform", at(0, 1.5, 0) }, { "AudioRoom", { { "HalfExtents", Json::array({ 5, 3, 5 }) } } } });
+			create("Far", { { "Transform", at(0, 1.5, 10.2) }, { "AudioRoom", { { "HalfExtents", Json::array({ 5, 3, 5 }) } } } });
+			create("Wall", { { "Transform", at(0, 1.5, 5.1) }, { "BoxCollider", { { "HalfExtents", Json::array({ 5, 3, 0.1 }) } } }, { "RigidBody", { { "Type", "Static" } } }, { "AudioOccluder", { { "Material", "Custom" }, { "Transmission", 0.5 }, { "LowPass", 800 } } } });
+			create("Door", { { "Transform", at(3, 1, 5.1) }, { "AudioPortal", { { "Openness", 0 } } } });
+			const Json source = { { "Clip", BuiltinAssetHandles::SilentClip.ToString() }, { "Loop", true }, { "PlayOnStart", true } };
+			create("Talker", { { "Transform", at(0, 1, 10) }, { "AudioSource", source } });
+			create("Radio", { { "Transform", at(0, 1, 10) }, { "AudioSource", source }, { "AudioOcclusion", { { "Occluded", false } } } });
+			REQUIRE(fixture.Call("play.start", Json{ { "lockstep", true } }).has_value());
+			REQUIRE(fixture.Call("play.step", Json{ { "ticks", 1 } }).has_value());
+			const auto voiceOf = [](const Json& stats, const std::string& name)
+			{
+				for (const Json& voice : stats["voices"])
+				{
+					if (voice["entity"]["name"] == name)
+						return voice;
+				}
+				FAIL("no voice of " << name);
+				return Json();
+			};
+
+			Result<Json> stats = fixture.Call("audio.stats", Json::object());
+			REQUIRE_MESSAGE(stats.has_value(), stats.error().ToString());
+			REQUIRE((*stats)["voiceCount"] == 2);
+			Json talker = voiceOf(*stats, "Talker");
+			CHECK(talker["occluded"] == true);
+			CHECK(talker["occlusionGain"] == 0.5);
+			CHECK(talker["occlusionLowPass"] == 800.0);
+			CHECK(talker["occlusionDistance"] == 10.0);
+			CHECK(talker["occlusionPortal"]["id"] == "");
+			CHECK(talker["lowPass"] == 800.0);
+			const Json radio = voiceOf(*stats, "Radio");
+			CHECK(radio["occluded"] == false);
+			CHECK(radio["occlusionGain"] == 1.0);
+			CHECK(radio["occlusionLowPass"] == 0.0);
+			CHECK(radio["occlusionDistance"] == 0.0);
+			CHECK(radio["occlusionPortal"]["id"] == "");
+
+			// The door ajar: round through it, louder than the wall, heard from it.
+			const Json open = { { "context", "play" }, { "code", "Scene.FindAllByName(\"Door\")[1].AudioPortal.Openness = 0.8" } };
+			REQUIRE(fixture.Call("script.eval", open).has_value());
+			REQUIRE(fixture.Call("play.step", Json{ { "ticks", 1 } }).has_value());
+			stats = fixture.Call("audio.stats", Json::object());
+			REQUIRE(stats.has_value());
+			talker = voiceOf(*stats, "Talker");
+			CHECK(talker["occluded"] == true);
+			CHECK(talker["occlusionGain"] == static_cast<double>(0.8f));
+			CHECK(talker["occlusionLowPass"] == 0.0);
+			const double length = std::sqrt(9.0 + 5.1 * 5.1) + std::sqrt(9.0 + 4.9 * 4.9);
+			CHECK(JsonReader(talker["occlusionDistance"]).ReadDouble().value_or(0.0) == doctest::Approx(length).epsilon(1.0e-5));
+			CHECK(talker["occlusionPortal"]["name"] == "Door");
+			CHECK(talker["occlusionPortal"]["path"] == "/Door");
+			REQUIRE(fixture.Call("play.stop", Json::object()).has_value());
 		}
 
 		TEST_CASE("AudioMethods: audio.stats reports an asset-browser preview without an entity")

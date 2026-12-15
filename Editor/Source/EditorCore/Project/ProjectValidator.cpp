@@ -766,10 +766,11 @@ namespace Engine {
 				"Place the portal in the doorway with its Z through the wall and HalfExtents.z about half the wall's thickness, so each side lies "
 				"in its own room (or one side outdoors), or shrink the AudioRoom boxes to the rooms." },
 			ValidationCodeInfo{ AudioOccluderNoColliderCode, "Warning", false,
-				"An AudioOccluder's entity holds no solid collider of a body the scene creates and is no such body's entity: no occlusion cast "
-				"crosses anything it names, so it muffles nothing (only physics colliders occlude).",
-				"Put the AudioOccluder on the wall's collider entity or on its body's entity, give the entity a collider that is not a trigger, "
-				"or remove it." },
+				"An AudioOccluder's entity holds no solid collider of a body the scene creates, is no such body's entity and holds no Foliage "
+				"(whose instances' bodies name its entity): no occlusion cast crosses anything it names, so it muffles nothing (only physics "
+				"colliders occlude).",
+				"Put the AudioOccluder on the wall's collider entity, on its body's entity or on a Foliage's entity, or give the entity a "
+				"collider that is not a trigger." },
 		};
 
 		// The code documentation lists exactly the codes, in order.

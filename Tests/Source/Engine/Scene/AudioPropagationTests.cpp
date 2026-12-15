@@ -20,6 +20,7 @@
 
 #include <glm/gtc/quaternion.hpp>
 
+#include <array>
 #include <cmath>
 #include <optional>
 #include <string_view>
@@ -177,6 +178,34 @@ namespace Engine {
 		}
 
 		// The regression case of the two-way cast: a single cast from one side misses a single-sided wall's back faces.
+		// The W72.2 review's finding 1: an entity whose collider is part of an ancestor's body (a radio on a static shelf, a
+		// listener's head in its player's body) owns no body, yet its own collider never occludes it.
+		TEST_CASE("AudioPropagation: the source's and the listener's own colliders never occlude them, in an ancestor's body too")
+		{
+			Test::SceneTestFixture fixture;
+			Scene& scene = fixture.GetScene();
+			static_cast<void>(AddRoom(scene, "Hall", glm::vec3(0.0f), glm::vec3(20.0f, 10.0f, 20.0f)));
+			Entity shelf = Test::AddBoxBody(scene, "Shelf", glm::vec3(-4.0f, 0.0f, 0.0f), glm::vec3(1.0f, 0.1f, 0.5f), BodyType::Static);
+			const UUID radio = Test::AddBoxBody(scene, "Radio", glm::vec3(0.0f, 0.4f, 0.0f), glm::vec3(0.3f), std::nullopt, shelf).GetUUID();
+			Entity player = Test::AddBoxBody(scene, "Player", glm::vec3(4.0f, 0.0f, 0.0f), glm::vec3(0.4f, 0.9f, 0.4f), BodyType::Kinematic);
+			const UUID head = Test::AddBoxBody(scene, "Head", glm::vec3(0.0f, 1.2f, 0.0f), glm::vec3(0.2f), std::nullopt, player).GetUUID();
+			Scope<PlaySession> session = StartSession(fixture);
+
+			const AudioOcclusionModel model;
+			const auto propagate = [&session, &model](const std::array<UUID, 2>& ignored)
+			{
+				const Result<AudioPropagation> propagation = ComputeAudioPropagation(session->GetScene(), session->GetPhysics(), model,
+					AudioPropagationRequest{ .From = glm::vec3(-4.0f, 0.4f, 0.0f), .To = glm::vec3(4.0f, 1.2f, 0.0f), .IgnoredEntities = ignored });
+				REQUIRE_MESSAGE(propagation.has_value(), propagation.error().ToString());
+				return *propagation;
+			};
+			// The radio heard from inside the head: neither box is crossed.
+			CHECK(propagate({ radio, head }).Gain == 1.0f);
+			// Either box not ignored is one crossing of the default material.
+			CHECK(propagate({ radio, UUID() }).Gain == doctest::Approx(0.25f));
+			CHECK(propagate({ UUID(), head }).Gain == doctest::Approx(0.25f));
+		}
+
 		TEST_CASE("AudioPropagation: a single-sided wall occludes from either side and a closed mesh counts once")
 		{
 			Test::SceneTestFixture fixture;
@@ -215,6 +244,11 @@ namespace Engine {
 			const glm::vec3 far(5.3f, 0.7f, 5.0f);
 			CHECK(Propagate(*session, model, near, far).Gain == doctest::Approx(0.25f));
 			CHECK(Propagate(*session, model, far, near).Gain == doctest::Approx(0.25f));
+			// The W72.2 review's finding 3: through the sheet's and the cube's centres, across the edges their triangles share,
+			// one crossing each way.
+			CHECK(Propagate(*session, model, glm::vec3(-5.0f, 0.0f, 5.0f), glm::vec3(-5.0f, 0.0f, -5.0f)).Gain == doctest::Approx(0.25f));
+			CHECK(Propagate(*session, model, glm::vec3(-5.0f, 0.0f, -5.0f), glm::vec3(-5.0f, 0.0f, 5.0f)).Gain == doctest::Approx(0.25f));
+			CHECK(Propagate(*session, model, glm::vec3(5.0f, 0.0f, -5.0f), glm::vec3(5.0f, 0.0f, 5.0f)).Gain == doctest::Approx(0.25f));
 		}
 
 		TEST_CASE("AudioPropagation: a point's room is the highest-priority room holding it, ties in canonical order")

@@ -9,7 +9,9 @@
 #include "Engine/Renderer/RenderStaticSet.h"
 #include "Engine/Scene/ColliderDebugDraw.h"
 #include "Engine/Scene/Components/AudioListenerComponent.h"
+#include "Engine/Scene/Components/AudioPortalComponent.h"
 #include "Engine/Scene/Components/AudioReverbZoneComponent.h"
+#include "Engine/Scene/Components/AudioRoomComponent.h"
 #include "Engine/Scene/Components/AudioSourceComponent.h"
 #include "Engine/Scene/Components/CameraComponent.h"
 #include "Engine/Scene/Components/DecalComponent.h"
@@ -33,6 +35,7 @@
 #include <algorithm>
 #include <cmath>
 #include <format>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -56,6 +59,13 @@ namespace Engine {
 		constexpr glm::vec4 ReverbZoneColor = glm::vec4(0.4f, 1.0f, 0.6f, 1.0f);
 		// M59: a Decal's box, in an orange no other outline uses.
 		constexpr glm::vec4 DecalBoxColor = glm::vec4(1.0f, 0.55f, 0.15f, 1.0f);
+		// M72: an AudioRoom's box and an AudioPortal's opening in the audio green, an Outdoor room's box in a lighter green; the
+		// portal's arrow reaches this far beyond its depth along its +Z, with a head this long.
+		constexpr glm::vec4 AudioRoomColor = ReverbZoneColor;
+		constexpr glm::vec4 OutdoorAudioRoomColor = glm::vec4(0.75f, 1.0f, 0.82f, 1.0f);
+		constexpr glm::vec4 AudioPortalColor = ReverbZoneColor;
+		constexpr float AudioPortalArrowLength = 0.5f;
+		constexpr float AudioPortalArrowHead = 0.15f;
 
 		// A Rectangle water's volume as a box: its footprint (the frame's axes, the half extents in world metres) from Depth
 		// below its base to Headroom above it. The frame's X and Z axes and +Y are a rotation (MakeWaterFrame), turned into a
@@ -106,6 +116,49 @@ namespace Engine {
 			const glm::vec3 halfExtents = decal.Size * scale * 0.5f;
 			if (IsFiniteAnnotationVector(halfExtents))
 				debug.AddBox(center, halfExtents, glm::normalize(glm::quat_cast(axes)), DecalBoxColor);
+		}
+
+		// M72: a box of `halfExtents` along the entity's axes at its rendered pose, each scaled by its axis, as the occlusion model
+		// measures an AudioRoom and an AudioPortal (Scene/AudioPropagation.h); nullopt for a degenerate pose.
+		struct AnnotationBox
+		{
+			glm::vec3 Center{ 0.0f };
+			glm::vec3 HalfExtents{ 0.0f };
+			glm::quat Rotation{ 1.0f, 0.0f, 0.0f, 0.0f };
+		};
+
+		static std::optional<AnnotationBox> MakeAnnotationBox(const glm::vec3& halfExtents, const glm::mat4& world)
+		{
+			const glm::vec3 center(world[3]);
+			const glm::vec3 scale(glm::length(glm::vec3(world[0])), glm::length(glm::vec3(world[1])), glm::length(glm::vec3(world[2])));
+			if (!IsFiniteAnnotationVector(center) || !IsFiniteAnnotationVector(scale) || scale.x <= 0.0f || scale.y <= 0.0f || scale.z <= 0.0f)
+				return std::nullopt;
+			const glm::mat3 axes(glm::vec3(world[0]) / scale.x, glm::vec3(world[1]) / scale.y, glm::vec3(world[2]) / scale.z);
+			const glm::vec3 scaled = halfExtents * scale;
+			if (!IsFiniteAnnotationVector(scaled))
+				return std::nullopt;
+			return AnnotationBox{ .Center = center, .HalfExtents = scaled, .Rotation = glm::normalize(glm::quat_cast(axes)) };
+		}
+
+		// M72 (Docs/Decisions/0096-m72-sound-through-walls-and-group-pitch.md decision 3J): an AudioRoom's box, where the
+		// occlusion model finds a point in it.
+		static void AddAudioRoomOutline(DebugDrawList& debug, const AudioRoomComponent& room, const glm::mat4& world)
+		{
+			if (const std::optional<AnnotationBox> box = MakeAnnotationBox(room.HalfExtents, world))
+				debug.AddBox(box->Center, box->HalfExtents, box->Rotation, room.Outdoor ? OutdoorAudioRoomColor : AudioRoomColor);
+		}
+
+		// M72: an AudioPortal's opening (its box: half width, half height and half depth) and a short arrow along its +Z, the side
+		// the model looks for its second room on.
+		static void AddAudioPortalOutline(DebugDrawList& debug, const AudioPortalComponent& portal, const glm::mat4& world)
+		{
+			const std::optional<AnnotationBox> box = MakeAnnotationBox(portal.HalfExtents, world);
+			if (!box.has_value())
+				return;
+			debug.AddBox(box->Center, box->HalfExtents, box->Rotation, AudioPortalColor);
+			const glm::vec3 tip = box->Center + box->Rotation * glm::vec3(0.0f, 0.0f, box->HalfExtents.z + AudioPortalArrowLength);
+			if (IsFiniteAnnotationVector(tip))
+				debug.AddArrow(box->Center, tip, AudioPortalArrowHead, AudioPortalColor);
 		}
 
 		static bool IsContributingRenderLight(const LightData& light)
@@ -207,6 +260,12 @@ namespace Engine {
 				// Decal's projection box. A decal takes no pick id: it is selected in the hierarchy.
 				if (const auto* decal = entity.TryGetComponent<DecalComponent>())
 					Utils::AddDecalBox(debug, *decal, world);
+				// M72 (Docs/Decisions/0096-m72-sound-through-walls-and-group-pitch.md decision 3J; phase 14's ledger: after M59's
+				// decal box): an AudioRoom's box and an AudioPortal's opening, as sound through walls measures them.
+				if (const auto* room = entity.TryGetComponent<AudioRoomComponent>())
+					Utils::AddAudioRoomOutline(debug, *room, world);
+				if (const auto* portal = entity.TryGetComponent<AudioPortalComponent>())
+					Utils::AddAudioPortalOutline(debug, *portal, world);
 			}
 		}
 		if (HasFlag(snapshot.Flags, RenderViewFlags::Colliders))

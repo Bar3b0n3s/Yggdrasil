@@ -1921,6 +1921,26 @@
 							"effectivePitch": {
 								"description": "The pitch it plays at: its own pitch times its group's (Audio.SetGroupPitch, a ramp's progress included), 0.01 to 16, before its Doppler shift.",
 								"type": "number"
+							},
+							"occluded": {
+								"description": "Whether the play session hears it through walls and rooms (a spatial voice whose AudioOcclusion, one-shot option or project Audio.Occlusion.Enabled says so).",
+								"type": "boolean"
+							},
+							"occlusionGain": {
+								"description": "The level its occlusion lets through, 0 to 1; 1 when it is not occluded.",
+								"type": "number"
+							},
+							"occlusionLowPass": {
+								"description": "The low-pass cutoff in Hz its occlusion muffles it to; 0 none.",
+								"type": "number"
+							},
+							"occlusionDistance": {
+								"description": "The length in metres of the path it is heard along (through the walls, or round through open portals); 0 when it is not occluded.",
+								"type": "number"
+							},
+							"occlusionPortal": {
+								"description": "The AudioPortal its path enters the listener's room through, where it is heard from; empty for the direct path and when it is not occluded.",
+								"$ref": "#/$defs/EntitySummary"
 							}
 						},
 						"additionalProperties": false

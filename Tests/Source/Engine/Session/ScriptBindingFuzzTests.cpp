@@ -166,10 +166,15 @@ namespace Engine {
 			AddFuzzFamily(cases, "Audio.SetGroupPitch", "Audio.SetGroupPitch('Sfx', 0.5, @)", invalidPitchRamps, pitchRamps);
 			AddFuzzFamily(cases, "Audio.SetGroupPitch", "Audio.SetGroupPitch(@, 1)", invalidGroups, groups);
 			AddFuzzFamily(cases, "Audio.GetGroupPitch", "assert(Audio.GetGroupPitch(@) == 1)", invalidGroups, groups);
-			const std::array<std::string_view, 10> invalidOneShotOptions = { "{ Pitch = 0 }", "{ Pitch = 0/0 }", "{ Pitch = 1e300 }", "{ LowPass = 5 }",
-				"{ HighPass = 20001 }", "{ Send = 4.5 }", "{ Send = -1 }", "{ Volume = 1 }", "{ Pitch = '1' }", "2" };
-			const std::array<std::string_view, 4> oneShotOptions = { "nil", "{}", "{ Pitch = 0.5, LowPass = 800, HighPass = 40, Send = 2 }", "{ Pitch = 40 }" };
+			const std::array<std::string_view, 12> invalidOneShotOptions = { "{ Pitch = 0 }", "{ Pitch = 0/0 }", "{ Pitch = 1e300 }", "{ LowPass = 5 }",
+				"{ HighPass = 20001 }", "{ Send = 4.5 }", "{ Send = -1 }", "{ Volume = 1 }", "{ Pitch = '1' }", "{ Occluded = 1 }", "{ Occluded = 'yes' }", "2" };
+			const std::array<std::string_view, 5> oneShotOptions = { "nil", "{}", "{ Pitch = 0.5, Occluded = true, LowPass = 800, HighPass = 40, Send = 2 }",
+				"{ Pitch = 40 }", "{ Occluded = false }" };
 			AddFuzzFamily(cases, "Audio.PlayOneShot", "Audio.PlayOneShot(Assets.Load('Assets/Prefabs/FuzzBody.prefab'), nil, 1, 'Sfx', @)", invalidOneShotOptions,
+				oneShotOptions);
+			// M72 (decision 3G): a spatial one-shot's options, its occlusion computed through the session's physics at its start.
+			AddFuzzFamily(cases, "Audio.PlayOneShot",
+				"Audio.PlayOneShot(Assets.Load('Assets/Prefabs/FuzzBody.prefab'), vector.create(1, 2, 3), 1, 'Sfx', @)", invalidOneShotOptions,
 				oneShotOptions);
 			const std::array<std::string_view, 5> invalidMusicPitches = { "{ Pitch = 0 }", "{ Pitch = 17 }", "{ Pitch = 0/0 }", "{ Pitch = true }", "{ Pitch = '1' }" };
 			const std::array<std::string_view, 3> musicPitches = { "{ Pitch = 0.01 }", "{ Pitch = 16 }", "{ Pitch = 0.5, Volume = 0.5 }" };

@@ -29,7 +29,8 @@ namespace Engine {
 	// at its simulation pose) lie in one AudioRoom, or both outside every room: it joins nothing, so it never carries sound.
 	inline constexpr std::string_view AudioPortalOneRoomCode = "AUDIO_PORTAL_ONE_ROOM";
 	// Warning, scene: an AudioOccluder whose entity holds no solid collider of a body the scene creates and is no such body's
-	// entity (PHYSICS_SURFACE_UNUSED's rule): no occlusion cast crosses anything it names.
+	// entity (PHYSICS_SURFACE_UNUSED's rule), nor holds a Foliage (whose instances' bodies name its entity, M49): no occlusion
+	// cast crosses anything it names.
 	inline constexpr std::string_view AudioOccluderNoColliderCode = "AUDIO_OCCLUDER_NO_COLLIDER";
 
 	// The codes, an array of their own (ADR 0091's phase 14 ledger; M36's pattern), in the validator's order.

@@ -823,10 +823,10 @@ namespace Engine {
 		[[nodiscard]] Result<std::vector<PhysicsOverlapHit>> OverlapCapsule(const glm::vec3& base, float height, float radius, const glm::quat& rotation,
 			PhysicsLayerMask layers = AllPhysicsLayers) const;
 		// M72 (decision 3F; §10.2's direct path): the solid colliders between `from` and `to`, cast both ways
-		// (PhysicsWorld::CastOcclusion) over `layers`, sensors, characters and the bodies `ignoredEntities` own left out
-		// (an invalid UUID ignores none), one hit per collider entity, body and layer, sorted by collider UUID, then body UUID
-		// and layer. Unlike the other queries, it never sees sensors. Equal points cast nothing. Errors: as every query's for
-		// the two points.
+		// (PhysicsWorld::CastOcclusion) over `layers`, sensors, characters, the bodies `ignoredEntities` own and their own
+		// colliders in an ancestor's body left out (an invalid UUID ignores none), one hit per collider entity, body and layer,
+		// sorted by collider UUID, then body UUID and layer. Unlike the other queries, it never sees sensors. Equal points cast
+		// nothing. Errors: as every query's for the two points.
 		[[nodiscard]] Result<std::vector<PhysicsOcclusionHit>> CastOcclusion(const glm::vec3& from, const glm::vec3& to, PhysicsLayerMask layers,
 			const std::array<UUID, 2>& ignoredEntities) const;
 		// The world AABB of the body `entity` owns (§9.5 GetBodyBounds); nullopt when it owns none or is pending destruction

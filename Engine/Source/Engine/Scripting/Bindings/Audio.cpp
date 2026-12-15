@@ -220,7 +220,7 @@ namespace Engine {
 
 		// M72 (Docs/Decisions/0096-m72-sound-through-walls-and-group-pitch.md decision 3I): the gameplay queries of sound
 		// through walls. A point of a query: an Entity's simulation world position (TransformSystem::ComputeWorldMatrix, never
-		// the interpolated pose), whose own body the casts leave out, or a vector.
+		// the interpolated pose), whose own colliders the casts leave out, or a vector.
 		struct PropagationPoint
 		{
 			glm::vec3 Position{ 0.0f };
@@ -367,10 +367,10 @@ namespace Engine {
 		}
 
 		// M72 (decision 3I): the keys of a OneShotOptions table.
-		constexpr std::array<std::string_view, 4> OneShotOptionKeys = { "Pitch", "LowPass", "HighPass", "Send" };
+		constexpr std::array<std::string_view, 5> OneShotOptionKeys = { "Pitch", "Occluded", "LowPass", "HighPass", "Send" };
 
 		// Audio.PlayOneShot's options (argument `index`): nil, or a table holding only OneShotOptionKeys whose values are
-		// numbers (nil leaves a default); the ranges are ValidateAudioOneShotOptions'.
+		// numbers, Occluded a boolean (nil leaves a default); the ranges are ValidateAudioOneShotOptions'.
 		static AudioOneShotOptions ReadOneShotOptions(ScriptCall& call, int index)
 		{
 			AudioOneShotOptions options;
@@ -382,14 +382,14 @@ namespace Engine {
 			while (lua_next(call.State, index) != 0)
 			{
 				if (lua_type(call.State, -2) != LUA_TSTRING)
-					Lua::RaiseError(call, std::format("options has a {} key; OneShotOptions keys are Pitch, LowPass, HighPass and Send", luaL_typename(call.State, -2)));
+					Lua::RaiseError(call, std::format("options has a {} key; OneShotOptions keys are Pitch, Occluded, LowPass, HighPass and Send", luaL_typename(call.State, -2)));
 				size_t length = 0;
 				const char* text = lua_tolstring(call.State, -2, &length);
 				const std::string_view key(text, length);
 				if (std::ranges::find(OneShotOptionKeys, key) == OneShotOptionKeys.end())
 				{
 					const std::string shown = length <= MaxShownFilterOptionKeyBytes ? std::string(key) : std::format("a key of {} bytes", length);
-					Lua::RaiseError(call, std::format("unknown OneShotOptions key '{}': expected Pitch, LowPass, HighPass or Send", shown));
+					Lua::RaiseError(call, std::format("unknown OneShotOptions key '{}': expected Pitch, Occluded, LowPass, HighPass or Send", shown));
 				}
 				lua_pop(call.State, 1);
 			}
@@ -416,6 +416,14 @@ namespace Engine {
 			};
 			if (const std::optional<double> pitch = readNumber("Pitch"); pitch.has_value())
 				options.Pitch = toFloat("Pitch", *pitch);
+			lua_rawgetfield(call.State, index, "Occluded");
+			if (!lua_isnil(call.State, -1))
+			{
+				if (!lua_isboolean(call.State, -1))
+					Lua::RaiseError(call, std::format("options.Occluded expected boolean, got {}", luaL_typename(call.State, -1)));
+				options.Occluded = lua_toboolean(call.State, -1) != 0;
+			}
+			lua_pop(call.State, 1);
 			if (const std::optional<double> lowPass = readNumber("LowPass"); lowPass.has_value())
 				options.Filter.LowPass = toFloat("LowPass", *lowPass);
 			if (const std::optional<double> highPass = readNumber("HighPass"); highPass.has_value())
@@ -607,11 +615,12 @@ namespace Engine {
 			ENGINE_TRY(api.RegisterAlias("MusicState", "{Clip: AssetRef, Intro: AssetRef?, Volume: number, Loop: boolean, Pitch: number}",
 				"The session's music as scripts last asked for it with Audio.PlayMusic: its clip, intro, Volume, Loop and Pitch."));
 			// M72 (Docs/Decisions/0096-m72-sound-through-walls-and-group-pitch.md decision 3I): a one-shot's options.
-			ENGINE_TRY(api.RegisterAlias("OneShotOptions", "{Pitch: number?, LowPass: number?, HighPass: number?, Send: number?}",
+			ENGINE_TRY(api.RegisterAlias("OneShotOptions", "{Pitch: number?, Occluded: boolean?, LowPass: number?, HighPass: number?, Send: number?}",
 				std::format("Audio.PlayOneShot's options: Pitch, a multiplier of the clip's speed (at least {}; default 1; played at its pitch "
-							"times its group's, at most {}, as an AudioSource's Pitch); LowPass and HighPass, the one-shot's own filter cutoffs "
-							"in Hz ({} to {}; nil or 0 is off); Send, its reverb send, a multiplier of its group's (0 to {}; default 1). No other "
-							"key is accepted.",
+							"times its group's, at most {}, as an AudioSource's Pitch); Occluded, whether a spatial one-shot is heard through "
+							"walls and rooms as Audio.GetPropagation describes (default nil: the project's Audio.Occlusion.Enabled); LowPass and "
+							"HighPass, the one-shot's own filter cutoffs in Hz ({} to {}; nil or 0 is off; occlusion muffles further); Send, its "
+							"reverb send, a multiplier of its group's (0 to {}; default 1). No other key is accepted.",
 					MinAudioPitch, MaxAudioPitch, MinAudioFilterHz, MaxAudioFilterHz, MaxAudioReverbSend)));
 			ENGINE_TRY(api.RegisterAlias("AudioPropagation", "{Gain: number, LowPass: number, Distance: number, Position: vector, Portal: Entity?, Direct: boolean}",
 				"How a sound reaches the listener through walls and rooms (Audio.GetPropagation): Gain, its level (0 to 1); LowPass, the "
@@ -628,7 +637,7 @@ namespace Engine {
 			const ScriptMemberOptions read{ .Mutates = false };
 			api.Module("Audio", "Session-scoped mixing, one-shot playback, the session's music and sound through walls.")
 				.Function("PlayOneShot", Utils::AudioPlayOneShot, "(clip: AssetRef, position: vector?, volume: number?, group: AudioGroup?, options: OneShotOptions?) -> ()",
-					std::format("Play a non-spatial one-shot when position is nil, otherwise spatial; volume defaults 1 and group Sfx; options sets its pitch, filter and reverb send (the bell's last stroke slow and low: {{Pitch = 0.5}}). At most {} one-shots start per frame; a later call in the frame raises an error. Raises for an unknown option or one out of range. A play session without audio (a test run's discovery of its suites) checks the call and plays nothing.", MaxAudioOneShotsPerFrame),
+					std::format("Play a non-spatial one-shot when position is nil, otherwise spatial; volume defaults 1 and group Sfx; options sets its pitch, occlusion, filter and reverb send (the bell's last stroke slow and low: {{Pitch = 0.5}}; a chime heard through the inn's walls: {{Occluded = true}}). At most {} one-shots start per frame; a later call in the frame raises an error. Raises for an unknown option or one out of range. A play session without audio (a test run's discovery of its suites) checks the call and plays nothing.", MaxAudioOneShotsPerFrame),
 					{ .EnumParameters = { { 4, "AudioGroup", true, "Sfx" } } })
 				.Function("SetGroupVolume", Utils::AudioSetGroupVolume, "(group: AudioGroup, volume: number) -> ()", "Set nonnegative session group gain; the prior mix is restored when the audio system stops. A play session without audio checks the call and ignores it.", { .EnumParameters = { { 1, "AudioGroup", false, {} } } })
 				.Function("GetGroupVolume", Utils::AudioGetGroupVolume, "(group: AudioGroup) -> number", "Read the session group gain; 1, the default mix, in a play session without audio.", { .Mutates = false, .EnumParameters = { { 1, "AudioGroup", false, {} } } })
@@ -667,13 +676,15 @@ namespace Engine {
 					"in every run); 1, the default mix, in a play session without audio.",
 					{ .Mutates = false, .EnumParameters = { { 1, "AudioGroup", false, {} } } })
 				.Function("GetPropagation", Utils::AudioGetPropagation, "(from: Entity | vector, to: vector?) -> AudioPropagation",
-					"How a sound at from (an Entity's simulation position, its own body left out, or a point) reaches to (nil: the listener, the "
+					"How a sound at from (an Entity's simulation position, its own colliders left out, or a point) reaches to (nil: the listener, the "
 					"primary AudioListener's entity, else the primary camera's, at its simulation position): straight through the physics "
 					"colliders between, each muffling by its AudioOccluder, its layer's material or the project's Audio.Occlusion.Default, or "
 					"round through open AudioPortals from AudioRoom to AudioRoom, whichever is louder. It reads the simulation's transforms "
 					"and the physics world as the last step left it, so called from OnFixedUpdate it is the same in every configuration and "
 					"frame rate, provided the listener is simulation state too (an AudioListener moved only in the fixed step, or the "
-					"player's position passed as to). It describes the project's model whether or not voices are occluded "
+					"player's position passed as to). The from entity's and the listener's own colliders never occlude them, but any other "
+					"entity's does, the one a point lies inside included (a listener camera inside its player's body: keep the AudioListener "
+					"outside colliders, or pass to). It describes the project's model whether or not voices are occluded "
 					"(Audio.Occlusion.Enabled). Works without an audio engine; raises for a point that is not finite or out of the physics "
 					"range, and \"audio is unavailable\" outside a play session.",
 					read)
