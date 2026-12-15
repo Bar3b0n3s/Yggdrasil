@@ -589,15 +589,28 @@ fixes above. Decisions 3F to 3L, exact:
   completeness case, whose member list now holds the 22 reads, green in `unit-w3-debug-final2.log`); `Scaffold.py` with the
   Release editor and `Scaffold.py --check` (`scaffold-w3.log`, `scaffold-check-w3.log`); the three replays verified with
   `strictHash` and failing their input check in the Release and Debug editors (`replay-w3-*.log`); the feature suite in
-  Debug, the six editor-mode gates green and FeatureTest unchanged (`feature-debug-w3.log`); the automation run of
-  `test_joint_info_reads_a_gear_and_a_pulley_in_play` and the `test_perf.py` case, and Perf.py's `joints` part, are queued
-  for the GPU lock at this commit and follow in this record;
+  Debug, the six editor-mode gates green and FeatureTest unchanged (`feature-debug-w3.log`);
+  `test_joint_info_reads_a_gear_and_a_pulley_in_play` passed against the Release editor through `unittest`
+  (`automation-w3-direct.log`), and Perf.py's `joints` part ran through its own code path in a `--renderer none` Release
+  editor (`perf_joints_direct.py`), both outside the GPU queue since neither renders (the lead's answer), on the final code
+  (`797a8129`): see "Perf's measurement" below;
   `GenerateDocs.py` (8, 3 and 4 references) and `--check`, `MakeValidationFixtures.py --check`, `Format.py --check` (after
   `Format.py` rewrote two files) and `Lint.py` (0 findings) green (`gendocs-check-w3b.log`, `fixtures-check-w3.log`,
   `format-check-w3b.log`, `lint-w3b.log`); `test_perf.py` alone, 64 tests. Not run here (the gate's): the export suite (the
   `Mechanisms` suite in Release and Dist packages) and the unfiltered determinism suite, and the feature suite in Release (decision 7), left to the gate by `P14-build.md`'s
   rule. The Acceptance's "the `Mechanisms`
   suite passes in … Release and Dist" stays open for the landing gate's export suite (the lead's answer).
+
+- **Perf's measurement** (`joints/Mechanisms/tickMs`, budget 1.0 ms, warning-only), two runs on the final code, each
+  direct (outside the GPU queue: `perf_joints_direct.py` calls Perf.py's own `copy_project`, `run_editor` with renderer
+  "none" and `Capture.joints`: 20 calls of 30 lockstep ticks after the warm-up) in the Release editor, on a machine at
+  100 % CPU with 8 or 9 Editor and Tests processes of the other builders running:
+  - median **1.107 ms**, over the budget (mean 1.35, p95 3.40; `perf-joints-w3-direct.log`);
+  - median **0.718 ms**, within it (mean 1.13, p95 2.93; `perf-joints-w3-direct2.log`).
+  The p95 of about 3 ms in both and the spread between the medians are the other processes' preemption. The logs keep
+  each run's summary only (median, mean, p95, max), not its chunks, so the fastest chunk is not recorded. The lead
+  re-measures `joints/Mechanisms/tickMs` with Perf.py on the landing tree, the machine otherwise idle; a median over 1.0 ms
+  there goes back to M69's owner before the gate.
 
 ## The W69.3 review fixes
 
@@ -626,7 +639,7 @@ follow-up commit with the wave's last runs:
 
 - [x] W69.1 committed; [x] the lead's review pass taken and every finding fixed (in W69.2's commit).
 - [x] W69.2 committed, with `CommittedMachinesHash` re-committed and its reason; [x] the lead's review pass taken and every finding fixed (in W69.3's commit).
-- [ ] W69.3 committed, with Perf's measurement; [ ] the lead's review pass taken and every finding fixed.
+- [x] W69.3 committed, with Perf's measurement; [x] the lead's review pass taken and every finding fixed (`797a8129`).
 - [ ] The landing: phase 14's batch, M69 fifth in ADR 0091's train, reviewed in the merge review; its appends after M68's; its joint state in M71's per-entity appender; the merge review's findings fixed; M70's `CI.py --require-clang-cl` green from the landing worktree; main fast-forwarded and pushed.
 - [ ] Architecture, the Roadmap, the skills, the Backlog (§1 at the landing, §2 `:118` closed and `:117`'s constraints delivered, §6 `:514-517` amended) and the generated references describe what landed.
 - [ ] N02's and U01 item 7's "How the game will check it" met in the cases, suite, replay and metric above, and reported to the Ninth Bell and Updraft sessions through the product owner, with corrections 1 to 8.
