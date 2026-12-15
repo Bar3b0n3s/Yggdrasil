@@ -899,8 +899,8 @@ namespace Engine {
 		void AppendStateHash(XXH64Hasher& hasher) const;
 
 		// --- Joints (M37, Docs/Decisions/0054-m37-joints.md; Scene/PhysicsSystemJoints.cpp) ---------------------------------
-		// The joint of `entity` (its HingeJoint, SliderJoint, DistanceJoint or FixedJoint) as scripts (HingeJoint:GetAngle and
-		// the others) and physics.jointInfo read it; nullopt when the entity does not exist or holds no joint component.
+		// The joint of `entity` (any of its twelve joint components) as the joint proxies' reads and physics.jointInfo read it;
+		// nullopt when the entity does not exist or holds no joint component.
 		[[nodiscard]] std::optional<PhysicsJointReport> GetJointInfo(UUID entity) const;
 		// The joints that broke at the last PostStep, in UUID order of their entities (cleared at the start of each PostStep;
 		// what tests and observability read).

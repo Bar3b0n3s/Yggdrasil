@@ -120,6 +120,17 @@ namespace Engine {
 			return frame.has_value() ? std::optional<glm::vec3>(frame->Point) : std::nullopt;
 		}
 
+		// M69: whether a joint the coupling `fields` names is Broken (the coupling then waits out of force, without a diagnostic).
+		static bool IsCoupledJointBroken(const Scene& scene, const PhysicsJointFields& fields)
+		{
+			return std::ranges::any_of(fields.Coupled, [&scene](UUID named)
+			{
+				const ConstEntity entity = named.IsValid() ? scene.FindEntityByID(named) : ConstEntity();
+				const std::optional<PhysicsJointFields> namedFields = entity.IsValid() ? ReadPhysicsJoint(entity) : std::nullopt;
+				return namedFields.has_value() && namedFields->Broken;
+			});
+		}
+
 		static bool HasJointTwistAxis(PhysicsJointType type)
 		{
 			return type == PhysicsJointType::Hinge || type == PhysicsJointType::Slider || type == PhysicsJointType::SwingTwist || type == PhysicsJointType::Cone
@@ -200,9 +211,13 @@ namespace Engine {
 			}
 			else
 			{
-				// From the components: where the session would make it now.
+				// From the components: where the session would make it now. Not in force in play: refused, but a coupling waiting
+				// for a joint it names that is broken (W69.3's review), which is drawn broken.
 				if (physics != nullptr && shape.State == JointDebugState::InForce)
-					shape.State = JointDebugState::Refused;
+				{
+					const bool waiting = IsPhysicsJointCoupling(plan.Type) && Utils::IsCoupledJointBroken(scene, *fields);
+					shape.State = waiting ? JointDebugState::Broken : JointDebugState::Refused;
+				}
 				const glm::mat4 world = Utils::GetJointDrawnMatrix(entity, alpha);
 				if (IsPhysicsJointCoupling(plan.Type))
 				{

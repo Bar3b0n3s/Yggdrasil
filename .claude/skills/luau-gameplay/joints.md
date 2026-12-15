@@ -90,8 +90,8 @@ yet, and "physics is unavailable" outside a play session.
 ## The other joint types
 
 - **`PointJoint`** holds `Anchor` to where the other body has it when the joint is made; every rotation is free.
-- **`SwingTwistJoint`**: the entity's X axis is the twist axis, its Y axis the plane axis. The swing stays within
-  `PlaneHalfConeAngle` about Y and `NormalHalfConeAngle` about Z (`SwingType` `Cone`: an ellipse of the two, symmetric;
+- **`SwingTwistJoint`**: the entity's X axis is the twist axis. The swing stays within `PlaneHalfConeAngle` about the
+  entity's Y axis and `NormalHalfConeAngle` about its Z axis (Jolt's plane axis is the entity's Z) (`SwingType` `Cone`: an ellipse of the two, symmetric;
   `Pyramid`: each on its own), the twist within `TwistMinAngle` to `TwistMaxAngle`. `SwingMotor` and `TwistMotor` drive to
   `MotorTargetRotation` (the frame's rotation from the authored pose) or `MotorTargetAngularVelocity` (deg/s about X, Y,
   Z) with at most `MotorMaxTorque`.

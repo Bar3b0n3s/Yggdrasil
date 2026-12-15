@@ -863,7 +863,7 @@ namespace Engine {
 
 		TEST_CASE("PhysicsWorld: a swing-twist joint holds its body within its swing cones and twist limits, and its motors drive it to a target rotation")
 		{
-			// A weightless box held at its centre (so only rotation is free), twist axis X, plane axis Y: kicked about every axis,
+			// A weightless box held at its centre (so only rotation is free), twist axis X, frame Y and Z: kicked about every axis,
 			// its twist stays within [-0.3, 0.2] rad and its swing within the cone of half angles 0.5 (about Y) and 0.4 (about Z).
 			Scope<PhysicsWorld> world = CreateWorld();
 			const BodyHandle box = CreateWeightlessBody(*world, BoxShapeGeometry{ .HalfExtents = glm::vec3(0.4f, 0.2f, 0.1f) }, glm::vec3(0.0f, 2.0f, 0.0f));

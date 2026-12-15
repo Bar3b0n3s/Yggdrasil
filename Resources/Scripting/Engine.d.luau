@@ -2446,9 +2446,9 @@ declare extern type SubScene with
 	UnloadDistance: number
 end
 
--- A ball and socket whose swing and twist are limited and can be motorized, like a shoulder or a bucket's bail. The entity's X axis is the twist axis and its Y axis the plane axis.
+-- A ball and socket whose swing and twist are limited and can be motorized, like a shoulder or a bucket's bail. The entity's X axis is the twist axis; PlaneHalfConeAngle limits its swing about the entity's Y axis and NormalHalfConeAngle about its Z axis (Jolt's plane axis is the entity's Z).
 declare extern type SwingTwistJoint with
-	-- The joint's point in this entity's space, in metres (its scale applies); the entity's X axis is its twist axis and its Y axis its plane axis. [All modes; Runtime|Test; pure/read; setter mutates]
+	-- The joint's point in this entity's space, in metres (its scale applies); the entity's X axis is its twist axis, and PlaneHalfConeAngle limits its swing about the entity's Y axis and NormalHalfConeAngle about its Z axis. [All modes; Runtime|Test; pure/read; setter mutates]
 	Anchor: vector
 	-- The force, in newtons, beyond which the joint breaks, measured over the last collision step after each physics step; 0 never breaks. [All modes; Runtime|Test; pure/read; setter mutates]
 	BreakForce: number

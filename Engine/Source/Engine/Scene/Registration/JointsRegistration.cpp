@@ -75,8 +75,8 @@ namespace Engine {
 		constexpr std::string_view MotorDirectionDescription =
 			"Which way the motor may push: Both, or only the Positive or Negative way, so it drives the joint one way and lets it go the other.";
 		constexpr std::string_view SwingTwistAnchorDescription =
-			"The joint's point in this entity's space, in metres (its scale applies); the entity's X axis is its twist axis and its Y axis "
-			"its plane axis.";
+			"The joint's point in this entity's space, in metres (its scale applies); the entity's X axis is its twist axis, and "
+			"PlaneHalfConeAngle limits its swing about the entity's Y axis and NormalHalfConeAngle about its Z axis.";
 
 		// Every joint component, in BuiltinComponents order: each excludes the others, so an entity holds at most one joint.
 		template<typename... Joints>
@@ -187,7 +187,8 @@ namespace Engine {
 
 			auto swingTwist = RegisterComponent<SwingTwistJointComponent>(registry, "SwingTwistJoint",
 				"A ball and socket whose swing and twist are limited and can be motorized, like a shoulder or a bucket's bail. The entity's X "
-				"axis is the twist axis and its Y axis the plane axis.");
+				"axis is the twist axis; PlaneHalfConeAngle limits its swing about the entity's Y axis and NormalHalfConeAngle about its Z "
+				"axis (Jolt's plane axis is the entity's Z).");
 			ExcludesOtherJoints(swingTwist.Category("Joints").Version(1).Requires<TransformComponent>())
 				.Field("ConnectedBody", &SwingTwistJointComponent::ConnectedBody, ConnectedBodyDescription)
 				.Field("Anchor", &SwingTwistJointComponent::Anchor, SwingTwistAnchorDescription, { .Min = -MaxJointCoordinate, .Max = MaxJointCoordinate, .Unit = "m" })

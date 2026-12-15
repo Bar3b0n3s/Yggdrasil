@@ -36,7 +36,7 @@ namespace Engine {
 	enum class JointDebugState : uint8_t
 	{
 		InForce, // teal: made (play), or one the session would make (edit)
-		Broken,  // orange: Broken
+		Broken,  // orange: Broken, or (M69) a gear or rack and pinion whose named joint is Broken (out of force, waiting for it)
 		Refused  // crimson: PHYSICS_JOINT_INVALID, an end without a body, or a frame the world would refuse
 	};
 

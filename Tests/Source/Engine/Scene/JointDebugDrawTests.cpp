@@ -509,6 +509,23 @@ namespace Engine {
 			CHECK(rail.y < 2.0f);
 			CHECK(IsNear(playedBead.Path.front(), rail + glm::vec3(0.0f, -0.5f, 0.0f), 1.0e-2f));
 
+			// A coupling whose named hinge is broken waits out of force without a diagnostic: drawn broken, not refused (the W69.3
+			// review's finding 4).
+			{
+				(*session)->GetScene().FindEntityByPath("/First").Patch<HingeJointComponent>([](HingeJointComponent& hinge)
+				{
+					hinge.Broken = true;
+				});
+				Test::RunTicks(**session, 1);
+				const std::vector<JointDebugShape> waiting = BuildJointDebugDraw(runtime, PhysicsLayerTable(), &physics);
+				CHECK(shapeOf(waiting, runtime, "/First").State == JointDebugState::Broken);
+				CHECK(shapeOf(waiting, runtime, "/Mesh").State == JointDebugState::Broken);
+				(*session)->GetScene().FindEntityByPath("/First").Patch<HingeJointComponent>([](HingeJointComponent& hinge)
+				{
+					hinge.Broken = false;
+				});
+				Test::RunTicks(**session, 1);
+			}
 			// At a view's alpha between two steps, the coupling's points ride its joints' bodies' drawn poses (as the hinges' own
 			// records do), and the bead's path its rail's, half a step behind where the bodies are held.
 			constexpr float ViewAlpha = 0.5f;

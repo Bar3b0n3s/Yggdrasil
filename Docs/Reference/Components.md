@@ -92,7 +92,7 @@ Every component of the type registry, in canonical component order: the order of
 | `DistanceJoint` | Joints | Serializable, ScriptVisible, EditorVisible, Removable | Keeps a point of the body of the RigidBody at or above the entity between a minimum and a maximum distance from a point of another body or of the world, like a rope, a chain link or a rod, with an optional spring and breaking. |
 | `FixedJoint` | Joints | Serializable, ScriptVisible, EditorVisible, Removable | Welds the body of the RigidBody at or above the entity to another body or the world in the pose they have when it is first made, a weld that may break. |
 | `PointJoint` | Joints | Serializable, ScriptVisible, EditorVisible, Removable | Holds a point of the body of the RigidBody at or above the entity to another body or the world, every rotation free: a ball and socket, like a sling's leg or a chain link. |
-| `SwingTwistJoint` | Joints | Serializable, ScriptVisible, EditorVisible, Removable | A ball and socket whose swing and twist are limited and can be motorized, like a shoulder or a bucket's bail. The entity's X axis is the twist axis and its Y axis the plane axis. |
+| `SwingTwistJoint` | Joints | Serializable, ScriptVisible, EditorVisible, Removable | A ball and socket whose swing and twist are limited and can be motorized, like a shoulder or a bucket's bail. The entity's X axis is the twist axis; PlaneHalfConeAngle limits its swing about the entity's Y axis and NormalHalfConeAngle about its Z axis (Jolt's plane axis is the entity's Z). |
 | `ConeJoint` | Joints | Serializable, ScriptVisible, EditorVisible, Removable | A ball and socket whose axis stays within a cone of where the other body holds it, twisting freely, like a pendulum in a cone or a lamp on a chain. |
 | `SixDofJoint` | Joints | Serializable, ScriptVisible, EditorVisible, Removable | Joins the body with each of its three translations and three rotations free, limited or fixed, each with its own motor, like a drawer, a crane's trolley or a shock absorber. Its axes are the entity's X (the twist axis), Y and Z. |
 | `PathJoint` | Joints | Serializable, ScriptVisible, EditorVisible, Removable | Makes a point of the body ride a Hermite path held by another body or the world, like a mine cart on its track; the path is fixed where it stands when the joint is first made, and the body attaches at the path point nearest its anchor. |
@@ -2858,7 +2858,7 @@ Script members of `PointJoint`:
 
 ## SwingTwistJoint
 
-A ball and socket whose swing and twist are limited and can be motorized, like a shoulder or a bucket's bail. The entity's X axis is the twist axis and its Y axis the plane axis.
+A ball and socket whose swing and twist are limited and can be motorized, like a shoulder or a bucket's bail. The entity's X axis is the twist axis; PlaneHalfConeAngle limits its swing about the entity's Y axis and NormalHalfConeAngle about its Z axis (Jolt's plane axis is the entity's Z).
 
 - Category: Joints
 - Version: 1
@@ -2869,7 +2869,7 @@ A ball and socket whose swing and twist are limited and can be motorized, like a
 | Field | Type | Default | Range | Unit | Notes | Description |
 |---|---|---|---|---|---|---|
 | `ConnectedBody` | `EntityRef` | `null` |  |  |  | The entity whose body this one is joined to: the body of the RigidBody at or above it, else the whole static body its own colliders belong to (an ancestor's, when the ancestor gathers them); null joins the body to the world. |
-| `Anchor` | `Vec3` | `[0,0,0]` | -1e+09 to 1e+09 | m |  | The joint's point in this entity's space, in metres (its scale applies); the entity's X axis is its twist axis and its Y axis its plane axis. |
+| `Anchor` | `Vec3` | `[0,0,0]` | -1e+09 to 1e+09 | m |  | The joint's point in this entity's space, in metres (its scale applies); the entity's X axis is its twist axis, and PlaneHalfConeAngle limits its swing about the entity's Y axis and NormalHalfConeAngle about its Z axis. |
 | `SwingType` | `JointSwingType` | `"Cone"` |  |  |  | How the swing is limited: an elliptic Cone or a Pyramid of the two half angles. |
 | `NormalHalfConeAngle` | `Float` | `45` | 0 to 180 | deg |  | The most the twist axis swings about the entity's Z axis, in degrees. |
 | `PlaneHalfConeAngle` | `Float` | `45` | 0 to 180 | deg |  | The most the twist axis swings about the entity's Y axis, in degrees. |
@@ -2894,7 +2894,7 @@ Script members of `SwingTwistJoint`:
 
 | Member | Kind | Signature | Access | Modes | Description |
 |---|---|---|---|---|---|
-| `Anchor` | proxy field | `vector` | read/write | All | The joint's point in this entity's space, in metres (its scale applies); the entity's X axis is its twist axis and its Y axis its plane axis. |
+| `Anchor` | proxy field | `vector` | read/write | All | The joint's point in this entity's space, in metres (its scale applies); the entity's X axis is its twist axis, and PlaneHalfConeAngle limits its swing about the entity's Y axis and NormalHalfConeAngle about its Z axis. |
 | `BreakForce` | proxy field | `number` | read/write | All | The force, in newtons, beyond which the joint breaks, measured over the last collision step after each physics step; 0 never breaks. |
 | `BreakTorque` | proxy field | `number` | read/write | All | The torque, in newton metres, beyond which the joint breaks, measured as BreakForce is; 0 never breaks. |
 | `Broken` | proxy field | `boolean` | read/write | All | Whether the joint is broken: the physics sets it when the joint breaks (OnJointBreak), and a broken joint joins nothing until Broken is set false again, which mends it where it was first made. |

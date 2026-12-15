@@ -21,8 +21,8 @@ namespace Engine {
 
 	// Registry name "SwingTwistJoint" (M69, Architecture §5.3, §9.10; Docs/Decisions/0093-m69-joints-ii.md decision 3A): a ball
 	// and socket at Anchor whose swing and twist are limited and motorized, a shoulder or a bucket's bail. The entity's X axis
-	// is the twist axis and its Y axis the plane axis (the swing about Y is limited by PlaneHalfConeAngle, about Z by
-	// NormalHalfConeAngle), taken when the joint is first made. Requires Transform; excludes the eleven other joints. Angles in
+	// is the twist axis; PlaneHalfConeAngle limits its swing about the entity's Y axis and NormalHalfConeAngle about its Z axis
+	// (Jolt's plane axis is the entity's Z), the axes taken when the joint is first made. Requires Transform; excludes the eleven other joints. Angles in
 	// degrees, torques in N m. MotorTargetRotation is the entity's frame's rotation relative to where it was made (normalized
 	// when used; a zero one is the identity).
 	struct SwingTwistJointComponent

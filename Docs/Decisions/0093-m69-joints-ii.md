@@ -73,7 +73,7 @@ N02 whole, U01 item 7, the cone, six-DOF and path joints, and the "Joint tuning"
 | N02.5 works with what exists | couplings act on `HingeJoint` and `SliderJoint` bodies, so motors, limits, breaking and reads keep working |
 | N02.6 hash, collider view, `physics.jointInfo` | 3E, 3H, 3G |
 | U01.7 point and swing-twist | `PointJoint`, `SwingTwistJoint`; the sling and the bail in `Mechanisms` |
-| Backlog `:117` (less ragdolls) | the eight components; `:117` closes, ragdolls going to their own phase 15 milestone |
+| Backlog `:117` (less ragdolls) | the eight components; `:117`'s constraints delivered; the row stays for M80's ragdolls (the W69.3 record) |
 | Backlog `:118` | the tuning fields; `:118` closes |
 
 **Out:** nothing of the briefs or rows. Ragdolls are the owner's phase 15 extra milestone, on M69's frozen joints (3M). `:119` stays (asked by no brief). No row is added to §2 or §6; §6's four joint rows (`Docs/Backlog.md:514-517`) are amended in place to name the new types (3L).
@@ -166,7 +166,7 @@ One builder, on `milestone/m69` in its own worktree, works the waves in order; o
 
 **L. Documents:**
 - **Architecture:** §5.3 (the eight components, the four's fields), §9.10 (the types, the couplings and their whole turns, tuning, kept state, priorities, the hash), §9.7 (the mechanisms' committed constant), §9.11 (couplings rank before vehicles), §11.5 (the proxies' methods), §13.5 (`physics.jointInfo`'s members), §13.7 (`PHYSICS_JOINT_INVALID`'s subjects), §15.5 (`Mechanisms.scene`), §18's M69 row.
-- **`Docs/Backlog.md`:** §2 `:117` closed, its ragdolls going to ADR 0091's phase 15 milestone; `:118` closed; §6 `:514` (every type, the couplings included), `:515` (a mended coupling meshes where its joints are; no pull), `:516` (the new types' kept state) and `:517` (a destroyed entity a coupling names raises "hinge" or "slider" once) amended in place; §1's M69 row's landed note.
+- **`Docs/Backlog.md`:** §2 `:117`'s constraints delivered; the row stays for M80's ragdolls (the W69.3 record); `:118` closed; §6 `:514` (every type, the couplings included), `:515` (a mended coupling meshes where its joints are; no pull), `:516` (the new types' kept state) and `:517` (a destroyed entity a coupling names raises "hinge" or "slider" once) amended in place; §1's M69 row's landed note.
 - **The skills:** luau-gameplay's `joints.md` (each type; recipes: a meshing gear train with a crank turned by forces, the wedge (a `FixedJoint` added where the gear stands, removed to free it, never a mended one, which pulls back to its first frames), the sacristy lock, the rack sluice, the funicular, the four-point sling, the bail, a mine cart on a path, `VelocitySteps` for long trains and light hooks); its `SKILL.md` index line reworded within its current bytes (about 37 left, ADR 0090 decision 3L); game-building's machines line within its bytes; game-debugging's `validation-codes.md` row for the new subjects.
 - **Header comments** of `PhysicsJoint.h`, `PhysicsWorld.h`'s joints section, `PhysicsJoints.h`, `PhysicsSystemState.h`, `JointDebugDraw.h`; `ProjectValidator.cpp`'s `PHYSICS_JOINT_INVALID` row (`Editor/Source/EditorCore/Project/ProjectValidator.cpp:588-594`), amended in place.
 - **The generated references:** `Docs/Reference/Components.md`, `ScriptAPI.md`, `Automation.md`, `Methods.json`, `Validation.md`, `Schemas/*`, `Resources/Scripting/Engine.d.luau`. `Tools/MCP/catalog.json` does not change (`physics.jointInfo` is no MCP tool; only M71 changes the catalog this phase); `GenerateDocs.py --check` confirms it.
@@ -180,7 +180,7 @@ One builder, on `milestone/m69` in its own worktree, works the waves in order; o
 
 ### 4. The research's questions, decided
 
-1. **Ragdolls** (research question 1): the owner's extra, its own phase 15 milestone on M69's joints (3M); `:117` closes with them so placed.
+1. **Ragdolls** (research question 1): the owner's extra, its own phase 15 milestone on M69's joints (3M); `:117`'s constraints delivered; the row stays for M80's ragdolls (the W69.3 record).
 2. **Cone, six-DOF and path** (question 2): delivered (the lead).
 3. **Joint tuning** (question 3): delivered, **as fields without version bumps**: the research proposed bumps, migrations and format goldens, but an added field with a default needs none (the add-component skill, step 5), and five components only have ever bumped (`.Version(2)` in `CoreRegistration.cpp:642`, `RenderingRegistration.cpp:345`, `:437`, `ScriptingRegistration.cpp:97`, `TerrainRegistration.cpp:153`).
 4. **Questions 4 to 8** (in-place mass, the broken rope's end, rope-on-rope contact, capstan friction, the drawn minimum width) are M70's (ADR 0094).
@@ -516,7 +516,10 @@ fixes above. Decisions 3F to 3L, exact:
   written in Jolt's constraint space, hold unchanged; `CommittedMechanismsHash` is re-committed `0x0928a2bc786b038c` to
   `0x4baa132557372ab1` (the bucket's 10/50 degree cone now limits the axes its fields name), equal in Debug and Release.
   The six-DOF joint was already in its frame (Jolt's `mAxisX`, `mAxisY`). Decision 3M's frozen "X twist and Y plane axes"
-  reads: X the twist axis, Y the axis `PlaneHalfConeAngle` limits the swing about.
+  reads (the W69.3 review's finding 3: "plane axis" means one thing): the entity's X axis is the twist axis;
+  `PlaneHalfConeAngle` limits its swing about the entity's Y axis and `NormalHalfConeAngle` about its Z axis; Jolt's plane
+  axis is the entity's Z, and Jolt's normal axis (plane × twist) its Y, so a ragdoll mapping Jolt's settings maps
+  `mPlaneAxis` to the frame's Z.
 - **FeatureTest** (3I; drafted and proven on a scratch copy, then generated here by `Scaffold.py`):
   - `Scaffold/Mechanisms.jsonl` (IdSeed 6601, `Renderer` none) writes `Assets/Scripts/Mechanisms/MechanismController.luau`
     (C turns the crank by a torque while held, W adds the wedge's `FixedJoint` to the lock's last gear where it stands, U
@@ -592,7 +595,32 @@ fixes above. Decisions 3F to 3L, exact:
   `GenerateDocs.py` (8, 3 and 4 references) and `--check`, `MakeValidationFixtures.py --check`, `Format.py --check` (after
   `Format.py` rewrote two files) and `Lint.py` (0 findings) green (`gendocs-check-w3b.log`, `fixtures-check-w3.log`,
   `format-check-w3b.log`, `lint-w3b.log`); `test_perf.py` alone, 64 tests. Not run here (the gate's): the export suite (the
-  `Mechanisms` suite in Release and Dist packages) and the unfiltered determinism suite.
+  `Mechanisms` suite in Release and Dist packages) and the unfiltered determinism suite, and the feature suite in Release (decision 7), left to the gate by `P14-build.md`'s
+  rule. The Acceptance's "the `Mechanisms`
+  suite passes in … Release and Dist" stays open for the landing gate's export suite (the lead's answer).
+
+## The W69.3 review fixes
+
+The lead's review of `3dd43697` (`bin/Reviews/P14/M69-W3-review.md`: 0 blockers, 0 majors, 1 minor, 6 nits), fixed in one
+follow-up commit with the wave's last runs:
+
+1. **(minor) The unit cases that read FeatureTest's files ran before `Scaffold.py` wrote it:** the unfiltered Debug unit
+   suite runs again after the last edit (below).
+2. **`PhysicsSystem::GetJointInfo`'s declaration comment** names every joint it reads (M69's region by the ledger's
+   `1adc67d5`).
+3. **"Plane axis" means one thing:** the registration's two descriptions, `SwingTwistJointComponent.h`, `joints.md`,
+   Architecture §5.3, the world case's comment and the record's reading of 3M say: X is the twist axis;
+   `PlaneHalfConeAngle` limits the swing about the entity's Y axis and `NormalHalfConeAngle` about its Z axis; Jolt's plane
+   axis is the entity's Z.
+4. **A coupling waiting for a broken joint draws orange, not crimson:** in play, a coupling whose plan is creatable and
+   whose own `Broken` is false is drawn `Broken` while a joint it names is `Broken` (it is out of force without a
+   diagnostic); the legend (`JointDebugDraw.h`), game-debugging's `SKILL.md` and Architecture (the colliders' overlay, §9.10)
+   say so. "JointDebugDraw: each new joint type draws its shape in its state's colour" breaks `/First` and checks `/Mesh`;
+   it fails without the fix (`Refused` for `Broken`, `unit-w3r-proofC.log`).
+5. **The ledger's rows:** amended on main by the lead (`b5e05e8f`).
+6. **The ADR:** decision 1's row, 3L and 4.1 say `:117`'s constraints are delivered and the row stays for M80's ragdolls;
+   the record names the feature suite in Release as the gate's.
+7. **`test_perf.py`** runs whole on the final tree with a log (`test-perf-w3r.log`, 64 tests).
 
 ## Before milestone completion
 
