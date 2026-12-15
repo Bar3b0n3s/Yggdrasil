@@ -8,6 +8,8 @@
 #include "Engine/Physics/Private/PhysicsContactListener.h"
 #include "Engine/Physics/Private/PhysicsEdgeRemoval.h"
 #include "Engine/Physics/Private/PhysicsLayerFilters.h"
+#include "Engine/Physics/Private/PhysicsRopeCable.h"
+#include "Engine/Physics/Private/PhysicsRopeConstraint.h"
 
 // Jolt/Jolt.h must be included before any other Jolt header (Vendor/JoltPhysics/VENDOR.md).
 #include <Jolt/Jolt.h>
@@ -28,7 +30,7 @@
 
 // The Jolt side of PhysicsWorld and PhysicsShape (Architecture §9.1), shared by the Physics module's .cpp files: the world
 // (PhysicsWorld.cpp), its queries (PhysicsWorldQueries.cpp), joints (PhysicsWorldJoints.cpp), vehicles
-// (PhysicsWorldVehicles.cpp) and CharacterController, which needs the world's
+// (PhysicsWorldVehicles.cpp), ropes (M70, PhysicsWorldRopes.cpp) and CharacterController, which needs the world's
 // JPH::PhysicsSystem and temporary allocator. Private to the Physics module (§3 rule 3: Jolt types never reach a public
 // header), so it changes without the contract owner's review (Docs/Decisions/0014-m11-decisions.md decision 17).
 
@@ -82,6 +84,50 @@ namespace Engine {
 			JPH::BodyID Body{};
 		};
 
+		// One live rope of a PhysicsWorld (M70, Docs/Decisions/0094-m70-ropes.md decision 3B; PhysicsWorldRopes.cpp).
+		struct PhysicsRopeRecord
+		{
+			// The load path while both ends are attached, embedded (SetEmbedded) and removed from the system before any body
+			// it names; null while either end is free.
+			Scope<RopeConstraint> Constraint{};
+			RopeCable Cable{};
+			// The start's body and the start in its space (relative to its origin); the body is invalid while DestroyBody
+			// left the start free, until SetRopeStart or DestroyRope.
+			JPH::BodyID Body{};
+			glm::vec3 Anchor = glm::vec3(0.0f);
+			// The connected end: its body (invalid for a world point), its anchor (in that body's space, else world space),
+			// and whether it is attached.
+			JPH::BodyID ConnectedBody{};
+			glm::vec3 ConnectedAnchor = glm::vec3(0.0f);
+			bool Attached = false;
+			PhysicsRopeSettings Settings{};
+			uint32_t Priority = 0;
+			// The winch's speed now (m/s, positive pays out).
+			float WinchSpeed = 0.0f;
+			// Whether the world's jointed pairs count this rope's end bodies (CollideConnected false between two bodies).
+			bool KeepsPairApart = false;
+			// The cable is formed again at the next step, between where the ends are then (an end teleported).
+			bool Reform = false;
+			// Sleep: the ticks the cable has stayed still, whether it sleeps, and whether its air changed since the last step.
+			uint32_t StillTicks = 0;
+			bool Sleeping = false;
+			bool AirChanged = false;
+			// The ends' attachments at the start of the step being taken (world space).
+			glm::dvec3 StartFrom = glm::dvec3(0.0);
+			glm::dvec3 EndFrom = glm::dvec3(0.0);
+			// The last step's readings (PhysicsRopeState).
+			float Tension = 0.0f;
+			float MaxTension = 0.0f;
+			float PathLength = 0.0f;
+			glm::vec3 StartDirection = glm::vec3(0.0f);
+			glm::vec3 EndDirection = glm::vec3(0.0f);
+			glm::vec3 StartImpulse = glm::vec3(0.0f);
+			glm::vec3 EndImpulse = glm::vec3(0.0f);
+			float StepDelta = 0.0f;
+			bool Broke = false;
+			float BreakTension = 0.0f;
+		};
+
 	}
 
 	// One PhysicsWorld. Members are destroyed in reverse order: the system (and the bodies still in it) first, then the
@@ -122,6 +168,11 @@ namespace Engine {
 		// value. Destroyed with the state, after the world's destructor removed them from the system.
 		std::map<uint32_t, Detail::PhysicsVehicleRecord> Vehicles{};
 		uint32_t NextVehicle = 1;
+		// --- Ropes (M70, PhysicsWorldRopes.cpp) ---------------------------------------------------------------------
+		// The live ropes by RopeHandle value and the next handle value. Every walk that changes state goes in priority order
+		// (OrderRopes), never by handle. Destroyed with the state, after the world's destructor removed their constraints.
+		std::map<uint32_t, Detail::PhysicsRopeRecord> Ropes{};
+		uint32_t NextRope = 1;
 		// A TempAllocatorImpl of Specification.Limits.TempAllocatorBytes (§9.1, 16 MB by default) that falls back to the heap
 		// when a step needs more, so no content can exhaust it (JPH::TempAllocatorImpl aborts the process when it is full).
 		Scope<JPH::TempAllocator> TempAllocator;
@@ -150,6 +201,38 @@ namespace Engine {
 		void DestroyVehiclesOf(const JPH::BodyID& body);
 		// Removes every vehicle from the system without waking anything (the world's destructor, before its joints).
 		void DestroyAllVehicles();
+
+		// --- Ropes (M70; defined in PhysicsWorldRopes.cpp) ---------------------------------------------------------------
+		// The live ropes in solve order: by priority, then by handle.
+		[[nodiscard]] std::vector<Detail::PhysicsRopeRecord*> OrderRopes();
+		// Frees every rope end `body` holds (DestroyBody calls it before the body): a rope's connected end hangs free, a
+		// start waits for SetRopeStart; their constraints go, the other bodies woken.
+		void FreeRopeEndsOf(const JPH::BodyID& body);
+		// Tells every rope of `body` that its centre of mass moved by `deltaCenterOfMass` in body space (SetShape, SetBodyMass).
+		void NotifyRopesShapeChanged(const JPH::BodyID& body, JPH::Vec3Arg deltaCenterOfMass);
+		// Marks every rope of `body` to form its cable again at the next step (SetPose: a teleport).
+		void MarkRopesPlaced(const JPH::BodyID& body);
+		// Removes every rope's constraint from the system without waking anything (the world's destructor, before the rest).
+		void DestroyAllRopes();
+		// Before Jolt's update: each rope's ends where the step starts.
+		void PrepareRopes();
+		// After Jolt's update: each rope's readings and break, then its cable over `deltaTime`, in priority order.
+		void StepRopes(float deltaTime);
+		// Removes `record`'s load path from the system (and its pair from the jointed pairs), waking its bodies.
+		void RemoveRopeConstraint(Detail::PhysicsRopeRecord& record);
+		// Makes `record`'s load path when both of its ends are attached (its start's body live), with its settings and
+		// priority, keeping its end bodies apart when CollideConnected is false.
+		void AddRopeConstraint(Detail::PhysicsRopeRecord& record);
+		// Where `record`'s ends are now (world space): the start's attachment (the cable's first point while the start is
+		// free) and the end's; false for a free end.
+		[[nodiscard]] bool GetRopeEnds(const Detail::PhysicsRopeRecord& record, glm::dvec3& start, glm::dvec3& end) const;
+		// Forms `record`'s cable again at rest between its ends now.
+		void FormRopeCable(Detail::PhysicsRopeRecord& record) const;
+		// Wakes `record`'s cable and its bodies.
+		void WakeRope(Detail::PhysicsRopeRecord& record);
+		// The attach rule (decision 3E): a path longer than Length sets Length to it, at most MaxLength.
+		static void ApplyRopeAttachRule(const glm::dvec3& start, const glm::dvec3& end, PhysicsRopeSettings& settings);
+		[[nodiscard]] static bool IsRopePointNear(const glm::dvec3& a, const glm::dvec3& b, double distance);
 	};
 
 }
