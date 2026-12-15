@@ -24,10 +24,11 @@ namespace Engine {
 
 	namespace {
 
-		// The ropes' state hash after RopeTicks ticks, recorded at M70's W70.3 and verified equal in Debug and Release. A change of
-		// physics or of the scene that legitimately changes the simulation updates it with the reason in the change's review
-		// (§13.6 "Re-recording").
-		constexpr uint64_t CommittedRopesHash = 0xb3145fcb6d1fa33d;
+		// The ropes' state hash after RopeTicks ticks, recorded at M70's W70.3, re-recorded by its transients commit (a layout
+		// change keeps each span's strain, and the material excess that leaves is hashed) and verified equal in Debug and Release.
+		// A change of physics or of the scene that legitimately changes the simulation updates it with the reason in the change's
+		// review (§13.6 "Re-recording").
+		constexpr uint64_t CommittedRopesHash = 0x41e62b74b7d5a7bc;
 
 		constexpr uint32_t RopeTicks = 600;
 

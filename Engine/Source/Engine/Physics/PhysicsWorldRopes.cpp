@@ -229,6 +229,7 @@ namespace Engine {
 			record.Runs.clear();
 			record.Materials.clear();
 			record.BreakFromEnd.clear();
+			record.MaterialExcess = 0.0f;
 			record.StartFold = 0;
 			record.EndFold = static_cast<uint32_t>(record.Cable.GetPoints().size() - 1);
 			record.EndFolded = false;
@@ -451,7 +452,7 @@ namespace Engine {
 			}
 			if (!dropped)
 				continue;
-			ApplyRopePath(*record);
+			ApplyRopePath(*record, 0.0f);
 			WakeRope(*record);
 		}
 	}
@@ -851,7 +852,7 @@ namespace Engine {
 		}
 		BuildRopeNodes(ordered);
 		for (Detail::PhysicsRopeRecord* record : ordered)
-			ApplyRopePath(*record);
+			ApplyRopePath(*record, deltaTime);
 	}
 
 	void PhysicsWorld::State::GatherRopeContacts(Detail::PhysicsRopeRecord& record, float deltaTime, const glm::dvec3& start, const glm::dvec3* end)
@@ -1981,7 +1982,7 @@ namespace Engine {
 	// folds, each run continuing one of the step before) each segment keeps its material, moved by how far its breaks moved
 	// along the cable (a run's edge passing to the next point, a winch's change at the start); a new layout takes the cable's
 	// material between its breaks.
-	void PhysicsWorld::State::ApplyRopePath(Detail::PhysicsRopeRecord& record)
+	void PhysicsWorld::State::ApplyRopePath(Detail::PhysicsRopeRecord& record, float deltaTime)
 	{
 		if (record.Constraint == nullptr)
 			return;
@@ -2065,6 +2066,9 @@ namespace Engine {
 			return run.Continues;
 		});
 		const std::span<const Detail::RopePathRun> solved = record.Constraint->GetRuns();
+		// The old path's segments where its bodies are now, against which the new one keeps its strains (below).
+		std::vector<float> before;
+		record.Constraint->ComputeSegmentLengths(before);
 		// A sliding span keeps its length while its runs' ends move along the cable (the W70.2 review's finding 2): the bent point
 		// at an edge or corner changes as the cable slides past it and the cable's kinks travel along it, so each step's points
 		// would move the path by the cable's corner cutting (2.6 cm on the wound post) though no body moved. Each segment's change
@@ -2072,8 +2076,6 @@ namespace Engine {
 		// it or else the one before, so the span's row reads only the bodies' motion and a run that sticks again keeps its sides.
 		if (sameLayout && solved.size() == runs.size())
 		{
-			std::vector<float> before;
-			record.Constraint->ComputeSegmentLengths(before);
 			std::vector<float> after;
 			Detail::RopeConstraint::ComputeSegmentLengths(record.Constraint->GetStart(), record.Constraint->GetEnd(), runs, after);
 			for (size_t segment = 0; segment < after.size() && segment < before.size(); ++segment)
@@ -2121,6 +2123,98 @@ namespace Engine {
 			const float material = sameLayout ? record.Materials[segment] + shifts[segment] - shifts[segment + 1] : breaks[segment] - breaks[segment + 1];
 			materials[segment] = std::max(material, 1.0e-4f);
 		}
+
+		// A layout change never steps a span's stretch (a run growing, shrinking, splitting or merging, a fold, a node): each new
+		// segment keeps the strain the old path holds over the same cable material, its material its length now over 1 plus
+		// that strain. The rules above follow the cable's material, but the path's straight segments and arcs model the cable
+		// only to its corner cutting and chords (centimetres where a run's end hops points), which a stiff span reads as a step
+		// (1.03 m on a 5.4 m span read 115 kN; 1.85 cm on one, 4 kN): that difference now stays with the path's material. The
+		// same layout keeps each segment's own; a new one takes the old segments' strains over its material between its breaks.
+		// A slack segment keeps the material above unless that would make it taut. Not after a run's body went (its segments
+		// merged before the call): the cable lost its support there, and its path its length. Nor from a path no layout made
+		// (the rope's creation, an end attached, a rebuild or a cable formed again: ClearRopePath and AddRopeConstraint's
+		// straight path of the whole Length, through whatever the cable lies over): the cable as it lies is the only measure
+		// of its material then.
+		const std::vector<float>& oldMaterials = record.Materials;
+		const std::vector<float>& oldBreaks = record.BreakFromEnd;
+		if (!oldMaterials.empty() && oldMaterials.size() == before.size() && oldBreaks.size() == before.size() + 1 && (!sameLayout || materials.size() == before.size()))
+		{
+			std::vector<float> after;
+			Detail::RopeConstraint::ComputeSegmentLengths(start, end, runs, after);
+			std::vector<double> strains(before.size(), 0.0);
+			for (size_t segment = 0; segment < before.size(); ++segment)
+				strains[segment] = static_cast<double>(before[segment]) / std::max(static_cast<double>(oldMaterials[segment]), 1.0e-4) - 1.0;
+			// The old segments' strain over the cable's material from `high` to `low` (from the cable's end), each weighted by its
+			// overlap; one of no overlap takes the old segment nearest its middle.
+			const auto strainOver = [&strains, &oldBreaks](double high, double low)
+			{
+				double weight = 0.0;
+				double sum = 0.0;
+				size_t nearest = 0;
+				double nearestDistance = std::numeric_limits<double>::max();
+				const double middle = 0.5 * (high + low);
+				for (size_t segment = 0; segment < strains.size(); ++segment)
+				{
+					const double oldHigh = oldBreaks[segment];
+					const double oldLow = oldBreaks[segment + 1];
+					const double overlap = std::min(high, oldHigh) - std::max(low, oldLow);
+					if (overlap > 0.0)
+					{
+						weight += overlap;
+						sum += overlap * strains[segment];
+					}
+					const double distance = middle > oldHigh ? middle - oldHigh : (middle < oldLow ? oldLow - middle : 0.0);
+					if (distance < nearestDistance)
+					{
+						nearestDistance = distance;
+						nearest = segment;
+					}
+				}
+				return weight > 0.0 ? sum / weight : strains[nearest];
+			};
+			for (size_t segment = 0; segment < materials.size() && segment < after.size(); ++segment)
+			{
+				const double strain = sameLayout ? strains[segment] : strainOver(breaks[segment], breaks[segment + 1]);
+				if (strain > 0.0)
+					materials[segment] = std::max(static_cast<float>(static_cast<double>(after[segment]) / (1.0 + strain)), 1.0e-4f);
+				else if (!sameLayout)
+					materials[segment] = std::max(materials[segment], after[segment]);
+			}
+		}
+
+		// What the carry left in the path's material returns to its cable's through the first segment (decision 3C as amended:
+		// a Length the winch, its stops and physics.ropeInfo read must not drift by the model's centimetres per change), over
+		// RopeSettleTime, capped so the step it adds to the first segment's tension stays a hundredth of it (the cable going back
+		// to its true length). Only while the cable moves along its path: no run sticks (the cable is free or its runs slide) or
+		// the winch moves it. A sticking run holds its sides' material, and a capstan hold never creeps; the layout changes that
+		// make the excess happen only in motion, so it returns in the states that made it.
+		double excess = -(static_cast<double>(breaks.front()) - static_cast<double>(breaks.back()));
+		for (const float material : materials)
+			excess += material;
+		const bool moves = record.WinchSpeed != 0.0f || std::all_of(runs.begin(), runs.end(), [](const Detail::RopePathRun& run)
+		{
+			return run.Slips;
+		});
+		if (deltaTime > 0.0f && moves && !materials.empty() && excess != 0.0)
+		{
+			std::vector<float> lengths;
+			Detail::RopeConstraint::ComputeSegmentLengths(start, end, runs, lengths);
+			const double first = materials.front();
+			const double length = lengths.empty() ? first : static_cast<double>(lengths.front());
+			const double stiffness = record.Settings.Stiffness;
+			const double tension = stiffness * std::max(length - first, 0.0) / first;
+			const double weight = static_cast<double>(record.Settings.MassPerMetre) * static_cast<double>(record.Settings.Length)
+				* static_cast<double>(glm::length(Detail::ToGlm(System->GetGravity())));
+			double step = excess * std::min(1.0, static_cast<double>(deltaTime) / static_cast<double>(Detail::RopeSettleTime));
+			// Material the first segment loses while it stays slack changes no tension.
+			const double room = step > 0.0 ? std::max(first - length, 0.0) : 0.0;
+			const double limit = std::min(static_cast<double>(Detail::RopeSettleStep),
+				room + static_cast<double>(Detail::RopeSettleTension) * std::max(tension, weight) * first / stiffness);
+			step = std::clamp(step, -limit, limit);
+			materials.front() = std::max(static_cast<float>(first - step), 1.0e-4f);
+			excess -= first - static_cast<double>(materials.front());
+		}
+		record.MaterialExcess = static_cast<float>(excess);
 		record.Materials = materials;
 		record.BreakFromEnd = std::move(breaks);
 		record.PathStartFolded = startFolded;
@@ -2204,7 +2298,7 @@ namespace Engine {
 			state.GatherRopeContacts(record, 0.0f, startPoint, &endPoint);
 			record.Cable.MeasureContacts(record.Contacts, 0.0f);
 			state.DetectRopeWraps(record);
-			state.ApplyRopePath(record);
+			state.ApplyRopePath(record, 0.0f);
 		}
 
 		const RopeHandle handle(state.NextRope++);
@@ -2578,6 +2672,8 @@ namespace Engine {
 		Detail::AppendRopeHashValue(bytes, static_cast<uint32_t>(record.Materials.size()));
 		for (const float material : record.Materials)
 			Detail::AppendRopeHashValue(bytes, std::bit_cast<uint32_t>(material));
+		// What they hold beyond the cable's material, still to return through the first segment.
+		Detail::AppendRopeHashValue(bytes, std::bit_cast<uint32_t>(record.MaterialExcess));
 		// The layout the materials belong to: its breaks along the material and its folds.
 		Detail::AppendRopeHashValue(bytes, static_cast<uint32_t>(record.BreakFromEnd.size()));
 		for (const float value : record.BreakFromEnd)

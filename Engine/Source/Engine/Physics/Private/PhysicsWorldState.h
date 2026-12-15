@@ -256,6 +256,10 @@ namespace Engine {
 			// to the cable's end, and whether its ends were folded. A step with the same layout moves each segment's material by
 			// how far its breaks moved along the cable; a new layout takes the cable's material between its breaks.
 			std::vector<float> BreakFromEnd{};
+			// The path's material less its cable's between its breaks (m): the model's own length errors that a layout change
+			// keeps in the materials rather than stepping a span's stretch, returning to 0 through the first segment while the
+			// cable moves along its path (ApplyRopePath). Hashed.
+			float MaterialExcess = 0.0f;
 			bool PathStartFolded = false;
 			bool PathEndFolded = false;
 			// Each fold's point on its body (centre-of-mass space) and the material from it to the cable's end (-1 without one):
@@ -403,8 +407,9 @@ namespace Engine {
 		void KeepRopeNodeStates(const Detail::PhysicsRopeRecord& record);
 		// Before Jolt's update: each node at the minimum of its ropes' stretch energy.
 		void PlaceRopeNodes();
-		// The load path for the next step from the wraps, folds, nodes and materials.
-		void ApplyRopePath(Detail::PhysicsRopeRecord& record);
+		// The load path for the next step from the wraps, folds, nodes and materials; a step of `deltaTime` (0 for an edit's)
+		// also moves the path's material by its share of the way back to its cable's.
+		void ApplyRopePath(Detail::PhysicsRopeRecord& record, float deltaTime);
 		// No wraps, folds or materials: the load path straight between the attachments, of the whole Length.
 		void ClearRopePath(Detail::PhysicsRopeRecord& record);
 		// A new Length (`delta` from the last, the winch's or a setting's) or SegmentLength in `settings`: the start's segment
