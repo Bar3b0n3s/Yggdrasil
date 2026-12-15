@@ -1784,6 +1784,7 @@ namespace Engine {
 		stats.StaticCellsPending = frame.StaticCellsPending;
 		stats.StaticRecordsWritten = frame.StaticRecordsWritten;
 		stats.DeformEntriesCreated = frame.DeformEntriesCreated;
+		stats.RenderOrigin = frame.Snapshot != nullptr ? frame.Snapshot->Origin : glm::dvec3(0.0); // M68 (decision 3K)
 		for (const RenderPassStats& pass : stats.Passes)
 			if (pass.Name == "DirectionalShadows" || pass.Name == "SpotShadows" || pass.Name == "PointShadows")
 				stats.ShadowDraws += pass.DrawCalls;

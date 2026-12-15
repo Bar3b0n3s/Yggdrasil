@@ -115,14 +115,16 @@ namespace Engine {
 		{
 			if (context.Source == nullptr)
 				continue;
-			// The ray in the context scene's space; its distances scale with the placement's.
-			const glm::mat4 toContext = glm::inverse(context.Placement);
-			const glm::vec3 direction = glm::mat3(toContext) * request.Ray.Direction;
-			const float scale = glm::length(direction);
+			// The ray in the context scene's space; its distances scale with the placement's. M68 (Docs/Decisions/0092-m68-camera-
+			// relative-rendering.md decision 3K): the placement inverted and applied in double, each result rounded once.
+			const glm::dmat4 toContext = glm::inverse(glm::dmat4(context.Placement));
+			const glm::dvec3 preciseDirection = glm::dmat3(toContext) * glm::dvec3(request.Ray.Direction);
+			const auto scale = static_cast<float>(glm::length(preciseDirection));
 			if (!(scale > 0.0f))
 				continue;
 			SceneRaycastRequest local = request;
-			local.Ray = { .Origin = glm::vec3(toContext * glm::vec4(request.Ray.Origin, 1.0f)), .Direction = direction / scale };
+			local.Ray = { .Origin = glm::vec3(toContext * glm::dvec4(glm::dvec3(request.Ray.Origin), 1.0)),
+				.Direction = glm::vec3(preciseDirection / static_cast<double>(scale)) };
 			local.MinDistance = request.MinDistance * scale;
 			local.MaxDistance = request.MaxDistance * scale;
 			for (size_t attempt = 0; attempt < MaxHiddenContextHits; ++attempt)
@@ -143,8 +145,8 @@ namespace Engine {
 				{
 					WorldContextHit found{ .Hit = *hit, .PickAs = context.PickAs };
 					found.Hit.Distance = distance;
-					found.Hit.Position = glm::vec3(context.Placement * glm::vec4(hit->Position, 1.0f));
-					const glm::vec3 normal = glm::mat3(glm::transpose(toContext)) * hit->Normal;
+					found.Hit.Position = glm::vec3(glm::dmat4(context.Placement) * glm::dvec4(glm::dvec3(hit->Position), 1.0));
+					const glm::vec3 normal(glm::dmat3(glm::transpose(toContext)) * glm::dvec3(hit->Normal));
 					found.Hit.Normal = glm::dot(normal, normal) > 0.0f ? glm::normalize(normal) : hit->Normal;
 					nearest = found;
 				}

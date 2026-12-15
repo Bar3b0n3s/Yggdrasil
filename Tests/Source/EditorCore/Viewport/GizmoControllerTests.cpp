@@ -557,6 +557,43 @@ namespace Engine {
 			REQUIRE(gizmo.End().has_value());
 			Utils::ViewportTestNear(entity.GetComponent<TransformComponent>().Translation, glm::vec3(initial * glm::vec4(0.5f, 0.0f, 0.0f, 0.0f)));
 		}
+
+		// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3K): a drag 35 km out works in the displayed image's
+		// render space and composes each pose in double from the precise translations, so a child of a turned parent there
+		// moves by the gizmo's delta in its parent's frame to within the render-space pivot's rounding (its float world matrix
+		// there steps by 3.9 mm), and the parent keeps its Transform.
+		TEST_CASE("GizmoController: a drag far from the origin moves a child by the pivot's delta in double")
+		{
+			Test::EditorTestFixture fixture("GizmoFar");
+			fixture.CreateAndOpenProject();
+			fixture.CreateAndOpenScene();
+			EditorContext& editor = fixture.GetEditor();
+			const glm::quat turn = TransformSystem::QuaternionFromEulerDegrees({ 0.0f, 30.0f, 0.0f });
+			const Entity parent = editor.GetScene().CreateEntity("Parent");
+			parent.Patch<TransformComponent>([&turn](TransformComponent& transform)
+			{
+				transform.Translation = { 35000.3f, 12.0f, -18000.6f };
+				transform.Rotation = turn;
+			});
+			const Entity child = editor.GetScene().CreateEntity("Child", parent);
+			const glm::vec3 local(0.37f, 1.05f, -0.7f);
+			child.Patch<TransformComponent>([&local](TransformComponent& transform)
+			{
+				transform.Translation = local;
+			});
+			const glm::dvec3 origin(34816.0, 0.0, -17920.0);
+			glm::mat4 pivot = TransformSystem::ComputeWorldMatrix(child);
+			pivot[3] = glm::vec4(glm::vec3(TransformSystem::ComputeWorldTranslation(child) - origin), 1.0f);
+			const std::array selected{ child.GetUUID() };
+			GizmoController gizmo(editor);
+			REQUIRE(gizmo.Begin(selected, pivot, {}, origin).has_value());
+			const glm::vec3 drag(0.01f, 0.0f, -0.005f);
+			REQUIRE(gizmo.Update(glm::translate(glm::mat4(1.0f), drag) * pivot).has_value());
+			REQUIRE(gizmo.End().has_value());
+			const glm::dvec3 expected = glm::dvec3(local) + glm::transpose(glm::dmat3(glm::mat3_cast(turn))) * glm::dvec3(drag);
+			CHECK(glm::length(glm::dvec3(child.GetComponent<TransformComponent>().Translation) - expected) < 2.0e-5);
+			CHECK(parent.GetComponent<TransformComponent>().Translation == glm::vec3(35000.3f, 12.0f, -18000.6f));
+		}
 	}
 
 }

@@ -113,21 +113,15 @@ namespace Engine {
 				Utils::CancelViewportGizmo(controller);
 				return MakeError(ErrorCode::Conflict, "The gizmo selection is no longer available");
 			}
-			const glm::mat4 world = TransformSystem::ComputeWorldMatrix(entity);
 			if (count == 0)
-				pivot = world;
-			center += glm::dvec3(world[3]);
+				pivot = TransformSystem::ComputeWorldMatrix(entity);
+			center += TransformSystem::ComputeWorldTranslation(entity);
 			++count;
 		}
-		pivot[3] = glm::vec4(glm::vec3(center / static_cast<double>(count)), 1.0f);
-		const glm::mat4 initial = pivot;
-		// M68 (decision 3K): ImGuizmo works in the camera's render space; the controller takes world matrices.
+		// M68 (decision 3K): ImGuizmo and the controller work in the displayed image's render space: the pivot is the
+		// selection's precise centre less the origin, in double, rounded once.
 		pivot[3] = glm::vec4(glm::vec3(center / static_cast<double>(count) - origin), 1.0f);
-		const auto toWorld = [&origin](glm::mat4 matrix)
-		{
-			matrix[3] = glm::vec4(glm::vec3(glm::dvec3(glm::vec3(matrix[3])) + origin), 1.0f);
-			return matrix;
-		};
+		const glm::mat4 initial = pivot;
 		if (!std::isfinite(camera.NearClip) || !std::isfinite(camera.FarClip) || camera.NearClip <= 0.0f || camera.FarClip <= camera.NearClip
 			|| camera.ViewportWidth == 0 || camera.ViewportHeight == 0)
 			return MakeError(ErrorCode::InvalidArgument, "The displayed gizmo camera is invalid");
@@ -166,7 +160,7 @@ namespace Engine {
 			GizmoSettings gesture = settings;
 			// The UI adapter snaps while Ctrl is held, including mid-drag changes. CPU callers can use Begin's fixed snap.
 			gesture.Snap = false;
-			const Status begun = controller.Begin(context.GetSelection(), initial, gesture);
+			const Status begun = controller.Begin(context.GetSelection(), initial, gesture, origin);
 			if (!begun)
 			{
 				Utils::CancelViewportGizmo(controller);
@@ -175,7 +169,7 @@ namespace Engine {
 		}
 		if (changed && controller.IsDragging())
 		{
-			const Status updated = controller.Update(toWorld(pivot));
+			const Status updated = controller.Update(pivot);
 			if (!updated)
 			{
 				if (updated.error().GetCode() == ErrorCode::Conflict)

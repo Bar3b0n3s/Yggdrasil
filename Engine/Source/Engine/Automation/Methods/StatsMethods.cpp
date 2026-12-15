@@ -202,6 +202,7 @@ namespace Engine {
 		result.StaticCellsPending = stats.StaticCellsPending;
 		result.StaticRecordsWritten = stats.StaticRecordsWritten;
 		result.DeformEntriesCreated = stats.DeformEntriesCreated;
+		result.RenderOrigin = glm::vec3(stats.RenderOrigin); // M68 (decision 3K)
 		for (const RenderPassStats& pass : stats.Passes)
 		{
 			const bool available = stats.GpuAvailable && pass.GpuAvailable;
@@ -405,7 +406,11 @@ namespace Engine {
 				"buffer copies the held cells' on the GPU); 0 in a steady frame.")
 			.Field("deformEntriesCreated", &StatsViewSummary::DeformEntriesCreated,
 				"Deformation entries (a skinned or morphed item's buffers) this render created; 0 when every deformed item kept or "
-				"reused its entry.");
+				"reused its entry.")
+			.Field("renderOrigin", &StatsViewSummary::RenderOrigin,
+				"The render origin of the view's last render: the world point its camera-relative rendering is relative to, a "
+				"multiple of 256 m on every axis, kept while the camera stays within 256 m of it on every axis; (0, 0, 0) near the "
+				"world origin.");
 		registry.Struct<StatsPhotos>("StatsPhotos", "The play session's photo album (Photos): its waiting photos, its shown images and its last capture.")
 			.Field("pending", &StatsPhotos::Pending, "Photos waiting to be captured or written.")
 			.Field("shown", &StatsPhotos::Shown, "Photo images the album keeps to show in UI (at most 64).")

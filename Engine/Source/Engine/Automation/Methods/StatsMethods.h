@@ -4,6 +4,8 @@
 #include "Engine/Core/Base.h"
 #include "Engine/Core/Result.h"
 
+#include <glm/glm.hpp>
+
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -149,6 +151,9 @@ namespace Engine {
 		uint32_t StaticCellsPending = 0;
 		uint32_t StaticRecordsWritten = 0;
 		uint32_t DeformEntriesCreated = 0;
+		// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3K; ADR 0091's ledger: after M67's fields):
+		// RenderStats::RenderOrigin, exact in float (a multiple of 256 m).
+		glm::vec3 RenderOrigin = glm::vec3(0.0f);
 	};
 
 	// M60 (Docs/Decisions/0081-m60-photo-mode.md decision 3I): the play session's photo album (PhotoAlbum::GetStats): the

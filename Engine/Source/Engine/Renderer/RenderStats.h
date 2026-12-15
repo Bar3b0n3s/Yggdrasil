@@ -5,6 +5,8 @@
 #include "Engine/Graphics/GpuProfiler.h"
 #include "Engine/Renderer/RenderStage.h"
 
+#include <glm/glm.hpp>
+
 #include <array>
 #include <cstdint>
 #include <functional>
@@ -199,6 +201,10 @@ namespace Engine {
 		uint32_t StaticCellsPending = 0;
 		uint32_t StaticRecordsWritten = 0;
 		uint32_t DeformEntriesCreated = 0;
+		// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3K; ADR 0091's ledger: after M67's fields): the
+		// render origin of the view's snapshot (RenderSnapshot::Origin), a multiple of RenderOriginGrid on every axis; 0 for a
+		// view whose camera lies within 128 m of the world origin.
+		glm::dvec3 RenderOrigin = glm::dvec3(0.0);
 	};
 
 	// M32 (decision 13): the SSR area of one completed frame, which RenderStatsHistory::PublishSsrArea merges into the

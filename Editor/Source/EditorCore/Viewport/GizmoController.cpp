@@ -89,6 +89,14 @@ namespace Engine {
 			return a.Translation == b.Translation && a.Rotation == b.Rotation && a.Scale == b.Scale;
 		}
 
+		// M68 (decision 3K): `entity`'s world matrix in double with its precise translation (TransformSystem's) less `origin`.
+		static glm::dmat4 GizmoRenderSpaceWorld(ConstEntity entity, const glm::dvec3& origin)
+		{
+			glm::dmat4 world(TransformSystem::ComputeWorldMatrix(entity));
+			world[3] = glm::dvec4(TransformSystem::ComputeWorldTranslation(entity) - origin, 1.0);
+			return world;
+		}
+
 		static Status GizmoValidateSettings(const GizmoSettings& settings)
 		{
 			if ((settings.Operation != GizmoOperation::Translate && settings.Operation != GizmoOperation::Rotate && settings.Operation != GizmoOperation::Scale)
@@ -151,7 +159,8 @@ namespace Engine {
 		{
 			UUID Id{};
 			glm::mat4 World = glm::mat4(1.0f);
-			glm::dmat4 ParentInverse = glm::dmat4(1.0);
+			glm::dmat4 RenderSpaceWorld = glm::dmat4(1.0); // M68: the precise world less the drag's origin
+			glm::dmat4 ParentInverse = glm::dmat4(1.0);    // M68: render space to the parent's local space
 			TransformComponent Before{};
 			TransformComponent After{};
 		};
@@ -205,7 +214,7 @@ namespace Engine {
 		return true;
 	}
 
-	Status GizmoController::Begin(std::span<const UUID> entities, const glm::mat4& worldPivot, const GizmoSettings& settings)
+	Status GizmoController::Begin(std::span<const UUID> entities, const glm::mat4& worldPivot, const GizmoSettings& settings, const glm::dvec3& origin)
 	{
 		if (m_Drag)
 			return MakeError(ErrorCode::InvalidState, "A gizmo drag is already active");
@@ -251,9 +260,12 @@ namespace Engine {
 				continue;
 			const ConstEntity parent = entity.GetParent();
 			const glm::mat4 parentWorld = parent ? TransformSystem::ComputeWorldMatrix(parent) : glm::mat4(1.0f);
-			ENGINE_TRY_ASSIGN(const glm::dmat4 parentInverse, Utils::GizmoInverse(parentWorld));
+			ENGINE_TRY(Utils::GizmoInverse(parentWorld));
+			// M68 (decision 3K): from render space to the parent's local space, in double from the precise translations: the
+			// parent's world in render space inverted (a root's parent is the world, render space's translation by -origin).
+			const glm::dmat4 parentInverse = parent ? glm::inverse(Utils::GizmoRenderSpaceWorld(parent, origin)) : glm::translate(glm::dmat4(1.0), origin);
 			const TransformComponent before = entity.GetComponent<TransformComponent>();
-			drag->Roots.push_back({ id, TransformSystem::ComputeWorldMatrix(entity), parentInverse, before, before });
+			drag->Roots.push_back({ id, TransformSystem::ComputeWorldMatrix(entity), Utils::GizmoRenderSpaceWorld(entity, origin), parentInverse, before, before });
 		}
 		ENGINE_TRY_ASSIGN(const Json document, SceneSerializer::ToJson(*scene));
 		drag->Preview = Scene::Create({ .Registry = &m_Context->GetTypeRegistry(), .IdGenerator = &drag->Ids });
@@ -289,7 +301,7 @@ namespace Engine {
 				poses.push_back(root.Before);
 				continue;
 			}
-			ENGINE_TRY_ASSIGN(const TransformComponent pose, Utils::GizmoDecompose(glm::mat4(root.ParentInverse * delta * glm::dmat4(root.World))));
+			ENGINE_TRY_ASSIGN(const TransformComponent pose, Utils::GizmoDecompose(glm::mat4(root.ParentInverse * delta * root.RenderSpaceWorld)));
 			poses.push_back(pose);
 		}
 		for (size_t index = 0; index < poses.size(); ++index)
