@@ -422,7 +422,14 @@ namespace Engine {
 		uint32_t rank = 0;
 		for (const auto& [id, entry] : Joints)
 		{
-			if (entry.Handle.IsValid())
+			if (entry.Handle.IsValid() && !IsPhysicsJointCoupling(entry.Formation.Type))
+				World->SetJointPriority(entry.Handle, rank++);
+		}
+		// M69 (Docs/Decisions/0093-m69-joints-ii.md decision 3D): the couplings after every plain joint, in UUID order, so a
+		// gear train solves its hinges first and its couplings last, firmest.
+		for (const auto& [id, entry] : Joints)
+		{
+			if (entry.Handle.IsValid() && IsPhysicsJointCoupling(entry.Formation.Type))
 				World->SetJointPriority(entry.Handle, rank++);
 		}
 		for (const auto& [id, entry] : Vehicles)

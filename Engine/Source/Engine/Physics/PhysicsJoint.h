@@ -297,7 +297,8 @@ namespace Engine {
 	// MaxPhysicsCoordinate long, consecutive points at least MinPhysicsJointPathSpacing apart (and a looping path's last and
 	// first); everywhere along each span (not only at samples: Jolt normalizes the curve's tangent, the interpolated normal's
 	// cross product with it and their result at whatever fraction the body rides) the tangent and the interpolated normal
-	// must have a direction and must not lie along each other. Fraction is Jolt's path fraction (the span index
+	// must have a direction and must not lie along each other, the tangent certified against the float evaluation's rounding
+	// at the span's coordinates. Fraction is Jolt's path fraction (the span index
 	// plus the place within it) the body attached at last, a hint where it attaches now: at every creation the body attaches
 	// at the point of the path nearest Frame.Point.
 	struct PhysicsJointPath

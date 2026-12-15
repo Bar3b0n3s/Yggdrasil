@@ -26,7 +26,8 @@
 //   - counts each hinge's whole turns: at its velocity setup (which reads positions only: Jolt's setup runs beside the job
 //     that applies forces to the velocities) on the branch nearest its last count, which the position step left at the
 //     pose of the step's end; at each position iteration, at the integrated pose, on the branch nearest the setup's angle
-//     plus the relative angular velocity about the axis that its velocity solve last read times the step (a hinge turning
+//     plus the relative angular velocity about the axis that its velocity solve last read, each body's clamped to its
+//     MaxAngularVelocity as Jolt's integration clamps it, times the step (a hinge turning
 //     more than half a turn a step, or crossing +-pi inside a step, keeps its count); the count is an int64 and the
 //     whole-turn term of the error is evaluated in double from it, never reduced modulo a turn, so nothing accumulates;
 //   - solves the relative form: each hinge's angular velocity relative to its connected body (its frame), each slider's

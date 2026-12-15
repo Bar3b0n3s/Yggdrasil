@@ -58,8 +58,9 @@ namespace Engine {
 			// (Docs/Decisions/0081-m60-photo-mode.md decision 3E) 88, then M59's Trail, Decal and DecalSet
 			// (Docs/Decisions/0080-m59-decals-and-trails.md decision 3A) 91, then M61's ParticleWorld and Weather
 			// (Docs/Decisions/0082-m61-weather.md decision 3A) 93; phase 12's: M64's VolumetricFog
-			// (Docs/Decisions/0086-m64-volumetric-light.md decision 3A) 94.
-			static_assert(BuiltinComponents::Size == 94);
+			// (Docs/Decisions/0086-m64-volumetric-light.md decision 3A) 94; phase 14's: M69's eight joints
+			// (Docs/Decisions/0093-m69-joints-ii.md decision 3A) 102 on its branch (ADR 0091's ledger: 110 once all land).
+			static_assert(BuiltinComponents::Size == 102);
 			size_t count = 0;
 			ForEachType(BuiltinComponents{}, [&count]<typename T>()
 			{
@@ -540,7 +541,8 @@ namespace Engine {
 					++exclusions;
 				}
 			}
-			CHECK(exclusions == 38);
+			// M69: the twelve joint components exclude each other (12 x 11), where M37's four did (4 x 3).
+			CHECK(exclusions == 158);
 			const ComponentInfo* canvas = registry->FindComponent<UiCanvasComponent>();
 			const ComponentInfo* rect = registry->FindComponent<UiRectComponent>();
 			REQUIRE(canvas != nullptr);
@@ -977,6 +979,15 @@ namespace Engine {
 				"SliderJoint",
 				"DistanceJoint",
 				"FixedJoint",
+				// M69 (Docs/Decisions/0093-m69-joints-ii.md decision 3A): ADR 0091's phase 14 ledger, after FixedJoint.
+				"PointJoint",
+				"SwingTwistJoint",
+				"ConeJoint",
+				"SixDofJoint",
+				"PathJoint",
+				"PulleyJoint",
+				"GearJoint",
+				"RackAndPinionJoint",
 				// M44 (Docs/Decisions/0062-m44-wheeled-vehicles.md decision 3): ADR 0060's phase-8 ledger's Vehicles category after
 				// Joints.
 				"WheeledVehicle",

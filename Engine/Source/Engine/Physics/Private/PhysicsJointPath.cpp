@@ -27,7 +27,11 @@ namespace Engine {
 
 		// The shortest tangent of the curve Jolt normalizes (PathConstraintPathHermite::GetPointOnPath), and the shortest
 		// interpolated normal and sine between it and the tangent: Jolt normalizes the normal's cross product with the tangent.
+		// The tangent's floor grows with the span's coordinates (MinPathTangentScale): Jolt evaluates the curve in float, whose
+		// rounding of the tangent is about 2^-21 of 1.5 |p1| + |m1| + 1.5 |p2| + |m2|, so a tangent near that size far from
+		// the origin can point backwards in Jolt's evaluation.
 		constexpr double MinPathTangentLength = 1.0e-6;
+		constexpr double MinPathTangentScale = 1.0 / 262144.0; // 2^-18, eight times the float evaluation's rounding
 		constexpr double MinPathNormalLength = 1.0e-3;
 		constexpr double MinPathNormalSine = 1.0e-3;
 		// The most halvings IsBernsteinPositive makes of an interval its coefficients do not settle (an interval 2^-16 of a span).
@@ -124,14 +128,18 @@ namespace Engine {
 		}
 
 		// Which of a span's frame checks fails anywhere on it (between any samples included), as Jolt evaluates the curve at
-		// whatever fraction the body rides: the tangent at least MinPathTangentLength long, the normal at least
+		// whatever fraction the body rides: the tangent at least MinPathTangentLength long (or MinPathTangentScale of the
+		// span's coordinates, when that is longer), the normal at least
 		// MinPathNormalLength, and the sine between them at least MinPathNormalSine (|n x T|^2 - sine^2 |n|^2 |T|^2 above 0,
 		// a polynomial of degree 6). Empty when none does.
 		[[nodiscard]] static std::string_view FindPathSpanFault(const PhysicsJointPathPoint& from, const PhysicsJointPathPoint& to)
 		{
 			const PathSpanPolynomials span = MakePathSpanPolynomials(from, to);
+			const double magnitude = 1.5 * glm::length(glm::dvec3(from.Position)) + glm::length(glm::dvec3(from.Tangent)) + 1.5 * glm::length(glm::dvec3(to.Position))
+				+ glm::length(glm::dvec3(to.Tangent));
+			const double shortest = std::max(MinPathTangentLength, MinPathTangentScale * magnitude);
 			std::array<double, 5> tangent = span.TangentSquared;
-			tangent[0] -= MinPathTangentLength * MinPathTangentLength;
+			tangent[0] -= shortest * shortest;
 			if (!IsPositiveOnUnitInterval(tangent))
 				return "its tangent vanishes";
 			std::array<double, 3> normal = span.NormalSquared;

@@ -71,6 +71,19 @@ namespace Engine {
 			return body == &JPH::Body::sFixedToWorld;
 		}
 
+		// `body`'s angular velocity as Jolt will integrate it: a Dynamic body's clamped to its MaxAngularVelocity as
+		// MotionProperties::ClampAngularVelocity clamps it in the integration job, after the velocity steps and before the
+		// rotation is integrated (the same formula); any other body's as it is.
+		[[nodiscard]] static JPH::Vec3 GetIntegratedAngularVelocity(const JPH::Body& body)
+		{
+			const JPH::Vec3 velocity = body.GetAngularVelocity();
+			if (!body.IsDynamic())
+				return velocity;
+			const float maximum = body.GetMotionProperties()->GetMaxAngularVelocity();
+			const float lengthSquared = velocity.LengthSq();
+			return lengthSquared > maximum * maximum ? velocity * (maximum / std::sqrt(lengthSquared)) : velocity;
+		}
+
 	}
 
 	namespace Detail {
@@ -303,15 +316,16 @@ namespace Engine {
 					applied = true;
 				}
 			}
-			// Each hinge's relative angular velocity about its axis now: the position iterations' prediction of its turn over the
-			// step (velocities are readable only here).
+			// Each hinge's relative angular velocity about its axis now, as the integration will turn its bodies (each clamped to
+			// its MaxAngularVelocity first): the position iterations' prediction of its turn over the step (velocities are
+			// readable only here). The solve's own velocity would mispredict a body its clamp holds back by a whole turn.
 			for (size_t jointIndex = 0; jointIndex < m_Joints.size(); ++jointIndex)
 			{
 				const PhysicsCoupledJoint& joint = m_Joints[jointIndex];
 				if (joint.IsSlider)
 					continue;
 				const JPH::Vec3 axis = joint.Body1->GetRotation() * joint.LocalAxis1;
-				m_StepVelocity[jointIndex] = (joint.Body2->GetAngularVelocity() - joint.Body1->GetAngularVelocity()).Dot(axis);
+				m_StepVelocity[jointIndex] = (Utils::GetIntegratedAngularVelocity(*joint.Body2) - Utils::GetIntegratedAngularVelocity(*joint.Body1)).Dot(axis);
 			}
 			return applied;
 		}

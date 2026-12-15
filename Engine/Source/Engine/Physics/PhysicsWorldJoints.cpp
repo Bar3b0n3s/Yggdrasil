@@ -414,12 +414,18 @@ namespace Engine {
 			return Detail::ToJolt(point) - body.GetShape()->GetCenterOfMass();
 		}
 
-		// A unit quaternion from `rotation` (the identity for a zero one).
+		// A unit quaternion from `rotation` (the identity for a zero one), normalized in double: a finite float quaternion's
+		// squared length can overflow a float (a component beyond about 1.8e19), which would make it a zero quaternion.
 		[[nodiscard]] static JPH::Quat ToUnitRotation(const glm::quat& rotation)
 		{
-			const JPH::Quat quat(rotation.x, rotation.y, rotation.z, rotation.w);
-			const float length = quat.Length();
-			return length > 1.0e-6f ? quat / length : JPH::Quat::sIdentity();
+			const double x = rotation.x;
+			const double y = rotation.y;
+			const double z = rotation.z;
+			const double w = rotation.w;
+			const double length = std::sqrt(x * x + y * y + z * z + w * w);
+			if (!(length > 1.0e-6))
+				return JPH::Quat::sIdentity();
+			return JPH::Quat(static_cast<float>(x / length), static_cast<float>(y / length), static_cast<float>(z / length), static_cast<float>(w / length));
 		}
 
 		// The six-DOF rotation axes' Position targets as one orientation: Rot(Y) Rot(Z) Rot(X) (PhysicsJointSixDofSettings).

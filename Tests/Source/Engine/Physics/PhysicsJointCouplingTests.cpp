@@ -5,6 +5,8 @@
 #include "Engine/Physics/PhysicsJoint.h"
 #include "Support/TestTimeout.h"
 
+#include <glm/gtc/quaternion.hpp>
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -34,7 +36,7 @@ namespace Engine {
 		}
 
 		BodyHandle CreateBody(PhysicsWorld& world, const PhysicsShapeGeometry& geometry, const glm::vec3& position, float mass,
-			PhysicsMotionType type = PhysicsMotionType::Dynamic)
+			PhysicsMotionType type = PhysicsMotionType::Dynamic, float maxAngularVelocity = 2000.0f)
 		{
 			Result<Ref<const PhysicsShape>> shape = PhysicsShape::Create({ .Colliders = { ColliderShapeDescription{ .Geometry = geometry } } });
 			REQUIRE_MESSAGE(shape.has_value(), shape.error().ToString());
@@ -45,7 +47,7 @@ namespace Engine {
 			description.Mass = mass;
 			description.LinearDamping = 0.0f;
 			description.AngularDamping = 0.0f;
-			description.MaxAngularVelocity = 2000.0f;
+			description.MaxAngularVelocity = maxAngularVelocity;
 			description.AllowSleeping = false;
 			Result<BodyHandle> body = world.CreateBody(description);
 			REQUIRE_MESSAGE(body.has_value(), body.error().ToString());
@@ -68,10 +70,10 @@ namespace Engine {
 		};
 
 		Gear CreateGear(PhysicsWorld& world, const glm::vec3& position, float radius, float mass, const PhysicsJointSettings& settings = {}, BodyHandle frame = {},
-			const glm::vec3& framePosition = glm::vec3(0.0f))
+			const glm::vec3& framePosition = glm::vec3(0.0f), float maxAngularVelocity = 2000.0f)
 		{
 			Gear gear;
-			gear.Body = CreateBody(world, SphereShapeGeometry{ .Radius = radius }, position, mass);
+			gear.Body = CreateBody(world, SphereShapeGeometry{ .Radius = radius }, position, mass, PhysicsMotionType::Dynamic, maxAngularVelocity);
 			gear.Hinge = CreateJoint(world, PhysicsJointDescription{ .Type = PhysicsJointType::Hinge, .Body = gear.Body, .ConnectedBody = frame, .Frame = PhysicsJointFrame{ .Point = glm::vec3(0.0f), .Axis = AxisZ, .Normal = AxisX }, .ConnectedFrame = PhysicsJointFrame{ .Point = position - framePosition, .Axis = AxisZ, .Normal = AxisX }, .Settings = settings });
 			return gear;
 		}
@@ -176,7 +178,7 @@ namespace Engine {
 		TEST_CASE("PhysicsWorld: a six-gear train stays within 1e-3 rad of phase over a 35-minute loop")
 		{
 			// 126,000 ticks at 60 Hz, the first gear driven at 20 rad/s, each next one turning at its ratio of the one before. A
-			// Debug build steps them in 95 to 135 s on a loaded machine, past the default limit, hence the generous one.
+			// Debug build steps them in 75 to 135 s on a loaded machine, past the default limit, hence the generous one.
 			Test::SetTestCaseTimeLimit(600.0);
 			Scope<PhysicsWorld> world = CreateWorld();
 			Train train;
@@ -352,10 +354,12 @@ namespace Engine {
 				Scope<PhysicsWorld> world = CreateWorld();
 				const std::array<float, 5> ratios = { -1.5f, -2.0f / 3.0f, -0.75f, -4.0f / 3.0f, -1.25f };
 				std::vector<Gear> gears{ CreateGear(*world, glm::vec3(0.0f, 2.0f, 0.0f), 0.3f, 1.0f) };
+				JointHandle crankMesh{};
 				for (size_t index = 0; index < ratios.size(); ++index)
 				{
 					gears.push_back(CreateGear(*world, glm::vec3(0.7f * static_cast<float>(index + 1), 2.0f, 0.0f), 0.3f, 1.0f));
-					static_cast<void>(CreateCoupling(*world, PhysicsJointType::Gear, gears.back().Hinge, gears[index].Hinge, ratios[index], velocitySteps));
+					const JointHandle mesh = CreateCoupling(*world, PhysicsJointType::Gear, gears.back().Hinge, gears[index].Hinge, ratios[index], velocitySteps);
+					crankMesh = index == 0 ? mesh : crankMesh;
 				}
 				const glm::vec3 last = world->GetPose(gears.back().Body).Position;
 				static_cast<void>(CreateJoint(*world, PhysicsJointDescription{ .Type = PhysicsJointType::Fixed, .Body = gears.back().Body, .Frame = PhysicsJointFrame{}, .ConnectedFrame = PhysicsJointFrame{ .Point = last } }));
@@ -371,6 +375,8 @@ namespace Engine {
 				}
 				for (const Gear& gear : gears)
 					CHECK(std::abs(world->GetAngularVelocity(gear.Body).z) < 0.01f);
+				// The crank's mesh holds its 50 N m: 1.5 times its torque on the first gear (the coupling's own reading).
+				CHECK(world->GetJointState(crankMesh).Torque == doctest::Approx(50.0 / 1.5).epsilon(0.02));
 			};
 			std::array<float, 3> peaks{};
 			std::array<float, 3> settled{};
@@ -416,6 +422,105 @@ namespace Engine {
 				REQUIRE(world->Step(FixedDelta, 1).has_value());
 			CHECK(world->GetAngularVelocity(pinion.Body).z == doctest::Approx(-2.0 * TwoPi).epsilon(0.01));
 			CHECK(world->GetJointState(coupling).Force > 0.0f);
+		}
+
+		TEST_CASE("PhysicsWorld: a coupling keeps its turn count when a gear's MaxAngularVelocity holds it below its train's speed")
+		{
+			// A 10 kg crank of 0.3 m driven at 12 rad/s and a 1 kg gear of 0.1 m at ratio -25, its MaxAngularVelocity the
+			// RigidBody component's default 47.12 rad/s: the solve brings the gear near -300 rad/s, but the integration turns it
+			// at its clamp, so a prediction from the solve's own velocity would count a whole turn too many at every step. The
+			// gear lags while it is held; with the motor off the train slows until the clamp lets go, and the coupling closes the
+			// lag. Throughout, the coupling's count and error agree with the test's own unwrapped angles.
+			Scope<PhysicsWorld> world = CreateWorld();
+			Train train;
+			train.Gears = { CreateGear(*world, glm::vec3(0.0f, 2.0f, 0.0f), 0.3f, 10.0f, VelocityMotor(12.0f)),
+				CreateGear(*world, glm::vec3(1.0f, 2.0f, 0.0f), 0.1f, 1.0f, {}, {}, glm::vec3(0.0f), 47.12f) };
+			train.Angles.resize(2);
+			train.Ratios = { -25.0f };
+			const JointHandle gear = CreateCoupling(*world, PhysicsJointType::Gear, train.Gears[1].Hinge, train.Gears[0].Hinge, -25.0f);
+			const auto phaseNow = [&train]()
+			{
+				return train.Angles[1].Angle - static_cast<double>(train.Ratios[0]) * train.Angles[0].Angle;
+			};
+			const auto turnsNow = [&train]()
+			{
+				return static_cast<int64_t>(std::floor(train.Angles[1].Angle / TwoPi + 0.5));
+			};
+			for (int step = 0; step < 240; ++step)
+			{
+				REQUIRE(world->Step(FixedDelta, 1).has_value());
+				train.Track(*world);
+			}
+			// Held back by its clamp, the gear lags its train by whole turns, and the coupling reads that lag as it is.
+			CHECK(std::abs(phaseNow()) > 1.0);
+			CHECK(world->GetJointCouplingPhase(gear).Turns1 == turnsNow());
+			CHECK(static_cast<double>(world->GetJointState(gear).Value) == doctest::Approx(phaseNow()).epsilon(1.0e-4));
+
+			REQUIRE(world->SetJointSettings(train.Gears[0].Hinge, {}).has_value());
+			for (int step = 0; step < 240; ++step)
+			{
+				REQUIRE(world->Step(FixedDelta, 1).has_value());
+				train.Track(*world);
+			}
+			CHECK(world->GetJointCouplingPhase(gear).Turns1 == turnsNow());
+			CAPTURE(phaseNow());
+			CHECK(std::abs(phaseNow()) < 1.0e-3);
+			CHECK(std::abs(world->GetJointState(gear).Value) < 1.0e-3f);
+		}
+
+		TEST_CASE("PhysicsWorld: a coupling meshes again where its gears are when its ratio changes or a body of it is placed")
+		{
+			Scope<PhysicsWorld> world = CreateWorld();
+			const Gear a = CreateGear(*world, glm::vec3(0.0f, 2.0f, 0.0f), 0.2f, 1.0f, VelocityMotor(2.0f));
+			const Gear b = CreateGear(*world, glm::vec3(1.0f, 2.0f, 0.0f), 0.2f, 1.0f);
+			const JointHandle mesh = CreateCoupling(*world, PhysicsJointType::Gear, b.Hinge, a.Hinge, -1.0f);
+			for (int step = 0; step < 30; ++step)
+				REQUIRE(world->Step(FixedDelta, 1).has_value());
+
+			// The ratio changed in place: the coupling meshes at its next step where the gears then are, with no turns counted.
+			PhysicsJointSettings settings{};
+			settings.Coupling.Ratio = -2.0f;
+			REQUIRE(world->SetJointSettings(mesh, settings).has_value());
+			CHECK(world->GetJointCouplingPhase(mesh).Remesh);
+			CHECK(world->GetJointState(mesh).Value == 0.0f);
+			const float readingB = world->GetJointState(b.Hinge).Value;
+			const float readingA = world->GetJointState(a.Hinge).Value;
+			REQUIRE(world->Step(FixedDelta, 1).has_value());
+			PhysicsJointCouplingPhase phase = world->GetJointCouplingPhase(mesh);
+			CHECK_FALSE(phase.Remesh);
+			CHECK(phase.Zero1 == readingB);
+			CHECK(phase.Zero2 == readingA);
+			CHECK(phase.Turns1 == 0);
+			CHECK(phase.Turns2 == 0);
+			// The train then holds -2 from there.
+			Train train;
+			train.Gears = { a, b };
+			train.Angles = { UnwrappedAngle{ .Angle = 0.0, .Last = readingA }, UnwrappedAngle{ .Angle = 0.0, .Last = readingB } };
+			train.Ratios = { -2.0f };
+			train.Track(*world);
+			double worst = 0.0;
+			for (int step = 0; step < 180; ++step)
+			{
+				REQUIRE(world->Step(FixedDelta, 1).has_value());
+				train.Track(*world);
+				if (step >= 60)
+					worst = std::max(worst, train.GetWorstPhase());
+			}
+			CHECK(GetRelativeSpin(*world, b) == doctest::Approx(-4.0).epsilon(0.01));
+			CAPTURE(worst);
+			CHECK(worst < 1.0e-3);
+
+			// Gear b placed 2 rad further about its axis: the coupling meshes there at its next step rather than turning the
+			// train back.
+			const PhysicsPose pose = world->GetPose(b.Body);
+			world->SetPose(b.Body, PhysicsPose{ .Position = pose.Position, .Rotation = glm::angleAxis(2.0f, AxisZ) * pose.Rotation }, true);
+			CHECK(world->GetJointCouplingPhase(mesh).Remesh);
+			const float placedB = world->GetJointState(b.Hinge).Value;
+			REQUIRE(world->Step(FixedDelta, 1).has_value());
+			phase = world->GetJointCouplingPhase(mesh);
+			CHECK_FALSE(phase.Remesh);
+			CHECK(phase.Zero1 == placedB);
+			CHECK(phase.Turns1 == 0);
 		}
 
 		TEST_CASE("PhysicsWorld: destroying a coupled joint or its body destroys the coupling first, and its handle goes invalid")

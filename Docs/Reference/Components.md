@@ -91,6 +91,14 @@ Every component of the type registry, in canonical component order: the order of
 | `SliderJoint` | Joints | Serializable, ScriptVisible, EditorVisible, Removable | Joins the body of the RigidBody at or above the entity to another body or the world so it only moves along an axis without turning, like a piston or a rail, with optional limits, motor and breaking. |
 | `DistanceJoint` | Joints | Serializable, ScriptVisible, EditorVisible, Removable | Keeps a point of the body of the RigidBody at or above the entity between a minimum and a maximum distance from a point of another body or of the world, like a rope, a chain link or a rod, with an optional spring and breaking. |
 | `FixedJoint` | Joints | Serializable, ScriptVisible, EditorVisible, Removable | Welds the body of the RigidBody at or above the entity to another body or the world in the pose they have when it is first made, a weld that may break. |
+| `PointJoint` | Joints | Serializable, ScriptVisible, EditorVisible, Removable | Holds a point of the body of the RigidBody at or above the entity to another body or the world, every rotation free: a ball and socket, like a sling's leg or a chain link. |
+| `SwingTwistJoint` | Joints | Serializable, ScriptVisible, EditorVisible, Removable | A ball and socket whose swing and twist are limited and can be motorized, like a shoulder or a bucket's bail. The entity's X axis is the twist axis and its Y axis the plane axis. |
+| `ConeJoint` | Joints | Serializable, ScriptVisible, EditorVisible, Removable | A ball and socket whose axis stays within a cone of where the other body holds it, twisting freely, like a pendulum in a cone or a lamp on a chain. |
+| `SixDofJoint` | Joints | Serializable, ScriptVisible, EditorVisible, Removable | Joins the body with each of its three translations and three rotations free, limited or fixed, each with its own motor, like a drawer, a crane's trolley or a shock absorber. Its axes are the entity's X (the twist axis), Y and Z. |
+| `PathJoint` | Joints | Serializable, ScriptVisible, EditorVisible, Removable | Makes a point of the body ride a Hermite path held by another body or the world, like a mine cart on its track; the path is fixed where it stands when the joint is first made, and the body attaches at the path point nearest its anchor. |
+| `PulleyJoint` | Joints | Serializable, ScriptVisible, EditorVisible, Removable | Hangs the body and another one on one rope over two fixed points, like a funicular's car and its counterweight or a block and tackle: the connected side's segment plus Ratio times this body's stays within MinLength and MaxLength. |
+| `GearJoint` | Joints | Serializable, ScriptVisible, EditorVisible, Removable | Couples two HingeJoints so the first turns Ratio times as far as the second, carrying torque both ways, like two meshing gears: a jammed gear stops the train and a crank feels its load. Put it on its own entity, usually a child of the mechanism. |
+| `RackAndPinionJoint` | Joints | Serializable, ScriptVisible, EditorVisible, Removable | Couples a HingeJoint (the pinion) to a SliderJoint (the rack) so the rack travels MetresPerTurn for each turn of the pinion, carrying force both ways, like a sluice gate's hand wheel or a funicular's drum and car. Put it on its own entity, usually a child of the mechanism. |
 | `WheeledVehicle` | Vehicles | Serializable, ScriptVisible, EditorVisible, Removable | Makes the entity's Dynamic RigidBody a wheeled vehicle, driven by an engine through a transmission and differentials on the VehicleWheel entities below it; scripts or graphs set its Throttle, Steering, Brake and HandBrake every tick. |
 | `VehicleWheel` | Vehicles | Serializable, ScriptVisible, EditorVisible, Removable | Makes the entity a wheel of the nearest WheeledVehicle above it: in play the engine writes its pose at each step, so its mesh rides the suspension, steers and spins. |
 | `RenderDistance` | RenderDistance | Serializable, ScriptVisible, EditorVisible, Removable | How far and in which level of detail the MeshRenderer on this entity draws: a cull distance, a bias on its mesh's level switches, the shadow's coarser level and the width of the cross-fades. A MeshRenderer without one takes the defaults. |
@@ -2613,7 +2621,7 @@ Joins the body of the RigidBody at or above the entity to another body or the wo
 - Version: 1
 - Flags: Serializable, ScriptVisible, EditorVisible, Removable
 - Requires: `Transform`
-- Excludes: `SliderJoint`, `DistanceJoint`, `FixedJoint`
+- Excludes: `SliderJoint`, `DistanceJoint`, `FixedJoint`, `PointJoint`, `SwingTwistJoint`, `ConeJoint`, `SixDofJoint`, `PathJoint`, `PulleyJoint`, `GearJoint`, `RackAndPinionJoint`
 
 | Field | Type | Default | Range | Unit | Notes | Description |
 |---|---|---|---|---|---|---|
@@ -2622,7 +2630,7 @@ Joins the body of the RigidBody at or above the entity to another body or the wo
 | `Axis` | `Vec3` | `[1,0,0]` |  |  |  | The axis the body turns about, in this entity's space; positive angles turn it by the right-hand rule. Normalized when used; a zero axis makes the joint invalid. |
 | `UseLimits` | `Bool` | `false` |  |  |  | Whether the angle stays between LowerAngle and UpperAngle. |
 | `LowerAngle` | `Float` | `-90` | -180 to 0 | deg |  | The smallest angle, in degrees from the authored pose, while UseLimits holds. |
-| `UpperAngle` | `Float` | `90` | 0 to 180 | deg |  | The largest angle, in degrees from the authored pose, while UseLimits holds; equal limits make the joint invalid (use a FixedJoint). |
+| `UpperAngle` | `Float` | `90` | 0 to 180 | deg |  | The largest angle, in degrees from the authored pose, while UseLimits holds; equal limits without a LimitFrequency make the joint invalid (use a FixedJoint). |
 | `MaxFrictionTorque` | `Float` | `0` | >= 0 | N m |  | The friction torque, in newton metres, that resists turning while the motor is Off. |
 | `Motor` | `JointMotorMode` | `"Off"` |  |  |  | What the motor does: Off, drive to a target velocity, or drive to a target through a spring. |
 | `MotorTargetVelocity` | `Float` | `0` | -1e+06 to 1e+06 | deg/s |  | The angular velocity a Velocity motor drives to, in degrees per second. |
@@ -2634,6 +2642,11 @@ Joins the body of the RigidBody at or above the entity to another body or the wo
 | `BreakForce` | `Float` | `0` | >= 0 | N |  | The force, in newtons, beyond which the joint breaks, measured over the last collision step after each physics step; 0 never breaks. |
 | `BreakTorque` | `Float` | `0` | >= 0 | N m |  | The torque, in newton metres, beyond which the joint breaks, measured as BreakForce is; 0 never breaks. |
 | `Broken` | `Bool` | `false` |  |  |  | Whether the joint is broken: the physics sets it when the joint breaks (OnJointBreak), and a broken joint joins nothing until Broken is set false again, which mends it where it was first made. |
+| `LimitFrequency` | `Float` | `0` | 0 to 1000 | Hz |  | The frequency of the spring that softens the limits, in hertz: 0 holds them rigidly; above 0 the joint gives past a limit and springs back, and equal limits hold it to that pose like a spring. |
+| `LimitDamping` | `Float` | `0` | 0 to 1000 |  |  | The damping ratio of the limits' spring: 0 oscillates, 1 is critically damped. |
+| `MotorDirection` | `JointMotorDirection` | `"Both"` |  |  |  | Which way the motor may push: Both, or only the Positive or Negative way, so it drives the joint one way and lets it go the other. |
+| `VelocitySteps` | `UInt32` | `0` | 0 to 255 |  |  | The joint's solver velocity steps: 0 is the world's 10; more makes a long chain, a heavy load on a light link or a jammed gear train firmer, at a cost for its whole island (an island takes the largest of its joints'). |
+| `PositionSteps` | `UInt32` | `0` | 0 to 255 |  |  | The joint's solver position steps: 0 is the world's 2; more corrects its drift harder. |
 
 Script members of `HingeJoint`:
 
@@ -2649,16 +2662,21 @@ Script members of `HingeJoint`:
 | `GetAngle` | method | `(self: HingeJoint) -> number` |  | All | The hinge's angle in degrees from the pose it was made in, positive by the right-hand rule about Axis, after the last physics step. |
 | `GetForce` | method | `(self: HingeJoint) -> number` |  | All | The force the joint applied over the last collision step of the last physics step, in newtons, as the break test measures it against BreakForce. |
 | `GetTorque` | method | `(self: HingeJoint) -> number` |  | All | The torque the joint applied over the last collision step of the last physics step, in newton metres, as the break test measures it against BreakTorque. |
+| `LimitDamping` | proxy field | `number` | read/write | All | The damping ratio of the limits' spring: 0 oscillates, 1 is critically damped. |
+| `LimitFrequency` | proxy field | `number` | read/write | All | The frequency of the spring that softens the limits, in hertz: 0 holds them rigidly; above 0 the joint gives past a limit and springs back, and equal limits hold it to that pose like a spring. |
 | `LowerAngle` | proxy field | `number` | read/write | All | The smallest angle, in degrees from the authored pose, while UseLimits holds. |
 | `MaxFrictionTorque` | proxy field | `number` | read/write | All | The friction torque, in newton metres, that resists turning while the motor is Off. |
 | `Motor` | proxy field | `JointMotorMode` | read/write | All | What the motor does: Off, drive to a target velocity, or drive to a target through a spring. |
 | `MotorDamping` | proxy field | `number` | read/write | All | The damping ratio of the Position motor's spring: 0 oscillates, 1 is critically damped. |
+| `MotorDirection` | proxy field | `JointMotorDirection` | read/write | All | Which way the motor may push: Both, or only the Positive or Negative way, so it drives the joint one way and lets it go the other. |
 | `MotorFrequency` | proxy field | `number` | read/write | All | The frequency of the spring a Position motor drives with, in hertz: higher is stiffer (2 Hz is Jolt's default). |
 | `MotorMaxTorque` | proxy field | `number` | read/write | All | The most torque the motor applies, in newton metres. |
 | `MotorTargetAngle` | proxy field | `number` | read/write | All | The angle a Position motor drives to, in degrees from the authored pose; clamped to the limits while UseLimits holds. |
 | `MotorTargetVelocity` | proxy field | `number` | read/write | All | The angular velocity a Velocity motor drives to, in degrees per second. |
-| `UpperAngle` | proxy field | `number` | read/write | All | The largest angle, in degrees from the authored pose, while UseLimits holds; equal limits make the joint invalid (use a FixedJoint). |
+| `PositionSteps` | proxy field | `number` | read/write | All | The joint's solver position steps: 0 is the world's 2; more corrects its drift harder. |
+| `UpperAngle` | proxy field | `number` | read/write | All | The largest angle, in degrees from the authored pose, while UseLimits holds; equal limits without a LimitFrequency make the joint invalid (use a FixedJoint). |
 | `UseLimits` | proxy field | `boolean` | read/write | All | Whether the angle stays between LowerAngle and UpperAngle. |
+| `VelocitySteps` | proxy field | `number` | read/write | All | The joint's solver velocity steps: 0 is the world's 10; more makes a long chain, a heavy load on a light link or a jammed gear train firmer, at a cost for its whole island (an island takes the largest of its joints'). |
 
 ## SliderJoint
 
@@ -2668,7 +2686,7 @@ Joins the body of the RigidBody at or above the entity to another body or the wo
 - Version: 1
 - Flags: Serializable, ScriptVisible, EditorVisible, Removable
 - Requires: `Transform`
-- Excludes: `HingeJoint`, `DistanceJoint`, `FixedJoint`
+- Excludes: `HingeJoint`, `DistanceJoint`, `FixedJoint`, `PointJoint`, `SwingTwistJoint`, `ConeJoint`, `SixDofJoint`, `PathJoint`, `PulleyJoint`, `GearJoint`, `RackAndPinionJoint`
 
 | Field | Type | Default | Range | Unit | Notes | Description |
 |---|---|---|---|---|---|---|
@@ -2677,7 +2695,7 @@ Joins the body of the RigidBody at or above the entity to another body or the wo
 | `Axis` | `Vec3` | `[1,0,0]` |  |  |  | The axis the body moves along, in this entity's space; positive positions move it along the axis. Normalized when used; a zero axis makes the joint invalid. |
 | `UseLimits` | `Bool` | `false` |  |  |  | Whether the position stays between LowerLimit and UpperLimit. |
 | `LowerLimit` | `Float` | `-1` | -1e+09 to 0 | m |  | The smallest position, in metres from the authored pose, while UseLimits holds. |
-| `UpperLimit` | `Float` | `1` | 0 to 1e+09 | m |  | The largest position, in metres from the authored pose, while UseLimits holds; equal limits make the joint invalid (use a FixedJoint). |
+| `UpperLimit` | `Float` | `1` | 0 to 1e+09 | m |  | The largest position, in metres from the authored pose, while UseLimits holds; equal limits without a LimitFrequency make the joint invalid (use a FixedJoint). |
 | `MaxFrictionForce` | `Float` | `0` | >= 0 | N |  | The friction force, in newtons, that resists sliding while the motor is Off. |
 | `Motor` | `JointMotorMode` | `"Off"` |  |  |  | What the motor does: Off, drive to a target velocity, or drive to a target through a spring. |
 | `MotorTargetVelocity` | `Float` | `0` | -1e+06 to 1e+06 | m/s |  | The velocity a Velocity motor drives to, in metres per second. |
@@ -2689,6 +2707,11 @@ Joins the body of the RigidBody at or above the entity to another body or the wo
 | `BreakForce` | `Float` | `0` | >= 0 | N |  | The force, in newtons, beyond which the joint breaks, measured over the last collision step after each physics step; 0 never breaks. |
 | `BreakTorque` | `Float` | `0` | >= 0 | N m |  | The torque, in newton metres, beyond which the joint breaks, measured as BreakForce is; 0 never breaks. |
 | `Broken` | `Bool` | `false` |  |  |  | Whether the joint is broken: the physics sets it when the joint breaks (OnJointBreak), and a broken joint joins nothing until Broken is set false again, which mends it where it was first made. |
+| `LimitFrequency` | `Float` | `0` | 0 to 1000 | Hz |  | The frequency of the spring that softens the limits, in hertz: 0 holds them rigidly; above 0 the joint gives past a limit and springs back, and equal limits hold it to that pose like a spring. |
+| `LimitDamping` | `Float` | `0` | 0 to 1000 |  |  | The damping ratio of the limits' spring: 0 oscillates, 1 is critically damped. |
+| `MotorDirection` | `JointMotorDirection` | `"Both"` |  |  |  | Which way the motor may push: Both, or only the Positive or Negative way, so it drives the joint one way and lets it go the other. |
+| `VelocitySteps` | `UInt32` | `0` | 0 to 255 |  |  | The joint's solver velocity steps: 0 is the world's 10; more makes a long chain, a heavy load on a light link or a jammed gear train firmer, at a cost for its whole island (an island takes the largest of its joints'). |
+| `PositionSteps` | `UInt32` | `0` | 0 to 255 |  |  | The joint's solver position steps: 0 is the world's 2; more corrects its drift harder. |
 
 Script members of `SliderJoint`:
 
@@ -2704,16 +2727,21 @@ Script members of `SliderJoint`:
 | `GetForce` | method | `(self: SliderJoint) -> number` |  | All | The force the joint applied over the last collision step of the last physics step, in newtons, as the break test measures it against BreakForce. |
 | `GetPosition` | method | `(self: SliderJoint) -> number` |  | All | The slider's position in metres along Axis from the pose it was made in, after the last physics step. |
 | `GetTorque` | method | `(self: SliderJoint) -> number` |  | All | The torque the joint applied over the last collision step of the last physics step, in newton metres, as the break test measures it against BreakTorque. |
+| `LimitDamping` | proxy field | `number` | read/write | All | The damping ratio of the limits' spring: 0 oscillates, 1 is critically damped. |
+| `LimitFrequency` | proxy field | `number` | read/write | All | The frequency of the spring that softens the limits, in hertz: 0 holds them rigidly; above 0 the joint gives past a limit and springs back, and equal limits hold it to that pose like a spring. |
 | `LowerLimit` | proxy field | `number` | read/write | All | The smallest position, in metres from the authored pose, while UseLimits holds. |
 | `MaxFrictionForce` | proxy field | `number` | read/write | All | The friction force, in newtons, that resists sliding while the motor is Off. |
 | `Motor` | proxy field | `JointMotorMode` | read/write | All | What the motor does: Off, drive to a target velocity, or drive to a target through a spring. |
 | `MotorDamping` | proxy field | `number` | read/write | All | The damping ratio of the Position motor's spring: 0 oscillates, 1 is critically damped. |
+| `MotorDirection` | proxy field | `JointMotorDirection` | read/write | All | Which way the motor may push: Both, or only the Positive or Negative way, so it drives the joint one way and lets it go the other. |
 | `MotorFrequency` | proxy field | `number` | read/write | All | The frequency of the spring a Position motor drives with, in hertz: higher is stiffer (2 Hz is Jolt's default). |
 | `MotorMaxForce` | proxy field | `number` | read/write | All | The most force the motor applies, in newtons. |
 | `MotorTargetPosition` | proxy field | `number` | read/write | All | The position a Position motor drives to, in metres from the authored pose; clamped to the limits while UseLimits holds. |
 | `MotorTargetVelocity` | proxy field | `number` | read/write | All | The velocity a Velocity motor drives to, in metres per second. |
-| `UpperLimit` | proxy field | `number` | read/write | All | The largest position, in metres from the authored pose, while UseLimits holds; equal limits make the joint invalid (use a FixedJoint). |
+| `PositionSteps` | proxy field | `number` | read/write | All | The joint's solver position steps: 0 is the world's 2; more corrects its drift harder. |
+| `UpperLimit` | proxy field | `number` | read/write | All | The largest position, in metres from the authored pose, while UseLimits holds; equal limits without a LimitFrequency make the joint invalid (use a FixedJoint). |
 | `UseLimits` | proxy field | `boolean` | read/write | All | Whether the position stays between LowerLimit and UpperLimit. |
+| `VelocitySteps` | proxy field | `number` | read/write | All | The joint's solver velocity steps: 0 is the world's 10; more makes a long chain, a heavy load on a light link or a jammed gear train firmer, at a cost for its whole island (an island takes the largest of its joints'). |
 
 ## DistanceJoint
 
@@ -2723,7 +2751,7 @@ Keeps a point of the body of the RigidBody at or above the entity between a mini
 - Version: 1
 - Flags: Serializable, ScriptVisible, EditorVisible, Removable
 - Requires: `Transform`
-- Excludes: `HingeJoint`, `SliderJoint`, `FixedJoint`
+- Excludes: `HingeJoint`, `SliderJoint`, `FixedJoint`, `PointJoint`, `SwingTwistJoint`, `ConeJoint`, `SixDofJoint`, `PathJoint`, `PulleyJoint`, `GearJoint`, `RackAndPinionJoint`
 
 | Field | Type | Default | Range | Unit | Notes | Description |
 |---|---|---|---|---|---|---|
@@ -2737,6 +2765,8 @@ Keeps a point of the body of the RigidBody at or above the entity between a mini
 | `CollideConnected` | `Bool` | `false` |  |  |  | Whether the two joined bodies still collide with each other; false keeps them apart, with no contact or collision event between them, over all of each body: every collider of a static body an ancestor gathers the connected entity's colliders into. |
 | `BreakForce` | `Float` | `0` | >= 0 | N |  | The force, in newtons, beyond which the joint breaks, measured over the last collision step after each physics step; 0 never breaks. |
 | `Broken` | `Bool` | `false` |  |  |  | Whether the joint is broken: the physics sets it when the joint breaks (OnJointBreak), and a broken joint joins nothing until Broken is set false again, which mends it where it was first made. |
+| `VelocitySteps` | `UInt32` | `0` | 0 to 255 |  |  | The joint's solver velocity steps: 0 is the world's 10; more makes a long chain, a heavy load on a light link or a jammed gear train firmer, at a cost for its whole island (an island takes the largest of its joints'). |
+| `PositionSteps` | `UInt32` | `0` | 0 to 255 |  |  | The joint's solver position steps: 0 is the world's 2; more corrects its drift harder. |
 
 Script members of `DistanceJoint`:
 
@@ -2754,6 +2784,8 @@ Script members of `DistanceJoint`:
 | `GetForce` | method | `(self: DistanceJoint) -> number` |  | All | The force the joint applied over the last collision step of the last physics step, in newtons, as the break test measures it against BreakForce. |
 | `MaxDistance` | proxy field | `number` | read/write | All | The longest the distance between the anchors gets, in metres. |
 | `MinDistance` | proxy field | `number` | read/write | All | The shortest the distance between the anchors gets, in metres; above MaxDistance the joint is invalid. |
+| `PositionSteps` | proxy field | `number` | read/write | All | The joint's solver position steps: 0 is the world's 2; more corrects its drift harder. |
+| `VelocitySteps` | proxy field | `number` | read/write | All | The joint's solver velocity steps: 0 is the world's 10; more makes a long chain, a heavy load on a light link or a jammed gear train firmer, at a cost for its whole island (an island takes the largest of its joints'). |
 
 ## FixedJoint
 
@@ -2763,7 +2795,7 @@ Welds the body of the RigidBody at or above the entity to another body or the wo
 - Version: 1
 - Flags: Serializable, ScriptVisible, EditorVisible, Removable
 - Requires: `Transform`
-- Excludes: `HingeJoint`, `SliderJoint`, `DistanceJoint`
+- Excludes: `HingeJoint`, `SliderJoint`, `DistanceJoint`, `PointJoint`, `SwingTwistJoint`, `ConeJoint`, `SixDofJoint`, `PathJoint`, `PulleyJoint`, `GearJoint`, `RackAndPinionJoint`
 
 | Field | Type | Default | Range | Unit | Notes | Description |
 |---|---|---|---|---|---|---|
@@ -2773,6 +2805,8 @@ Welds the body of the RigidBody at or above the entity to another body or the wo
 | `BreakForce` | `Float` | `0` | >= 0 | N |  | The force, in newtons, beyond which the joint breaks, measured over the last collision step after each physics step; 0 never breaks. |
 | `BreakTorque` | `Float` | `0` | >= 0 | N m |  | The torque, in newton metres, beyond which the joint breaks, measured as BreakForce is; 0 never breaks. |
 | `Broken` | `Bool` | `false` |  |  |  | Whether the joint is broken: the physics sets it when the joint breaks (OnJointBreak), and a broken joint joins nothing until Broken is set false again, which mends it where it was first made. |
+| `VelocitySteps` | `UInt32` | `0` | 0 to 255 |  |  | The joint's solver velocity steps: 0 is the world's 10; more makes a long chain, a heavy load on a light link or a jammed gear train firmer, at a cost for its whole island (an island takes the largest of its joints'). |
+| `PositionSteps` | `UInt32` | `0` | 0 to 255 |  |  | The joint's solver position steps: 0 is the world's 2; more corrects its drift harder. |
 
 Script members of `FixedJoint`:
 
@@ -2786,6 +2820,362 @@ Script members of `FixedJoint`:
 | `ConnectedBody` | proxy field | `Entity?` | read/write | All | The entity whose body this one is joined to: the body of the RigidBody at or above it, else the whole static body its own colliders belong to (an ancestor's, when the ancestor gathers them); null joins the body to the world. |
 | `GetForce` | method | `(self: FixedJoint) -> number` |  | All | The force the joint applied over the last collision step of the last physics step, in newtons, as the break test measures it against BreakForce. |
 | `GetTorque` | method | `(self: FixedJoint) -> number` |  | All | The torque the joint applied over the last collision step of the last physics step, in newton metres, as the break test measures it against BreakTorque. |
+| `PositionSteps` | proxy field | `number` | read/write | All | The joint's solver position steps: 0 is the world's 2; more corrects its drift harder. |
+| `VelocitySteps` | proxy field | `number` | read/write | All | The joint's solver velocity steps: 0 is the world's 10; more makes a long chain, a heavy load on a light link or a jammed gear train firmer, at a cost for its whole island (an island takes the largest of its joints'). |
+
+## PointJoint
+
+Holds a point of the body of the RigidBody at or above the entity to another body or the world, every rotation free: a ball and socket, like a sling's leg or a chain link.
+
+- Category: Joints
+- Version: 1
+- Flags: Serializable, ScriptVisible, EditorVisible, Removable
+- Requires: `Transform`
+- Excludes: `HingeJoint`, `SliderJoint`, `DistanceJoint`, `FixedJoint`, `SwingTwistJoint`, `ConeJoint`, `SixDofJoint`, `PathJoint`, `PulleyJoint`, `GearJoint`, `RackAndPinionJoint`
+
+| Field | Type | Default | Range | Unit | Notes | Description |
+|---|---|---|---|---|---|---|
+| `ConnectedBody` | `EntityRef` | `null` |  |  |  | The entity whose body this one is joined to: the body of the RigidBody at or above it, else the whole static body its own colliders belong to (an ancestor's, when the ancestor gathers them); null joins the body to the world. |
+| `Anchor` | `Vec3` | `[0,0,0]` | -1e+09 to 1e+09 | m |  | The ball's centre in this entity's space, in metres (its scale applies). |
+| `CollideConnected` | `Bool` | `false` |  |  |  | Whether the two joined bodies still collide with each other; false keeps them apart, with no contact or collision event between them, over all of each body: every collider of a static body an ancestor gathers the connected entity's colliders into. |
+| `BreakForce` | `Float` | `0` | >= 0 | N |  | The force, in newtons, beyond which the joint breaks, measured over the last collision step after each physics step; 0 never breaks. |
+| `Broken` | `Bool` | `false` |  |  |  | Whether the joint is broken: the physics sets it when the joint breaks (OnJointBreak), and a broken joint joins nothing until Broken is set false again, which mends it where it was first made. |
+| `VelocitySteps` | `UInt32` | `0` | 0 to 255 |  |  | The joint's solver velocity steps: 0 is the world's 10; more makes a long chain, a heavy load on a light link or a jammed gear train firmer, at a cost for its whole island (an island takes the largest of its joints'). |
+| `PositionSteps` | `UInt32` | `0` | 0 to 255 |  |  | The joint's solver position steps: 0 is the world's 2; more corrects its drift harder. |
+
+Script members of `PointJoint`:
+
+| Member | Kind | Signature | Access | Modes | Description |
+|---|---|---|---|---|---|
+| `Anchor` | proxy field | `vector` | read/write | All | The ball's centre in this entity's space, in metres (its scale applies). |
+| `BreakForce` | proxy field | `number` | read/write | All | The force, in newtons, beyond which the joint breaks, measured over the last collision step after each physics step; 0 never breaks. |
+| `Broken` | proxy field | `boolean` | read/write | All | Whether the joint is broken: the physics sets it when the joint breaks (OnJointBreak), and a broken joint joins nothing until Broken is set false again, which mends it where it was first made. |
+| `CollideConnected` | proxy field | `boolean` | read/write | All | Whether the two joined bodies still collide with each other; false keeps them apart, with no contact or collision event between them, over all of each body: every collider of a static body an ancestor gathers the connected entity's colliders into. |
+| `ConnectedBody` | proxy field | `Entity?` | read/write | All | The entity whose body this one is joined to: the body of the RigidBody at or above it, else the whole static body its own colliders belong to (an ancestor's, when the ancestor gathers them); null joins the body to the world. |
+| `PositionSteps` | proxy field | `number` | read/write | All | The joint's solver position steps: 0 is the world's 2; more corrects its drift harder. |
+| `VelocitySteps` | proxy field | `number` | read/write | All | The joint's solver velocity steps: 0 is the world's 10; more makes a long chain, a heavy load on a light link or a jammed gear train firmer, at a cost for its whole island (an island takes the largest of its joints'). |
+
+## SwingTwistJoint
+
+A ball and socket whose swing and twist are limited and can be motorized, like a shoulder or a bucket's bail. The entity's X axis is the twist axis and its Y axis the plane axis.
+
+- Category: Joints
+- Version: 1
+- Flags: Serializable, ScriptVisible, EditorVisible, Removable
+- Requires: `Transform`
+- Excludes: `HingeJoint`, `SliderJoint`, `DistanceJoint`, `FixedJoint`, `PointJoint`, `ConeJoint`, `SixDofJoint`, `PathJoint`, `PulleyJoint`, `GearJoint`, `RackAndPinionJoint`
+
+| Field | Type | Default | Range | Unit | Notes | Description |
+|---|---|---|---|---|---|---|
+| `ConnectedBody` | `EntityRef` | `null` |  |  |  | The entity whose body this one is joined to: the body of the RigidBody at or above it, else the whole static body its own colliders belong to (an ancestor's, when the ancestor gathers them); null joins the body to the world. |
+| `Anchor` | `Vec3` | `[0,0,0]` | -1e+09 to 1e+09 | m |  | The joint's point in this entity's space, in metres (its scale applies); the entity's X axis is its twist axis and its Y axis its plane axis. |
+| `SwingType` | `JointSwingType` | `"Cone"` |  |  |  | How the swing is limited: an elliptic Cone or a Pyramid of the two half angles. |
+| `NormalHalfConeAngle` | `Float` | `45` | 0 to 180 | deg |  | The most the twist axis swings about the entity's Z axis, in degrees. |
+| `PlaneHalfConeAngle` | `Float` | `45` | 0 to 180 | deg |  | The most the twist axis swings about the entity's Y axis, in degrees. |
+| `TwistMinAngle` | `Float` | `-45` | -180 to 180 | deg |  | The smallest twist about the twist axis, in degrees from the authored pose; above TwistMaxAngle the joint is invalid. |
+| `TwistMaxAngle` | `Float` | `45` | -180 to 180 | deg |  | The largest twist about the twist axis, in degrees from the authored pose. |
+| `MaxFrictionTorque` | `Float` | `0` | >= 0 | N m |  | The friction torque, in newton metres, that resists turning while the motors are Off. |
+| `SwingMotor` | `JointMotorMode` | `"Off"` |  |  |  | What the swing motor does: Off, drive to a target angular velocity, or to MotorTargetRotation. |
+| `TwistMotor` | `JointMotorMode` | `"Off"` |  |  |  | What the twist motor does: Off, drive to a target angular velocity, or to MotorTargetRotation. |
+| `MotorTargetRotation` | `Quat` | `[0,0,0,1]` |  |  |  | The rotation Position motors drive to, relative to the authored pose, in the joint's frame (X the twist axis); normalized when used. |
+| `MotorTargetAngularVelocity` | `Vec3` | `[0,0,0]` | -1e+06 to 1e+06 | deg/s |  | The angular velocity Velocity motors drive to, in degrees per second about the joint's X, Y and Z axes. |
+| `MotorMaxTorque` | `Float` | `1000` | 0 to 1e+12 | N m |  | The most torque each motor applies, in newton metres. |
+| `MotorFrequency` | `Float` | `2` | 0.001 to 1000 | Hz |  | The frequency of the spring a Position motor drives with, in hertz: higher is stiffer (2 Hz is Jolt's default). |
+| `MotorDamping` | `Float` | `1` | 0 to 1000 |  |  | The damping ratio of the Position motor's spring: 0 oscillates, 1 is critically damped. |
+| `CollideConnected` | `Bool` | `false` |  |  |  | Whether the two joined bodies still collide with each other; false keeps them apart, with no contact or collision event between them, over all of each body: every collider of a static body an ancestor gathers the connected entity's colliders into. |
+| `BreakForce` | `Float` | `0` | >= 0 | N |  | The force, in newtons, beyond which the joint breaks, measured over the last collision step after each physics step; 0 never breaks. |
+| `BreakTorque` | `Float` | `0` | >= 0 | N m |  | The torque, in newton metres, beyond which the joint breaks, measured as BreakForce is; 0 never breaks. |
+| `Broken` | `Bool` | `false` |  |  |  | Whether the joint is broken: the physics sets it when the joint breaks (OnJointBreak), and a broken joint joins nothing until Broken is set false again, which mends it where it was first made. |
+| `VelocitySteps` | `UInt32` | `0` | 0 to 255 |  |  | The joint's solver velocity steps: 0 is the world's 10; more makes a long chain, a heavy load on a light link or a jammed gear train firmer, at a cost for its whole island (an island takes the largest of its joints'). |
+| `PositionSteps` | `UInt32` | `0` | 0 to 255 |  |  | The joint's solver position steps: 0 is the world's 2; more corrects its drift harder. |
+
+Script members of `SwingTwistJoint`:
+
+| Member | Kind | Signature | Access | Modes | Description |
+|---|---|---|---|---|---|
+| `Anchor` | proxy field | `vector` | read/write | All | The joint's point in this entity's space, in metres (its scale applies); the entity's X axis is its twist axis and its Y axis its plane axis. |
+| `BreakForce` | proxy field | `number` | read/write | All | The force, in newtons, beyond which the joint breaks, measured over the last collision step after each physics step; 0 never breaks. |
+| `BreakTorque` | proxy field | `number` | read/write | All | The torque, in newton metres, beyond which the joint breaks, measured as BreakForce is; 0 never breaks. |
+| `Broken` | proxy field | `boolean` | read/write | All | Whether the joint is broken: the physics sets it when the joint breaks (OnJointBreak), and a broken joint joins nothing until Broken is set false again, which mends it where it was first made. |
+| `CollideConnected` | proxy field | `boolean` | read/write | All | Whether the two joined bodies still collide with each other; false keeps them apart, with no contact or collision event between them, over all of each body: every collider of a static body an ancestor gathers the connected entity's colliders into. |
+| `ConnectedBody` | proxy field | `Entity?` | read/write | All | The entity whose body this one is joined to: the body of the RigidBody at or above it, else the whole static body its own colliders belong to (an ancestor's, when the ancestor gathers them); null joins the body to the world. |
+| `MaxFrictionTorque` | proxy field | `number` | read/write | All | The friction torque, in newton metres, that resists turning while the motors are Off. |
+| `MotorDamping` | proxy field | `number` | read/write | All | The damping ratio of the Position motor's spring: 0 oscillates, 1 is critically damped. |
+| `MotorFrequency` | proxy field | `number` | read/write | All | The frequency of the spring a Position motor drives with, in hertz: higher is stiffer (2 Hz is Jolt's default). |
+| `MotorMaxTorque` | proxy field | `number` | read/write | All | The most torque each motor applies, in newton metres. |
+| `MotorTargetAngularVelocity` | proxy field | `vector` | read/write | All | The angular velocity Velocity motors drive to, in degrees per second about the joint's X, Y and Z axes. |
+| `MotorTargetRotation` | proxy field | `Quat` | read/write | All | The rotation Position motors drive to, relative to the authored pose, in the joint's frame (X the twist axis); normalized when used. |
+| `NormalHalfConeAngle` | proxy field | `number` | read/write | All | The most the twist axis swings about the entity's Z axis, in degrees. |
+| `PlaneHalfConeAngle` | proxy field | `number` | read/write | All | The most the twist axis swings about the entity's Y axis, in degrees. |
+| `PositionSteps` | proxy field | `number` | read/write | All | The joint's solver position steps: 0 is the world's 2; more corrects its drift harder. |
+| `SwingMotor` | proxy field | `JointMotorMode` | read/write | All | What the swing motor does: Off, drive to a target angular velocity, or to MotorTargetRotation. |
+| `SwingType` | proxy field | `JointSwingType` | read/write | All | How the swing is limited: an elliptic Cone or a Pyramid of the two half angles. |
+| `TwistMaxAngle` | proxy field | `number` | read/write | All | The largest twist about the twist axis, in degrees from the authored pose. |
+| `TwistMinAngle` | proxy field | `number` | read/write | All | The smallest twist about the twist axis, in degrees from the authored pose; above TwistMaxAngle the joint is invalid. |
+| `TwistMotor` | proxy field | `JointMotorMode` | read/write | All | What the twist motor does: Off, drive to a target angular velocity, or to MotorTargetRotation. |
+| `VelocitySteps` | proxy field | `number` | read/write | All | The joint's solver velocity steps: 0 is the world's 10; more makes a long chain, a heavy load on a light link or a jammed gear train firmer, at a cost for its whole island (an island takes the largest of its joints'). |
+
+## ConeJoint
+
+A ball and socket whose axis stays within a cone of where the other body holds it, twisting freely, like a pendulum in a cone or a lamp on a chain.
+
+- Category: Joints
+- Version: 1
+- Flags: Serializable, ScriptVisible, EditorVisible, Removable
+- Requires: `Transform`
+- Excludes: `HingeJoint`, `SliderJoint`, `DistanceJoint`, `FixedJoint`, `PointJoint`, `SwingTwistJoint`, `SixDofJoint`, `PathJoint`, `PulleyJoint`, `GearJoint`, `RackAndPinionJoint`
+
+| Field | Type | Default | Range | Unit | Notes | Description |
+|---|---|---|---|---|---|---|
+| `ConnectedBody` | `EntityRef` | `null` |  |  |  | The entity whose body this one is joined to: the body of the RigidBody at or above it, else the whole static body its own colliders belong to (an ancestor's, when the ancestor gathers them); null joins the body to the world. |
+| `Anchor` | `Vec3` | `[0,0,0]` | -1e+09 to 1e+09 | m |  | The ball's centre in this entity's space, in metres (its scale applies). |
+| `Axis` | `Vec3` | `[1,0,0]` |  |  |  | The cone's axis in this entity's space. Normalized when used; a zero axis makes the joint invalid. |
+| `HalfConeAngle` | `Float` | `45` | 0 to 180 | deg |  | The most the axis swings from where the other body holds it, in degrees. |
+| `CollideConnected` | `Bool` | `false` |  |  |  | Whether the two joined bodies still collide with each other; false keeps them apart, with no contact or collision event between them, over all of each body: every collider of a static body an ancestor gathers the connected entity's colliders into. |
+| `BreakForce` | `Float` | `0` | >= 0 | N |  | The force, in newtons, beyond which the joint breaks, measured over the last collision step after each physics step; 0 never breaks. |
+| `BreakTorque` | `Float` | `0` | >= 0 | N m |  | The torque, in newton metres, beyond which the joint breaks, measured as BreakForce is; 0 never breaks. |
+| `Broken` | `Bool` | `false` |  |  |  | Whether the joint is broken: the physics sets it when the joint breaks (OnJointBreak), and a broken joint joins nothing until Broken is set false again, which mends it where it was first made. |
+| `VelocitySteps` | `UInt32` | `0` | 0 to 255 |  |  | The joint's solver velocity steps: 0 is the world's 10; more makes a long chain, a heavy load on a light link or a jammed gear train firmer, at a cost for its whole island (an island takes the largest of its joints'). |
+| `PositionSteps` | `UInt32` | `0` | 0 to 255 |  |  | The joint's solver position steps: 0 is the world's 2; more corrects its drift harder. |
+
+Script members of `ConeJoint`:
+
+| Member | Kind | Signature | Access | Modes | Description |
+|---|---|---|---|---|---|
+| `Anchor` | proxy field | `vector` | read/write | All | The ball's centre in this entity's space, in metres (its scale applies). |
+| `Axis` | proxy field | `vector` | read/write | All | The cone's axis in this entity's space. Normalized when used; a zero axis makes the joint invalid. |
+| `BreakForce` | proxy field | `number` | read/write | All | The force, in newtons, beyond which the joint breaks, measured over the last collision step after each physics step; 0 never breaks. |
+| `BreakTorque` | proxy field | `number` | read/write | All | The torque, in newton metres, beyond which the joint breaks, measured as BreakForce is; 0 never breaks. |
+| `Broken` | proxy field | `boolean` | read/write | All | Whether the joint is broken: the physics sets it when the joint breaks (OnJointBreak), and a broken joint joins nothing until Broken is set false again, which mends it where it was first made. |
+| `CollideConnected` | proxy field | `boolean` | read/write | All | Whether the two joined bodies still collide with each other; false keeps them apart, with no contact or collision event between them, over all of each body: every collider of a static body an ancestor gathers the connected entity's colliders into. |
+| `ConnectedBody` | proxy field | `Entity?` | read/write | All | The entity whose body this one is joined to: the body of the RigidBody at or above it, else the whole static body its own colliders belong to (an ancestor's, when the ancestor gathers them); null joins the body to the world. |
+| `HalfConeAngle` | proxy field | `number` | read/write | All | The most the axis swings from where the other body holds it, in degrees. |
+| `PositionSteps` | proxy field | `number` | read/write | All | The joint's solver position steps: 0 is the world's 2; more corrects its drift harder. |
+| `VelocitySteps` | proxy field | `number` | read/write | All | The joint's solver velocity steps: 0 is the world's 10; more makes a long chain, a heavy load on a light link or a jammed gear train firmer, at a cost for its whole island (an island takes the largest of its joints'). |
+
+## SixDofJoint
+
+Joins the body with each of its three translations and three rotations free, limited or fixed, each with its own motor, like a drawer, a crane's trolley or a shock absorber. Its axes are the entity's X (the twist axis), Y and Z.
+
+- Category: Joints
+- Version: 1
+- Flags: Serializable, ScriptVisible, EditorVisible, Removable
+- Requires: `Transform`
+- Excludes: `HingeJoint`, `SliderJoint`, `DistanceJoint`, `FixedJoint`, `PointJoint`, `SwingTwistJoint`, `ConeJoint`, `PathJoint`, `PulleyJoint`, `GearJoint`, `RackAndPinionJoint`
+
+| Field | Type | Default | Range | Unit | Notes | Description |
+|---|---|---|---|---|---|---|
+| `ConnectedBody` | `EntityRef` | `null` |  |  |  | The entity whose body this one is joined to: the body of the RigidBody at or above it, else the whole static body its own colliders belong to (an ancestor's, when the ancestor gathers them); null joins the body to the world. |
+| `Anchor` | `Vec3` | `[0,0,0]` | -1e+09 to 1e+09 | m |  | The joint's point in this entity's space, in metres (its scale applies). |
+| `SwingType` | `JointSwingType` | `"Cone"` |  |  |  | How the Y and Z rotation limits combine: an elliptic Cone (symmetric) or a Pyramid. |
+| `TranslationX` | `SixDofTranslationAxis` | `{"Mode":"Free","LowerLimit":0,"UpperLimit":0,"LimitFrequency":0,"LimitDamping":0,"MaxFriction":0,"Motor":"Off","MotorDirection":"Both","MotorTargetVelocity":0,"MotorTargetPosition":0}` |  |  |  | Translation along the entity's X axis. |
+| `TranslationY` | `SixDofTranslationAxis` | `{"Mode":"Free","LowerLimit":0,"UpperLimit":0,"LimitFrequency":0,"LimitDamping":0,"MaxFriction":0,"Motor":"Off","MotorDirection":"Both","MotorTargetVelocity":0,"MotorTargetPosition":0}` |  |  |  | Translation along the entity's Y axis. |
+| `TranslationZ` | `SixDofTranslationAxis` | `{"Mode":"Free","LowerLimit":0,"UpperLimit":0,"LimitFrequency":0,"LimitDamping":0,"MaxFriction":0,"Motor":"Off","MotorDirection":"Both","MotorTargetVelocity":0,"MotorTargetPosition":0}` |  |  |  | Translation along the entity's Z axis. |
+| `RotationX` | `SixDofRotationAxis` | `{"Mode":"Free","LowerAngle":0,"UpperAngle":0,"MaxFriction":0,"Motor":"Off","MotorDirection":"Both","MotorTargetVelocity":0,"MotorTargetAngle":0}` |  |  |  | Rotation about the entity's X axis (the twist). |
+| `RotationY` | `SixDofRotationAxis` | `{"Mode":"Free","LowerAngle":0,"UpperAngle":0,"MaxFriction":0,"Motor":"Off","MotorDirection":"Both","MotorTargetVelocity":0,"MotorTargetAngle":0}` |  |  |  | Rotation about the entity's Y axis. |
+| `RotationZ` | `SixDofRotationAxis` | `{"Mode":"Free","LowerAngle":0,"UpperAngle":0,"MaxFriction":0,"Motor":"Off","MotorDirection":"Both","MotorTargetVelocity":0,"MotorTargetAngle":0}` |  |  |  | Rotation about the entity's Z axis. |
+| `MotorMaxForce` | `Float` | `1000` | 0 to 1e+12 | N |  | The most force each translation motor applies, in newtons. |
+| `MotorMaxTorque` | `Float` | `1000` | 0 to 1e+12 | N m |  | The most torque each rotation motor applies, in newton metres. |
+| `MotorFrequency` | `Float` | `2` | 0.001 to 1000 | Hz |  | The frequency of the spring a Position motor drives with, in hertz: higher is stiffer (2 Hz is Jolt's default). |
+| `MotorDamping` | `Float` | `1` | 0 to 1000 |  |  | The damping ratio of the Position motor's spring: 0 oscillates, 1 is critically damped. |
+| `CollideConnected` | `Bool` | `false` |  |  |  | Whether the two joined bodies still collide with each other; false keeps them apart, with no contact or collision event between them, over all of each body: every collider of a static body an ancestor gathers the connected entity's colliders into. |
+| `BreakForce` | `Float` | `0` | >= 0 | N |  | The force, in newtons, beyond which the joint breaks, measured over the last collision step after each physics step; 0 never breaks. |
+| `BreakTorque` | `Float` | `0` | >= 0 | N m |  | The torque, in newton metres, beyond which the joint breaks, measured as BreakForce is; 0 never breaks. |
+| `Broken` | `Bool` | `false` |  |  |  | Whether the joint is broken: the physics sets it when the joint breaks (OnJointBreak), and a broken joint joins nothing until Broken is set false again, which mends it where it was first made. |
+| `VelocitySteps` | `UInt32` | `0` | 0 to 255 |  |  | The joint's solver velocity steps: 0 is the world's 10; more makes a long chain, a heavy load on a light link or a jammed gear train firmer, at a cost for its whole island (an island takes the largest of its joints'). |
+| `PositionSteps` | `UInt32` | `0` | 0 to 255 |  |  | The joint's solver position steps: 0 is the world's 2; more corrects its drift harder. |
+
+Script members of `SixDofJoint`:
+
+| Member | Kind | Signature | Access | Modes | Description |
+|---|---|---|---|---|---|
+| `Anchor` | proxy field | `vector` | read/write | All | The joint's point in this entity's space, in metres (its scale applies). |
+| `BreakForce` | proxy field | `number` | read/write | All | The force, in newtons, beyond which the joint breaks, measured over the last collision step after each physics step; 0 never breaks. |
+| `BreakTorque` | proxy field | `number` | read/write | All | The torque, in newton metres, beyond which the joint breaks, measured as BreakForce is; 0 never breaks. |
+| `Broken` | proxy field | `boolean` | read/write | All | Whether the joint is broken: the physics sets it when the joint breaks (OnJointBreak), and a broken joint joins nothing until Broken is set false again, which mends it where it was first made. |
+| `CollideConnected` | proxy field | `boolean` | read/write | All | Whether the two joined bodies still collide with each other; false keeps them apart, with no contact or collision event between them, over all of each body: every collider of a static body an ancestor gathers the connected entity's colliders into. |
+| `ConnectedBody` | proxy field | `Entity?` | read/write | All | The entity whose body this one is joined to: the body of the RigidBody at or above it, else the whole static body its own colliders belong to (an ancestor's, when the ancestor gathers them); null joins the body to the world. |
+| `MotorDamping` | proxy field | `number` | read/write | All | The damping ratio of the Position motor's spring: 0 oscillates, 1 is critically damped. |
+| `MotorFrequency` | proxy field | `number` | read/write | All | The frequency of the spring a Position motor drives with, in hertz: higher is stiffer (2 Hz is Jolt's default). |
+| `MotorMaxForce` | proxy field | `number` | read/write | All | The most force each translation motor applies, in newtons. |
+| `MotorMaxTorque` | proxy field | `number` | read/write | All | The most torque each rotation motor applies, in newton metres. |
+| `PositionSteps` | proxy field | `number` | read/write | All | The joint's solver position steps: 0 is the world's 2; more corrects its drift harder. |
+| `RotationX` | proxy field | `{Mode: SixDofAxisMode, LowerAngle: number, UpperAngle: number, MaxFriction: number, Motor: JointMotorMode, MotorDirection: JointMotorDirection, MotorTargetVelocity: number, MotorTargetAngle: number}` | read/write | All | Rotation about the entity's X axis (the twist). |
+| `RotationY` | proxy field | `{Mode: SixDofAxisMode, LowerAngle: number, UpperAngle: number, MaxFriction: number, Motor: JointMotorMode, MotorDirection: JointMotorDirection, MotorTargetVelocity: number, MotorTargetAngle: number}` | read/write | All | Rotation about the entity's Y axis. |
+| `RotationZ` | proxy field | `{Mode: SixDofAxisMode, LowerAngle: number, UpperAngle: number, MaxFriction: number, Motor: JointMotorMode, MotorDirection: JointMotorDirection, MotorTargetVelocity: number, MotorTargetAngle: number}` | read/write | All | Rotation about the entity's Z axis. |
+| `SwingType` | proxy field | `JointSwingType` | read/write | All | How the Y and Z rotation limits combine: an elliptic Cone (symmetric) or a Pyramid. |
+| `TranslationX` | proxy field | `{Mode: SixDofAxisMode, LowerLimit: number, UpperLimit: number, LimitFrequency: number, LimitDamping: number, MaxFriction: number, Motor: JointMotorMode, MotorDirection: JointMotorDirection, MotorTargetVelocity: number, MotorTargetPosition: number}` | read/write | All | Translation along the entity's X axis. |
+| `TranslationY` | proxy field | `{Mode: SixDofAxisMode, LowerLimit: number, UpperLimit: number, LimitFrequency: number, LimitDamping: number, MaxFriction: number, Motor: JointMotorMode, MotorDirection: JointMotorDirection, MotorTargetVelocity: number, MotorTargetPosition: number}` | read/write | All | Translation along the entity's Y axis. |
+| `TranslationZ` | proxy field | `{Mode: SixDofAxisMode, LowerLimit: number, UpperLimit: number, LimitFrequency: number, LimitDamping: number, MaxFriction: number, Motor: JointMotorMode, MotorDirection: JointMotorDirection, MotorTargetVelocity: number, MotorTargetPosition: number}` | read/write | All | Translation along the entity's Z axis. |
+| `VelocitySteps` | proxy field | `number` | read/write | All | The joint's solver velocity steps: 0 is the world's 10; more makes a long chain, a heavy load on a light link or a jammed gear train firmer, at a cost for its whole island (an island takes the largest of its joints'). |
+
+## PathJoint
+
+Makes a point of the body ride a Hermite path held by another body or the world, like a mine cart on its track; the path is fixed where it stands when the joint is first made, and the body attaches at the path point nearest its anchor.
+
+- Category: Joints
+- Version: 1
+- Flags: Serializable, ScriptVisible, EditorVisible, Removable
+- Requires: `Transform`
+- Excludes: `HingeJoint`, `SliderJoint`, `DistanceJoint`, `FixedJoint`, `PointJoint`, `SwingTwistJoint`, `ConeJoint`, `SixDofJoint`, `PulleyJoint`, `GearJoint`, `RackAndPinionJoint`
+
+| Field | Type | Default | Range | Unit | Notes | Description |
+|---|---|---|---|---|---|---|
+| `ConnectedBody` | `EntityRef` | `null` |  |  |  | The entity whose body holds the path: the body of the RigidBody at or above it, else the static body its colliders belong to; null fixes the path in the world. |
+| `Anchor` | `Vec3` | `[0,0,0]` | -1e+09 to 1e+09 | m |  | The point of this body that rides the path, in this entity's space, in metres (its scale applies). |
+| `Points` | `Array<PathJointPoint>` | `[{"Position":[0,0,0],"Tangent":[1,0,0],"Normal":[0,1,0]},{"Position":[1,0,0],"Tangent":[1,0,0],"Normal":[0,1,0]}]` |  |  |  | The path's points in this entity's space: at least 2, consecutive ones (and a looping path's ends) at least 1 mm apart, every tangent nonzero and every normal across its tangent. |
+| `Looping` | `Bool` | `false` |  |  |  | Whether the path closes from its last point back to its first. |
+| `Rotation` | `PathJointRotation` | `"Free"` |  |  |  | What the joint does with the body's rotation. |
+| `MaxFrictionForce` | `Float` | `0` | >= 0 | N |  | The friction force, in newtons, that resists riding the path while the motor is Off. |
+| `Motor` | `JointMotorMode` | `"Off"` |  |  |  | What the motor does: Off, drive to a target velocity, or drive to a target through a spring. |
+| `MotorDirection` | `JointMotorDirection` | `"Both"` |  |  |  | Which way the motor may push: Both, or only the Positive or Negative way, so it drives the joint one way and lets it go the other. |
+| `MotorTargetVelocity` | `Float` | `0` | -1e+06 to 1e+06 | m/s |  | The speed a Velocity motor drives along the path, in metres per second. |
+| `MotorTargetPosition` | `Float` | `0` | -1e+06 to 1e+06 | m |  | The place a Position motor drives to, in metres along the path from its first point; wrapped by a looping path's length, clamped to another's. |
+| `MotorMaxForce` | `Float` | `1000` | 0 to 1e+12 | N |  | The most force the motor applies, in newtons. |
+| `MotorFrequency` | `Float` | `2` | 0.001 to 1000 | Hz |  | The frequency of the spring a Position motor drives with, in hertz: higher is stiffer (2 Hz is Jolt's default). |
+| `MotorDamping` | `Float` | `1` | 0 to 1000 |  |  | The damping ratio of the Position motor's spring: 0 oscillates, 1 is critically damped. |
+| `CollideConnected` | `Bool` | `false` |  |  |  | Whether the two joined bodies still collide with each other; false keeps them apart, with no contact or collision event between them, over all of each body: every collider of a static body an ancestor gathers the connected entity's colliders into. |
+| `BreakForce` | `Float` | `0` | >= 0 | N |  | The force, in newtons, beyond which the joint breaks, measured over the last collision step after each physics step; 0 never breaks. |
+| `BreakTorque` | `Float` | `0` | >= 0 | N m |  | The torque, in newton metres, beyond which the joint breaks, measured as BreakForce is; 0 never breaks. |
+| `Broken` | `Bool` | `false` |  |  |  | Whether the joint is broken: the physics sets it when the joint breaks (OnJointBreak), and a broken joint joins nothing until Broken is set false again, which mends it where it was first made. |
+| `VelocitySteps` | `UInt32` | `0` | 0 to 255 |  |  | The joint's solver velocity steps: 0 is the world's 10; more makes a long chain, a heavy load on a light link or a jammed gear train firmer, at a cost for its whole island (an island takes the largest of its joints'). |
+| `PositionSteps` | `UInt32` | `0` | 0 to 255 |  |  | The joint's solver position steps: 0 is the world's 2; more corrects its drift harder. |
+
+Script members of `PathJoint`:
+
+| Member | Kind | Signature | Access | Modes | Description |
+|---|---|---|---|---|---|
+| `Anchor` | proxy field | `vector` | read/write | All | The point of this body that rides the path, in this entity's space, in metres (its scale applies). |
+| `BreakForce` | proxy field | `number` | read/write | All | The force, in newtons, beyond which the joint breaks, measured over the last collision step after each physics step; 0 never breaks. |
+| `BreakTorque` | proxy field | `number` | read/write | All | The torque, in newton metres, beyond which the joint breaks, measured as BreakForce is; 0 never breaks. |
+| `Broken` | proxy field | `boolean` | read/write | All | Whether the joint is broken: the physics sets it when the joint breaks (OnJointBreak), and a broken joint joins nothing until Broken is set false again, which mends it where it was first made. |
+| `CollideConnected` | proxy field | `boolean` | read/write | All | Whether the two joined bodies still collide with each other; false keeps them apart, with no contact or collision event between them, over all of each body: every collider of a static body an ancestor gathers the connected entity's colliders into. |
+| `ConnectedBody` | proxy field | `Entity?` | read/write | All | The entity whose body holds the path: the body of the RigidBody at or above it, else the static body its colliders belong to; null fixes the path in the world. |
+| `Looping` | proxy field | `boolean` | read/write | All | Whether the path closes from its last point back to its first. |
+| `MaxFrictionForce` | proxy field | `number` | read/write | All | The friction force, in newtons, that resists riding the path while the motor is Off. |
+| `Motor` | proxy field | `JointMotorMode` | read/write | All | What the motor does: Off, drive to a target velocity, or drive to a target through a spring. |
+| `MotorDamping` | proxy field | `number` | read/write | All | The damping ratio of the Position motor's spring: 0 oscillates, 1 is critically damped. |
+| `MotorDirection` | proxy field | `JointMotorDirection` | read/write | All | Which way the motor may push: Both, or only the Positive or Negative way, so it drives the joint one way and lets it go the other. |
+| `MotorFrequency` | proxy field | `number` | read/write | All | The frequency of the spring a Position motor drives with, in hertz: higher is stiffer (2 Hz is Jolt's default). |
+| `MotorMaxForce` | proxy field | `number` | read/write | All | The most force the motor applies, in newtons. |
+| `MotorTargetPosition` | proxy field | `number` | read/write | All | The place a Position motor drives to, in metres along the path from its first point; wrapped by a looping path's length, clamped to another's. |
+| `MotorTargetVelocity` | proxy field | `number` | read/write | All | The speed a Velocity motor drives along the path, in metres per second. |
+| `Points` | proxy field | `{{Position: vector, Tangent: vector, Normal: vector}}` | read/write | All | The path's points in this entity's space: at least 2, consecutive ones (and a looping path's ends) at least 1 mm apart, every tangent nonzero and every normal across its tangent. |
+| `PositionSteps` | proxy field | `number` | read/write | All | The joint's solver position steps: 0 is the world's 2; more corrects its drift harder. |
+| `Rotation` | proxy field | `PathJointRotation` | read/write | All | What the joint does with the body's rotation. |
+| `VelocitySteps` | proxy field | `number` | read/write | All | The joint's solver velocity steps: 0 is the world's 10; more makes a long chain, a heavy load on a light link or a jammed gear train firmer, at a cost for its whole island (an island takes the largest of its joints'). |
+
+## PulleyJoint
+
+Hangs the body and another one on one rope over two fixed points, like a funicular's car and its counterweight or a block and tackle: the connected side's segment plus Ratio times this body's stays within MinLength and MaxLength.
+
+- Category: Joints
+- Version: 1
+- Flags: Serializable, ScriptVisible, EditorVisible, Removable
+- Requires: `Transform`
+- Excludes: `HingeJoint`, `SliderJoint`, `DistanceJoint`, `FixedJoint`, `PointJoint`, `SwingTwistJoint`, `ConeJoint`, `SixDofJoint`, `PathJoint`, `GearJoint`, `RackAndPinionJoint`
+
+| Field | Type | Default | Range | Unit | Notes | Description |
+|---|---|---|---|---|---|---|
+| `ConnectedBody` | `EntityRef` | `null` |  |  |  | The entity whose body this one is joined to: the body of the RigidBody at or above it, else the whole static body its own colliders belong to (an ancestor's, when the ancestor gathers them); null joins the body to the world. |
+| `Anchor` | `Vec3` | `[0,0,0]` | -1e+09 to 1e+09 | m |  | Where the rope holds this body, in this entity's space, in metres (its scale applies). |
+| `ConnectedAnchor` | `Vec3` | `[0,0,0]` | -1e+09 to 1e+09 | m |  | Where the rope holds the other body, in ConnectedBody's space, in metres (its scale applies); in world space when ConnectedBody is null. |
+| `FixedPoint` | `Vec3` | `[0,0,0]` | -1e+09 to 1e+09 | m |  | The fixed point this body's segment runs to, in this entity's space, in metres; fixed in the world where it stands when the joint is first made. |
+| `ConnectedFixedPoint` | `Vec3` | `[0,0,0]` | -1e+09 to 1e+09 | m |  | The fixed point the other body's segment runs to, in this entity's space, in metres; fixed in the world where it stands when the joint is first made. |
+| `Ratio` | `Float` | `1` | 0.001 to 1000 |  |  | How many times this body's segment counts in the length: 2 for a block and tackle on this side. |
+| `MinLength` | `Float` | `0` | 0 to 1e+09 | m |  | The shortest the rope's length gets, in metres; above a MaxLength that is not -1 the joint is invalid. |
+| `MaxLength` | `Float` | `-1` | -1 to 1e+09 | m |  | The longest the rope's length gets, in metres; -1 is its length when the joint is first made. |
+| `CollideConnected` | `Bool` | `false` |  |  |  | Whether the two joined bodies still collide with each other; false keeps them apart, with no contact or collision event between them, over all of each body: every collider of a static body an ancestor gathers the connected entity's colliders into. |
+| `BreakForce` | `Float` | `0` | >= 0 | N |  | The force, in newtons, beyond which the joint breaks, measured over the last collision step after each physics step; 0 never breaks. |
+| `Broken` | `Bool` | `false` |  |  |  | Whether the joint is broken: the physics sets it when the joint breaks (OnJointBreak), and a broken joint joins nothing until Broken is set false again, which mends it where it was first made. |
+| `VelocitySteps` | `UInt32` | `0` | 0 to 255 |  |  | The joint's solver velocity steps: 0 is the world's 10; more makes a long chain, a heavy load on a light link or a jammed gear train firmer, at a cost for its whole island (an island takes the largest of its joints'). |
+| `PositionSteps` | `UInt32` | `0` | 0 to 255 |  |  | The joint's solver position steps: 0 is the world's 2; more corrects its drift harder. |
+
+Script members of `PulleyJoint`:
+
+| Member | Kind | Signature | Access | Modes | Description |
+|---|---|---|---|---|---|
+| `Anchor` | proxy field | `vector` | read/write | All | Where the rope holds this body, in this entity's space, in metres (its scale applies). |
+| `BreakForce` | proxy field | `number` | read/write | All | The force, in newtons, beyond which the joint breaks, measured over the last collision step after each physics step; 0 never breaks. |
+| `Broken` | proxy field | `boolean` | read/write | All | Whether the joint is broken: the physics sets it when the joint breaks (OnJointBreak), and a broken joint joins nothing until Broken is set false again, which mends it where it was first made. |
+| `CollideConnected` | proxy field | `boolean` | read/write | All | Whether the two joined bodies still collide with each other; false keeps them apart, with no contact or collision event between them, over all of each body: every collider of a static body an ancestor gathers the connected entity's colliders into. |
+| `ConnectedAnchor` | proxy field | `vector` | read/write | All | Where the rope holds the other body, in ConnectedBody's space, in metres (its scale applies); in world space when ConnectedBody is null. |
+| `ConnectedBody` | proxy field | `Entity?` | read/write | All | The entity whose body this one is joined to: the body of the RigidBody at or above it, else the whole static body its own colliders belong to (an ancestor's, when the ancestor gathers them); null joins the body to the world. |
+| `ConnectedFixedPoint` | proxy field | `vector` | read/write | All | The fixed point the other body's segment runs to, in this entity's space, in metres; fixed in the world where it stands when the joint is first made. |
+| `FixedPoint` | proxy field | `vector` | read/write | All | The fixed point this body's segment runs to, in this entity's space, in metres; fixed in the world where it stands when the joint is first made. |
+| `MaxLength` | proxy field | `number` | read/write | All | The longest the rope's length gets, in metres; -1 is its length when the joint is first made. |
+| `MinLength` | proxy field | `number` | read/write | All | The shortest the rope's length gets, in metres; above a MaxLength that is not -1 the joint is invalid. |
+| `PositionSteps` | proxy field | `number` | read/write | All | The joint's solver position steps: 0 is the world's 2; more corrects its drift harder. |
+| `Ratio` | proxy field | `number` | read/write | All | How many times this body's segment counts in the length: 2 for a block and tackle on this side. |
+| `VelocitySteps` | proxy field | `number` | read/write | All | The joint's solver velocity steps: 0 is the world's 10; more makes a long chain, a heavy load on a light link or a jammed gear train firmer, at a cost for its whole island (an island takes the largest of its joints'). |
+
+## GearJoint
+
+Couples two HingeJoints so the first turns Ratio times as far as the second, carrying torque both ways, like two meshing gears: a jammed gear stops the train and a crank feels its load. Put it on its own entity, usually a child of the mechanism.
+
+- Category: Joints
+- Version: 1
+- Flags: Serializable, ScriptVisible, EditorVisible, Removable
+- Requires: `Transform`
+- Excludes: `HingeJoint`, `SliderJoint`, `DistanceJoint`, `FixedJoint`, `PointJoint`, `SwingTwistJoint`, `ConeJoint`, `SixDofJoint`, `PathJoint`, `PulleyJoint`, `RackAndPinionJoint`
+
+| Field | Type | Default | Range | Unit | Notes | Description |
+|---|---|---|---|---|---|---|
+| `Hinge` | `EntityRef` | `null` |  |  |  | The entity of this gear's HingeJoint. |
+| `ConnectedHinge` | `EntityRef` | `null` |  |  |  | The entity of the other gear's HingeJoint, on another body. |
+| `Ratio` | `Float` | `-1` | -1000 to 1000; \|x\| >= 0.001 |  |  | Hinge's turns per turn of ConnectedHinge, each about its own hinge's Axis: negative when they turn opposite ways (two meshing gears: -teethConnected / teethThis). |
+| `CollideConnected` | `Bool` | `false` |  |  |  | Whether the two joined bodies still collide with each other; false keeps them apart, with no contact or collision event between them, over all of each body: every collider of a static body an ancestor gathers the connected entity's colliders into. |
+| `BreakTorque` | `Float` | `0` | >= 0 | N m |  | The torque, in newton metres, beyond which the joint breaks, measured as BreakForce is; 0 never breaks. |
+| `Broken` | `Bool` | `false` |  |  |  | Whether the joint is broken: the physics sets it when the joint breaks (OnJointBreak), and a broken joint joins nothing until Broken is set false again, which mends it where it was first made. |
+| `VelocitySteps` | `UInt32` | `0` | 0 to 255 |  |  | The joint's solver velocity steps: 0 is the world's 10; more makes a long chain, a heavy load on a light link or a jammed gear train firmer, at a cost for its whole island (an island takes the largest of its joints'). |
+| `PositionSteps` | `UInt32` | `0` | 0 to 255 |  |  | The joint's solver position steps: 0 is the world's 2; more corrects its drift harder. |
+
+Script members of `GearJoint`:
+
+| Member | Kind | Signature | Access | Modes | Description |
+|---|---|---|---|---|---|
+| `BreakTorque` | proxy field | `number` | read/write | All | The torque, in newton metres, beyond which the joint breaks, measured as BreakForce is; 0 never breaks. |
+| `Broken` | proxy field | `boolean` | read/write | All | Whether the joint is broken: the physics sets it when the joint breaks (OnJointBreak), and a broken joint joins nothing until Broken is set false again, which mends it where it was first made. |
+| `CollideConnected` | proxy field | `boolean` | read/write | All | Whether the two joined bodies still collide with each other; false keeps them apart, with no contact or collision event between them, over all of each body: every collider of a static body an ancestor gathers the connected entity's colliders into. |
+| `ConnectedHinge` | proxy field | `Entity?` | read/write | All | The entity of the other gear's HingeJoint, on another body. |
+| `Hinge` | proxy field | `Entity?` | read/write | All | The entity of this gear's HingeJoint. |
+| `PositionSteps` | proxy field | `number` | read/write | All | The joint's solver position steps: 0 is the world's 2; more corrects its drift harder. |
+| `Ratio` | proxy field | `number` | read/write | All | Hinge's turns per turn of ConnectedHinge, each about its own hinge's Axis: negative when they turn opposite ways (two meshing gears: -teethConnected / teethThis). |
+| `VelocitySteps` | proxy field | `number` | read/write | All | The joint's solver velocity steps: 0 is the world's 10; more makes a long chain, a heavy load on a light link or a jammed gear train firmer, at a cost for its whole island (an island takes the largest of its joints'). |
+
+## RackAndPinionJoint
+
+Couples a HingeJoint (the pinion) to a SliderJoint (the rack) so the rack travels MetresPerTurn for each turn of the pinion, carrying force both ways, like a sluice gate's hand wheel or a funicular's drum and car. Put it on its own entity, usually a child of the mechanism.
+
+- Category: Joints
+- Version: 1
+- Flags: Serializable, ScriptVisible, EditorVisible, Removable
+- Requires: `Transform`
+- Excludes: `HingeJoint`, `SliderJoint`, `DistanceJoint`, `FixedJoint`, `PointJoint`, `SwingTwistJoint`, `ConeJoint`, `SixDofJoint`, `PathJoint`, `PulleyJoint`, `GearJoint`
+
+| Field | Type | Default | Range | Unit | Notes | Description |
+|---|---|---|---|---|---|---|
+| `Hinge` | `EntityRef` | `null` |  |  |  | The entity of the pinion's HingeJoint. |
+| `Slider` | `EntityRef` | `null` |  |  |  | The entity of the rack's SliderJoint, on another body. |
+| `MetresPerTurn` | `Float` | `0.1` | -1000 to 1000; \|x\| >= 1e-04 | m |  | The rack's travel along its slider's Axis, in metres, for each turn of the pinion about its hinge's Axis: 2 pi R for a drum of radius R; negative turns it the other way. |
+| `CollideConnected` | `Bool` | `false` |  |  |  | Whether the two joined bodies still collide with each other; false keeps them apart, with no contact or collision event between them, over all of each body: every collider of a static body an ancestor gathers the connected entity's colliders into. |
+| `BreakForce` | `Float` | `0` | >= 0 | N |  | The force, in newtons, beyond which the joint breaks, measured over the last collision step after each physics step; 0 never breaks. |
+| `Broken` | `Bool` | `false` |  |  |  | Whether the joint is broken: the physics sets it when the joint breaks (OnJointBreak), and a broken joint joins nothing until Broken is set false again, which mends it where it was first made. |
+| `VelocitySteps` | `UInt32` | `0` | 0 to 255 |  |  | The joint's solver velocity steps: 0 is the world's 10; more makes a long chain, a heavy load on a light link or a jammed gear train firmer, at a cost for its whole island (an island takes the largest of its joints'). |
+| `PositionSteps` | `UInt32` | `0` | 0 to 255 |  |  | The joint's solver position steps: 0 is the world's 2; more corrects its drift harder. |
+
+Script members of `RackAndPinionJoint`:
+
+| Member | Kind | Signature | Access | Modes | Description |
+|---|---|---|---|---|---|
+| `BreakForce` | proxy field | `number` | read/write | All | The force, in newtons, beyond which the joint breaks, measured over the last collision step after each physics step; 0 never breaks. |
+| `Broken` | proxy field | `boolean` | read/write | All | Whether the joint is broken: the physics sets it when the joint breaks (OnJointBreak), and a broken joint joins nothing until Broken is set false again, which mends it where it was first made. |
+| `CollideConnected` | proxy field | `boolean` | read/write | All | Whether the two joined bodies still collide with each other; false keeps them apart, with no contact or collision event between them, over all of each body: every collider of a static body an ancestor gathers the connected entity's colliders into. |
+| `Hinge` | proxy field | `Entity?` | read/write | All | The entity of the pinion's HingeJoint. |
+| `MetresPerTurn` | proxy field | `number` | read/write | All | The rack's travel along its slider's Axis, in metres, for each turn of the pinion about its hinge's Axis: 2 pi R for a drum of radius R; negative turns it the other way. |
+| `PositionSteps` | proxy field | `number` | read/write | All | The joint's solver position steps: 0 is the world's 2; more corrects its drift harder. |
+| `Slider` | proxy field | `Entity?` | read/write | All | The entity of the rack's SliderJoint, on another body. |
+| `VelocitySteps` | proxy field | `number` | read/write | All | The joint's solver velocity steps: 0 is the world's 10; more makes a long chain, a heavy load on a light link or a jammed gear train firmer, at a cost for its whole island (an island takes the largest of its joints'). |
 
 ## WheeledVehicle
 
@@ -3333,6 +3723,16 @@ One key of a particle size curve over the particle's life.
 | `Time` | `Float` | `0` | 0 to 1 |  |  | The particle's age over its lifetime at this key, from 0 (born) to 1 (dying). |
 | `Size` | `Float` | `1` | 0 to 1000 |  |  | The factor of the particle's start size at this key. |
 
+### PathJointPoint
+
+One point of a PathJoint's path, in the joint entity's space as it is when the joint is first made.
+
+| Field | Type | Default | Range | Unit | Notes | Description |
+|---|---|---|---|---|---|---|
+| `Position` | `Vec3` | `[0,0,0]` | -1e+09 to 1e+09 | m |  | The point, in metres. |
+| `Tangent` | `Vec3` | `[1,0,0]` |  |  |  | The direction along the path at the point; its length shapes the curve (a Hermite tangent). Not zero. |
+| `Normal` | `Vec3` | `[0,1,0]` |  |  |  | The direction across the path at the point (up, for a track); not along the tangent. |
+
 ### PrefabOverride
 
 One recorded difference between an outermost prefab instance and its prefab.
@@ -3354,6 +3754,38 @@ One behaviour of a Script component.
 | `Script` | `AssetRef(Script)` | `null` |  |  |  | The Behaviour script. |
 | `Fields` | `Map<Variant>` | `{}` |  |  |  | Overrides of the script's declared fields, by name. |
 | `ExecutionOrder` | `Int32` | `0` |  |  |  | Callbacks run in (ExecutionOrder, canonical entity order, slot) order. |
+
+### SixDofRotationAxis
+
+One rotation axis of a SixDofJoint: its mode, limits, friction and motor.
+
+| Field | Type | Default | Range | Unit | Notes | Description |
+|---|---|---|---|---|---|---|
+| `Mode` | `SixDofAxisMode` | `"Free"` |  |  |  | Whether the axis is Free, Limited or Fixed. |
+| `LowerAngle` | `Float` | `0` | -180 to 180 | deg |  | The lowest angle about the axis while Limited, in degrees; above UpperAngle the joint is invalid. With the Cone swing type, the Y and Z limits are symmetric, from UpperAngle. |
+| `UpperAngle` | `Float` | `0` | -180 to 180 | deg |  | The highest angle about the axis while Limited, in degrees. |
+| `MaxFriction` | `Float` | `0` | >= 0 | N m |  | The friction torque, in newton metres, that resists turning about the axis while its motor is Off. |
+| `Motor` | `JointMotorMode` | `"Off"` |  |  |  | What the motor does: Off, drive to a target velocity, or drive to a target through a spring. |
+| `MotorDirection` | `JointMotorDirection` | `"Both"` |  |  |  | Which way the motor may push: Both, or only the Positive or Negative way, so it drives the joint one way and lets it go the other. |
+| `MotorTargetVelocity` | `Float` | `0` | -1e+06 to 1e+06 | deg/s |  | The angular velocity a Velocity motor drives to, in degrees per second. |
+| `MotorTargetAngle` | `Float` | `0` | -180 to 180 | deg |  | The angle a Position motor drives to, in degrees; the three rotation axes' targets make one orientation (the twist about X, then the swing about Y and Z). |
+
+### SixDofTranslationAxis
+
+One translation axis of a SixDofJoint: its mode, limits, friction and motor.
+
+| Field | Type | Default | Range | Unit | Notes | Description |
+|---|---|---|---|---|---|---|
+| `Mode` | `SixDofAxisMode` | `"Free"` |  |  |  | Whether the axis is Free, Limited or Fixed. |
+| `LowerLimit` | `Float` | `0` | -1e+09 to 1e+09 | m |  | The lowest position along the axis while Limited, in metres from where the joint was made; above UpperLimit the joint is invalid. |
+| `UpperLimit` | `Float` | `0` | -1e+09 to 1e+09 | m |  | The highest position along the axis while Limited, in metres. |
+| `LimitFrequency` | `Float` | `0` | 0 to 1000 | Hz |  | The frequency of the spring that softens the limits, in hertz: 0 holds them rigidly; above 0 the joint gives past a limit and springs back, and equal limits hold it to that pose like a spring. |
+| `LimitDamping` | `Float` | `0` | 0 to 1000 |  |  | The damping ratio of the limits' spring: 0 oscillates, 1 is critically damped. |
+| `MaxFriction` | `Float` | `0` | >= 0 | N |  | The friction force, in newtons, that resists motion along the axis while its motor is Off. |
+| `Motor` | `JointMotorMode` | `"Off"` |  |  |  | What the motor does: Off, drive to a target velocity, or drive to a target through a spring. |
+| `MotorDirection` | `JointMotorDirection` | `"Both"` |  |  |  | Which way the motor may push: Both, or only the Positive or Negative way, so it drives the joint one way and lets it go the other. |
+| `MotorTargetVelocity` | `Float` | `0` | -1e+06 to 1e+06 | m/s |  | The velocity a Velocity motor drives to, in metres per second. |
+| `MotorTargetPosition` | `Float` | `0` | -1e+06 to 1e+06 | m |  | The position a Position motor drives to, in metres from where the joint was made. |
 
 ### TerrainLayer
 
@@ -3566,15 +3998,34 @@ The static collider each instance of a foliage layer gives its Foliage's physics
 | `Box` | A box of ColliderHalfExtents centred at ColliderOffset. |
 | `Mesh` | The layer mesh's full-detail triangles, exactly as drawn at level 0: a rock. |
 
-### JointMotorMode
+### JointMotorDirection
 
-What a HingeJoint's or SliderJoint's motor does.
+Which way a joint's motor may push.
 
 | Value | Description |
 |---|---|
-| `Off` | No drive: the joint moves freely, against its MaxFrictionTorque or MaxFrictionForce. |
-| `Velocity` | Drives the joint at MotorTargetVelocity with at most MotorMaxTorque or MotorMaxForce. |
-| `Position` | Drives the joint to MotorTargetAngle or MotorTargetPosition through a spring of MotorFrequency and MotorDamping, with at most MotorMaxTorque or MotorMaxForce. |
+| `Both` | The motor pushes either way. |
+| `Positive` | The motor only pushes the positive way, and lets the joint go the other. |
+| `Negative` | The motor only pushes the negative way, and lets the joint go the other. |
+
+### JointMotorMode
+
+What a joint's motor does: a HingeJoint's, SliderJoint's or PathJoint's, a SwingTwistJoint's swing and twist motors, and each SixDofJoint axis's.
+
+| Value | Description |
+|---|---|
+| `Off` | No drive: the joint moves freely, against its friction (MaxFrictionTorque or MaxFrictionForce). |
+| `Velocity` | Drives the joint at its target velocity, with at most its motor's torque or force. |
+| `Position` | Drives the joint to its target angle, position or rotation through a spring of MotorFrequency and MotorDamping, with at most its motor's torque or force. |
+
+### JointSwingType
+
+How a SwingTwistJoint or SixDofJoint limits its swing.
+
+| Value | Description |
+|---|---|
+| `Cone` | Within an elliptic cone of the two half angles (symmetric about Y and Z). |
+| `Pyramid` | Each swing angle, about Y and about Z, within its own limits. |
 
 ### Light2DType
 
@@ -3689,6 +4140,19 @@ Which space a ParticleEmitter's live particles move in.
 | `World` | Spawned at the emitter's pose, then independent of it: a moving emitter leaves a trail. |
 | `Local` | Simulated in the emitter's local space, so they move with the emitter. |
 
+### PathJointRotation
+
+What a PathJoint does with its body's rotation.
+
+| Value | Description |
+|---|---|
+| `Free` | Every rotation is free. |
+| `AroundTangent` | The body turns only about the path's tangent. |
+| `AroundNormal` | The body turns only about the path's normal. |
+| `AroundBinormal` | The body turns only about the path's binormal. |
+| `ToPath` | The body keeps its rotation relative to the path's frame where it rides, as a cart on a track. |
+| `Fixed` | The body keeps its rotation relative to ConnectedBody. |
+
 ### PrefabOverrideKind
 
 What a prefab override changes on one prefab entity of an instance.
@@ -3709,6 +4173,16 @@ How a camera projects the scene onto the screen.
 |---|---|
 | `Perspective` | Perspective projection with the vertical field of view VerticalFov. |
 | `Orthographic` | Parallel projection whose half height is OrthographicSize. |
+
+### SixDofAxisMode
+
+What one axis of a SixDofJoint allows.
+
+| Value | Description |
+|---|---|
+| `Free` | The axis moves freely. |
+| `Limited` | The axis moves between its lower and upper limit. |
+| `Fixed` | The axis does not move. |
 
 ### SsaoQuality
 

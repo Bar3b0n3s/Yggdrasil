@@ -4,11 +4,18 @@
 
 #include "Engine/Scene/Components/BoxColliderComponent.h"
 #include "Engine/Scene/Components/CharacterControllerComponent.h"
+#include "Engine/Scene/Components/ConeJointComponent.h"
 #include "Engine/Scene/Components/DistanceJointComponent.h"
 #include "Engine/Scene/Components/FixedJointComponent.h"
+#include "Engine/Scene/Components/GearJointComponent.h"
 #include "Engine/Scene/Components/HingeJointComponent.h"
+#include "Engine/Scene/Components/PathJointComponent.h"
+#include "Engine/Scene/Components/PulleyJointComponent.h"
+#include "Engine/Scene/Components/RackAndPinionJointComponent.h"
 #include "Engine/Scene/Components/RigidBody2DComponent.h"
+#include "Engine/Scene/Components/SixDofJointComponent.h"
 #include "Engine/Scene/Components/SliderJointComponent.h"
+#include "Engine/Scene/Components/SwingTwistJointComponent.h"
 #include "Engine/Scene/Components/TransformComponent.h"
 #include "Engine/Scene/Scene.h"
 #include "Support/PhysicsTestScene.h"
@@ -17,6 +24,7 @@
 #include <glm/gtc/quaternion.hpp>
 
 #include <algorithm>
+#include <array>
 #include <numbers>
 #include <string>
 #include <tuple>
@@ -170,6 +178,46 @@ namespace Engine {
 			rod.AddComponent<DistanceJointComponent>(DistanceJointComponent{ .MinDistance = 1.0f, .MaxDistance = 1.0f });
 			Entity anchored = Test::AddBoxBody(scene, "Anchored", glm::vec3(5.0f, 0.0f, 0.0f), glm::vec3(0.5f), BodyType::Static);
 			anchored.AddComponent<FixedJointComponent>();
+			// M69 (Docs/Decisions/0093-m69-joints-ii.md decision 3D): equal limits held by a spring are valid; a cone's zero axis, a
+			// six-DOF's crossed Limited axis, crossed twist limits, a degenerate path, a pulley's crossed lengths; couplings naming no
+			// hinge, no slider, one joint twice or two joints on one body.
+			Entity springHeld = scene.CreateEntity("SpringHeld", other);
+			springHeld.AddComponent<HingeJointComponent>(HingeJointComponent{ .UseLimits = true, .LowerAngle = 0.0f, .UpperAngle = 0.0f, .LimitFrequency = 2.0f });
+			Entity coneAxis = scene.CreateEntity("ConeAxis", other);
+			coneAxis.AddComponent<ConeJointComponent>(ConeJointComponent{ .Axis = glm::vec3(0.0f) });
+			Entity crossedAxis = scene.CreateEntity("CrossedAxis", other);
+			crossedAxis.AddComponent<SixDofJointComponent>(SixDofJointComponent{ .TranslationY = SixDofTranslationAxis{ .Mode = SixDofAxisMode::Limited, .LowerLimit = 0.5f, .UpperLimit = 0.1f } });
+			Entity crossedTwist = scene.CreateEntity("CrossedTwist", other);
+			crossedTwist.AddComponent<SwingTwistJointComponent>(SwingTwistJointComponent{ .TwistMinAngle = 30.0f, .TwistMaxAngle = 10.0f });
+			Entity degeneratePath = scene.CreateEntity("DegeneratePath", other);
+			degeneratePath.AddComponent<PathJointComponent>(PathJointComponent{ .Points = { PathJointPoint{} } });
+			Entity crossedPulley = scene.CreateEntity("CrossedPulley", other);
+			crossedPulley.AddComponent<PulleyJointComponent>(PulleyJointComponent{ .ConnectedBody = body.GetUUID(), .MinLength = 3.0f, .MaxLength = 2.0f });
+			Entity hingeOnOther = scene.CreateEntity("HingeOnOther", other);
+			hingeOnOther.AddComponent<HingeJointComponent>(HingeJointComponent{ .Axis = glm::vec3(0.0f, 0.0f, 1.0f) });
+			Entity hingeOnBody = scene.CreateEntity("HingeOnBody", body);
+			hingeOnBody.AddComponent<HingeJointComponent>(HingeJointComponent{ .Axis = glm::vec3(0.0f, 0.0f, 1.0f) });
+			Entity secondHingeOnBody = scene.CreateEntity("SecondHingeOnBody", body);
+			secondHingeOnBody.AddComponent<HingeJointComponent>(HingeJointComponent{ .Axis = glm::vec3(0.0f, 0.0f, 1.0f) });
+			Entity sliderOnBody = scene.CreateEntity("SliderOnBody", body);
+			sliderOnBody.AddComponent<SliderJointComponent>();
+			Entity noHinge = scene.CreateEntity("NoHinge");
+			noHinge.AddComponent<GearJointComponent>(GearJointComponent{ .Hinge = empty.GetUUID(), .ConnectedHinge = hingeOnBody.GetUUID() });
+			Entity noConnectedHinge = scene.CreateEntity("NoConnectedHinge");
+			noConnectedHinge.AddComponent<GearJointComponent>(GearJointComponent{ .Hinge = hingeOnOther.GetUUID(), .ConnectedHinge = sliderOnBody.GetUUID() });
+			Entity noSlider = scene.CreateEntity("NoSlider");
+			noSlider.AddComponent<RackAndPinionJointComponent>(RackAndPinionJointComponent{ .Hinge = hingeOnOther.GetUUID(), .Slider = hingeOnBody.GetUUID() });
+			Entity twice = scene.CreateEntity("Twice");
+			twice.AddComponent<GearJointComponent>(GearJointComponent{ .Hinge = hingeOnOther.GetUUID(), .ConnectedHinge = hingeOnOther.GetUUID() });
+			Entity oneBody = scene.CreateEntity("OneBody");
+			oneBody.AddComponent<GearJointComponent>(GearJointComponent{ .Hinge = hingeOnBody.GetUUID(), .ConnectedHinge = secondHingeOnBody.GetUUID() });
+			Entity meshing = scene.CreateEntity("Meshing");
+			meshing.AddComponent<GearJointComponent>(GearJointComponent{ .Hinge = hingeOnOther.GetUUID(), .ConnectedHinge = hingeOnBody.GetUUID() });
+			Entity rack = scene.CreateEntity("Rack");
+			rack.AddComponent<RackAndPinionJointComponent>(RackAndPinionJointComponent{ .Hinge = hingeOnOther.GetUUID(), .Slider = sliderOnBody.GetUUID() });
+			// A coupling over a joint that cannot be made is not creatable, without a diagnostic of its own.
+			Entity overInvalid = scene.CreateEntity("OverInvalid");
+			overInvalid.AddComponent<GearJointComponent>(GearJointComponent{ .Hinge = zeroAxis.GetUUID(), .ConnectedHinge = hingeOnBody.GetUUID() });
 
 			const PhysicsJointComposition composition = Compose(scene);
 			const auto expect = [&composition](Entity entity, std::string_view subject)
@@ -194,7 +242,20 @@ namespace Engine {
 			expect(locked, "limits");
 			expect(lockedHinge, "limits");
 			expect(inverted, "distance");
-			for (const Entity valid : { unlimited, rod, anchored })
+			expect(coneAxis, "axis");
+			expect(crossedAxis, "limits");
+			expect(crossedTwist, "twist");
+			expect(degeneratePath, "path");
+			expect(crossedPulley, "pulley");
+			expect(noHinge, "hinge");
+			expect(noConnectedHinge, "hinge");
+			expect(noSlider, "slider");
+			expect(twice, "coupled");
+			expect(oneBody, "coupled");
+			CHECK(InvalidSubjects(composition, overInvalid.GetUUID()).empty());
+			REQUIRE(FindJoint(composition, overInvalid.GetUUID()) != nullptr);
+			CHECK_FALSE(FindJoint(composition, overInvalid.GetUUID())->IsCreatable);
+			for (const Entity valid : { unlimited, rod, anchored, springHeld, meshing, rack })
 			{
 				CAPTURE(valid.GetName());
 				CHECK(InvalidSubjects(composition, valid.GetUUID()).empty());
@@ -292,6 +353,51 @@ namespace Engine {
 			CHECK_FALSE(ReadPhysicsJoint(scene.CreateEntity("None")).has_value());
 			WritePhysicsJointBroken(rope, true);
 			CHECK(rope.GetComponent<DistanceJointComponent>().Broken);
+
+			// M69: the new types' degrees become radians, their torques MotorMaxForce, a coupling's names and ratio its own.
+			Entity bail = scene.CreateEntity("Bail");
+			bail.AddComponent<SwingTwistJointComponent>(SwingTwistJointComponent{ .NormalHalfConeAngle = 90.0f,
+				.PlaneHalfConeAngle = 45.0f,
+				.TwistMinAngle = -180.0f,
+				.TwistMaxAngle = 30.0f,
+				.MaxFrictionTorque = 2.0f,
+				.TwistMotor = JointMotorMode::Velocity,
+				.MotorTargetAngularVelocity = glm::vec3(180.0f, 0.0f, 0.0f),
+				.MotorMaxTorque = 7.0f,
+				.VelocitySteps = 12 });
+			const std::optional<PhysicsJointFields> swingTwist = ReadPhysicsJoint(bail);
+			REQUIRE(swingTwist.has_value());
+			CHECK(swingTwist->Type == PhysicsJointType::SwingTwist);
+			CHECK(swingTwist->Settings.SwingTwist.NormalHalfConeAngle == doctest::Approx(std::numbers::pi / 2.0));
+			CHECK(swingTwist->Settings.SwingTwist.TwistMinAngle == doctest::Approx(-std::numbers::pi));
+			CHECK(swingTwist->Settings.SwingTwist.TwistMotor == PhysicsJointMotor::Velocity);
+			CHECK(swingTwist->Settings.SwingTwist.MotorTargetAngularVelocity.x == doctest::Approx(std::numbers::pi));
+			CHECK(swingTwist->Settings.MaxFriction == 2.0f);
+			CHECK(swingTwist->Settings.MotorMaxForce == 7.0f);
+			CHECK(swingTwist->Settings.VelocitySteps == 12);
+			Entity drawer = scene.CreateEntity("Drawer");
+			drawer.AddComponent<SixDofJointComponent>(SixDofJointComponent{ .TranslationX = SixDofTranslationAxis{ .Mode = SixDofAxisMode::Limited, .UpperLimit = 0.4f, .MotorDirection = JointMotorDirection::Negative },
+				.RotationZ = SixDofRotationAxis{ .Mode = SixDofAxisMode::Fixed, .MotorTargetAngle = 90.0f },
+				.MotorMaxTorque = 9.0f });
+			const std::optional<PhysicsJointFields> sixDof = ReadPhysicsJoint(drawer);
+			REQUIRE(sixDof.has_value());
+			CHECK(sixDof->Settings.SixDof.Axes[0].Mode == PhysicsJointAxisMode::Limited);
+			CHECK(sixDof->Settings.SixDof.Axes[0].Upper == 0.4f);
+			CHECK(sixDof->Settings.SixDof.Axes[0].MotorDirection == PhysicsJointMotorDirection::Negative);
+			CHECK(sixDof->Settings.SixDof.Axes[5].Mode == PhysicsJointAxisMode::Fixed);
+			CHECK(sixDof->Settings.SixDof.Axes[5].MotorTargetPosition == doctest::Approx(std::numbers::pi / 2.0));
+			CHECK(sixDof->Settings.SixDof.MotorMaxTorque == 9.0f);
+			Entity mesh = scene.CreateEntity("Mesh");
+			mesh.AddComponent<GearJointComponent>(GearJointComponent{ .Hinge = bail.GetUUID(), .ConnectedHinge = drawer.GetUUID(), .Ratio = -1.5f, .BreakTorque = 3.0f });
+			const std::optional<PhysicsJointFields> gear = ReadPhysicsJoint(mesh);
+			REQUIRE(gear.has_value());
+			CHECK(gear->Type == PhysicsJointType::Gear);
+			CHECK(gear->Coupled == std::array<UUID, 2>{ bail.GetUUID(), drawer.GetUUID() });
+			CHECK(gear->Settings.Coupling.Ratio == -1.5f);
+			CHECK(gear->BreakTorque == 3.0f);
+			CHECK(gear->BreakForce == 0.0f);
+			WritePhysicsJointBroken(mesh, true);
+			CHECK(mesh.GetComponent<GearJointComponent>().Broken);
 		}
 
 		TEST_CASE("PhysicsJoints: a joint's world frame bakes in its entity's transform, and body frames convert both ways")
@@ -324,6 +430,26 @@ namespace Engine {
 			// A zero axis has no frame.
 			fields.Axis = glm::vec3(0.0f);
 			CHECK_FALSE(MakePhysicsJointWorldFrame(world, fields).has_value());
+
+			// M69: a swing-twist's and six-DOF's axis is the entity's X axis and their normal its Y axis made perpendicular to
+			// it (Gram-Schmidt), so a sheared entity still gives an orthonormal frame; a coupling has no frame.
+			const glm::mat4 sheared = glm::translate(glm::mat4(1.0f), glm::vec3(1.0f, 2.0f, 3.0f))
+				* glm::mat4(glm::vec4(1.0f, 0.0f, 0.0f, 0.0f), glm::vec4(0.5f, 1.0f, 0.0f, 0.0f), glm::vec4(0.0f, 0.0f, 1.0f, 0.0f), glm::vec4(0.0f, 0.0f, 0.0f, 1.0f));
+			for (const PhysicsJointType type : { PhysicsJointType::SwingTwist, PhysicsJointType::SixDof })
+			{
+				CAPTURE(type);
+				PhysicsJointFields swing;
+				swing.Type = type;
+				const std::optional<PhysicsJointFrame> made = MakePhysicsJointWorldFrame(sheared, swing);
+				REQUIRE(made.has_value());
+				CHECK(made->Axis.x == doctest::Approx(1.0));
+				CHECK(std::abs(glm::dot(made->Axis, made->Normal)) < 1.0e-6f);
+				CHECK(glm::length(made->Normal) == doctest::Approx(1.0));
+				CHECK(made->Normal.y == doctest::Approx(1.0));
+			}
+			PhysicsJointFields gear;
+			gear.Type = PhysicsJointType::Gear;
+			CHECK_FALSE(MakePhysicsJointWorldFrame(world, gear).has_value());
 		}
 	}
 

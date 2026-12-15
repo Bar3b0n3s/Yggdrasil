@@ -3254,6 +3254,90 @@ The local linear red channel, finite and unclamped.
 
 All modes; LoadTime|Runtime|Test; pure/read; local setter.
 
+## ConeJoint
+
+A ball and socket whose axis stays within a cone of where the other body holds it, twisting freely, like a pendulum in a cone or a lamp on a chain.
+
+### ConeJoint.Anchor
+
+`vector`
+
+The ball's centre in this entity's space, in metres (its scale applies).
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### ConeJoint.Axis
+
+`vector`
+
+The cone's axis in this entity's space. Normalized when used; a zero axis makes the joint invalid.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### ConeJoint.BreakForce
+
+`number`
+
+The force, in newtons, beyond which the joint breaks, measured over the last collision step after each physics step; 0 never breaks.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### ConeJoint.BreakTorque
+
+`number`
+
+The torque, in newton metres, beyond which the joint breaks, measured as BreakForce is; 0 never breaks.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### ConeJoint.Broken
+
+`boolean`
+
+Whether the joint is broken: the physics sets it when the joint breaks (OnJointBreak), and a broken joint joins nothing until Broken is set false again, which mends it where it was first made.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### ConeJoint.CollideConnected
+
+`boolean`
+
+Whether the two joined bodies still collide with each other; false keeps them apart, with no contact or collision event between them, over all of each body: every collider of a static body an ancestor gathers the connected entity's colliders into.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### ConeJoint.ConnectedBody
+
+`Entity?`
+
+The entity whose body this one is joined to: the body of the RigidBody at or above it, else the whole static body its own colliders belong to (an ancestor's, when the ancestor gathers them); null joins the body to the world.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### ConeJoint.HalfConeAngle
+
+`number`
+
+The most the axis swings from where the other body holds it, in degrees.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### ConeJoint.PositionSteps
+
+`number`
+
+The joint's solver position steps: 0 is the world's 2; more corrects its drift harder.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### ConeJoint.VelocitySteps
+
+`number`
+
+The joint's solver velocity steps: 0 is the world's 10; more makes a long chain, a heavy load on a light link or a jammed gear train firmer, at a cost for its whole island (an island takes the largest of its joints').
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
 ## Decal
 
 Projects a Material onto the meshes and terrains inside a box below the entity (along its -Y), fading by angle and distance; receivers tagged NoDecals, and their children, take none. Presentation only.
@@ -3694,6 +3778,22 @@ The shortest the distance between the anchors gets, in metres; above MaxDistance
 
 All modes; Runtime|Test; pure/read; setter mutates.
 
+### DistanceJoint.PositionSteps
+
+`number`
+
+The joint's solver position steps: 0 is the world's 2; more corrects its drift harder.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### DistanceJoint.VelocitySteps
+
+`number`
+
+The joint's solver velocity steps: 0 is the world's 10; more makes a long chain, a heavy load on a light link or a jammed gear train firmer, at a cost for its whole island (an island takes the largest of its joints').
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
 ## Entity
 
 A UUID and scene generation identifying an entity; no native address is exposed. After a Destroy, the entity's reads keep working until the destruction flush, while IsValid is false and its writes raise.
@@ -3858,6 +3958,14 @@ The entity's ColliderSurface component, or nil when absent.
 
 All modes; Runtime|Test; pure/read.
 
+### Entity.ConeJoint
+
+`ConeJoint?`
+
+The entity's ConeJoint component, or nil when absent.
+
+All modes; Runtime|Test; pure/read.
+
 ### Entity.Decal
 
 `Decal?`
@@ -3938,6 +4046,14 @@ The entity's Foliage component, or nil when absent.
 
 All modes; Runtime|Test; pure/read.
 
+### Entity.GearJoint
+
+`GearJoint?`
+
+The entity's GearJoint component, or nil when absent.
+
+All modes; Runtime|Test; pure/read.
+
 ### Entity.GetChildren
 
 `(self: Entity) -> {Entity}`
@@ -3948,7 +4064,7 @@ All modes; Runtime|Test; pure/read.
 
 ### Entity.GetComponent
 
-`((self: Entity, name: "Transform") -> Transform?) & ((self: Entity, name: "Static") -> Static?) & ((self: Entity, name: "SubScene") -> SubScene?) & ((self: Entity, name: "MeshRenderer") -> MeshRenderer?) & ((self: Entity, name: "Camera") -> Camera?) & ((self: Entity, name: "CameraTarget") -> CameraTarget?) & ((self: Entity, name: "CameraLayers") -> CameraLayers?) & ((self: Entity, name: "CameraLens") -> CameraLens?) & ((self: Entity, name: "RenderLayer") -> RenderLayer?) & ((self: Entity, name: "DirectionalLight") -> DirectionalLight?) & ((self: Entity, name: "PointLight") -> PointLight?) & ((self: Entity, name: "SpotLight") -> SpotLight?) & ((self: Entity, name: "Environment") -> Environment?) & ((self: Entity, name: "Sky") -> Sky?) & ((self: Entity, name: "PostProcess") -> PostProcess?) & ((self: Entity, name: "Text") -> Text?) & ((self: Entity, name: "RigidBody") -> RigidBody?) & ((self: Entity, name: "BoxCollider") -> BoxCollider?) & ((self: Entity, name: "SphereCollider") -> SphereCollider?) & ((self: Entity, name: "CapsuleCollider") -> CapsuleCollider?) & ((self: Entity, name: "MeshCollider") -> MeshCollider?) & ((self: Entity, name: "CharacterController") -> CharacterController?) & ((self: Entity, name: "ColliderSurface") -> ColliderSurface?) & ((self: Entity, name: "MassProperties") -> MassProperties?) & ((self: Entity, name: "AudioSource") -> AudioSource?) & ((self: Entity, name: "AudioListener") -> AudioListener?) & ((self: Entity, name: "AudioSourceEffects") -> AudioSourceEffects?) & ((self: Entity, name: "AudioReverbZone") -> AudioReverbZone?) & ((self: Entity, name: "Script") -> Script?) & ((self: Entity, name: "SpriteRenderer") -> SpriteRenderer?) & ((self: Entity, name: "SpriteAnimator") -> SpriteAnimator?) & ((self: Entity, name: "PixelPerfectCamera") -> PixelPerfectCamera?) & ((self: Entity, name: "Light2D") -> Light2D?) & ((self: Entity, name: "TilemapRenderer") -> TilemapRenderer?) & ((self: Entity, name: "RigidBody2D") -> RigidBody2D?) & ((self: Entity, name: "BoxCollider2D") -> BoxCollider2D?) & ((self: Entity, name: "CircleCollider2D") -> CircleCollider2D?) & ((self: Entity, name: "PolygonCollider2D") -> PolygonCollider2D?) & ((self: Entity, name: "TilemapCollider") -> TilemapCollider?) & ((self: Entity, name: "UiCanvas") -> UiCanvas?) & ((self: Entity, name: "UiRect") -> UiRect?) & ((self: Entity, name: "UiRotation") -> UiRotation?) & ((self: Entity, name: "UiMask") -> UiMask?) & ((self: Entity, name: "UiImage") -> UiImage?) & ((self: Entity, name: "UiRawImage") -> UiRawImage?) & ((self: Entity, name: "UiText") -> UiText?) & ((self: Entity, name: "UiLayout") -> UiLayout?) & ((self: Entity, name: "UiLayoutElement") -> UiLayoutElement?) & ((self: Entity, name: "UiButton") -> UiButton?) & ((self: Entity, name: "UiToggle") -> UiToggle?) & ((self: Entity, name: "UiSlider") -> UiSlider?) & ((self: Entity, name: "UiScrollView") -> UiScrollView?) & ((self: Entity, name: "UiTextInput") -> UiTextInput?) & ((self: Entity, name: "Animator") -> Animator?) & ((self: Entity, name: "SkinnedMesh") -> SkinnedMesh?) & ((self: Entity, name: "BoneAttachment") -> BoneAttachment?) & ((self: Entity, name: "AnimatorIk") -> AnimatorIk?) & ((self: Entity, name: "ParticleEmitter") -> ParticleEmitter?) & ((self: Entity, name: "ParticleLook") -> ParticleLook?) & ((self: Entity, name: "Trail") -> Trail?) & ((self: Entity, name: "ParticleWorld") -> ParticleWorld?) & ((self: Entity, name: "IrradianceVolume") -> IrradianceVolume?) & ((self: Entity, name: "ReflectionProbe") -> ReflectionProbe?) & ((self: Entity, name: "PlanarReflection") -> PlanarReflection?) & ((self: Entity, name: "Terrain") -> Terrain?) & ((self: Entity, name: "TerrainCollider") -> TerrainCollider?) & ((self: Entity, name: "Foliage") -> Foliage?) & ((self: Entity, name: "MaterialParameters") -> MaterialParameters?) & ((self: Entity, name: "Fog") -> Fog?) & ((self: Entity, name: "VolumetricFog") -> VolumetricFog?) & ((self: Entity, name: "NavAgent") -> NavAgent?) & ((self: Entity, name: "NavObstacle") -> NavObstacle?) & ((self: Entity, name: "HingeJoint") -> HingeJoint?) & ((self: Entity, name: "SliderJoint") -> SliderJoint?) & ((self: Entity, name: "DistanceJoint") -> DistanceJoint?) & ((self: Entity, name: "FixedJoint") -> FixedJoint?) & ((self: Entity, name: "WheeledVehicle") -> WheeledVehicle?) & ((self: Entity, name: "VehicleWheel") -> VehicleWheel?) & ((self: Entity, name: "RenderDistance") -> RenderDistance?) & ((self: Entity, name: "Wind") -> Wind?) & ((self: Entity, name: "Water") -> Water?) & ((self: Entity, name: "Buoyancy") -> Buoyancy?) & ((self: Entity, name: "Decal") -> Decal?) & ((self: Entity, name: "DecalSet") -> DecalSet?) & ((self: Entity, name: "Weather") -> Weather?)`
+`((self: Entity, name: "Transform") -> Transform?) & ((self: Entity, name: "Static") -> Static?) & ((self: Entity, name: "SubScene") -> SubScene?) & ((self: Entity, name: "MeshRenderer") -> MeshRenderer?) & ((self: Entity, name: "Camera") -> Camera?) & ((self: Entity, name: "CameraTarget") -> CameraTarget?) & ((self: Entity, name: "CameraLayers") -> CameraLayers?) & ((self: Entity, name: "CameraLens") -> CameraLens?) & ((self: Entity, name: "RenderLayer") -> RenderLayer?) & ((self: Entity, name: "DirectionalLight") -> DirectionalLight?) & ((self: Entity, name: "PointLight") -> PointLight?) & ((self: Entity, name: "SpotLight") -> SpotLight?) & ((self: Entity, name: "Environment") -> Environment?) & ((self: Entity, name: "Sky") -> Sky?) & ((self: Entity, name: "PostProcess") -> PostProcess?) & ((self: Entity, name: "Text") -> Text?) & ((self: Entity, name: "RigidBody") -> RigidBody?) & ((self: Entity, name: "BoxCollider") -> BoxCollider?) & ((self: Entity, name: "SphereCollider") -> SphereCollider?) & ((self: Entity, name: "CapsuleCollider") -> CapsuleCollider?) & ((self: Entity, name: "MeshCollider") -> MeshCollider?) & ((self: Entity, name: "CharacterController") -> CharacterController?) & ((self: Entity, name: "ColliderSurface") -> ColliderSurface?) & ((self: Entity, name: "MassProperties") -> MassProperties?) & ((self: Entity, name: "AudioSource") -> AudioSource?) & ((self: Entity, name: "AudioListener") -> AudioListener?) & ((self: Entity, name: "AudioSourceEffects") -> AudioSourceEffects?) & ((self: Entity, name: "AudioReverbZone") -> AudioReverbZone?) & ((self: Entity, name: "Script") -> Script?) & ((self: Entity, name: "SpriteRenderer") -> SpriteRenderer?) & ((self: Entity, name: "SpriteAnimator") -> SpriteAnimator?) & ((self: Entity, name: "PixelPerfectCamera") -> PixelPerfectCamera?) & ((self: Entity, name: "Light2D") -> Light2D?) & ((self: Entity, name: "TilemapRenderer") -> TilemapRenderer?) & ((self: Entity, name: "RigidBody2D") -> RigidBody2D?) & ((self: Entity, name: "BoxCollider2D") -> BoxCollider2D?) & ((self: Entity, name: "CircleCollider2D") -> CircleCollider2D?) & ((self: Entity, name: "PolygonCollider2D") -> PolygonCollider2D?) & ((self: Entity, name: "TilemapCollider") -> TilemapCollider?) & ((self: Entity, name: "UiCanvas") -> UiCanvas?) & ((self: Entity, name: "UiRect") -> UiRect?) & ((self: Entity, name: "UiRotation") -> UiRotation?) & ((self: Entity, name: "UiMask") -> UiMask?) & ((self: Entity, name: "UiImage") -> UiImage?) & ((self: Entity, name: "UiRawImage") -> UiRawImage?) & ((self: Entity, name: "UiText") -> UiText?) & ((self: Entity, name: "UiLayout") -> UiLayout?) & ((self: Entity, name: "UiLayoutElement") -> UiLayoutElement?) & ((self: Entity, name: "UiButton") -> UiButton?) & ((self: Entity, name: "UiToggle") -> UiToggle?) & ((self: Entity, name: "UiSlider") -> UiSlider?) & ((self: Entity, name: "UiScrollView") -> UiScrollView?) & ((self: Entity, name: "UiTextInput") -> UiTextInput?) & ((self: Entity, name: "Animator") -> Animator?) & ((self: Entity, name: "SkinnedMesh") -> SkinnedMesh?) & ((self: Entity, name: "BoneAttachment") -> BoneAttachment?) & ((self: Entity, name: "AnimatorIk") -> AnimatorIk?) & ((self: Entity, name: "ParticleEmitter") -> ParticleEmitter?) & ((self: Entity, name: "ParticleLook") -> ParticleLook?) & ((self: Entity, name: "Trail") -> Trail?) & ((self: Entity, name: "ParticleWorld") -> ParticleWorld?) & ((self: Entity, name: "IrradianceVolume") -> IrradianceVolume?) & ((self: Entity, name: "ReflectionProbe") -> ReflectionProbe?) & ((self: Entity, name: "PlanarReflection") -> PlanarReflection?) & ((self: Entity, name: "Terrain") -> Terrain?) & ((self: Entity, name: "TerrainCollider") -> TerrainCollider?) & ((self: Entity, name: "Foliage") -> Foliage?) & ((self: Entity, name: "MaterialParameters") -> MaterialParameters?) & ((self: Entity, name: "Fog") -> Fog?) & ((self: Entity, name: "VolumetricFog") -> VolumetricFog?) & ((self: Entity, name: "NavAgent") -> NavAgent?) & ((self: Entity, name: "NavObstacle") -> NavObstacle?) & ((self: Entity, name: "HingeJoint") -> HingeJoint?) & ((self: Entity, name: "SliderJoint") -> SliderJoint?) & ((self: Entity, name: "DistanceJoint") -> DistanceJoint?) & ((self: Entity, name: "FixedJoint") -> FixedJoint?) & ((self: Entity, name: "PointJoint") -> PointJoint?) & ((self: Entity, name: "SwingTwistJoint") -> SwingTwistJoint?) & ((self: Entity, name: "ConeJoint") -> ConeJoint?) & ((self: Entity, name: "SixDofJoint") -> SixDofJoint?) & ((self: Entity, name: "PathJoint") -> PathJoint?) & ((self: Entity, name: "PulleyJoint") -> PulleyJoint?) & ((self: Entity, name: "GearJoint") -> GearJoint?) & ((self: Entity, name: "RackAndPinionJoint") -> RackAndPinionJoint?) & ((self: Entity, name: "WheeledVehicle") -> WheeledVehicle?) & ((self: Entity, name: "VehicleWheel") -> VehicleWheel?) & ((self: Entity, name: "RenderDistance") -> RenderDistance?) & ((self: Entity, name: "Wind") -> Wind?) & ((self: Entity, name: "Water") -> Water?) & ((self: Entity, name: "Buoyancy") -> Buoyancy?) & ((self: Entity, name: "Decal") -> Decal?) & ((self: Entity, name: "DecalSet") -> DecalSet?) & ((self: Entity, name: "Weather") -> Weather?)`
 
 Get a component proxy, or nil when absent.
 
@@ -4146,6 +4262,14 @@ The entity's ParticleWorld component, or nil when absent.
 
 All modes; Runtime|Test; pure/read.
 
+### Entity.PathJoint
+
+`PathJoint?`
+
+The entity's PathJoint component, or nil when absent.
+
+All modes; Runtime|Test; pure/read.
+
 ### Entity.PixelPerfectCamera
 
 `PixelPerfectCamera?`
@@ -4159,6 +4283,14 @@ All modes; Runtime|Test; pure/read.
 `PlanarReflection?`
 
 The entity's PlanarReflection component, or nil when absent.
+
+All modes; Runtime|Test; pure/read.
+
+### Entity.PointJoint
+
+`PointJoint?`
+
+The entity's PointJoint component, or nil when absent.
 
 All modes; Runtime|Test; pure/read.
 
@@ -4183,6 +4315,22 @@ All modes; Runtime|Test; pure/read.
 `PostProcess?`
 
 The entity's PostProcess component, or nil when absent.
+
+All modes; Runtime|Test; pure/read.
+
+### Entity.PulleyJoint
+
+`PulleyJoint?`
+
+The entity's PulleyJoint component, or nil when absent.
+
+All modes; Runtime|Test; pure/read.
+
+### Entity.RackAndPinionJoint
+
+`RackAndPinionJoint?`
+
+The entity's RackAndPinionJoint component, or nil when absent.
 
 All modes; Runtime|Test; pure/read.
 
@@ -4258,6 +4406,14 @@ Reparent to the last sibling, preserving world pose by default; synchronize effe
 
 All modes; Runtime|Test; mutates.
 
+### Entity.SixDofJoint
+
+`SixDofJoint?`
+
+The entity's SixDofJoint component, or nil when absent.
+
+All modes; Runtime|Test; pure/read.
+
 ### Entity.SkinnedMesh
 
 `SkinnedMesh?`
@@ -4327,6 +4483,14 @@ All modes; Runtime|Test; pure/read.
 `SubScene?`
 
 The entity's SubScene component, or nil when absent.
+
+All modes; Runtime|Test; pure/read.
+
+### Entity.SwingTwistJoint
+
+`SwingTwistJoint?`
+
+The entity's SwingTwistJoint component, or nil when absent.
 
 All modes; Runtime|Test; pure/read.
 
@@ -4678,6 +4842,22 @@ The torque the joint applied over the last collision step of the last physics st
 
 All modes; Runtime|Test; pure/read.
 
+### FixedJoint.PositionSteps
+
+`number`
+
+The joint's solver position steps: 0 is the world's 2; more corrects its drift harder.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### FixedJoint.VelocitySteps
+
+`number`
+
+The joint's solver velocity steps: 0 is the world's 10; more makes a long chain, a heavy load on a light link or a jammed gear train firmer, at a cost for its whole island (an island takes the largest of its joints').
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
 ## Fog
 
 The scene's distance and height fog, drawn over every surface, terrain, 3D sprite and, optionally, the skybox by view depth (one per scene).
@@ -4814,6 +4994,74 @@ The bounciness of every foliage body of the entity, from 0 to 1; a contact uses 
 
 All modes; Runtime|Test; pure/read; setter mutates.
 
+## GearJoint
+
+Couples two HingeJoints so the first turns Ratio times as far as the second, carrying torque both ways, like two meshing gears: a jammed gear stops the train and a crank feels its load. Put it on its own entity, usually a child of the mechanism.
+
+### GearJoint.BreakTorque
+
+`number`
+
+The torque, in newton metres, beyond which the joint breaks, measured as BreakForce is; 0 never breaks.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### GearJoint.Broken
+
+`boolean`
+
+Whether the joint is broken: the physics sets it when the joint breaks (OnJointBreak), and a broken joint joins nothing until Broken is set false again, which mends it where it was first made.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### GearJoint.CollideConnected
+
+`boolean`
+
+Whether the two joined bodies still collide with each other; false keeps them apart, with no contact or collision event between them, over all of each body: every collider of a static body an ancestor gathers the connected entity's colliders into.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### GearJoint.ConnectedHinge
+
+`Entity?`
+
+The entity of the other gear's HingeJoint, on another body.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### GearJoint.Hinge
+
+`Entity?`
+
+The entity of this gear's HingeJoint.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### GearJoint.PositionSteps
+
+`number`
+
+The joint's solver position steps: 0 is the world's 2; more corrects its drift harder.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### GearJoint.Ratio
+
+`number`
+
+Hinge's turns per turn of ConnectedHinge, each about its own hinge's Axis: negative when they turn opposite ways (two meshing gears: -teethConnected / teethThis).
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### GearJoint.VelocitySteps
+
+`number`
+
+The joint's solver velocity steps: 0 is the world's 10; more makes a long chain, a heavy load on a light link or a jammed gear train firmer, at a cost for its whole island (an island takes the largest of its joints').
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
 ## HingeJoint
 
 Joins the body of the RigidBody at or above the entity to another body or the world so it only turns about an axis, like a door or a trap door, with optional limits, motor and breaking.
@@ -4898,6 +5146,22 @@ The torque the joint applied over the last collision step of the last physics st
 
 All modes; Runtime|Test; pure/read.
 
+### HingeJoint.LimitDamping
+
+`number`
+
+The damping ratio of the limits' spring: 0 oscillates, 1 is critically damped.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### HingeJoint.LimitFrequency
+
+`number`
+
+The frequency of the spring that softens the limits, in hertz: 0 holds them rigidly; above 0 the joint gives past a limit and springs back, and equal limits hold it to that pose like a spring.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
 ### HingeJoint.LowerAngle
 
 `number`
@@ -4927,6 +5191,14 @@ All modes; Runtime|Test; pure/read; setter mutates.
 `number`
 
 The damping ratio of the Position motor's spring: 0 oscillates, 1 is critically damped.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### HingeJoint.MotorDirection
+
+`JointMotorDirection`
+
+Which way the motor may push: Both, or only the Positive or Negative way, so it drives the joint one way and lets it go the other.
 
 All modes; Runtime|Test; pure/read; setter mutates.
 
@@ -4962,11 +5234,19 @@ The angular velocity a Velocity motor drives to, in degrees per second.
 
 All modes; Runtime|Test; pure/read; setter mutates.
 
+### HingeJoint.PositionSteps
+
+`number`
+
+The joint's solver position steps: 0 is the world's 2; more corrects its drift harder.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
 ### HingeJoint.UpperAngle
 
 `number`
 
-The largest angle, in degrees from the authored pose, while UseLimits holds; equal limits make the joint invalid (use a FixedJoint).
+The largest angle, in degrees from the authored pose, while UseLimits holds; equal limits without a LimitFrequency make the joint invalid (use a FixedJoint).
 
 All modes; Runtime|Test; pure/read; setter mutates.
 
@@ -4975,6 +5255,14 @@ All modes; Runtime|Test; pure/read; setter mutates.
 `boolean`
 
 Whether the angle stays between LowerAngle and UpperAngle.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### HingeJoint.VelocitySteps
+
+`number`
+
+The joint's solver velocity steps: 0 is the world's 10; more makes a long chain, a heavy load on a light link or a jammed gear train firmer, at a cost for its whole island (an island takes the largest of its joints').
 
 All modes; Runtime|Test; pure/read; setter mutates.
 
@@ -5806,6 +6094,162 @@ How quickly the scene Wind carries the particles: the share per second of the di
 
 All modes; Runtime|Test; pure/read; setter mutates.
 
+## PathJoint
+
+Makes a point of the body ride a Hermite path held by another body or the world, like a mine cart on its track; the path is fixed where it stands when the joint is first made, and the body attaches at the path point nearest its anchor.
+
+### PathJoint.Anchor
+
+`vector`
+
+The point of this body that rides the path, in this entity's space, in metres (its scale applies).
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### PathJoint.BreakForce
+
+`number`
+
+The force, in newtons, beyond which the joint breaks, measured over the last collision step after each physics step; 0 never breaks.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### PathJoint.BreakTorque
+
+`number`
+
+The torque, in newton metres, beyond which the joint breaks, measured as BreakForce is; 0 never breaks.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### PathJoint.Broken
+
+`boolean`
+
+Whether the joint is broken: the physics sets it when the joint breaks (OnJointBreak), and a broken joint joins nothing until Broken is set false again, which mends it where it was first made.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### PathJoint.CollideConnected
+
+`boolean`
+
+Whether the two joined bodies still collide with each other; false keeps them apart, with no contact or collision event between them, over all of each body: every collider of a static body an ancestor gathers the connected entity's colliders into.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### PathJoint.ConnectedBody
+
+`Entity?`
+
+The entity whose body holds the path: the body of the RigidBody at or above it, else the static body its colliders belong to; null fixes the path in the world.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### PathJoint.Looping
+
+`boolean`
+
+Whether the path closes from its last point back to its first.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### PathJoint.MaxFrictionForce
+
+`number`
+
+The friction force, in newtons, that resists riding the path while the motor is Off.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### PathJoint.Motor
+
+`JointMotorMode`
+
+What the motor does: Off, drive to a target velocity, or drive to a target through a spring.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### PathJoint.MotorDamping
+
+`number`
+
+The damping ratio of the Position motor's spring: 0 oscillates, 1 is critically damped.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### PathJoint.MotorDirection
+
+`JointMotorDirection`
+
+Which way the motor may push: Both, or only the Positive or Negative way, so it drives the joint one way and lets it go the other.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### PathJoint.MotorFrequency
+
+`number`
+
+The frequency of the spring a Position motor drives with, in hertz: higher is stiffer (2 Hz is Jolt's default).
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### PathJoint.MotorMaxForce
+
+`number`
+
+The most force the motor applies, in newtons.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### PathJoint.MotorTargetPosition
+
+`number`
+
+The place a Position motor drives to, in metres along the path from its first point; wrapped by a looping path's length, clamped to another's.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### PathJoint.MotorTargetVelocity
+
+`number`
+
+The speed a Velocity motor drives along the path, in metres per second.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### PathJoint.Points
+
+`{{Position: vector, Tangent: vector, Normal: vector}}`
+
+The path's points in this entity's space: at least 2, consecutive ones (and a looping path's ends) at least 1 mm apart, every tangent nonzero and every normal across its tangent.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### PathJoint.PositionSteps
+
+`number`
+
+The joint's solver position steps: 0 is the world's 2; more corrects its drift harder.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### PathJoint.Rotation
+
+`PathJointRotation`
+
+What the joint does with the body's rotation.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### PathJoint.VelocitySteps
+
+`number`
+
+The joint's solver velocity steps: 0 is the world's 10; more makes a long chain, a heavy load on a light link or a jammed gear train firmer, at a cost for its whole island (an island takes the largest of its joints').
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
 ## PixelPerfectCamera
 
 Renders the entity's camera at a reference resolution, upscaled by the largest whole factor that fits the view in a letterbox.
@@ -5867,6 +6311,66 @@ All modes; Runtime|Test; pure/read; setter mutates.
 `number`
 
 The reflection's size as a share of the view's scene resolution: 0.5 renders it at half the width and height, a quarter of the pixels.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+## PointJoint
+
+Holds a point of the body of the RigidBody at or above the entity to another body or the world, every rotation free: a ball and socket, like a sling's leg or a chain link.
+
+### PointJoint.Anchor
+
+`vector`
+
+The ball's centre in this entity's space, in metres (its scale applies).
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### PointJoint.BreakForce
+
+`number`
+
+The force, in newtons, beyond which the joint breaks, measured over the last collision step after each physics step; 0 never breaks.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### PointJoint.Broken
+
+`boolean`
+
+Whether the joint is broken: the physics sets it when the joint breaks (OnJointBreak), and a broken joint joins nothing until Broken is set false again, which mends it where it was first made.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### PointJoint.CollideConnected
+
+`boolean`
+
+Whether the two joined bodies still collide with each other; false keeps them apart, with no contact or collision event between them, over all of each body: every collider of a static body an ancestor gathers the connected entity's colliders into.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### PointJoint.ConnectedBody
+
+`Entity?`
+
+The entity whose body this one is joined to: the body of the RigidBody at or above it, else the whole static body its own colliders belong to (an ancestor's, when the ancestor gathers them); null joins the body to the world.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### PointJoint.PositionSteps
+
+`number`
+
+The joint's solver position steps: 0 is the world's 2; more corrects its drift harder.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### PointJoint.VelocitySteps
+
+`number`
+
+The joint's solver velocity steps: 0 is the world's 10; more makes a long chain, a heavy load on a light link or a jammed gear train firmer, at a cost for its whole island (an island takes the largest of its joints').
 
 All modes; Runtime|Test; pure/read; setter mutates.
 
@@ -6122,6 +6626,114 @@ The tone mapping curve.
 
 All modes; Runtime|Test; pure/read; setter mutates.
 
+## PulleyJoint
+
+Hangs the body and another one on one rope over two fixed points, like a funicular's car and its counterweight or a block and tackle: the connected side's segment plus Ratio times this body's stays within MinLength and MaxLength.
+
+### PulleyJoint.Anchor
+
+`vector`
+
+Where the rope holds this body, in this entity's space, in metres (its scale applies).
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### PulleyJoint.BreakForce
+
+`number`
+
+The force, in newtons, beyond which the joint breaks, measured over the last collision step after each physics step; 0 never breaks.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### PulleyJoint.Broken
+
+`boolean`
+
+Whether the joint is broken: the physics sets it when the joint breaks (OnJointBreak), and a broken joint joins nothing until Broken is set false again, which mends it where it was first made.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### PulleyJoint.CollideConnected
+
+`boolean`
+
+Whether the two joined bodies still collide with each other; false keeps them apart, with no contact or collision event between them, over all of each body: every collider of a static body an ancestor gathers the connected entity's colliders into.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### PulleyJoint.ConnectedAnchor
+
+`vector`
+
+Where the rope holds the other body, in ConnectedBody's space, in metres (its scale applies); in world space when ConnectedBody is null.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### PulleyJoint.ConnectedBody
+
+`Entity?`
+
+The entity whose body this one is joined to: the body of the RigidBody at or above it, else the whole static body its own colliders belong to (an ancestor's, when the ancestor gathers them); null joins the body to the world.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### PulleyJoint.ConnectedFixedPoint
+
+`vector`
+
+The fixed point the other body's segment runs to, in this entity's space, in metres; fixed in the world where it stands when the joint is first made.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### PulleyJoint.FixedPoint
+
+`vector`
+
+The fixed point this body's segment runs to, in this entity's space, in metres; fixed in the world where it stands when the joint is first made.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### PulleyJoint.MaxLength
+
+`number`
+
+The longest the rope's length gets, in metres; -1 is its length when the joint is first made.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### PulleyJoint.MinLength
+
+`number`
+
+The shortest the rope's length gets, in metres; above a MaxLength that is not -1 the joint is invalid.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### PulleyJoint.PositionSteps
+
+`number`
+
+The joint's solver position steps: 0 is the world's 2; more corrects its drift harder.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### PulleyJoint.Ratio
+
+`number`
+
+How many times this body's segment counts in the length: 2 for a block and tackle on this side.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### PulleyJoint.VelocitySteps
+
+`number`
+
+The joint's solver velocity steps: 0 is the world's 10; more makes a long chain, a heavy load on a light link or a jammed gear train firmer, at a cost for its whole island (an island takes the largest of its joints').
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
 ## Quat
 
 A local nonzero quaternion, stored as finite float x, y, z, w components. Angles are degrees.
@@ -6253,6 +6865,74 @@ All modes; LoadTime|Runtime|Test; pure/read; local setter.
 The local z component; writes preserve a nonzero finite quaternion.
 
 All modes; LoadTime|Runtime|Test; pure/read; local setter.
+
+## RackAndPinionJoint
+
+Couples a HingeJoint (the pinion) to a SliderJoint (the rack) so the rack travels MetresPerTurn for each turn of the pinion, carrying force both ways, like a sluice gate's hand wheel or a funicular's drum and car. Put it on its own entity, usually a child of the mechanism.
+
+### RackAndPinionJoint.BreakForce
+
+`number`
+
+The force, in newtons, beyond which the joint breaks, measured over the last collision step after each physics step; 0 never breaks.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### RackAndPinionJoint.Broken
+
+`boolean`
+
+Whether the joint is broken: the physics sets it when the joint breaks (OnJointBreak), and a broken joint joins nothing until Broken is set false again, which mends it where it was first made.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### RackAndPinionJoint.CollideConnected
+
+`boolean`
+
+Whether the two joined bodies still collide with each other; false keeps them apart, with no contact or collision event between them, over all of each body: every collider of a static body an ancestor gathers the connected entity's colliders into.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### RackAndPinionJoint.Hinge
+
+`Entity?`
+
+The entity of the pinion's HingeJoint.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### RackAndPinionJoint.MetresPerTurn
+
+`number`
+
+The rack's travel along its slider's Axis, in metres, for each turn of the pinion about its hinge's Axis: 2 pi R for a drum of radius R; negative turns it the other way.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### RackAndPinionJoint.PositionSteps
+
+`number`
+
+The joint's solver position steps: 0 is the world's 2; more corrects its drift harder.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### RackAndPinionJoint.Slider
+
+`Entity?`
+
+The entity of the rack's SliderJoint, on another body.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### RackAndPinionJoint.VelocitySteps
+
+`number`
+
+The joint's solver velocity steps: 0 is the world's 10; more makes a long chain, a heavy load on a light link or a jammed gear train firmer, at a cost for its whole island (an island takes the largest of its joints').
+
+All modes; Runtime|Test; pure/read; setter mutates.
 
 ## RandomGenerator
 
@@ -6906,6 +7586,162 @@ The behaviours of the entity, in slot order; each slot is its own instance. A va
 
 All modes; Runtime|Test; pure/read; setter mutates.
 
+## SixDofJoint
+
+Joins the body with each of its three translations and three rotations free, limited or fixed, each with its own motor, like a drawer, a crane's trolley or a shock absorber. Its axes are the entity's X (the twist axis), Y and Z.
+
+### SixDofJoint.Anchor
+
+`vector`
+
+The joint's point in this entity's space, in metres (its scale applies).
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### SixDofJoint.BreakForce
+
+`number`
+
+The force, in newtons, beyond which the joint breaks, measured over the last collision step after each physics step; 0 never breaks.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### SixDofJoint.BreakTorque
+
+`number`
+
+The torque, in newton metres, beyond which the joint breaks, measured as BreakForce is; 0 never breaks.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### SixDofJoint.Broken
+
+`boolean`
+
+Whether the joint is broken: the physics sets it when the joint breaks (OnJointBreak), and a broken joint joins nothing until Broken is set false again, which mends it where it was first made.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### SixDofJoint.CollideConnected
+
+`boolean`
+
+Whether the two joined bodies still collide with each other; false keeps them apart, with no contact or collision event between them, over all of each body: every collider of a static body an ancestor gathers the connected entity's colliders into.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### SixDofJoint.ConnectedBody
+
+`Entity?`
+
+The entity whose body this one is joined to: the body of the RigidBody at or above it, else the whole static body its own colliders belong to (an ancestor's, when the ancestor gathers them); null joins the body to the world.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### SixDofJoint.MotorDamping
+
+`number`
+
+The damping ratio of the Position motor's spring: 0 oscillates, 1 is critically damped.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### SixDofJoint.MotorFrequency
+
+`number`
+
+The frequency of the spring a Position motor drives with, in hertz: higher is stiffer (2 Hz is Jolt's default).
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### SixDofJoint.MotorMaxForce
+
+`number`
+
+The most force each translation motor applies, in newtons.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### SixDofJoint.MotorMaxTorque
+
+`number`
+
+The most torque each rotation motor applies, in newton metres.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### SixDofJoint.PositionSteps
+
+`number`
+
+The joint's solver position steps: 0 is the world's 2; more corrects its drift harder.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### SixDofJoint.RotationX
+
+`{Mode: SixDofAxisMode, LowerAngle: number, UpperAngle: number, MaxFriction: number, Motor: JointMotorMode, MotorDirection: JointMotorDirection, MotorTargetVelocity: number, MotorTargetAngle: number}`
+
+Rotation about the entity's X axis (the twist).
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### SixDofJoint.RotationY
+
+`{Mode: SixDofAxisMode, LowerAngle: number, UpperAngle: number, MaxFriction: number, Motor: JointMotorMode, MotorDirection: JointMotorDirection, MotorTargetVelocity: number, MotorTargetAngle: number}`
+
+Rotation about the entity's Y axis.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### SixDofJoint.RotationZ
+
+`{Mode: SixDofAxisMode, LowerAngle: number, UpperAngle: number, MaxFriction: number, Motor: JointMotorMode, MotorDirection: JointMotorDirection, MotorTargetVelocity: number, MotorTargetAngle: number}`
+
+Rotation about the entity's Z axis.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### SixDofJoint.SwingType
+
+`JointSwingType`
+
+How the Y and Z rotation limits combine: an elliptic Cone (symmetric) or a Pyramid.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### SixDofJoint.TranslationX
+
+`{Mode: SixDofAxisMode, LowerLimit: number, UpperLimit: number, LimitFrequency: number, LimitDamping: number, MaxFriction: number, Motor: JointMotorMode, MotorDirection: JointMotorDirection, MotorTargetVelocity: number, MotorTargetPosition: number}`
+
+Translation along the entity's X axis.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### SixDofJoint.TranslationY
+
+`{Mode: SixDofAxisMode, LowerLimit: number, UpperLimit: number, LimitFrequency: number, LimitDamping: number, MaxFriction: number, Motor: JointMotorMode, MotorDirection: JointMotorDirection, MotorTargetVelocity: number, MotorTargetPosition: number}`
+
+Translation along the entity's Y axis.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### SixDofJoint.TranslationZ
+
+`{Mode: SixDofAxisMode, LowerLimit: number, UpperLimit: number, LimitFrequency: number, LimitDamping: number, MaxFriction: number, Motor: JointMotorMode, MotorDirection: JointMotorDirection, MotorTargetVelocity: number, MotorTargetPosition: number}`
+
+Translation along the entity's Z axis.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### SixDofJoint.VelocitySteps
+
+`number`
+
+The joint's solver velocity steps: 0 is the world's 10; more makes a long chain, a heavy load on a light link or a jammed gear train firmer, at a cost for its whole island (an island takes the largest of its joints').
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
 ## SkinnedMesh
 
 Deforms the entity's MeshRenderer mesh: its skin follows the nearest Animator on the entity or above it, and its morph targets take weights.
@@ -7126,6 +7962,22 @@ The torque the joint applied over the last collision step of the last physics st
 
 All modes; Runtime|Test; pure/read.
 
+### SliderJoint.LimitDamping
+
+`number`
+
+The damping ratio of the limits' spring: 0 oscillates, 1 is critically damped.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### SliderJoint.LimitFrequency
+
+`number`
+
+The frequency of the spring that softens the limits, in hertz: 0 holds them rigidly; above 0 the joint gives past a limit and springs back, and equal limits hold it to that pose like a spring.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
 ### SliderJoint.LowerLimit
 
 `number`
@@ -7155,6 +8007,14 @@ All modes; Runtime|Test; pure/read; setter mutates.
 `number`
 
 The damping ratio of the Position motor's spring: 0 oscillates, 1 is critically damped.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### SliderJoint.MotorDirection
+
+`JointMotorDirection`
+
+Which way the motor may push: Both, or only the Positive or Negative way, so it drives the joint one way and lets it go the other.
 
 All modes; Runtime|Test; pure/read; setter mutates.
 
@@ -7190,11 +8050,19 @@ The velocity a Velocity motor drives to, in metres per second.
 
 All modes; Runtime|Test; pure/read; setter mutates.
 
+### SliderJoint.PositionSteps
+
+`number`
+
+The joint's solver position steps: 0 is the world's 2; more corrects its drift harder.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
 ### SliderJoint.UpperLimit
 
 `number`
 
-The largest position, in metres from the authored pose, while UseLimits holds; equal limits make the joint invalid (use a FixedJoint).
+The largest position, in metres from the authored pose, while UseLimits holds; equal limits without a LimitFrequency make the joint invalid (use a FixedJoint).
 
 All modes; Runtime|Test; pure/read; setter mutates.
 
@@ -7203,6 +8071,14 @@ All modes; Runtime|Test; pure/read; setter mutates.
 `boolean`
 
 Whether the position stays between LowerLimit and UpperLimit.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### SliderJoint.VelocitySteps
+
+`number`
+
+The joint's solver velocity steps: 0 is the world's 10; more makes a long chain, a heavy load on a light link or a jammed gear train firmer, at a cost for its whole island (an island takes the largest of its joints').
 
 All modes; Runtime|Test; pure/read; setter mutates.
 
@@ -7563,6 +8439,178 @@ All modes; Runtime|Test; mutates.
 `number`
 
 Distance unloads the island when Source goes beyond this distance of Center; at least LoadDistance.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+## SwingTwistJoint
+
+A ball and socket whose swing and twist are limited and can be motorized, like a shoulder or a bucket's bail. The entity's X axis is the twist axis and its Y axis the plane axis.
+
+### SwingTwistJoint.Anchor
+
+`vector`
+
+The joint's point in this entity's space, in metres (its scale applies); the entity's X axis is its twist axis and its Y axis its plane axis.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### SwingTwistJoint.BreakForce
+
+`number`
+
+The force, in newtons, beyond which the joint breaks, measured over the last collision step after each physics step; 0 never breaks.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### SwingTwistJoint.BreakTorque
+
+`number`
+
+The torque, in newton metres, beyond which the joint breaks, measured as BreakForce is; 0 never breaks.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### SwingTwistJoint.Broken
+
+`boolean`
+
+Whether the joint is broken: the physics sets it when the joint breaks (OnJointBreak), and a broken joint joins nothing until Broken is set false again, which mends it where it was first made.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### SwingTwistJoint.CollideConnected
+
+`boolean`
+
+Whether the two joined bodies still collide with each other; false keeps them apart, with no contact or collision event between them, over all of each body: every collider of a static body an ancestor gathers the connected entity's colliders into.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### SwingTwistJoint.ConnectedBody
+
+`Entity?`
+
+The entity whose body this one is joined to: the body of the RigidBody at or above it, else the whole static body its own colliders belong to (an ancestor's, when the ancestor gathers them); null joins the body to the world.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### SwingTwistJoint.MaxFrictionTorque
+
+`number`
+
+The friction torque, in newton metres, that resists turning while the motors are Off.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### SwingTwistJoint.MotorDamping
+
+`number`
+
+The damping ratio of the Position motor's spring: 0 oscillates, 1 is critically damped.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### SwingTwistJoint.MotorFrequency
+
+`number`
+
+The frequency of the spring a Position motor drives with, in hertz: higher is stiffer (2 Hz is Jolt's default).
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### SwingTwistJoint.MotorMaxTorque
+
+`number`
+
+The most torque each motor applies, in newton metres.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### SwingTwistJoint.MotorTargetAngularVelocity
+
+`vector`
+
+The angular velocity Velocity motors drive to, in degrees per second about the joint's X, Y and Z axes.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### SwingTwistJoint.MotorTargetRotation
+
+`Quat`
+
+The rotation Position motors drive to, relative to the authored pose, in the joint's frame (X the twist axis); normalized when used.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### SwingTwistJoint.NormalHalfConeAngle
+
+`number`
+
+The most the twist axis swings about the entity's Z axis, in degrees.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### SwingTwistJoint.PlaneHalfConeAngle
+
+`number`
+
+The most the twist axis swings about the entity's Y axis, in degrees.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### SwingTwistJoint.PositionSteps
+
+`number`
+
+The joint's solver position steps: 0 is the world's 2; more corrects its drift harder.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### SwingTwistJoint.SwingMotor
+
+`JointMotorMode`
+
+What the swing motor does: Off, drive to a target angular velocity, or to MotorTargetRotation.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### SwingTwistJoint.SwingType
+
+`JointSwingType`
+
+How the swing is limited: an elliptic Cone or a Pyramid of the two half angles.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### SwingTwistJoint.TwistMaxAngle
+
+`number`
+
+The largest twist about the twist axis, in degrees from the authored pose.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### SwingTwistJoint.TwistMinAngle
+
+`number`
+
+The smallest twist about the twist axis, in degrees from the authored pose; above TwistMaxAngle the joint is invalid.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### SwingTwistJoint.TwistMotor
+
+`JointMotorMode`
+
+What the twist motor does: Off, drive to a target angular velocity, or to MotorTargetRotation.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### SwingTwistJoint.VelocitySteps
+
+`number`
+
+The joint's solver velocity steps: 0 is the world's 10; more makes a long chain, a heavy load on a light link or a jammed gear train firmer, at a cost for its whole island (an island takes the largest of its joints').
 
 All modes; Runtime|Test; pure/read; setter mutates.
 
@@ -10424,15 +11472,33 @@ Start a fresh recording or stop and save it.
 
 - `Stop`: Validate and save the completed recording.
 
+## JointMotorDirection
+
+Which way a joint's motor may push.
+
+- `Both`: The motor pushes either way.
+
+- `Positive`: The motor only pushes the positive way, and lets the joint go the other.
+
+- `Negative`: The motor only pushes the negative way, and lets the joint go the other.
+
 ## JointMotorMode
 
-What a HingeJoint's or SliderJoint's motor does.
+What a joint's motor does: a HingeJoint's, SliderJoint's or PathJoint's, a SwingTwistJoint's swing and twist motors, and each SixDofJoint axis's.
 
-- `Off`: No drive: the joint moves freely, against its MaxFrictionTorque or MaxFrictionForce.
+- `Off`: No drive: the joint moves freely, against its friction (MaxFrictionTorque or MaxFrictionForce).
 
-- `Velocity`: Drives the joint at MotorTargetVelocity with at most MotorMaxTorque or MotorMaxForce.
+- `Velocity`: Drives the joint at its target velocity, with at most its motor's torque or force.
 
-- `Position`: Drives the joint to MotorTargetAngle or MotorTargetPosition through a spring of MotorFrequency and MotorDamping, with at most MotorMaxTorque or MotorMaxForce.
+- `Position`: Drives the joint to its target angle, position or rotation through a spring of MotorFrequency and MotorDamping, with at most its motor's torque or force.
+
+## JointSwingType
+
+How a SwingTwistJoint or SixDofJoint limits its swing.
+
+- `Cone`: Within an elliptic cone of the two half angles (symmetric about Y and Z).
+
+- `Pyramid`: Each swing angle, about Y and about Z, within its own limits.
 
 ## JointType
 
@@ -10445,6 +11511,22 @@ Which joint component a joint is (physics.jointInfo's type).
 - `Distance`: A DistanceJoint: the distance between two points stays within limits.
 
 - `Fixed`: A FixedJoint: the two bodies move as one.
+
+- `Point`: A PointJoint: a ball and socket, every rotation free.
+
+- `SwingTwist`: A SwingTwistJoint: a ball and socket whose swing and twist are limited and motorized.
+
+- `Cone`: A ConeJoint: a ball and socket whose axis stays within a cone.
+
+- `SixDof`: A SixDofJoint: each translation and rotation free, limited or fixed.
+
+- `Path`: A PathJoint: the body rides a path.
+
+- `Pulley`: A PulleyJoint: two bodies on one rope over two fixed points.
+
+- `Gear`: A GearJoint: two hinges turning at a ratio.
+
+- `RackAndPinion`: A RackAndPinionJoint: a hinge's turns moving a slider.
 
 ## Key
 
@@ -10848,6 +11930,22 @@ Which space a ParticleEmitter's live particles move in.
 
 - `Local`: Simulated in the emitter's local space, so they move with the emitter.
 
+## PathJointRotation (enum)
+
+What a PathJoint does with its body's rotation.
+
+- `Free`: Every rotation is free.
+
+- `AroundTangent`: The body turns only about the path's tangent.
+
+- `AroundNormal`: The body turns only about the path's normal.
+
+- `AroundBinormal`: The body turns only about the path's binormal.
+
+- `ToPath`: The body keeps its rotation relative to the path's frame where it rides, as a cart on a track.
+
+- `Fixed`: The body keeps its rotation relative to ConnectedBody.
+
 ## Physics2DQueryShape
 
 The shape of a 2D overlap query.
@@ -11029,6 +12127,16 @@ The shipped template used to create a source file.
 - `Module`: A reusable required module.
 
 - `Test`: A Test.Suite source.
+
+## SixDofAxisMode
+
+What one axis of a SixDofJoint allows.
+
+- `Free`: The axis moves freely.
+
+- `Limited`: The axis moves between its lower and upper limit.
+
+- `Fixed`: The axis does not move.
 
 ## SoundWave
 

@@ -97,7 +97,9 @@ COMPONENT_ORDER = [
     "ParticleWorld", "IrradianceVolume", "ReflectionProbe", "PlanarReflection", "Terrain", "TerrainCollider", "Foliage",
     "MaterialParameters", "Fog", "VolumetricFog",
     "Navigation", "NavModifier", "NavLink", "NavAgent", "NavObstacle",
-    "HingeJoint", "SliderJoint", "DistanceJoint", "FixedJoint", "WheeledVehicle", "VehicleWheel", "RenderDistance",
+    "HingeJoint", "SliderJoint", "DistanceJoint", "FixedJoint", "PointJoint", "SwingTwistJoint", "ConeJoint",
+    "SixDofJoint", "PathJoint", "PulleyJoint", "GearJoint", "RackAndPinionJoint", "WheeledVehicle", "VehicleWheel",
+    "RenderDistance",
     "Wind", "Water", "Buoyancy", "Decal", "DecalSet", "Weather", "ValidatorTarget",
     "ValidatorFollower",
 ]

@@ -215,7 +215,9 @@ namespace Engine {
 	};
 
 	// M37: what decides whether a joint's plan must be composed again (PhysicsSystem.h's M37 paragraph): the fields that
-	// change which bodies it joins or whether it is valid. Compared exactly.
+	// change which bodies it joins or whether it is valid. Compared exactly. M69 (Docs/Decisions/0093-m69-joints-ii.md
+	// decision 3D): the limit spring (equal limits are valid with one), the twist limits, the six-DOF axes' modes and limits,
+	// a path's points, a pulley's fixed points and lengths, and a coupling's names.
 	struct PhysicsJointKey
 	{
 		PhysicsJointType Type = PhysicsJointType::Hinge;
@@ -226,12 +228,26 @@ namespace Engine {
 		bool UseLimits = false;
 		float LowerLimit = 0.0f;
 		float UpperLimit = 0.0f;
+		float LimitFrequency = 0.0f;
+		float TwistMinAngle = 0.0f;
+		float TwistMaxAngle = 0.0f;
+		std::array<std::array<float, 3>, 6> SixDofLimits{}; // each axis's mode, lower and upper limit
+		std::vector<PhysicsJointPathPoint> PathPoints{};
+		bool Looping = false;
+		glm::vec3 FixedPoint = glm::vec3(0.0f);
+		glm::vec3 ConnectedFixedPoint = glm::vec3(0.0f);
+		float MinLength = 0.0f;
+		float MaxLength = 0.0f;
+		std::array<UUID, 2> Coupled{};
 
 		bool operator==(const PhysicsJointKey&) const = default;
 	};
 
 	// M37: what a joint in force was made from: a hinge's, slider's or fixed joint's kept frames are formed again when it
-	// differs, and a distance joint, which keeps no frames and reads both anchors at each creation, is made again.
+	// differs, and a distance joint, which keeps no frames and reads both anchors at each creation, is made again. M69: a
+	// point's, swing-twist's, cone's and six-DOF's kept frames as a hinge's; a path's kept path when its points change too; a
+	// pulley's kept fixed points (its anchors are read at each creation, as a distance joint's) when its fixed points change
+	// too; a coupling's kept phase when its names, its ratio or either named joint's kept frames change.
 	struct PhysicsJointFormation
 	{
 		PhysicsJointType Type = PhysicsJointType::Hinge;
@@ -244,12 +260,21 @@ namespace Engine {
 		glm::vec3 ConnectedAnchor = glm::vec3(0.0f);
 		// The joint's entity and its ancestors up to its body's owner, inclusive.
 		std::vector<UUID> Chain{};
+		// M69:
+		std::vector<PhysicsJointPathPoint> PathPoints{};
+		bool Looping = false;
+		glm::vec3 FixedPoint = glm::vec3(0.0f);
+		glm::vec3 ConnectedFixedPoint = glm::vec3(0.0f);
+		std::array<UUID, 2> Coupled{};
+		float Ratio = 0.0f;
+		// A coupling: its named joints' kept frames (each joint's Frame and ConnectedFrame) when it meshed.
+		std::array<PhysicsJointFrame, 4> CoupledFrames{};
 
 		bool operator==(const PhysicsJointFormation&) const = default;
 	};
 
 	// M37: one joint entity the session knows (Scene/PhysicsSystemJoints.cpp): its last plan, its live joint and its kept
-	// frames.
+	// frames. M69: and each new type's kept state (decision 3D's "Kept state").
 	struct PhysicsJointEntry
 	{
 		UUID Entity{};
@@ -268,6 +293,19 @@ namespace Engine {
 		PhysicsJointFrame Frame{};
 		PhysicsJointFrame ConnectedFrame{};
 		PhysicsJointFormation Formation{};
+		// M69: a path joint's kept path (its points in the connected body's space, set at its first creation, and Jolt's path
+		// fraction it rode at, copied after every step and before every destruction).
+		bool HasPath = false;
+		PhysicsJointPath Path{};
+		// M69: a pulley's kept fixed points (world space, set at its first creation) and, for a MaxLength of -1, the length it
+		// was formed at.
+		bool HasFixedPoints = false;
+		std::array<glm::vec3, 2> FixedPoints{};
+		std::optional<float> FormedLength{};
+		// M69: a coupling's kept phase (copied after every step and before every destruction, passed back at every
+		// re-creation; absent until it first meshes, and dropped to mesh again) and the joints it couples now.
+		std::optional<PhysicsJointCouplingPhase> Phase{};
+		std::array<JointHandle, 2> CoupledHandles{};
 	};
 
 	// M44: a wheel entity's local Translation and Rotation before the session first placed it (PhysicsSystem.h's M44
@@ -713,8 +751,11 @@ namespace Engine {
 		void ConnectJointSignals(entt::registry& registry);
 		void DisconnectJointSignals(entt::registry& registry);
 		// Brings the joints in step with the scene and the bodies (PhysicsSystem.h's M37 paragraph); nothing unless
-		// JointsChanged.
+		// JointsChanged. M69: the plain joints first, then the couplings.
 		void SynchronizeJoints();
+		// M69: the coupling pass's work on one coupling entity `id` (`entity`, read as `fields`): in force while both named
+		// joints are, made with its kept phase, formed again when its formation moved.
+		void SynchronizeCoupling(UUID id, ConstEntity entity, PhysicsJointEntry& entry, const PhysicsJointFields& fields, bool& inForceChanged);
 		// A composition's hook: keeps `composition` (the pass's bodies) for the joints' plans and synchronizes every joint over it.
 		void SynchronizeJointsAfterRebuild(PhysicsComposition composition);
 		// Destroys every live joint of the body `handle` (RemoveBody, before the body) and marks the joints for the next
@@ -729,10 +770,21 @@ namespace Engine {
 		void RemoveLeavingJoints(const std::set<UUID>& candidates);
 		// The joint part of the state hash (AppendStateHash).
 		void AppendJointHash(std::vector<std::byte>& bytes) const;
-		// Whether any joint has kept frames (the hash's joint part is not empty).
+		// M69 (Docs/Decisions/0093-m69-joints-ii.md decision 3E): one joint entity's bytes of the joint part, a function of its
+		// entry: its UUID, then its kept frames (the hinge, slider, fixed, point, swing-twist, cone and six-DOF joints), its kept
+		// path and fraction, its kept fixed points and formed length, or its phase (the world's while in force, so a placement
+		// since the step shows); nothing for an entry without kept state.
+		void AppendJointEntryHash(UUID entity, const PhysicsJointEntry& entry, std::vector<std::byte>& bytes) const;
+		// Whether any joint has kept state (the hash's joint part is not empty). M69: any kept frames, path, fixed points or phase.
 		[[nodiscard]] bool HasKeptJointFrames() const;
 		// Destroys every live joint (the session's end, before the bodies); the world's destructor would too.
 		void DestroyAllJoints();
+		// M69: copies each coupling's phase and each path joint's fraction in force from the world into its entry (after
+		// every step and before any destruction), so a joint made again continues where it was.
+		void KeepJointStates();
+		// M69: destroys the live joint of `entry` (keeping every joint's state first) and forgets the handles of the couplings
+		// the world destroyed with it.
+		void DestroyJoint(PhysicsJointEntry& entry);
 
 		// --- Vehicles (M44, Scene/PhysicsSystemVehicles.cpp; PhysicsSystem.h's M44 paragraph) --------------------------------
 		// The vehicle entities by UUID (every walk in UUID order) and what changed since the vehicles were last synchronized.

@@ -623,6 +623,10 @@ namespace Engine {
 			{
 				settings.SwingTwist.MotorTargetRotation.x = std::numeric_limits<float>::infinity();
 			}));
+			CHECK(refusedSwingTwist([](PhysicsJointSettings& settings)
+			{
+				settings.MaxFriction = -1.0f;
+			}));
 			// Cone: a half angle outside [0, pi].
 			description = valid;
 			description.Type = PhysicsJointType::Cone;
@@ -644,6 +648,14 @@ namespace Engine {
 			CHECK(refused(description));
 			description.Settings.SixDof.Axes[4] = {};
 			description.Settings.SixDof.MotorMaxTorque = -1.0f;
+			CHECK(refused(description));
+			description.Settings.SixDof.MotorMaxTorque = 1000.0f;
+			description.Settings.SixDof.SwingType = static_cast<PhysicsJointSwingType>(3);
+			CHECK(refused(description));
+			description.Settings.SixDof.SwingType = PhysicsJointSwingType::Cone;
+			description.Settings.SixDof.Axes[2] = PhysicsJointSixDofAxis{ .Mode = PhysicsJointAxisMode::Limited, .Lower = -0.1f, .Upper = 0.1f, .LimitFrequency = 2.0f * MaxPhysicsJointSpring };
+			CHECK(refused(description));
+			description.Settings.SixDof.Axes[2] = PhysicsJointSixDofAxis{ .MaxFriction = -1.0f };
 			CHECK(refused(description));
 			// Path: too few points, coinciding neighbours, a looping path whose ends coincide, a zero tangent, a normal along the
 			// tangent, a normal and a tangent that vanish between two samples, an unknown rotation.
@@ -678,8 +690,38 @@ namespace Engine {
 			description.Path = PhysicsJointPath{ .Points = { PhysicsJointPathPoint{ .Position = glm::vec3(0.0f), .Tangent = glm::vec3(0.72972973f, 0.0f, 0.0f) },
 													 PhysicsJointPathPoint{ .Position = glm::vec3(1.0f, 0.0f, 0.0f), .Tangent = glm::vec3(3.97297297f, 0.0f, 0.0f) } } };
 			CHECK(refused(description));
+			// A 1 cm span 1 km from the origin whose tangent's least length (2 microns) is below the float evaluation's rounding
+			// there: Jolt's tangent would point backwards along part of it.
+			description.Path = PhysicsJointPath{ .Points = { PhysicsJointPathPoint{ .Position = glm::vec3(1000.0f, 0.0f, 0.0f), .Tangent = glm::vec3(0.0300253f, 0.0f, 0.0f) },
+													 PhysicsJointPathPoint{ .Position = glm::vec3(1000.01f, 0.0f, 0.0f), .Tangent = glm::vec3(0.0300253f, 0.0f, 0.0f) } } };
+			CHECK(refused(description));
+			// A fraction or a point that is not finite, a point beyond MaxPhysicsCoordinate, a tangent or a normal longer than it.
+			description.Path = circle;
+			description.Path.Fraction = std::numeric_limits<float>::quiet_NaN();
+			CHECK_FALSE(ValidatePhysicsJointPath(description.Path).has_value());
+			description.Path = circle;
+			description.Path.Points[1].Position.y = std::numeric_limits<float>::infinity();
+			CHECK_FALSE(ValidatePhysicsJointPath(description.Path).has_value());
+			description.Path = circle;
+			description.Path.Points[1].Position.y = 2.0f * MaxPhysicsCoordinate;
+			CHECK_FALSE(ValidatePhysicsJointPath(description.Path).has_value());
+			description.Path = circle;
+			description.Path.Points[1].Tangent *= 2.0f * MaxPhysicsCoordinate;
+			CHECK_FALSE(ValidatePhysicsJointPath(description.Path).has_value());
+			description.Path = circle;
+			description.Path.Points[1].Normal = glm::vec3(0.0f, 2.0f * MaxPhysicsCoordinate, 0.0f);
+			CHECK_FALSE(ValidatePhysicsJointPath(description.Path).has_value());
+			CHECK(ValidatePhysicsJointPath(circle).has_value());
 			description.Path = circle;
 			description.Settings.Path.Rotation = static_cast<PhysicsJointPathRotation>(9);
+			CHECK(refused(description));
+			// A negative friction force, an invalid motor.
+			description.Settings.Path.Rotation = PhysicsJointPathRotation::Free;
+			description.Settings.MaxFriction = -1.0f;
+			CHECK(refused(description));
+			description.Settings.MaxFriction = 0.0f;
+			description.Settings.Motor = PhysicsJointMotor::Position;
+			description.Settings.MotorFrequency = 0.0f;
 			CHECK(refused(description));
 			// Pulley: a ratio out of range, MinLength above MaxLength, above the length now for -1, a fixed point not finite.
 			description = valid;
@@ -695,9 +737,26 @@ namespace Engine {
 			CHECK(refused(description));
 			description.Settings.Pulley = PhysicsJointPulleySettings{ .MaxLength = -2.0f };
 			CHECK(refused(description));
+			description.Settings.Pulley = PhysicsJointPulleySettings{ .Ratio = -2.0f };
+			CHECK(refused(description));
+			description.Settings.Pulley = PhysicsJointPulleySettings{ .MinLength = 2.0f * MaxPhysicsCoordinate };
+			CHECK(refused(description));
+			description.Settings.Pulley = PhysicsJointPulleySettings{ .MaxLength = 2.0f * MaxPhysicsCoordinate };
+			CHECK(refused(description));
 			description.Settings.Pulley = {};
 			description.FixedPoints[1].x = std::numeric_limits<float>::quiet_NaN();
 			CHECK(refused(description));
+			CHECK(world->GetJointCount() == 0);
+			// A pulley formed at its length now (MaxLength -1) refuses a MinLength above that length in place, changing nothing.
+			description.FixedPoints[1].x = 0.0f;
+			const JointHandle pulley = CreateJoint(*world, description);
+			const float formed = world->GetJointState(pulley).Value;
+			PhysicsJointSettings above = description.Settings;
+			above.Pulley.MinLength = formed + 1.0f;
+			CHECK_FALSE(world->SetJointSettings(pulley, above).has_value());
+			above.Pulley.MinLength = formed - 0.5f;
+			CHECK(world->SetJointSettings(pulley, above).has_value());
+			world->DestroyJoint(pulley);
 			CHECK(world->GetJointCount() == 0);
 
 			// Couplings: a dead joint, the wrong types, the same joint twice, two joints on one body, a ratio too small.
@@ -852,6 +911,20 @@ namespace Engine {
 			REQUIRE(world->SetJointSettings(joint, description.Settings).has_value());
 			StepWorld(*world, 120);
 			CHECK(world->GetJointState(joint).Twist == doctest::Approx(-0.3).epsilon(0.1));
+			// A finite target rotation whose float length would overflow, (1e30, 0, 0, 0): normalized, a half turn about X, which
+			// the twist motor drives towards until its limit holds it, every reading finite.
+			description.Settings.SwingTwist.TwistMotor = PhysicsJointMotor::Position;
+			description.Settings.SwingTwist.MotorTargetAngularVelocity = glm::vec3(0.0f);
+			description.Settings.SwingTwist.MotorTargetRotation = glm::quat(0.0f, 1.0e30f, 0.0f, 0.0f);
+			REQUIRE(world->SetJointSettings(joint, description.Settings).has_value());
+			StepWorld(*world, 120);
+			const PhysicsJointState held = world->GetJointState(joint);
+			CHECK(std::isfinite(held.Twist));
+			CHECK(std::isfinite(held.Swing.x));
+			CHECK(std::isfinite(held.Swing.y));
+			CHECK((held.Twist < -0.25f || held.Twist > 0.15f));
+			const glm::vec3 boxPosition = world->GetPose(box).Position;
+			CHECK((std::isfinite(boxPosition.x) && std::isfinite(boxPosition.y) && std::isfinite(boxPosition.z)));
 		}
 
 		TEST_CASE("PhysicsWorld: a cone joint keeps its body's axis within its half angle")
@@ -999,6 +1072,24 @@ namespace Engine {
 			CHECK(reading.Value == doctest::Approx(4.0).epsilon(0.02));
 			// The ball is at the path point it rides.
 			CHECK(glm::length(reading.Point - reading.ConnectedPoint) < 0.01f);
+
+			// A non-looping path of 3 m along X: a position target beyond either end is clamped to it, so the ball stops there.
+			const BodyHandle bead = CreateWeightlessBody(*world, SphereShapeGeometry{ .Radius = 0.1f }, glm::vec3(10.0f, 1.0f, 0.0f));
+			PhysicsJointDescription straight{ .Type = PhysicsJointType::Path, .Body = bead, .Frame = MakeFrame(glm::vec3(0.0f)) };
+			straight.Path.Points = { PhysicsJointPathPoint{ .Position = glm::vec3(10.0f, 1.0f, 0.0f), .Tangent = glm::vec3(1.5f, 0.0f, 0.0f) },
+				PhysicsJointPathPoint{ .Position = glm::vec3(11.5f, 1.0f, 0.0f), .Tangent = glm::vec3(1.5f, 0.0f, 0.0f) },
+				PhysicsJointPathPoint{ .Position = glm::vec3(13.0f, 1.0f, 0.0f), .Tangent = glm::vec3(1.5f, 0.0f, 0.0f) } };
+			straight.Settings = PhysicsJointSettings{ .Motor = PhysicsJointMotor::Position, .MotorTargetPosition = 3.0f + 5.0f, .MotorMaxForce = 100.0f, .MotorFrequency = 2.0f };
+			const JointHandle rail = CreateJoint(*world, straight);
+			CHECK(world->GetJointState(rail).PathLength == doctest::Approx(3.0).epsilon(0.001));
+			StepWorld(*world, 240);
+			CHECK(world->GetJointState(rail).Value == doctest::Approx(3.0).epsilon(0.01));
+			CHECK(world->GetPose(bead).Position.x == doctest::Approx(13.0).epsilon(0.002));
+			straight.Settings.MotorTargetPosition = -5.0f;
+			REQUIRE(world->SetJointSettings(rail, straight.Settings).has_value());
+			StepWorld(*world, 240);
+			CHECK(std::abs(world->GetJointState(rail).Value) < 0.03f);
+			CHECK(world->GetPose(bead).Position.x == doctest::Approx(10.0).epsilon(0.003));
 		}
 
 		TEST_CASE("PhysicsWorld: a pulley holds its first length plus ratio times its second between its minimum and maximum")
@@ -1122,6 +1213,24 @@ namespace Engine {
 			const glm::vec2 pyramid = world->GetJointState(bail).Swing;
 			CHECK(pyramid.x == doctest::Approx(0.38).epsilon(0.05));
 			CHECK(pyramid.y == doctest::Approx(0.38).epsilon(0.05));
+
+			// Six-DOF swing type: a weightless box whose rotation about Y is Limited to [-0.1, 0.4], driven to -0.3. Jolt's Cone
+			// makes those limits symmetric ([-0.4, 0.4]), so it reaches -0.3; the Pyramid, made in place, holds it at -0.1.
+			const BodyHandle drawer = CreateWeightlessBody(*world, BoxShapeGeometry{ .HalfExtents = glm::vec3(0.2f) }, glm::vec3(30.0f, 2.0f, 0.0f));
+			PhysicsJointDescription sixDof{ .Type = PhysicsJointType::SixDof, .Body = drawer, .Frame = MakeFrame(glm::vec3(0.0f)), .ConnectedFrame = MakeFrame(glm::vec3(30.0f, 2.0f, 0.0f)) };
+			for (PhysicsJointSixDofAxis& axis : sixDof.Settings.SixDof.Axes)
+				axis.Mode = PhysicsJointAxisMode::Fixed;
+			sixDof.Settings.SixDof.Axes[4] = PhysicsJointSixDofAxis{ .Mode = PhysicsJointAxisMode::Limited, .Lower = -0.1f, .Upper = 0.4f, .Motor = PhysicsJointMotor::Position, .MotorTargetPosition = -0.3f };
+			sixDof.Settings.SixDof.Axes[5] = PhysicsJointSixDofAxis{ .Mode = PhysicsJointAxisMode::Limited, .Lower = -0.4f, .Upper = 0.4f };
+			sixDof.Settings.MotorFrequency = 4.0f;
+			const JointHandle slide = CreateJoint(*world, sixDof);
+			StepWorld(*world, 180);
+			CHECK(world->GetJointState(slide).Rotation.y == doctest::Approx(-0.3).epsilon(0.05));
+			sixDof.Settings.SixDof.SwingType = PhysicsJointSwingType::Pyramid;
+			REQUIRE(world->SetJointSettings(slide, sixDof.Settings).has_value());
+			CHECK(world->GetJointCount() == 4);
+			StepWorld(*world, 180);
+			CHECK(world->GetJointState(slide).Rotation.y == doctest::Approx(-0.1).epsilon(0.1));
 		}
 
 		TEST_CASE("PhysicsWorld: soft hinge and slider limits give by their spring, and equal soft limits hold like a spring")

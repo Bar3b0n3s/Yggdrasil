@@ -586,13 +586,19 @@ namespace Engine {
 				"Give the entity a BoxCollider, SphereCollider, CapsuleCollider, MeshCollider or TerrainCollider that is not a trigger (a "
 				"ColliderSurface applies to the colliders on its own entity only, never to its descendants'), or remove the ColliderSurface." },
 			ValidationCodeInfo{ PhysicsJointInvalidCode, "Error", false,
-				"A HingeJoint, SliderJoint, DistanceJoint or FixedJoint cannot be made: no RigidBody with a collider at or above its entity, a "
+				"A joint (HingeJoint, SliderJoint, DistanceJoint, FixedJoint, PointJoint, SwingTwistJoint, ConeJoint, SixDofJoint, PathJoint, "
+				"PulleyJoint, GearJoint or RackAndPinionJoint) cannot be made: no RigidBody with a collider at or above its entity, a "
 				"ConnectedBody that names no entity or resolves to no body, an end under a CharacterController or a RigidBody2D, both ends one "
-				"body, a zero Axis, equal limits while UseLimits holds, or a MinDistance above MaxDistance; the joint is not created and its "
-				"bodies simulate unjoined.",
+				"body, a zero Axis, equal limits while UseLimits holds without a LimitFrequency or a SixDofJoint's Limited axis crossed, a "
+				"MinDistance above MaxDistance, a coupling's Hinge or ConnectedHinge naming no HingeJoint (hinge), its Slider naming no "
+				"SliderJoint (slider), both names one joint or the two joints on one body (coupled), a TwistMinAngle above TwistMaxAngle "
+				"(twist), a path that cannot be followed (path), or a pulley's MinLength above its MaxLength (pulley); the joint is not created "
+				"and its bodies simulate unjoined.",
 				"Correct the field or the hierarchy the finding names: put the joint on a RigidBody's entity or a child of it, name another "
 				"body (or null for the world) in ConnectedBody, give Axis a direction, separate the limits (a FixedJoint for a joint that does "
-				"not move), or set MinDistance at or below MaxDistance." },
+				"not move) or give them a LimitFrequency, set MinDistance at or below MaxDistance, name a HingeJoint's or SliderJoint's entity "
+				"on another body in a coupling, order the twist limits, give the path two or more distinct points with nonzero tangents and "
+				"normals across them, or set MinLength at or below MaxLength." },
 			ValidationCodeInfo{ AnimationAttachmentInvalidCode, "Warning", false,
 				"A BoneAttachment cannot attach its entity to a joint of the Animator's Skeleton (a bone), or its entity's physics fights the "
 				"placement: no Animator above the entity, an empty Bone, a Skeleton without the joint Bone names (with up to three close joint "
