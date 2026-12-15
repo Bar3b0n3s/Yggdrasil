@@ -48,6 +48,23 @@ namespace Engine {
 	// in seconds (AudioSourceEffects.StartOffset's range; AudioSource:Play's offset).
 	inline constexpr float MaxAudioStartOffsetSeconds = 3600.0f;
 
+	// M72 (Docs/Decisions/0096-m72-sound-through-walls-and-group-pitch.md decision 3C): a one-shot's options
+	// (AudioSystem::PlayOneShot; Audio.PlayOneShot's OneShotOptions). Pitch: a multiplier of the clip's speed (finite, at
+	// least MinAudioPitch; played at most MaxAudioPitch, times its group's pitch, as an AudioSource's Pitch; nullopt is 1).
+	// Filter: the voice's own filter (cutoffs 0 or MinAudioFilterHz to MaxAudioFilterHz). Send: its reverb send, a multiplier
+	// of its group's (0 to MaxAudioReverbSend). The defaults play a one-shot as before M72: at pitch 1, unfiltered, at its
+	// group's send.
+	struct AudioOneShotOptions
+	{
+		std::optional<float> Pitch{};
+		AudioFilterSettings Filter{};
+		float Send = 1.0f;
+	};
+
+	// The ranges of AudioOneShotOptions (InvalidArgument outside them), checked by PlayOneShot and by Audio.PlayOneShot before
+	// the mixer, so a call is refused alike with or without an audio engine. Pure.
+	[[nodiscard]] Status ValidateAudioOneShotOptions(const AudioOneShotOptions& options);
+
 	// The validation codes of the audio system (§13.7), reported by EditorCore's ProjectValidator through
 	// FindAudioSceneIssues.
 	// Warning, not fixable: spatial AudioSources in a scene without a primary AudioListener and without a primary camera
@@ -149,7 +166,8 @@ namespace Engine {
 	// One-shots (§11.5 Audio.PlayOneShot). Non-spatial without a position, spatial at the position (default
 	// AudioSpatialization) otherwise; group Sfx unless one is given; the priority of their group, as a source's (M40,
 	// Docs/Decisions/0057-m40-music.md decision 13: AudioSystemMusicPriority in the Music group, so a stinger is never stolen
-	// by effects, AudioSystemEffectPriority otherwise); released when they end.
+	// by effects, AudioSystemEffectPriority otherwise); at their options' pitch, filter and send (M72, AudioOneShotOptions);
+	// released when they end.
 	// At most MaxAudioOneShotsPerFrame requests per frame. The handles of one-shot voices that ended or were stolen are
 	// dropped at every request and every Update, so the system tracks at most MaxAudioVoices of them.
 	//
@@ -162,13 +180,14 @@ namespace Engine {
 	// its source's own Pause holds it. Destroying the system is Stop: every voice it started is released, its clips
 	// unregistered, the engine's mix restored (see "Mixer") and the reverb set dry.
 	//
-	// Mixer (§11.5 Audio.SetGroupVolume and GetGroupVolume, bound to scripts in M13; M56's SetGroupFilter and SetGroupSend).
-	// The mix a game sets belongs to its session: InitializeMix records the engine's whole AudioMix (every group's volume,
-	// filter and send) and sets the default one (MakeDefaultAudioMix, its filters' and the reverb's state cleared), so every
-	// session (and every FeatureTest capture) starts from the same mix whatever the editor or an earlier session left; the
-	// setters set the engine's group; destroying the system restores the recorded mix (nothing before InitializeMix), so
-	// Stop leaves the editor's mixer as it was. A scene replacement hands the recorded mix to the new scene's system
-	// (TakeMix, AdoptMix; M28), so the mix lasts the whole session. The Master volume is the host's
+	// Mixer (§11.5 Audio.SetGroupVolume and GetGroupVolume, bound to scripts in M13; M56's SetGroupFilter and SetGroupSend;
+	// M72's SetGroupPitch). The mix a game sets belongs to its session: InitializeMix records the engine's whole AudioMix
+	// (every group's volume, filter, send and pitch) and sets the default one (MakeDefaultAudioMix, its filters' and the
+	// reverb's state cleared), so every session (and every FeatureTest capture) starts from the same mix whatever the editor
+	// or an earlier session left; the setters set the engine's group; destroying the system restores the recorded mix
+	// (nothing before InitializeMix), so Stop leaves the editor's mixer as it was. A scene replacement hands the recorded mix
+	// to the new scene's system (TakeMix, AdoptMix; M28), so the mix lasts the whole session: a group's pitch, and a pitch
+	// ramp in progress, go on through Scene.Load and Scene.Reload. The Master volume is the host's
 	// (AudioEngine::SetMasterVolume) and never the session's.
 	class AudioSystem
 	{
@@ -233,13 +252,14 @@ namespace Engine {
 		// effects), nullopt without one (Test.GetAudioSource).
 		[[nodiscard]] std::optional<AudioVoiceInfo> GetSourceVoice(ConstEntity entity) const;
 
-		// §11.5 Audio.PlayOneShot(clip, position?, volume?, group?) (see "One-shots"). Errors: InvalidArgument for a null clip
-		// handle, a volume that is not finite or below 0, or a non-finite position; InvalidState once MaxAudioOneShotsPerFrame
-		// requests with valid arguments were admitted since the last Update (each counts, whether or not its voice started);
-		// the engine's errors (a full pool of higher-priority voices). A missing clip, or an asset of another type, plays the
-		// silent clip and records its diagnostic once (§7.2).
+		// §11.5 Audio.PlayOneShot(clip, position?, volume?, group?, options?) (see "One-shots"; M72: `options`). Errors:
+		// InvalidArgument for a null clip handle, a volume that is not finite or below 0, a non-finite position, or options
+		// outside AudioOneShotOptions' ranges; InvalidState once MaxAudioOneShotsPerFrame requests with valid arguments were
+		// admitted since the last Update (each counts, whether or not its voice started); the engine's errors (a full pool of
+		// higher-priority voices). A missing clip, or an asset of another type, plays the silent clip and records its
+		// diagnostic once (§7.2).
 		[[nodiscard]] Result<AudioVoiceHandle> PlayOneShot(AssetHandle clip, const std::optional<glm::vec3>& position, float volume = 1.0f,
-			AudioGroup group = AudioGroup::Sfx);
+			AudioGroup group = AudioGroup::Sfx, const AudioOneShotOptions& options = {});
 
 		// §11.5 Audio.SetGroupVolume(group, volume) (see "Mixer"): the engine's linear volume of `group` for the rest of the
 		// session. Errors: InvalidArgument for a volume that is not finite or below 0.
@@ -255,6 +275,13 @@ namespace Engine {
 		// M56, §11.5 Audio.SetGroupSend and GetGroupSend: the engine's reverb send of `group` (0 to 1). Errors: the engine's.
 		[[nodiscard]] Status SetGroupSend(AudioGroup group, float send);
 		[[nodiscard]] float GetGroupSend(AudioGroup group) const;
+		// M72, §11.5 Audio.SetGroupPitch(group, pitch, seconds): the engine's pitch of `group` for the rest of the session
+		// (AudioEngine.h "Group pitch"), reached linearly over `seconds` (rounded to frames at 48 kHz). Errors: InvalidArgument
+		// for an unknown group, a ramp that is not finite, below 0 or longer than AudioEngine::MaxFadeFrames frames, and the
+		// engine's (a pitch outside MinAudioPitch to MaxAudioPitch).
+		[[nodiscard]] Status SetGroupPitch(AudioGroup group, float pitch, double seconds);
+		// The pitch `group` goes to (AudioEngine::GetGroupPitch; 1 immediately after InitializeMix).
+		[[nodiscard]] float GetGroupPitch(AudioGroup group) const;
 		// M56 (see "Reverb"): the listener's reverb of the last Start or Update, and the zones it blends.
 		[[nodiscard]] const AudioReverbBlend& GetReverb() const;
 

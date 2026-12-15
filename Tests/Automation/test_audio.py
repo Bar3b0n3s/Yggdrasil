@@ -340,6 +340,41 @@ class AudioTests(AutomationTestCase):
         self.assertEqual(idle["reverb"]["wet"], 0)
         self.assertEqual(idle["reverb"]["zones"], [])
 
+    def test_audio_stats_reports_group_pitch_and_each_voice_effective_pitch(self) -> None:
+        # M72 (Docs/Decisions/0096-m72-sound-through-walls-and-group-pitch.md decisions 3A and 3L):
+        # Audio.SetGroupPitch through script.eval in a lockstep session; audio.stats reports each group's pitch (the
+        # request) and each voice's effective pitch (its own times its group's), a ramp's progress included, and the
+        # session's end restores 1.
+        client, _ = self.open_editor_with_scene()
+        client.call("asset.create", {"type": "SoundEffect", "path": "Assets/Audio/Hum.sfx", "values": MUSIC_SOUND})
+        self.create_speaker(client, "Hum", "Assets/Audio/Hum.sfx", Loop=True, Pitch=1.5, Group="Ambience")
+
+        def evaluate(code: str) -> object:
+            return client.call("script.eval", {"context": "play", "code": code})["value"]
+
+        client.call("play.start", {"lockstep": True})
+        evaluate('Audio.SetGroupPitch("Sfx", 0.5); Audio.SetGroupPitch("Ambience", 0.25, 1)')
+        self.assertEqual(evaluate('return Audio.GetGroupPitch("Ambience")'), 0.25)
+        client.call("play.step", {"ticks": 30})
+        stats = client.call("audio.stats")
+        groups = {group["group"]: group["pitch"] for group in stats["groups"]}
+        self.assertEqual(groups, {"Music": 1, "Sfx": 0.5, "Ui": 1, "Ambience": 0.25})
+        self.assertEqual(len(stats["voices"]), 1, stats["voices"])
+        voice = stats["voices"][0]
+        self.assertEqual(voice["pitch"], 1.5)
+        # Half of the one-second ramp (30 ticks of 800 frames, each chunk at the ramp's pitch at its first frame): about
+        # 1.5 x 0.625.
+        self.assertAlmostEqual(voice["effectivePitch"], 1.5 * 0.625, delta=0.02)
+        client.call("play.step", {"ticks": 31})
+        self.assertEqual(client.call("audio.stats")["voices"][0]["effectivePitch"], 0.375)
+        # Out of range: refused, nothing changes.
+        with self.assertRaises(engine_client.EngineError):
+            evaluate('Audio.SetGroupPitch("Sfx", 0)')
+        self.assertEqual(evaluate('return Audio.GetGroupPitch("Sfx")'), 0.5)
+        client.call("play.stop")
+        idle = client.call("audio.stats")
+        self.assertEqual([group["pitch"] for group in idle["groups"]], [1, 1, 1, 1])
+
 
 if __name__ == "__main__":
     unittest.main()

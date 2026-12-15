@@ -14,6 +14,8 @@
 #include <cmath>
 #include <cstddef>
 #include <format>
+#include <limits>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -33,28 +35,6 @@ namespace Engine {
 			if (audio == nullptr && host.GetMusic() == nullptr)
 				Lua::RaiseError(call, "audio is unavailable");
 			return audio;
-		}
-		static int AudioPlayOneShot(ScriptCall& call)
-		{
-			AudioSystem* audio = ScriptAudio(call);
-			const auto clip = Lua::Check<AssetHandle>(call, 1);
-			const auto position = Lua::IsNoneOrNil(call, 2) ? std::nullopt : std::optional{ Lua::Check<glm::vec3>(call, 2) };
-			const float volume = Lua::IsNoneOrNil(call, 3) ? 1.0f : Lua::Check<float>(call, 3);
-			const auto group = static_cast<AudioGroup>(Lua::CheckEnum(call, 4, "AudioGroup"));
-			if (!clip.IsValid() || volume < 0)
-				return Lua::RaiseError(call, "one-shot needs a valid clip and nonnegative volume");
-			// The checks AudioSystem::PlayOneShot and the engine make, so a call is refused alike with or without an engine.
-			if (!std::isfinite(volume) || (position.has_value() && !(std::isfinite(position->x) && std::isfinite(position->y) && std::isfinite(position->z))))
-				return Lua::RaiseError(call, "one-shot needs a finite volume and position");
-			auto permission = call.PrepareHostMutation();
-			if (!permission)
-				return Lua::RaiseError(call, permission.error());
-			if (audio == nullptr)
-				return 0;
-			auto voice = audio->PlayOneShot(clip, position, volume, group);
-			if (!voice)
-				return Lua::RaiseError(call, voice.error());
-			return 0;
 		}
 		static int AudioSetGroupVolume(ScriptCall& call)
 		{
@@ -198,6 +178,123 @@ namespace Engine {
 			return 1;
 		}
 
+		// M72 (Docs/Decisions/0096-m72-sound-through-walls-and-group-pitch.md decision 3I): the longest group pitch ramp, as a
+		// group filter's.
+		constexpr double MaxGroupPitchSeconds = MaxGroupFilterSeconds;
+
+		static int AudioSetGroupPitch(ScriptCall& call)
+		{
+			AudioSystem* audio = ScriptAudio(call);
+			const auto group = static_cast<AudioGroup>(Lua::CheckEnum(call, 1, "AudioGroup"));
+			const double pitch = Lua::Check<double>(call, 2);
+			const double seconds = Lua::IsNoneOrNil(call, 3) ? 0.0 : Lua::Check<double>(call, 3);
+			if (!std::isfinite(pitch) || pitch < static_cast<double>(MinAudioPitch) || pitch > static_cast<double>(MaxAudioPitch))
+				return Lua::RaiseError(call, std::format("a group's pitch must be {} to {}, got {}", MinAudioPitch, MaxAudioPitch, pitch));
+			if (!std::isfinite(seconds) || seconds < 0.0 || seconds > MaxGroupPitchSeconds)
+				return Lua::RaiseError(call, std::format("a group's pitch ramp must be 0 to {} seconds, got {}", MaxGroupPitchSeconds, seconds));
+			auto permission = call.PrepareHostMutation();
+			if (!permission)
+				return Lua::RaiseError(call, permission.error());
+			if (audio == nullptr)
+				return 0;
+			if (const Status set = audio->SetGroupPitch(group, static_cast<float>(pitch), seconds); !set)
+				return Lua::RaiseError(call, set.error());
+			return 0;
+		}
+
+		static int AudioGetGroupPitch(ScriptCall& call)
+		{
+			AudioSystem* audio = ScriptAudio(call);
+			const auto group = static_cast<AudioGroup>(Lua::CheckEnum(call, 1, "AudioGroup"));
+			Lua::Push(call, audio != nullptr ? audio->GetGroupPitch(group) : MakeDefaultAudioMix().Pitches[std::to_underlying(group)]);
+			return 1;
+		}
+
+		// M72 (decision 3I): the keys of a OneShotOptions table.
+		constexpr std::array<std::string_view, 4> OneShotOptionKeys = { "Pitch", "LowPass", "HighPass", "Send" };
+
+		// Audio.PlayOneShot's options (argument `index`): nil, or a table holding only OneShotOptionKeys whose values are
+		// numbers (nil leaves a default); the ranges are ValidateAudioOneShotOptions'.
+		static AudioOneShotOptions ReadOneShotOptions(ScriptCall& call, int index)
+		{
+			AudioOneShotOptions options;
+			if (Lua::IsNoneOrNil(call, index))
+				return options;
+			if (!lua_istable(call.State, index))
+				Lua::RaiseError(call, std::format("argument #{} expected OneShotOptions table, got {}", index, luaL_typename(call.State, index)));
+			lua_pushnil(call.State);
+			while (lua_next(call.State, index) != 0)
+			{
+				if (lua_type(call.State, -2) != LUA_TSTRING)
+					Lua::RaiseError(call, std::format("options has a {} key; OneShotOptions keys are Pitch, LowPass, HighPass and Send", luaL_typename(call.State, -2)));
+				size_t length = 0;
+				const char* text = lua_tolstring(call.State, -2, &length);
+				const std::string_view key(text, length);
+				if (std::ranges::find(OneShotOptionKeys, key) == OneShotOptionKeys.end())
+				{
+					const std::string shown = length <= MaxShownFilterOptionKeyBytes ? std::string(key) : std::format("a key of {} bytes", length);
+					Lua::RaiseError(call, std::format("unknown OneShotOptions key '{}': expected Pitch, LowPass, HighPass or Send", shown));
+				}
+				lua_pop(call.State, 1);
+			}
+			const auto readNumber = [&call, index](const char* name) -> std::optional<double>
+			{
+				lua_rawgetfield(call.State, index, name);
+				if (lua_isnil(call.State, -1))
+				{
+					lua_pop(call.State, 1);
+					return std::nullopt;
+				}
+				if (lua_type(call.State, -1) != LUA_TNUMBER)
+					Lua::RaiseError(call, std::format("options.{} expected number, got {}", name, luaL_typename(call.State, -1)));
+				const double value = lua_tonumber(call.State, -1);
+				lua_pop(call.State, 1);
+				return value;
+			};
+			// A double out of a float's range is refused as the value itself, never as the float it would round to.
+			const auto toFloat = [&call](const char* name, double value)
+			{
+				if (!std::isfinite(value) || std::abs(value) > static_cast<double>(std::numeric_limits<float>::max()))
+					Lua::RaiseError(call, std::format("options.{} must be a finite number, got {}", name, value));
+				return static_cast<float>(value);
+			};
+			if (const std::optional<double> pitch = readNumber("Pitch"); pitch.has_value())
+				options.Pitch = toFloat("Pitch", *pitch);
+			if (const std::optional<double> lowPass = readNumber("LowPass"); lowPass.has_value())
+				options.Filter.LowPass = toFloat("LowPass", *lowPass);
+			if (const std::optional<double> highPass = readNumber("HighPass"); highPass.has_value())
+				options.Filter.HighPass = toFloat("HighPass", *highPass);
+			if (const std::optional<double> send = readNumber("Send"); send.has_value())
+				options.Send = toFloat("Send", *send);
+			return options;
+		}
+
+		static int AudioPlayOneShot(ScriptCall& call)
+		{
+			AudioSystem* audio = ScriptAudio(call);
+			const auto clip = Lua::Check<AssetHandle>(call, 1);
+			const auto position = Lua::IsNoneOrNil(call, 2) ? std::nullopt : std::optional{ Lua::Check<glm::vec3>(call, 2) };
+			const float volume = Lua::IsNoneOrNil(call, 3) ? 1.0f : Lua::Check<float>(call, 3);
+			const auto group = static_cast<AudioGroup>(Lua::CheckEnum(call, 4, "AudioGroup"));
+			const AudioOneShotOptions options = ReadOneShotOptions(call, 5);
+			if (!clip.IsValid() || volume < 0)
+				return Lua::RaiseError(call, "one-shot needs a valid clip and nonnegative volume");
+			// The checks AudioSystem::PlayOneShot and the engine make, so a call is refused alike with or without an engine.
+			if (!std::isfinite(volume) || (position.has_value() && !(std::isfinite(position->x) && std::isfinite(position->y) && std::isfinite(position->z))))
+				return Lua::RaiseError(call, "one-shot needs a finite volume and position");
+			if (const Status valid = ValidateAudioOneShotOptions(options); !valid)
+				return Lua::RaiseError(call, valid.error());
+			auto permission = call.PrepareHostMutation();
+			if (!permission)
+				return Lua::RaiseError(call, permission.error());
+			if (audio == nullptr)
+				return 0;
+			auto voice = audio->PlayOneShot(clip, position, volume, group, options);
+			if (!voice)
+				return Lua::RaiseError(call, voice.error());
+			return 0;
+		}
+
 		// M40 (Docs/Decisions/0057-m40-music.md decision 6): the session's music (a session without an audio engine has one
 		// too), or "audio is unavailable" outside a play session (the edit evaluation, fixtures without one).
 		static SessionMusic& ScriptMusic(ScriptCall& call)
@@ -209,7 +306,7 @@ namespace Engine {
 		}
 
 		// The keys of a MusicOptions table, and the longest key an error names in full.
-		constexpr std::array<std::string_view, 4> MusicOptionKeys = { "Volume", "FadeSeconds", "Loop", "Intro" };
+		constexpr std::array<std::string_view, 5> MusicOptionKeys = { "Volume", "FadeSeconds", "Loop", "Intro", "Pitch" };
 		constexpr size_t MaxShownMusicOptionKeyBytes = 32;
 
 		// The MusicOptions member `name` of the table at `index`, read raw: nil leaves the request's default; a value of
@@ -239,14 +336,14 @@ namespace Engine {
 			while (lua_next(call.State, index) != 0)
 			{
 				if (lua_type(call.State, -2) != LUA_TSTRING)
-					Lua::RaiseError(call, std::format("options has a {} key; MusicOptions keys are Volume, FadeSeconds, Loop and Intro", luaL_typename(call.State, -2)));
+					Lua::RaiseError(call, std::format("options has a {} key; MusicOptions keys are Volume, FadeSeconds, Loop, Intro and Pitch", luaL_typename(call.State, -2)));
 				size_t length = 0;
 				const char* text = lua_tolstring(call.State, -2, &length);
 				const std::string_view key(text, length);
 				if (std::ranges::find(MusicOptionKeys, key) == MusicOptionKeys.end())
 				{
 					const std::string shown = length <= MaxShownMusicOptionKeyBytes ? std::string(key) : std::format("a key of {} bytes", length);
-					Lua::RaiseError(call, std::format("unknown MusicOptions key '{}': expected Volume, FadeSeconds, Loop or Intro", shown));
+					Lua::RaiseError(call, std::format("unknown MusicOptions key '{}': expected Volume, FadeSeconds, Loop, Intro or Pitch", shown));
 				}
 				lua_pop(call.State, 1);
 			}
@@ -272,6 +369,12 @@ namespace Engine {
 				if (lua_userdatatag(call.State, -1) != std::to_underlying(Detail::ScriptValueTag::AssetRef))
 					Lua::RaiseError(call, "options.Intro expected AssetRef, got another engine value");
 				request.Intro = Lua::Check<AssetHandle>(call, lua_gettop(call.State));
+				lua_pop(call.State, 1);
+			}
+			if (PushMusicOption(call, index, "Pitch", LUA_TNUMBER, "number"))
+			{
+				// M72: kept as asked (ValidateMusicRequest checks its range), as Volume.
+				request.Pitch = lua_tonumber(call.State, -1);
 				lua_pop(call.State, 1);
 			}
 		}
@@ -315,7 +418,7 @@ namespace Engine {
 				Lua::PushNil(call);
 				return 1;
 			}
-			lua_createtable(call.State, 0, 4);
+			lua_createtable(call.State, 0, 5);
 			Lua::Push(call, state->Clip);
 			lua_setfield(call.State, -2, "Clip");
 			// nil for a request without an intro (an invalid handle pushes nil).
@@ -325,6 +428,8 @@ namespace Engine {
 			lua_setfield(call.State, -2, "Volume");
 			Lua::Push(call, state->Loop);
 			lua_setfield(call.State, -2, "Loop");
+			Lua::Push(call, state->Pitch);
+			lua_setfield(call.State, -2, "Pitch");
 			return 1;
 		}
 
@@ -335,14 +440,23 @@ namespace Engine {
 		Status RegisterAudio(ScriptApiRegistry& api)
 		{
 			// M40 (Docs/Decisions/0057-m40-music.md decision 6): the session's music.
-			ENGINE_TRY(api.RegisterAlias("MusicOptions", "{Volume: number?, FadeSeconds: number?, Loop: boolean?, Intro: AssetRef?}",
+			ENGINE_TRY(api.RegisterAlias("MusicOptions", "{Volume: number?, FadeSeconds: number?, Loop: boolean?, Intro: AssetRef?, Pitch: number?}",
 				std::format("Audio.PlayMusic's options: Volume, the music's linear level (0 to 1; default 1; louder music raises the Music group with SetGroupVolume); FadeSeconds, the "
 							"fade to it (0 to {}; default 0, at once); Loop (default true), which loops the clip after its intro; Intro, a "
 							"clip played once before the clip, which follows it from the first frame after its last (both of one sample rate, "
-							"channel count and sample format: two sound effects or two imported files). No other key is accepted.",
-					MaxMusicFadeSeconds)));
-			ENGINE_TRY(api.RegisterAlias("MusicState", "{Clip: AssetRef, Intro: AssetRef?, Volume: number, Loop: boolean}",
-				"The session's music as scripts last asked for it with Audio.PlayMusic: its clip, intro, Volume and Loop."));
+							"channel count and sample format: two sound effects or two imported files); Pitch, a multiplier of the clip's speed "
+							"({} to {}; default 1): a voice that starts plays at it and the music already playing takes it at once, while a "
+							"voice fading out keeps its own (ramp the Music group with SetGroupPitch to slide it). No other key is accepted.",
+					MaxMusicFadeSeconds, MinAudioPitch, MaxAudioPitch)));
+			ENGINE_TRY(api.RegisterAlias("MusicState", "{Clip: AssetRef, Intro: AssetRef?, Volume: number, Loop: boolean, Pitch: number}",
+				"The session's music as scripts last asked for it with Audio.PlayMusic: its clip, intro, Volume, Loop and Pitch."));
+			// M72 (Docs/Decisions/0096-m72-sound-through-walls-and-group-pitch.md decision 3I): a one-shot's options.
+			ENGINE_TRY(api.RegisterAlias("OneShotOptions", "{Pitch: number?, LowPass: number?, HighPass: number?, Send: number?}",
+				std::format("Audio.PlayOneShot's options: Pitch, a multiplier of the clip's speed (at least {}; default 1; played at most {} "
+							"times its group's pitch, as an AudioSource's Pitch); LowPass and HighPass, the one-shot's own filter cutoffs in Hz "
+							"({} to {}; nil or 0 is off); Send, its reverb send, a multiplier of its group's (0 to {}; default 1). No other key "
+							"is accepted.",
+					MinAudioPitch, MaxAudioPitch, MinAudioFilterHz, MaxAudioFilterHz, MaxAudioReverbSend)));
 			// M56 (Docs/Decisions/0076-m56-audio-effects-and-ambience.md decision 3H): the group filters.
 			ENGINE_TRY(api.RegisterAlias("AudioFilterOptions", "{LowPass: number?, HighPass: number?, Seconds: number?}",
 				std::format("Audio.SetGroupFilter's filter: LowPass and HighPass, cutoffs in Hz ({} to {}; nil or 0 is off), and Seconds, the ramp "
@@ -352,8 +466,8 @@ namespace Engine {
 				"A group's filter as scripts last asked for it with Audio.SetGroupFilter: its cutoffs in Hz, 0 for a section that is off."));
 			const ScriptMemberOptions read{ .Mutates = false };
 			api.Module("Audio", "Session-scoped mixing, one-shot playback and the session's music.")
-				.Function("PlayOneShot", Utils::AudioPlayOneShot, "(clip: AssetRef, position: vector?, volume: number?, group: AudioGroup?) -> ()",
-					std::format("Play a non-spatial one-shot when position is nil, otherwise spatial; volume defaults 1 and group Sfx. At most {} one-shots start per frame; a later call in the frame raises an error. A play session without audio (a test run's discovery of its suites) checks the call and plays nothing.", MaxAudioOneShotsPerFrame),
+				.Function("PlayOneShot", Utils::AudioPlayOneShot, "(clip: AssetRef, position: vector?, volume: number?, group: AudioGroup?, options: OneShotOptions?) -> ()",
+					std::format("Play a non-spatial one-shot when position is nil, otherwise spatial; volume defaults 1 and group Sfx; options sets its pitch, filter and reverb send (the bell's last stroke slow and low: {{Pitch = 0.5}}). At most {} one-shots start per frame; a later call in the frame raises an error. Raises for an unknown option or one out of range. A play session without audio (a test run's discovery of its suites) checks the call and plays nothing.", MaxAudioOneShotsPerFrame),
 					{ .EnumParameters = { { 4, "AudioGroup", true, "Sfx" } } })
 				.Function("SetGroupVolume", Utils::AudioSetGroupVolume, "(group: AudioGroup, volume: number) -> ()", "Set nonnegative session group gain; the prior mix is restored when the audio system stops. A play session without audio checks the call and ignores it.", { .EnumParameters = { { 1, "AudioGroup", false, {} } } })
 				.Function("GetGroupVolume", Utils::AudioGetGroupVolume, "(group: AudioGroup) -> number", "Read the session group gain; 1, the default mix, in a play session without audio.", { .Mutates = false, .EnumParameters = { { 1, "AudioGroup", false, {} } } })
@@ -375,6 +489,21 @@ namespace Engine {
 					{ .EnumParameters = { { 1, "AudioGroup", false, {} } } })
 				.Function("GetGroupSend", Utils::AudioGetGroupSend, "(group: AudioGroup) -> number",
 					"Read the session group's reverb send; the default mix's in a play session without audio.",
+					{ .Mutates = false, .EnumParameters = { { 1, "AudioGroup", false, {} } } })
+				.Function("SetGroupPitch", Utils::AudioSetGroupPitch, "(group: AudioGroup, pitch: number, seconds: number?) -> ()",
+					std::format("Set the session group's pitch, a multiplier of every voice of the group ({} to {}; a voice plays at its own "
+								"pitch times its group's, at most {}), reached linearly over seconds (0 to {}; default 0, at once): every "
+								"group sinking to a quarter over three seconds as the world winds down, beside Time.SetTimeScale, which never "
+								"moves audio by itself. A pitch never reaches 0: hold the voices that must fall silent with Time.PauseWorld. "
+								"The mix is the session's, as SetGroupFilter's: it holds through Scene.Load and Scene.Reload, a ramp in progress "
+								"included, every session starts at 1, and the prior mix is restored when the audio system stops. Ramps follow "
+								"the mixed frames: simulation time in lockstep, test runs and replays. Raises for a value out of range; a play "
+								"session without audio checks the call and ignores it.",
+						MinAudioPitch, MaxAudioPitch, MaxAudioPitch, Utils::MaxGroupPitchSeconds),
+					{ .EnumParameters = { { 1, "AudioGroup", false, {} } } })
+				.Function("GetGroupPitch", Utils::AudioGetGroupPitch, "(group: AudioGroup) -> number",
+					"Read the pitch the session's group goes to, as scripts last asked for it (never a ramp's progress, so it reads the same "
+					"in every run); 1, the default mix, in a play session without audio.",
 					{ .Mutates = false, .EnumParameters = { { 1, "AudioGroup", false, {} } } })
 				.Function("PlayMusic", Utils::AudioPlayMusic, "(clip: AssetRef, options: MusicOptions?) -> ()",
 					std::format("Plays clip as the session's music: non-spatial, in the Music group, at music priority (effects never steal "
@@ -402,7 +531,7 @@ namespace Engine {
 								"outside a play session.",
 						MaxMusicFadeSeconds))
 				.Function("GetMusic", Utils::AudioGetMusic, "() -> MusicState?",
-					"Returns the session's music as scripts last asked for it with Audio.PlayMusic (its clip, intro, Volume and Loop), or nil before "
+					"Returns the session's music as scripts last asked for it with Audio.PlayMusic (its clip, intro, Volume, Loop and Pitch), or nil before "
 					"the first PlayMusic and after StopMusic. It never reports the voice's progress, so it reads the same in live play, "
 					"lockstep, test runs and replays, with or without audio. Raises \"audio is unavailable\" outside a play session.",
 					read);

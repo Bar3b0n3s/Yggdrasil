@@ -1,8 +1,9 @@
 # Audio effects and ambience in scripts
 
 M56 (Architecture §10.1 "Effects", §10.2 "Effects, zones and offsets") adds filters, reverb sends and one reverb at the
-listener to the mixer, a fixed `Ambience` group, and start offsets. Audio is presentation: nothing here reaches the state
-hash, so a replay verifies whatever the mix does.
+listener to the mixer, a fixed `Ambience` group, and start offsets; M72 (§10.1 "Group pitch and the voice's gain") adds a
+pitch per group, one-shot options and the music's pitch. Audio is presentation: nothing here reaches the state hash, so
+a replay verifies whatever the mix does.
 
 ## Groups, filters and sends
 
@@ -19,8 +20,15 @@ ambience slider is `Audio.SetGroupVolume("Ambience", value)`.
 - `Audio.SetGroupSend(group, level)` (0 to 1) sets how much of the group reaches the reverb; `GetGroupSend` reads it.
   The default mix sends `Sfx` and `Ambience` at 1, `Music` and `Ui` at 0, so the score and the menus stay dry.
 - The mix is the session's: it holds through `Scene.Load` and `Scene.Reload`, every session starts with every filter
-  off and the default sends, and the editor's mix comes back when the session ends. One-shots take their group's filter
-  and send; filters and sends on a one-shot of its own are not available.
+  off, the default sends and every pitch at 1, and the editor's mix comes back when the session ends.
+- `Audio.SetGroupPitch(group, pitch, seconds?)` (0.01 to 16; `seconds` 0 to 60, default 0) slides every voice of the
+  group, linearly, to its own pitch times `pitch`: a voice plays at `AudioSource.Pitch` x its group's pitch, at most 16.
+  `Audio.GetGroupPitch(group)` reads the request, never the ramp's progress. A ramp in progress goes on through
+  `Scene.Load` and `Scene.Reload`, as the rest of the mix.
+- A one-shot takes options as its fifth argument: `Audio.PlayOneShot(clip, position, volume, group, { Pitch = 0.5,
+  LowPass = 900, HighPass = 40, Send = 2 })` (its own pitch, filter and reverb send; no other key). `Audio.PlayMusic`
+  takes `Pitch` too: a track that starts plays at it, the track already playing takes it at once, and
+  `Audio.GetMusic().Pitch` reads it.
 
 A source's own effects are an `AudioSourceEffects` beside its `AudioSource`: `LowPass` and `HighPass` (as above, in Hz),
 `ReverbSend` (0 to 4, a multiplier of its group's send: 0 keeps a radio dry, 2 puts a drip deep in the cave's echo),
@@ -114,6 +122,32 @@ end
 return PauseMuffle
 ```
 
+The ninth bell: at 21:00 the world winds down. `Time.SetTimeScale` never moves audio (a live run plays on the
+device's clock), so slide every group beside it; a pitch never reaches 0, so hold what must fall silent with the world
+pause (`skills/luau-gameplay/world-pause`):
+
+```luau
+--!strict
+local NinthBell = {}
+
+local GROUPS: { AudioGroup } = { "Music", "Sfx", "Ui", "Ambience" }
+
+function NinthBell.Toll(bell: AssetRef)
+	Time.SetTimeScale(0.25)
+	for _, group in GROUPS do
+		Audio.SetGroupPitch(group, 0.25, 3)
+	end
+	-- The last stroke, slow and low, darker with a low-pass.
+	Audio.PlayOneShot(bell, nil, 1, "Sfx", { Pitch = 0.5, LowPass = 2000 })
+end
+
+function NinthBell.Stop()
+	Time.PauseWorld("Pause")
+end
+
+return NinthBell
+```
+
 ## Pitfalls
 
 - A filter on a group filters its send too: a muffled `Sfx` group echoes muffled.
@@ -121,3 +155,5 @@ return PauseMuffle
 - A cutoff between 0 and 10 Hz is refused (`SetGroupFilter` raises; an `AudioSourceEffects` with one fails
   validation).
 - One reverb: two zones in different places never echo at once; the listener hears only where it stands.
+- A group's pitch multiplies the voice: a source at `Pitch = 2` in a group at 0.25 plays at 0.5. Read the result with
+  `Test.GetAudioSource(entity).Pitch` in a test run, or `audio.stats`' `effectivePitch`.

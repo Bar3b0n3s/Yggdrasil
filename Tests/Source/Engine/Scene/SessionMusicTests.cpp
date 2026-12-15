@@ -259,6 +259,48 @@ namespace Engine {
 			CHECK(fixture.Audio->GetStats().StartedVoices == 2);
 		}
 
+		// M72 (Docs/Decisions/0096-m72-sound-through-walls-and-group-pitch.md decision 3C): MusicOptions.Pitch.
+		TEST_CASE("SessionMusic: a request's pitch plays its voice at that pitch, a kept voice takes it at once and a crossfaded voice keeps its own")
+		{
+			MusicFixture fixture;
+			REQUIRE(fixture.Music->Play({ .Clip = TrackA, .Pitch = 0.5 }).has_value());
+			const AudioVoiceHandle first = fixture.Current();
+			CHECK(fixture.Info(first).Settings.Pitch == 0.5f);
+			CHECK(fixture.Info(first).EffectivePitch == 0.5f);
+			CHECK(fixture.Music->GetState()->Pitch == 0.5);
+			fixture.Pull(4800);
+			CHECK(static_cast<double>(fixture.Info(first).CursorFrames) == doctest::Approx(2400.0).epsilon(0.01));
+			// The same clip keeps its voice and takes the new pitch at once (the Music group's pitch multiplies it).
+			REQUIRE(fixture.Audio->SetGroupPitch(AudioGroup::Music, 0.5f, 0));
+			REQUIRE(fixture.Music->Play({ .Clip = TrackA, .Pitch = 2.0 }).has_value());
+			CHECK(fixture.Current() == first);
+			CHECK(fixture.Info(first).Settings.Pitch == 2.0f);
+			CHECK(fixture.Info(first).EffectivePitch == 1.0f);
+			CHECK(fixture.Music->GetState()->Pitch == 2.0);
+			// Another clip crossfades: the voice fading out keeps its own pitch, the new one starts at the request's.
+			REQUIRE(fixture.Music->Play({ .Clip = TrackB, .FadeSeconds = 0.1, .Pitch = 1.5 }).has_value());
+			const AudioVoiceHandle second = fixture.Current();
+			CHECK(second != first);
+			CHECK(fixture.Info(first).Settings.Pitch == 2.0f);
+			CHECK(fixture.Info(second).Settings.Pitch == 1.5f);
+			CHECK(fixture.Info(second).EffectivePitch == 0.75f);
+			// A reclaimed voice takes the request's pitch at once, as a kept one does.
+			REQUIRE(fixture.Music->Play({ .Clip = TrackA, .FadeSeconds = 0.1, .Pitch = 1.0 }).has_value());
+			CHECK(fixture.Current() == first);
+			CHECK(fixture.Info(first).Settings.Pitch == 1.0f);
+			CHECK(fixture.Info(second).Settings.Pitch == 1.5f);
+			// Out of range: refused before anything changes.
+			for (const double pitch : { 0.0, 0.005, 16.5, std::numeric_limits<double>::infinity(), std::numeric_limits<double>::quiet_NaN() })
+			{
+				const Status played = fixture.Music->Play({ .Clip = TrackC, .Pitch = pitch });
+				REQUIRE_FALSE(played.has_value());
+				CHECK(played.error().GetCode() == ErrorCode::InvalidArgument);
+			}
+			CHECK(fixture.Music->GetState()->Clip == TrackA);
+			CHECK(fixture.Music->Play({ .Clip = TrackC, .Pitch = static_cast<double>(MinAudioPitch) }).has_value());
+			CHECK(fixture.Music->Play({ .Clip = TrackC, .Pitch = static_cast<double>(MaxAudioPitch) }).has_value());
+		}
+
 		TEST_CASE("SessionMusic: at most four music voices play, the oldest fading one stopping first")
 		{
 			MusicFixture fixture;

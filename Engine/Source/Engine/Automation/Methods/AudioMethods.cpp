@@ -72,7 +72,8 @@ namespace Engine {
 					.Volume = audio->GetGroupVolume(group),
 					.LowPass = filter.LowPass,
 					.HighPass = filter.HighPass,
-					.Send = audio->GetGroupSend(group) });
+					.Send = audio->GetGroupSend(group),
+					.Pitch = audio->GetGroupPitch(group) });
 			}
 			result.VoiceCount = stats.LiveVoices;
 			result.VoiceCapacity = stats.VoiceCapacity;
@@ -113,6 +114,7 @@ namespace Engine {
 				summary.HighPass = voice.Settings.Filter.HighPass;
 				summary.Send = voice.Settings.ReverbSend;
 				summary.StartFrame = ToAutomationCounter(voice.StartFrame);
+				summary.EffectivePitch = voice.EffectivePitch;
 				result.Voices.push_back(std::move(summary));
 			}
 
@@ -196,7 +198,10 @@ namespace Engine {
 			.Field("lowPass", &AudioVoiceSummary::LowPass, "Its own low-pass cutoff in Hz (an AudioSourceEffects'); 0 off.")
 			.Field("highPass", &AudioVoiceSummary::HighPass, "Its own high-pass cutoff in Hz; 0 off.")
 			.Field("send", &AudioVoiceSummary::Send, "Its reverb send, a multiplier of its group's send.")
-			.Field("startFrame", &AudioVoiceSummary::StartFrame, "The frame of its clip it started at, at the clip's own sample rate.");
+			.Field("startFrame", &AudioVoiceSummary::StartFrame, "The frame of its clip it started at, at the clip's own sample rate.")
+			.Field("effectivePitch", &AudioVoiceSummary::EffectivePitch,
+				"The pitch it plays at: its own pitch times its group's (Audio.SetGroupPitch, a ramp's progress included), 0.01 to 16, "
+				"before its Doppler shift.");
 
 		registry.Struct<AudioMusicSummary>("AudioMusicSummary", "The play session's music (Audio.PlayMusic).")
 			.Field("clip", &AudioMusicSummary::Clip, "The clip of the current request; empty without music and outside a Play session.")
@@ -208,12 +213,13 @@ namespace Engine {
 				"voice could not start.")
 			.Field("fadingVoices", &AudioMusicSummary::FadingVoices, "The music's voices fading out to their end, oldest first.");
 
-		registry.Struct<AudioGroupVolume>("AudioGroupVolume", "One mixer group's volume, filter and reverb send.")
+		registry.Struct<AudioGroupVolume>("AudioGroupVolume", "One mixer group's volume, filter, reverb send and pitch.")
 			.Field("group", &AudioGroupVolume::Group, "The group.")
 			.Field("volume", &AudioGroupVolume::Volume, "Its linear volume.")
 			.Field("lowPass", &AudioGroupVolume::LowPass, "Its low-pass cutoff in Hz as last asked for (Audio.SetGroupFilter); 0 off.")
 			.Field("highPass", &AudioGroupVolume::HighPass, "Its high-pass cutoff in Hz as last asked for; 0 off.")
-			.Field("send", &AudioGroupVolume::Send, "How much of it reaches the reverb, 0 to 1.");
+			.Field("send", &AudioGroupVolume::Send, "How much of it reaches the reverb, 0 to 1.")
+			.Field("pitch", &AudioGroupVolume::Pitch, "Its pitch as last asked for (Audio.SetGroupPitch), a multiplier of every voice of the group.");
 
 		registry.Struct<AudioReverbZoneWeight>("AudioReverbZoneWeight", "One AudioReverbZone of the listener's reverb.")
 			.Field("entity", &AudioReverbZoneWeight::Entity, "The zone's entity.")

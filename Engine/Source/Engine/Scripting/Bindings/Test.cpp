@@ -481,7 +481,7 @@ namespace Engine {
 				Lua::PushNil(call);
 				return 1;
 			}
-			lua_createtable(call.State, 0, 7);
+			lua_createtable(call.State, 0, 8);
 			Lua::PushString(call, std::format("{:016x}", info->Voice.GetValue()));
 			lua_setfield(call.State, -2, "Voice");
 			Lua::Push(call, static_cast<double>(info->CursorFrames));
@@ -496,6 +496,9 @@ namespace Engine {
 			lua_setfield(call.State, -2, "HighPass");
 			Lua::Push(call, info->Settings.ReverbSend);
 			lua_setfield(call.State, -2, "Send");
+			// M72 (Docs/Decisions/0096-m72-sound-through-walls-and-group-pitch.md decision 3I): its pitch times its group's.
+			Lua::Push(call, info->EffectivePitch);
+			lua_setfield(call.State, -2, "Pitch");
 			return 1;
 		}
 
@@ -759,9 +762,10 @@ namespace Engine {
 				"while InIntro), its level and the music voices still fading out."));
 			// M56 (Docs/Decisions/0076-m56-audio-effects-and-ambience.md decision 3H).
 			ENGINE_TRY(api.RegisterAlias("TestAudioSource",
-				"{Voice: string, CursorFrames: number, LengthFrames: number, StartFrame: number, LowPass: number, HighPass: number, Send: number}",
+				"{Voice: string, CursorFrames: number, LengthFrames: number, StartFrame: number, LowPass: number, HighPass: number, Send: number, Pitch: number}",
 				"An AudioSource's voice now: its engine handle as 16 hexadecimal digits, its position and length and the frame it started at, "
-				"in its clip's frames, and its filter's cutoffs (Hz, 0 off) and reverb send."));
+				"in its clip's frames, its filter's cutoffs (Hz, 0 off) and reverb send, and the pitch it plays at (its own times its "
+				"group's, Audio.SetGroupPitch's ramp included)."));
 			ENGINE_TRY(api.RegisterAlias("TestReverb", "{RoomSize: number, Damping: number, Width: number, Wet: number}",
 				"The listener's reverb as the last AudioUpdate phase blended it from the scene's AudioReverbZones."));
 			ENGINE_TRY(api.RegisterAlias("ScriptError", "{id: number, kind: string, script: string, line: number, column: number, message: string, callback: string, entity: string, entityName: string, tick: number, count: number, jsonPointer: string, traceback: {{script: string, line: number, [\"function\"]: string}}}", "Owned script diagnostic with exclusive occurrence cursor."));

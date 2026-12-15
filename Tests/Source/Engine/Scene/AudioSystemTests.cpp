@@ -1591,6 +1591,122 @@ namespace Engine {
 			CHECK(engine.GetMix() == editor);
 			CHECK(engine.GetReverb().Wet == 0.0f);
 		}
+
+		// M72 (Docs/Decisions/0096-m72-sound-through-walls-and-group-pitch.md decision 3A; N03 item 6): a group's pitch is part of
+		// the session's mix, kept across Scene.Load and Scene.Reload with a ramp in progress.
+		TEST_CASE("AudioSystem: TakeMix and AdoptMix keep the groups' pitches across a scene replacement, and the system's end restores the recorded ones")
+		{
+			AudioSceneFixture fixture;
+			AudioEngine& engine = fixture.GetEngine();
+			const AssetHandle clip = fixture.AddToneClip(0xa101, 2.0);
+			fixture.AddListener();
+			// What the editor left on the engine: the Ui group at 2.
+			REQUIRE(engine.SetGroupPitch(AudioGroup::Ui, 2.0f, 0));
+			const AudioMix editor = engine.GetMix();
+			REQUIRE(editor.Pitches[std::to_underlying(AudioGroup::Ui)] == 2.0f);
+
+			std::optional<AudioMix> handed;
+			{
+				AudioSystem replaced(fixture.GetScene(), fixture.GetSpecification());
+				replaced.Start();
+				// Every session starts at pitch 1.
+				CHECK(engine.GetMix() == MakeDefaultAudioMix());
+				CHECK(replaced.GetGroupPitch(AudioGroup::Ui) == 1.0f);
+				// The ninth bell: Ambience to a quarter over three seconds; Sfx at once.
+				REQUIRE(replaced.SetGroupPitch(AudioGroup::Ambience, 0.25f, 3.0));
+				REQUIRE(replaced.SetGroupPitch(AudioGroup::Sfx, 0.5f, 0.0));
+				CHECK(replaced.GetGroupPitch(AudioGroup::Ambience) == 0.25f);
+				CHECK(replaced.GetGroupPitch(AudioGroup::Sfx) == 0.5f);
+				CHECK(replaced.SetGroupPitch(AudioGroup::Sfx, 0.5f, -1.0).error().GetCode() == ErrorCode::InvalidArgument);
+				CHECK(replaced.SetGroupPitch(AudioGroup::Sfx, 0.5f, std::numeric_limits<double>::infinity()).error().GetCode() == ErrorCode::InvalidArgument);
+				CHECK(replaced.SetGroupPitch(AudioGroup::Sfx, 0.001f, 0.0).error().GetCode() == ErrorCode::InvalidArgument);
+				CHECK(replaced.SetGroupPitch(static_cast<AudioGroup>(AudioGroupCount), 1.0f, 0.0).error().GetCode() == ErrorCode::InvalidArgument);
+				CHECK(replaced.GetGroupPitch(static_cast<AudioGroup>(AudioGroupCount)) == 1.0f);
+				// One second of the three-second ramp.
+				fixture.Frame(replaced, 48000);
+				handed = replaced.TakeMix();
+				REQUIRE(handed.has_value());
+				CHECK(*handed == editor);
+			}
+			// The session's pitches stay through the hand-over, the ramp in progress included.
+			CHECK(engine.GetGroupPitch(AudioGroup::Ambience) == 0.25f);
+			CHECK(engine.GetGroupPitch(AudioGroup::Sfx) == 0.5f);
+			{
+				AudioSystem adopting(fixture.GetScene(), fixture.GetSpecification());
+				adopting.AdoptMix(*handed);
+				adopting.Start();
+				CHECK(adopting.GetGroupPitch(AudioGroup::Ambience) == 0.25f);
+				// The ramp goes on: a voice of the group started now plays at its pitch a third of the way down.
+				Entity hum = fixture.AddSource("Hum", clip, glm::vec3(0.0f), false, false);
+				hum.Patch<AudioSourceComponent>([](AudioSourceComponent& source)
+				{
+					source.Group = AudioGroup::Ambience;
+				});
+				REQUIRE(adopting.Play(hum));
+				const std::optional<AudioVoiceInfo> started = adopting.GetSourceVoice(hum);
+				REQUIRE(started.has_value());
+				CHECK(started->EffectivePitch == doctest::Approx(0.75f).epsilon(0.001));
+				// The rest of the ramp: two more seconds end exactly at the target.
+				fixture.Frame(adopting, 96000);
+				fixture.Frame(adopting);
+				const std::optional<AudioVoiceInfo> ended = adopting.GetSourceVoice(hum);
+				REQUIRE(ended.has_value());
+				CHECK(ended->EffectivePitch == 0.25f);
+			}
+			// The session's end restores the editor's pitches.
+			CHECK(engine.GetMix() == editor);
+			CHECK(engine.GetGroupPitch(AudioGroup::Ui) == 2.0f);
+			CHECK(engine.GetGroupPitch(AudioGroup::Ambience) == 1.0f);
+		}
+
+		// M72 (decision 3C; N03 item 6's "welcome" one-shot pitch, and Backlog §2's filters and sends on one-shots).
+		TEST_CASE("AudioSystem: a one-shot plays at its options' pitch, filter and send")
+		{
+			AudioSceneFixture fixture;
+			const AssetHandle clip = fixture.AddToneClip(0xa102, 1.0);
+			fixture.AddListener();
+			AudioSystem system(fixture.GetScene(), fixture.GetSpecification());
+			system.Start();
+			REQUIRE(system.SetGroupPitch(AudioGroup::Sfx, 0.5f, 0.0));
+			const AudioOneShotOptions options{ .Pitch = 0.5f, .Filter = { .LowPass = 800.0f, .HighPass = 40.0f }, .Send = 2.0f };
+			const Result<AudioVoiceHandle> bell = system.PlayOneShot(clip, glm::vec3(0.0f, 0.0f, -2.0f), 1.0f, AudioGroup::Sfx, options);
+			REQUIRE_MESSAGE(bell.has_value(), bell.error().ToString());
+			const Result<AudioVoiceInfo> info = fixture.GetEngine().GetVoiceInfo(*bell);
+			REQUIRE(info.has_value());
+			CHECK(info->Settings.Pitch == 0.5f);
+			CHECK(info->EffectivePitch == 0.25f);
+			CHECK(info->Settings.Filter == AudioFilterSettings{ .LowPass = 800.0f, .HighPass = 40.0f });
+			CHECK(info->Settings.ReverbSend == 2.0f);
+			// The default options play as before: pitch 1, unfiltered, at the group's send (in Ui, at its group's pitch 1).
+			const Result<AudioVoiceHandle> plain = system.PlayOneShot(clip, std::nullopt, 1.0f, AudioGroup::Ui);
+			REQUIRE(plain.has_value());
+			const Result<AudioVoiceInfo> plainInfo = fixture.GetEngine().GetVoiceInfo(*plain);
+			REQUIRE(plainInfo.has_value());
+			CHECK(plainInfo->Settings.Pitch == 1.0f);
+			CHECK(plainInfo->Settings.Filter == AudioFilterSettings{});
+			CHECK(plainInfo->Settings.ReverbSend == 1.0f);
+			// A 1 s clip at a quarter of its speed still sounds in its second second, and its cursor advances at a quarter.
+			fixture.Frame(system, 48000);
+			fixture.Frame(system, 24000);
+			const Result<AudioVoiceInfo> later = fixture.GetEngine().GetVoiceInfo(*bell);
+			REQUIRE(later.has_value());
+			CHECK(static_cast<double>(later->CursorFrames) == doctest::Approx(18000.0).epsilon(0.02));
+			CHECK_FALSE(fixture.GetEngine().IsVoiceAlive(*plain));
+			// Options out of range are refused before any voice starts.
+			const uint32_t voices = fixture.GetEngine().GetStats().LiveVoices;
+			CHECK(system.PlayOneShot(clip, std::nullopt, 1.0f, AudioGroup::Sfx, { .Pitch = 0.0f }).error().GetCode() == ErrorCode::InvalidArgument);
+			CHECK(system.PlayOneShot(clip, std::nullopt, 1.0f, AudioGroup::Sfx, { .Pitch = std::numeric_limits<float>::quiet_NaN() }).error().GetCode()
+				== ErrorCode::InvalidArgument);
+			CHECK(system.PlayOneShot(clip, std::nullopt, 1.0f, AudioGroup::Sfx, { .Filter = { .LowPass = 5.0f } }).error().GetCode() == ErrorCode::InvalidArgument);
+			CHECK(system.PlayOneShot(clip, std::nullopt, 1.0f, AudioGroup::Sfx, { .Filter = { .HighPass = 30000.0f } }).error().GetCode()
+				== ErrorCode::InvalidArgument);
+			CHECK(system.PlayOneShot(clip, std::nullopt, 1.0f, AudioGroup::Sfx, { .Send = 5.0f }).error().GetCode() == ErrorCode::InvalidArgument);
+			CHECK(fixture.GetEngine().GetStats().LiveVoices == voices);
+			// A pitch above the engine's bound is accepted and played at it.
+			const Result<AudioVoiceHandle> fast = system.PlayOneShot(clip, std::nullopt, 1.0f, AudioGroup::Ui, { .Pitch = 40.0f });
+			REQUIRE(fast.has_value());
+			CHECK(fixture.GetEngine().GetVoiceInfo(*fast)->EffectivePitch == MaxAudioPitch);
+		}
 	}
 
 }

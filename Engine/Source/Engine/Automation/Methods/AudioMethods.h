@@ -54,6 +54,9 @@ namespace Engine {
 		float HighPass = 0.0f;
 		float Send = 1.0f;
 		uint32_t StartFrame = 0; // saturating, AutomationTypes.h
+		// M72 (Docs/Decisions/0096-m72-sound-through-walls-and-group-pitch.md decision 3J): the pitch it plays at, its own times
+		// its group's within MinAudioPitch to MaxAudioPitch, before Doppler (AudioVoiceInfo::EffectivePitch).
+		float EffectivePitch = 1.0f;
 	};
 
 	// Registry struct "AudioMusicSummary" (M40, decision 7): the play session's music (Scene/SessionMusic.h). Empty (no clip,
@@ -73,7 +76,7 @@ namespace Engine {
 	};
 
 	// Registry struct "AudioGroupVolume": one mixer group's linear volume; M56: its filter (Hz, 0 off; the request) and its
-	// reverb send.
+	// reverb send; M72: its pitch (the request, never a ramp's progress).
 	struct AudioGroupVolume
 	{
 		AudioGroup Group = AudioGroup::Sfx;
@@ -81,6 +84,7 @@ namespace Engine {
 		float LowPass = 0.0f;
 		float HighPass = 0.0f;
 		float Send = 0.0f;
+		float Pitch = 1.0f;
 	};
 
 	// Registry struct "AudioReverbZoneWeight" (M56): a zone of the listener's reverb and its weight at the listener.

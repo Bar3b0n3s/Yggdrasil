@@ -950,6 +950,11 @@
 			]
 		},
 		{
+			"File": "AudioPitch.jsonl",
+			"IdSeed": 6903,
+			"Renderer": "none"
+		},
+		{
 			"File": "Suites.jsonl",
 			"IdSeed": 1515,
 			"Renderer": "none"

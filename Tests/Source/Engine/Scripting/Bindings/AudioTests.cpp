@@ -295,6 +295,46 @@ return true
 		snapshots.push_back(*coverage);
 	}
 
+	// M72 (Docs/Decisions/0096-m72-sound-through-walls-and-group-pitch.md decision 3I): the group pitch, every AudioGroup through
+	// both functions, one-shot options and the music's pitch.
+	static void AudioPitchCoverage(RunModes mode, std::vector<ScriptApiCoverage>& snapshots)
+	{
+		AudioBindingFixture fixture(false, mode);
+		REQUIRE(fixture.Start());
+		CheckAudioBinding(fixture.Script, R"(
+for _, group in {"Music", "Sfx", "Ui", "Ambience"} do
+	assert(Audio.GetGroupPitch(group) == 1)
+	Audio.SetGroupPitch(group, 0.25, 3)
+	assert(Audio.GetGroupPitch(group) == 0.25)
+	Audio.SetGroupPitch(group, 0.5)
+	assert(Audio.GetGroupPitch(group) == 0.5)
+end
+local clip = Assets.Load("Assets/Tone.wav")
+Audio.PlayOneShot(clip, nil, 1, "Ui", { Pitch = 0.5, LowPass = 800, HighPass = 40, Send = 2 })
+Audio.PlayMusic(clip, { Pitch = 0.75 })
+assert(Audio.GetMusic().Pitch == 0.75)
+local source = Scene.FindByName("Source")
+source.AudioSource:Play()
+assert(Test.GetAudioSource(source).Pitch == 0.5)
+return true
+)");
+		const auto coverage = fixture.Script.GetApi().GetCoverage(mode);
+		REQUIRE(coverage);
+		constexpr std::array<std::string_view, 2> PitchMembers = { "SetGroupPitch", "GetGroupPitch" };
+		for (const auto& member : coverage->Members)
+			if (member.Owner == "Audio" && std::ranges::find(PitchMembers, member.Member) != PitchMembers.end())
+			{
+				CAPTURE(member.Member);
+				CHECK(member.Calls > 0);
+				for (const auto& value : member.EnumValues)
+				{
+					CAPTURE(value.ValueName);
+					CHECK(value.Count > 0);
+				}
+			}
+		snapshots.push_back(*coverage);
+	}
+
 	namespace Test {
 
 		void RunAudioBindingsCoverage(RunModes mode, std::vector<ScriptApiCoverage>& snapshots)
@@ -303,6 +343,7 @@ return true
 			AudioMusicCoverage(mode, snapshots);
 			AudioSourceCoverage(mode, snapshots);
 			AudioEffectsCoverage(mode, snapshots);
+			AudioPitchCoverage(mode, snapshots);
 		}
 
 	}
@@ -382,7 +423,7 @@ refused(function() Audio.PlayMusic(clip, 1) end, "expected MusicOptions table")
 refused(function() Audio.PlayMusic(clip, { Volum = 1 }) end, "unknown MusicOptions key 'Volum'")
 -- A key over 32 bytes is named by its length (the W40.1 review's finding 8).
 refused(function() Audio.PlayMusic(clip, { [string.rep("x", 40)] = 1 }) end, "unknown MusicOptions key 'a key of 40 bytes'")
-refused(function() Audio.PlayMusic(clip, { [1] = 1 }) end, "MusicOptions keys are Volume, FadeSeconds, Loop and Intro")
+refused(function() Audio.PlayMusic(clip, { [1] = 1 }) end, "MusicOptions keys are")
 refused(function() Audio.PlayMusic(clip, { Intro = 1 }) end, "options.Intro expected AssetRef")
 refused(function() Audio.PlayMusic(clip, { Intro = Scene.FindByName("Source") }) end, "options.Intro expected AssetRef, got another engine value")
 refused(function() Audio.PlayMusic(clip, { Intro = Assets.Load("Assets/Other.sfx") }) end, "differ")
@@ -649,6 +690,122 @@ return math.abs(reverb.Wet - 0.45) < 1e-6 and math.abs(reverb.RoomSize - 0.9) < 
 			CheckAudioBinding(fixture.Script, R"(
 return Test.GetReverb() == nil and Test.GetAudioSource(Scene.FindByName("Source")) == nil
 )");
+		}
+
+		TEST_CASE("AudioBindings: SetGroupPitch and GetGroupPitch drive the session's pitch and read 1 without an audio engine")
+		{
+			std::vector<ScriptApiCoverage> snapshots;
+			AudioPitchCoverage(RunModes::Editor, snapshots);
+			AudioBindingFixture fixture;
+			REQUIRE(fixture.Start());
+			CheckAudioBinding(fixture.Script, R"(
+Audio.SetGroupPitch("Ambience", 0.25, 3)
+Audio.SetGroupPitch("Sfx", 2)
+-- The request, never the ramp's progress.
+assert(Audio.GetGroupPitch("Ambience") == 0.25 and Audio.GetGroupPitch("Sfx") == 2 and Audio.GetGroupPitch("Music") == 1)
+return true
+)");
+			CHECK(fixture.Audio->GetGroupPitch(AudioGroup::Ambience) == 0.25f);
+			CHECK(fixture.Audio->GetGroupPitch(AudioGroup::Sfx) == 2.0f);
+			// The ramp is the engine's: three seconds of frames (a third of it after one second).
+			std::vector<float> samples(static_cast<size_t>(48000) * AudioChannelCount);
+			REQUIRE(fixture.Audio->ReadFrames(samples));
+			CHECK(fixture.Audio->GetMix().Pitches[std::to_underlying(AudioGroup::Ambience)] == 0.25f);
+			for (const std::string_view call : {
+					 "Audio.SetGroupPitch('Wind', 1)",
+					 "Audio.SetGroupPitch('Sfx', 0)",
+					 "Audio.SetGroupPitch('Sfx', 0.005)",
+					 "Audio.SetGroupPitch('Sfx', 16.5)",
+					 "Audio.SetGroupPitch('Sfx', 0/0)",
+					 "Audio.SetGroupPitch('Sfx', math.huge)",
+					 "Audio.SetGroupPitch('Sfx', 1, -1)",
+					 "Audio.SetGroupPitch('Sfx', 1, 61)",
+					 "Audio.SetGroupPitch('Sfx', 1, 0/0)",
+					 "Audio.SetGroupPitch('Sfx')",
+					 "Audio.SetGroupPitch('Sfx', '1')",
+					 "Audio.GetGroupPitch('Nope')",
+				 })
+			{
+				CAPTURE(call);
+				const Test::ExpectLog refused(LogLevel::Error, call.substr(0, call.find('(')));
+				CHECK_FALSE(fixture.Script.Evaluate(call));
+			}
+			CHECK(fixture.Audio->GetGroupPitch(AudioGroup::Sfx) == 2.0f);
+			// A play session without an audio engine checks the calls, ignores them and reads 1.
+			fixture.Script.Audio = nullptr;
+			{
+				const Test::ExpectLog refused(LogLevel::Error, "Audio.SetGroupPitch");
+				CHECK_FALSE(fixture.Script.Evaluate("Audio.SetGroupPitch('Sfx', 0)"));
+			}
+			CheckAudioBinding(fixture.Script, R"(
+Audio.SetGroupPitch("Ui", 0.5, 1)
+assert(Audio.GetGroupPitch("Ui") == 1 and Audio.GetGroupPitch("Ambience") == 1)
+return true
+)");
+			CHECK(fixture.Audio->GetGroupPitch(AudioGroup::Ui) == 1.0f);
+		}
+
+		TEST_CASE("AudioBindings: PlayOneShot's options and PlayMusic's Pitch are checked before the mixer, with or without an engine")
+		{
+			AudioBindingFixture fixture;
+			REQUIRE(fixture.Start());
+			CheckAudioBinding(fixture.Script, R"(
+local clip = Assets.Load("Assets/Tone.wav")
+Audio.PlayOneShot(clip, vector.create(0, 0, -2), 1, "Sfx", { Pitch = 0.5, LowPass = 800, HighPass = 40, Send = 2 })
+Audio.PlayOneShot(clip, nil, nil, nil, {})
+Audio.PlayMusic(clip, { Pitch = 1.5 })
+local music = Audio.GetMusic()
+assert(music.Pitch == 1.5)
+return true
+)");
+			const std::vector<AudioVoiceInfo> voices = fixture.Audio->GetVoices();
+			REQUIRE(voices.size() == 3);
+			CHECK(voices[0].Settings.Pitch == 0.5f);
+			CHECK(voices[0].Settings.Filter == AudioFilterSettings{ .LowPass = 800.0f, .HighPass = 40.0f });
+			CHECK(voices[0].Settings.ReverbSend == 2.0f);
+			CHECK(voices[0].Settings.Spatial);
+			CHECK(voices[1].Settings.Pitch == 1.0f);
+			CHECK(voices[1].Settings.ReverbSend == 1.0f);
+			CHECK(voices[2].Settings.Group == AudioGroup::Music);
+			CHECK(voices[2].Settings.Pitch == 1.5f);
+
+			const auto refuseAll = [&fixture]()
+			{
+				for (const std::string_view call : {
+						 "Audio.PlayOneShot(Assets.Load('Assets/Tone.wav'), nil, 1, 'Sfx', { Pitch = 0 })",
+						 "Audio.PlayOneShot(Assets.Load('Assets/Tone.wav'), nil, 1, 'Sfx', { Pitch = 0/0 })",
+						 "Audio.PlayOneShot(Assets.Load('Assets/Tone.wav'), nil, 1, 'Sfx', { Pitch = 1e300 })",
+						 "Audio.PlayOneShot(Assets.Load('Assets/Tone.wav'), nil, 1, 'Sfx', { LowPass = 5 })",
+						 "Audio.PlayOneShot(Assets.Load('Assets/Tone.wav'), nil, 1, 'Sfx', { HighPass = 20001 })",
+						 "Audio.PlayOneShot(Assets.Load('Assets/Tone.wav'), nil, 1, 'Sfx', { Send = 4.5 })",
+						 "Audio.PlayOneShot(Assets.Load('Assets/Tone.wav'), nil, 1, 'Sfx', { Send = -1 })",
+						 "Audio.PlayOneShot(Assets.Load('Assets/Tone.wav'), nil, 1, 'Sfx', { Volume = 1 })",
+						 "Audio.PlayOneShot(Assets.Load('Assets/Tone.wav'), nil, 1, 'Sfx', { Pitch = '1' })",
+						 "Audio.PlayOneShot(Assets.Load('Assets/Tone.wav'), nil, 1, 'Sfx', { [1] = 2 })",
+						 "Audio.PlayOneShot(Assets.Load('Assets/Tone.wav'), nil, 1, 'Sfx', 2)",
+						 "Audio.PlayMusic(Assets.Load('Assets/Tone.wav'), { Pitch = 0 })",
+						 "Audio.PlayMusic(Assets.Load('Assets/Tone.wav'), { Pitch = 17 })",
+						 "Audio.PlayMusic(Assets.Load('Assets/Tone.wav'), { Pitch = 0/0 })",
+						 "Audio.PlayMusic(Assets.Load('Assets/Tone.wav'), { Pitch = true })",
+					 })
+				{
+					CAPTURE(call);
+					const std::string_view function = call.substr(0, call.find('('));
+					const Test::ExpectLog refused(LogLevel::Error, function);
+					CHECK_FALSE(fixture.Script.Evaluate(call));
+				}
+			};
+			refuseAll();
+			CHECK(fixture.Audio->GetVoices().size() == 3);
+			CHECK(fixture.Music->GetState()->Pitch == 1.5);
+			// Without an engine the same calls are refused alike; valid ones are checked and play nothing.
+			fixture.Script.Audio = nullptr;
+			refuseAll();
+			CheckAudioBinding(fixture.Script, R"(
+Audio.PlayOneShot(Assets.Load("Assets/Tone.wav"), nil, 1, "Sfx", { Pitch = 2 })
+return true
+)");
+			CHECK(fixture.Audio->GetVoices().size() == 3);
 		}
 	}
 

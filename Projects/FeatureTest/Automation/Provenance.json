@@ -67,6 +67,38 @@
 			"TranscriptLine": null
 		},
 		{
+			"Path": "Assets/Audio/AudioPitch/Bell.sfx",
+			"XXH64": "cc6479e57ae1b67b",
+			"Method": "asset.create",
+			"RequestId": 1,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Audio/AudioPitch/Bell.sfx.meta",
+			"XXH64": "c95e102c1c797fbb",
+			"Method": "asset.create",
+			"RequestId": 1,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Audio/AudioPitch/Hum.sfx",
+			"XXH64": "492130821f38b6c2",
+			"Method": "asset.create",
+			"RequestId": 2,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Audio/AudioPitch/Hum.sfx.meta",
+			"XXH64": "c29b67afd39723fc",
+			"Method": "asset.create",
+			"RequestId": 2,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
 			"Path": "Assets/Audio/Beep.sfx",
 			"XXH64": "852b1f8977340717",
 			"Method": "asset.create",
@@ -9971,6 +10003,22 @@
 			"TranscriptLine": null
 		},
 		{
+			"Path": "Assets/Tests/Audio/AudioPitch.test.luau",
+			"XXH64": "15ac3d7c46bd046a",
+			"Method": "script.write",
+			"RequestId": 3,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Tests/Audio/AudioPitch.test.luau.meta",
+			"XXH64": "ad87c7c4c6d1d51e",
+			"Method": "script.write",
+			"RequestId": 3,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
 			"Path": "Assets/Tests/AudioEffects/AudioEffects.test.luau",
 			"XXH64": "2876de3d064cb683",
 			"Method": "script.write",
@@ -12676,7 +12724,7 @@
 		},
 		{
 			"Path": "FeatureTest.eproj",
-			"XXH64": "c9ac3b7daa15d6e4",
+			"XXH64": "4b7e3f347992a8be",
 			"Method": "project.setSettings",
 			"RequestId": 1,
 			"Client": "batch",

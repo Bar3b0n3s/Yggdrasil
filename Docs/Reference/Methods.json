@@ -1789,7 +1789,7 @@
 				"additionalProperties": false,
 				"$defs": {
 					"AudioGroupVolume": {
-						"description": "One mixer group's volume, filter and reverb send.",
+						"description": "One mixer group's volume, filter, reverb send and pitch.",
 						"type": "object",
 						"properties": {
 							"group": {
@@ -1810,6 +1810,10 @@
 							},
 							"send": {
 								"description": "How much of it reaches the reverb, 0 to 1.",
+								"type": "number"
+							},
+							"pitch": {
+								"description": "Its pitch as last asked for (Audio.SetGroupPitch), a multiplier of every voice of the group.",
 								"type": "number"
 							}
 						},
@@ -1913,6 +1917,10 @@
 								"type": "integer",
 								"minimum": 0,
 								"maximum": 4294967295
+							},
+							"effectivePitch": {
+								"description": "The pitch it plays at: its own pitch times its group's (Audio.SetGroupPitch, a ramp's progress included), 0.01 to 16, before its Doppler shift.",
+								"type": "number"
 							}
 						},
 						"additionalProperties": false

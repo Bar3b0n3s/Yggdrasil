@@ -11,9 +11,10 @@
 // The vocabulary of the audio module (Architecture §10), shared by the AudioEngine, the AudioSource component (Scene), the
 // AudioSystem and automation: the mixing format, the voice limit, the mixer groups, the distance-attenuation models and the
 // poses a listener and a spatial voice are heard at; since M56 (Docs/Decisions/0076-m56-audio-effects-and-ambience.md
-// decisions 3A and 3E) the Ambience group, the filters, the reverb and the session's mix (§10.1 "Effects"). Header-only;
-// frozen by the M12 contract (Docs/Decisions/0015-m12-decisions.md), M56's additions reviewed. No miniaudio type appears
-// here or in any other public audio header (§3 rule 3).
+// decisions 3A and 3E) the Ambience group, the filters, the reverb and the session's mix (§10.1 "Effects"); since M72
+// (Docs/Decisions/0096-m72-sound-through-walls-and-group-pitch.md decision 3A) the largest pitch and the mix's group pitches.
+// Header-only; frozen by the M12 contract (Docs/Decisions/0015-m12-decisions.md), M56's and M72's additions reviewed. No
+// miniaudio type appears here or in any other public audio header (§3 rule 3).
 
 namespace Engine {
 
@@ -31,6 +32,11 @@ namespace Engine {
 	inline constexpr float MinAudioDistance = 0.01f;
 	// The smallest playback pitch, a multiplier of the clip's speed (AudioSource Pitch).
 	inline constexpr float MinAudioPitch = 0.01f;
+	// M72 (Docs/Decisions/0096-m72-sound-through-walls-and-group-pitch.md decision 3A): the largest pitch a voice plays at, its
+	// own pitch times its group's (AudioEngine.h "Group pitch"), and the largest group pitch. miniaudio turns a voice's
+	// resampling ratio into a 32-bit fixed-point rate, which this bound keeps in range (AudioEngine.h "Pitch and Doppler
+	// bounds").
+	inline constexpr float MaxAudioPitch = 16.0f;
 
 	// Registry enum "Attenuation" (§5.3, §10.2): how a spatial sound's volume falls off with distance. Moved here from
 	// Scene/Components/AudioSourceComponent.h by the M12 contract, so the ECS-agnostic engine and the component share one
@@ -150,21 +156,25 @@ namespace Engine {
 	};
 
 	// The session's mix (§10.2; M28's mix with M56's effects): each group's linear volume (finite, >= 0), filter and reverb
-	// send (finite, 0 to 1: how much of the group reaches the reverb), indexed by std::to_underlying(group).
+	// send (finite, 0 to 1: how much of the group reaches the reverb), indexed by std::to_underlying(group). M72 (ADR 0096
+	// decision 3A) appends each group's pitch (finite, MinAudioPitch to MaxAudioPitch; 1 unless set, so a mix built
+	// without it keeps every group at its clips' speed): a multiplier of every voice of the group (AudioEngine.h "Group
+	// pitch").
 	struct AudioMix
 	{
 		std::array<float, AudioGroupCount> Volumes{};
 		std::array<AudioFilterSettings, AudioGroupCount> Filters{};
 		std::array<float, AudioGroupCount> Sends{};
+		std::array<float, AudioGroupCount> Pitches{ 1.0f, 1.0f, 1.0f, 1.0f };
 
 		bool operator==(const AudioMix&) const = default;
 	};
 
-	// The engine's mix at creation and a session's at its start: every volume 1, every filter off, and the sends Music 0,
-	// Sfx 1, Ui 0, Ambience 1 (the world's sounds echo, music and the interface stay dry).
+	// The engine's mix at creation and a session's at its start: every volume 1, every filter off, the sends Music 0, Sfx 1,
+	// Ui 0, Ambience 1 (the world's sounds echo, music and the interface stay dry), and every pitch 1.
 	[[nodiscard]] constexpr AudioMix MakeDefaultAudioMix()
 	{
-		return AudioMix{ .Volumes = { 1.0f, 1.0f, 1.0f, 1.0f }, .Filters = {}, .Sends = { 0.0f, 1.0f, 0.0f, 1.0f } };
+		return AudioMix{ .Volumes = { 1.0f, 1.0f, 1.0f, 1.0f }, .Filters = {}, .Sends = { 0.0f, 1.0f, 0.0f, 1.0f }, .Pitches = { 1.0f, 1.0f, 1.0f, 1.0f } };
 	}
 
 }

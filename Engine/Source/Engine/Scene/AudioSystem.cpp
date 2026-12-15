@@ -860,7 +860,26 @@ namespace Engine {
 		return runtime != nullptr && !runtime->Paused && state.Audio->IsVoiceAlive(runtime->Voice);
 	}
 
-	Result<AudioVoiceHandle> AudioSystem::PlayOneShot(AssetHandle clip, const std::optional<glm::vec3>& position, float volume, AudioGroup group)
+	Status ValidateAudioOneShotOptions(const AudioOneShotOptions& options)
+	{
+		if (options.Pitch.has_value() && (!std::isfinite(*options.Pitch) || *options.Pitch < MinAudioPitch))
+			return MakeError(ErrorCode::InvalidArgument, "the one-shot's pitch must be finite and at least {}, got {}", MinAudioPitch, *options.Pitch);
+		const std::array<std::pair<std::string_view, float>, 2> cutoffs{ { { "low-pass", options.Filter.LowPass }, { "high-pass", options.Filter.HighPass } } };
+		for (const auto& [name, cutoff] : cutoffs)
+		{
+			if (!std::isfinite(cutoff) || (cutoff != 0.0f && (cutoff < MinAudioFilterHz || cutoff > MaxAudioFilterHz)))
+			{
+				return MakeError(ErrorCode::InvalidArgument, "the one-shot's {} cutoff must be 0 (off) or {} to {} Hz, got {}", name, MinAudioFilterHz,
+					MaxAudioFilterHz, cutoff);
+			}
+		}
+		if (!std::isfinite(options.Send) || options.Send < 0.0f || options.Send > MaxAudioReverbSend)
+			return MakeError(ErrorCode::InvalidArgument, "the one-shot's reverb send must be 0 to {}, got {}", MaxAudioReverbSend, options.Send);
+		return {};
+	}
+
+	Result<AudioVoiceHandle> AudioSystem::PlayOneShot(AssetHandle clip, const std::optional<glm::vec3>& position, float volume, AudioGroup group,
+		const AudioOneShotOptions& options)
 	{
 		State& state = *m_State;
 		if (!clip.IsValid())
@@ -871,6 +890,7 @@ namespace Engine {
 			return MakeError(ErrorCode::InvalidArgument, "the one-shot's position must be finite");
 		if (!Utils::IsValidAudioGroup(group))
 			return MakeError(ErrorCode::InvalidArgument, "unknown audio group {}", std::to_underlying(group));
+		ENGINE_TRY(ValidateAudioOneShotOptions(options));
 		// A request costs a voice start (and usually a steal) whatever its outcome, so every admitted one counts.
 		if (state.OneShotRequests >= MaxAudioOneShotsPerFrame)
 			return MakeError(ErrorCode::InvalidState, "at most {} one-shots start per frame; this frame's further requests are refused", MaxAudioOneShotsPerFrame);
@@ -882,6 +902,10 @@ namespace Engine {
 		description.Settings.Group = group;
 		description.Settings.Volume = volume;
 		description.Settings.Spatial = position.has_value();
+		// M72 (decision 3C): the options' pitch, filter and send.
+		description.Settings.Pitch = options.Pitch.value_or(1.0f);
+		description.Settings.Filter = options.Filter;
+		description.Settings.ReverbSend = options.Send;
 		if (position.has_value())
 			description.Transform.Position = *position;
 		// M40 (decision 13): a one-shot's priority follows its group, as a source's does.
@@ -933,6 +957,23 @@ namespace Engine {
 	float AudioSystem::GetGroupSend(AudioGroup group) const
 	{
 		return Utils::IsValidAudioGroup(group) ? m_State->Audio->GetGroupSend(group) : 0.0f;
+	}
+
+	Status AudioSystem::SetGroupPitch(AudioGroup group, float pitch, double seconds)
+	{
+		if (!Utils::IsValidAudioGroup(group))
+			return MakeError(ErrorCode::InvalidArgument, "unknown audio group {}", std::to_underlying(group));
+		if (!std::isfinite(seconds) || seconds < 0.0)
+			return MakeError(ErrorCode::InvalidArgument, "the {} pitch's ramp must be finite and at least 0 seconds, got {}", AudioGroupToString(group), seconds);
+		const double frames = std::floor(seconds * static_cast<double>(AudioSampleRate) + 0.5);
+		if (frames > static_cast<double>(AudioEngine::MaxFadeFrames))
+			return MakeError(ErrorCode::InvalidArgument, "the {} pitch's ramp of {} seconds is too long", AudioGroupToString(group), seconds);
+		return m_State->Audio->SetGroupPitch(group, pitch, static_cast<uint64_t>(frames));
+	}
+
+	float AudioSystem::GetGroupPitch(AudioGroup group) const
+	{
+		return Utils::IsValidAudioGroup(group) ? m_State->Audio->GetGroupPitch(group) : 1.0f;
 	}
 
 	const AudioReverbBlend& AudioSystem::GetReverb() const

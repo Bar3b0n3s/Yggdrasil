@@ -26,7 +26,9 @@ namespace Engine {
 	// Audio.PlayMusic's request: `Clip` (valid) at `Volume` (linear, finite, 0 to 1, kept as asked: only the engine's level is
 	// a float; louder music raises the Music group's volume), reached over `FadeSeconds` (finite, 0 to
 	// MaxMusicFadeSeconds; 0 at once), looping or played once, after `Intro`, a clip played once before it (null for none;
-	// see "Voices").
+	// see "Voices"), at `Pitch` (M72, Docs/Decisions/0096-m72-sound-through-walls-and-group-pitch.md decision 3C: a
+	// multiplier of the clip's speed, finite, MinAudioPitch to MaxAudioPitch, kept as asked; the Music group's pitch
+	// multiplies it).
 	struct MusicRequest
 	{
 		AssetHandle Clip{};
@@ -34,6 +36,7 @@ namespace Engine {
 		double FadeSeconds = 0.0;
 		bool Loop = true;
 		AssetHandle Intro{};
+		double Pitch = 1.0;
 	};
 
 	// Audio.GetMusic: the session's current request, as scripts asked for it (never the voice's progress).
@@ -43,6 +46,7 @@ namespace Engine {
 		double Volume = 1.0;
 		bool Loop = true;
 		AssetHandle Intro{};
+		double Pitch = 1.0; // M72
 
 		bool operator==(const MusicState&) const = default;
 	};
@@ -88,7 +92,8 @@ namespace Engine {
 	// restarting it: its level fades from where it is to Volume (which also ducks) and Loop is applied. Play with another clip
 	// crossfades: the current voice fades from its level to 0 over FadeSeconds and is released at the fade's end (at once for
 	// 0), while the new clip's voice fades in; a voice of the new clip that is still fading out is reclaimed and fades back up
-	// to Volume instead of a new one starting. Play of the current request's clip whose voice ended (a clip played once) or
+	// to Volume instead of a new one starting. M72: a voice that starts plays at the request's Pitch, a kept or reclaimed
+	// voice takes it at once (ramps are the Music group's pitch, Audio.SetGroupPitch), and a voice fading out keeps its own. Play of the current request's clip whose voice ended (a clip played once) or
 	// could not start starts it again. A voice that starts with an Intro plays the intro once, then the clip from the first
 	// frame after the intro's last (an engine chained voice, AudioEngine.h "Chained voices"), Loop looping the clip; the
 	// intro matters only when a voice starts, and a missing intro or clip (a placeholder) plays the clip, or its placeholder,
@@ -152,8 +157,8 @@ namespace Engine {
 	};
 
 	// Audio.PlayMusic's and Audio.StopMusic's checks: InvalidArgument for a null clip, a Volume that is not finite or outside 0
-	// to 1,
-	// or a fade (`fadeSeconds`, MusicRequest::FadeSeconds) that is not finite or outside 0 to MaxMusicFadeSeconds. Pure.
+	// to 1, a Pitch that is not finite or outside MinAudioPitch to MaxAudioPitch (M72), or a fade (`fadeSeconds`,
+	// MusicRequest::FadeSeconds) that is not finite or outside 0 to MaxMusicFadeSeconds. Pure.
 	[[nodiscard]] Status ValidateMusicRequest(const MusicRequest& request);
 	[[nodiscard]] Status ValidateMusicFade(double fadeSeconds);
 

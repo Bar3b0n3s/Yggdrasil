@@ -144,6 +144,16 @@ All modes; Runtime|Test; pure/read.
 
 Argument 1: AudioGroup.
 
+### Audio.GetGroupPitch
+
+`(group: AudioGroup) -> number`
+
+Read the pitch the session's group goes to, as scripts last asked for it (never a ramp's progress, so it reads the same in every run); 1, the default mix, in a play session without audio.
+
+All modes; Runtime|Test; pure/read.
+
+Argument 1: AudioGroup.
+
 ### Audio.GetGroupSend
 
 `(group: AudioGroup) -> number`
@@ -168,7 +178,7 @@ Argument 1: AudioGroup.
 
 `() -> MusicState?`
 
-Returns the session's music as scripts last asked for it with Audio.PlayMusic (its clip, intro, Volume and Loop), or nil before the first PlayMusic and after StopMusic. It never reports the voice's progress, so it reads the same in live play, lockstep, test runs and replays, with or without audio. Raises "audio is unavailable" outside a play session.
+Returns the session's music as scripts last asked for it with Audio.PlayMusic (its clip, intro, Volume, Loop and Pitch), or nil before the first PlayMusic and after StopMusic. It never reports the voice's progress, so it reads the same in live play, lockstep, test runs and replays, with or without audio. Raises "audio is unavailable" outside a play session.
 
 All modes; Runtime|Test; pure/read.
 
@@ -182,9 +192,9 @@ All modes; Runtime|Test; mutates.
 
 ### Audio.PlayOneShot
 
-`(clip: AssetRef, position: vector?, volume: number?, group: AudioGroup?) -> ()`
+`(clip: AssetRef, position: vector?, volume: number?, group: AudioGroup?, options: OneShotOptions?) -> ()`
 
-Play a non-spatial one-shot when position is nil, otherwise spatial; volume defaults 1 and group Sfx. At most 1024 one-shots start per frame; a later call in the frame raises an error. A play session without audio (a test run's discovery of its suites) checks the call and plays nothing.
+Play a non-spatial one-shot when position is nil, otherwise spatial; volume defaults 1 and group Sfx; options sets its pitch, filter and reverb send (the bell's last stroke slow and low: {Pitch = 0.5}). At most 1024 one-shots start per frame; a later call in the frame raises an error. Raises for an unknown option or one out of range. A play session without audio (a test run's discovery of its suites) checks the call and plays nothing.
 
 All modes; Runtime|Test; mutates.
 
@@ -195,6 +205,16 @@ Argument 4: AudioGroup (optional); default Sfx.
 `(group: AudioGroup, filter: AudioFilterOptions) -> ()`
 
 Filter the session's group, its reverb send included: a low-pass (LowPass, Hz) and a high-pass (HighPass, Hz), each off when nil or 0, reached over filter.Seconds (default 0, at once): the world under water or behind a pause menu (Time.PauseWorld("Finish") with a low-pass on Sfx and Ambience). The mix is the session's: it holds through Scene.Load and Scene.Reload, every session starts with every filter off, and the prior mix is restored when the audio system stops. Raises for an unknown key or a value out of range; a play session without audio checks the call and ignores it.
+
+All modes; Runtime|Test; mutates.
+
+Argument 1: AudioGroup.
+
+### Audio.SetGroupPitch
+
+`(group: AudioGroup, pitch: number, seconds: number?) -> ()`
+
+Set the session group's pitch, a multiplier of every voice of the group (0.01 to 16; a voice plays at its own pitch times its group's, at most 16), reached linearly over seconds (0 to 60; default 0, at once): every group sinking to a quarter over three seconds as the world winds down, beside Time.SetTimeScale, which never moves audio by itself. A pitch never reaches 0: hold the voices that must fall silent with Time.PauseWorld. The mix is the session's, as SetGroupFilter's: it holds through Scene.Load and Scene.Reload, a ramp in progress included, every session starts at 1, and the prior mix is restored when the audio system stops. Ramps follow the mixed frames: simulation time in lockstep, test runs and replays. Raises for a value out of range; a play session without audio checks the call and ignores it.
 
 All modes; Runtime|Test; mutates.
 
@@ -11488,15 +11508,15 @@ A rebinding of Input.SetBindings: the InputBindings members to replace, each lis
 
 ## MusicOptions
 
-`{Volume: number?, FadeSeconds: number?, Loop: boolean?, Intro: AssetRef?}`
+`{Volume: number?, FadeSeconds: number?, Loop: boolean?, Intro: AssetRef?, Pitch: number?}`
 
-Audio.PlayMusic's options: Volume, the music's linear level (0 to 1; default 1; louder music raises the Music group with SetGroupVolume); FadeSeconds, the fade to it (0 to 60; default 0, at once); Loop (default true), which loops the clip after its intro; Intro, a clip played once before the clip, which follows it from the first frame after its last (both of one sample rate, channel count and sample format: two sound effects or two imported files). No other key is accepted.
+Audio.PlayMusic's options: Volume, the music's linear level (0 to 1; default 1; louder music raises the Music group with SetGroupVolume); FadeSeconds, the fade to it (0 to 60; default 0, at once); Loop (default true), which loops the clip after its intro; Intro, a clip played once before the clip, which follows it from the first frame after its last (both of one sample rate, channel count and sample format: two sound effects or two imported files); Pitch, a multiplier of the clip's speed (0.01 to 16; default 1): a voice that starts plays at it and the music already playing takes it at once, while a voice fading out keeps its own (ramp the Music group with SetGroupPitch to slide it). No other key is accepted.
 
 ## MusicState
 
-`{Clip: AssetRef, Intro: AssetRef?, Volume: number, Loop: boolean}`
+`{Clip: AssetRef, Intro: AssetRef?, Volume: number, Loop: boolean, Pitch: number}`
 
-The session's music as scripts last asked for it with Audio.PlayMusic: its clip, intro, Volume and Loop.
+The session's music as scripts last asked for it with Audio.PlayMusic: its clip, intro, Volume, Loop and Pitch.
 
 ## NavigationAgentType
 
@@ -11521,6 +11541,12 @@ A navigation query's options: MinY leaves out every polygon of the surface that 
 `{Clear: boolean, Point: vector, Normal: vector, Fraction: number}`
 
 A walk along the navigation surface: Clear when nothing blocks it, Point where it ends on the surface, the blocking edge's horizontal Normal (pointing back along the walk; zero when Clear) and the Fraction of the way it got in XZ.
+
+## OneShotOptions
+
+`{Pitch: number?, LowPass: number?, HighPass: number?, Send: number?}`
+
+Audio.PlayOneShot's options: Pitch, a multiplier of the clip's speed (at least 0.01; default 1; played at most 16 times its group's pitch, as an AudioSource's Pitch); LowPass and HighPass, the one-shot's own filter cutoffs in Hz (10 to 20000; nil or 0 is off); Send, its reverb send, a multiplier of its group's (0 to 4; default 1). No other key is accepted.
 
 ## PerformanceStats
 
@@ -11572,9 +11598,9 @@ Stereo RMS and absolute peak of the requested simulation sample interval.
 
 ## TestAudioSource
 
-`{Voice: string, CursorFrames: number, LengthFrames: number, StartFrame: number, LowPass: number, HighPass: number, Send: number}`
+`{Voice: string, CursorFrames: number, LengthFrames: number, StartFrame: number, LowPass: number, HighPass: number, Send: number, Pitch: number}`
 
-An AudioSource's voice now: its engine handle as 16 hexadecimal digits, its position and length and the frame it started at, in its clip's frames, and its filter's cutoffs (Hz, 0 off) and reverb send.
+An AudioSource's voice now: its engine handle as 16 hexadecimal digits, its position and length and the frame it started at, in its clip's frames, its filter's cutoffs (Hz, 0 off) and reverb send, and the pitch it plays at (its own times its group's, Audio.SetGroupPitch's ramp included).
 
 ## TestCaseOptions
 

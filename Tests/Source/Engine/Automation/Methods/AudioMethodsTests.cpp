@@ -194,6 +194,38 @@ namespace Engine {
 			CHECK((*stopped)["groups"][3]["lowPass"] == 0.0);
 		}
 
+		// M72 (Docs/Decisions/0096-m72-sound-through-walls-and-group-pitch.md decision 3J).
+		TEST_CASE("AudioMethods: audio.stats reports each group's pitch and each voice's effective pitch")
+		{
+			Test::AutomationFixture fixture("AudioStatsPitch", true, TestAudio);
+			CreateSpeaker(fixture, "Speaker", true);
+			REQUIRE(fixture.Call("entity.update", Json{ { "entity", "/Speaker" }, { "components", { { "AudioSource", { { "Pitch", 1.5 } } } } } }).has_value());
+			REQUIRE(fixture.Call("play.start", Json{ { "lockstep", true } }).has_value());
+			const Json pitch = { { "context", "play" }, { "code", "Audio.SetGroupPitch(\"Sfx\", 0.5); Audio.SetGroupPitch(\"Ambience\", 0.25, 3)" } };
+			REQUIRE(fixture.Call("script.eval", pitch).has_value());
+			REQUIRE(fixture.Call("play.step", Json{ { "ticks", 1 } }).has_value());
+			const Result<Json> stats = fixture.Call("audio.stats", Json::object());
+			REQUIRE_MESSAGE(stats.has_value(), stats.error().ToString());
+			const Json& groups = (*stats)["groups"];
+			REQUIRE(groups.size() == 4);
+			CHECK(groups[0]["pitch"] == 1.0);
+			CHECK(groups[1]["pitch"] == 0.5);
+			CHECK(groups[2]["pitch"] == 1.0);
+			// The request, never the ramp's progress.
+			CHECK(groups[3]["pitch"] == 0.25);
+			REQUIRE((*stats)["voiceCount"] == 1);
+			const Json& voice = (*stats)["voices"][0];
+			CHECK(voice["pitch"] == 1.5);
+			CHECK(voice["effectivePitch"] == 0.75);
+
+			// The session's end restores the editor's pitches.
+			REQUIRE(fixture.Call("play.stop", Json::object()).has_value());
+			const Result<Json> stopped = fixture.Call("audio.stats", Json::object());
+			REQUIRE(stopped.has_value());
+			CHECK((*stopped)["groups"][1]["pitch"] == 1.0);
+			CHECK((*stopped)["groups"][3]["pitch"] == 1.0);
+		}
+
 		TEST_CASE("AudioMethods: audio.stats reports an asset-browser preview without an entity")
 		{
 			Test::AutomationFixture fixture("AudioStatsPreview", true, TestAudio);

@@ -12,6 +12,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <initializer_list>
 #include <limits>
 #include <optional>
@@ -116,11 +117,14 @@ namespace Engine {
 		// The fixed capture of "voices without effects mix exactly as before effects existed": four voices in three groups
 		// (a looping stream with a fade, a pitched spatial voice, a looping 22,050 Hz PCM voice paused and resumed, a quiet
 		// interface voice stopped half-way), group and master volumes, a moved and re-set voice, pulled in tick-sized and odd
-		// pulls. W56.1 recorded its digest on the base (main de62c070) before any effect existed.
-		std::vector<float> CaptureEffectFreeMix()
+		// pulls. W56.1 recorded its digest on the base (main de62c070) before any effect existed. M72: `prepare` acts on the
+		// engine before its clips and voices (group pitches that end at 1).
+		std::vector<float> CaptureEffectFreeMix(const std::function<void(AudioEngine&)>& prepare = {})
 		{
 			VirtualFileSystem vfs;
 			const EffectsTestEngine engine = CreateEffectsEngine(vfs);
+			if (prepare)
+				prepare(*engine);
 			const AudioClipHandle music = RegisterWavClip(*engine, "00000000000000b1", MakeEffectsTone(220.0, 3.0, 44100, 2, 0.4), true);
 			const AudioClipHandle step = RegisterWavClip(*engine, "00000000000000b2", MakeEffectsTone(660.0, 2.0));
 			const AudioClipHandle hum = RegisterPcmClip(*engine, "00000000000000b3", MakeEffectsTone(110.0, 0.5, 22050, 1, 0.3));
@@ -802,6 +806,301 @@ namespace Engine {
 			CHECK(ErrorCodeOf(engine->SetVoiceSettings(last, { .Filter = { .HighPass = 30000.0f } })) == ErrorCode::InvalidArgument);
 			CHECK(ErrorCodeOf(engine->SetVoiceSettings(last, { .ReverbSend = nan })) == ErrorCode::InvalidArgument);
 			CHECK(engine->GetVoices().size() == 1);
+		}
+
+		// --- M72 (Docs/Decisions/0096-m72-sound-through-walls-and-group-pitch.md decisions 3A and 3B) -----------------------
+
+		TEST_CASE("AudioEngine: a group's pitch ramps linearly over the frames its setter names and multiplies every voice of the group")
+		{
+			VirtualFileSystem vfs;
+			const EffectsTestEngine engine = CreateEffectsEngine(vfs);
+			const AudioClipHandle clip = RegisterWavClip(*engine, "00000000000000d1", MakeEffectsTone(220.0, 10.0));
+			const AudioVoiceHandle plain = PlayEffectsVoice(*engine, { .Clip = clip, .Settings = { .Loop = true } });
+			const AudioVoiceHandle fast = PlayEffectsVoice(*engine, { .Clip = clip, .Settings = { .Pitch = 1.5f, .Loop = true } });
+			const AudioVoiceHandle music = PlayEffectsVoice(*engine, { .Clip = clip, .Settings = { .Group = AudioGroup::Music, .Loop = true } });
+			const auto cursor = [&engine](AudioVoiceHandle voice)
+			{
+				return static_cast<double>(engine->GetVoiceInfo(voice)->CursorFrames);
+			};
+			const double plainStart = cursor(plain);
+			const double fastStart = cursor(fast);
+			const double musicStart = cursor(music);
+			// The Sfx group to a quarter over one second, pulled a tick at a time: each chunk of a pull (at most 480 frames)
+			// plays at the ramp's pitch at its first frame.
+			REQUIRE(engine->SetGroupPitch(AudioGroup::Sfx, 0.25f, 48000).has_value());
+			CHECK(engine->GetGroupPitch(AudioGroup::Sfx) == 0.25f);
+			double expected = 0.0;
+			uint64_t pulled = 0;
+			for (int tick = 0; tick < 75; ++tick)
+			{
+				for (uint64_t chunk : { 480ull, 320ull })
+				{
+					const double pitch = 1.0 + (0.25 - 1.0) * static_cast<double>(std::min<uint64_t>(pulled, 48000)) / 48000.0;
+					expected += static_cast<double>(chunk) * pitch;
+					pulled += chunk;
+				}
+				PullFresh(*engine, 800);
+				if (tick == 29)
+				{
+					// Mid-ramp: the voices' pitches are their own times the group's, at the last chunk's first frame.
+					const double group = 1.0 - 0.75 * (23680.0 / 48000.0);
+					CHECK(engine->GetVoiceInfo(plain)->EffectivePitch == doctest::Approx(group).epsilon(1.0e-6));
+					CHECK(engine->GetVoiceInfo(fast)->EffectivePitch == doctest::Approx(1.5 * group).epsilon(1.0e-6));
+					CHECK(engine->GetVoiceInfo(music)->EffectivePitch == 1.0f);
+				}
+			}
+			// A source's cursor advance over the pulled frames is the frames times its pitch times the group's, within a chunk's
+			// step: a pitch reaching the voice at most a chunk (480 frames) late moves it by at most 480 x the ramp's span x
+			// its own pitch (the resampler's read-ahead lags it by a few frames).
+			const double chunkStep = 480.0 * (1.0 - 0.25);
+			CHECK(std::abs(cursor(plain) - plainStart - expected) <= chunkStep);
+			CHECK(std::abs(cursor(fast) - fastStart - 1.5 * expected) <= 1.5 * chunkStep);
+			CHECK(cursor(music) - musicStart == doctest::Approx(60000.0).epsilon(0.0002));
+			// The ramp ends exactly at its target.
+			CHECK(engine->GetVoiceInfo(plain)->EffectivePitch == 0.25f);
+			CHECK(engine->GetVoiceInfo(fast)->EffectivePitch == 0.375f);
+			CHECK(engine->GetVoiceInfo(plain)->Settings.Pitch == 1.0f);
+		}
+
+		TEST_CASE("AudioEngine: a voice plays at its pitch times its group's, between MinAudioPitch and MaxAudioPitch")
+		{
+			VirtualFileSystem vfs;
+			const EffectsTestEngine engine = CreateEffectsEngine(vfs);
+			const AudioClipHandle clip = RegisterWavClip(*engine, "00000000000000d2", MakeEffectsTone(220.0, 4.0));
+			REQUIRE(engine->SetGroupPitch(AudioGroup::Sfx, 4.0f, 0).has_value());
+			REQUIRE(engine->SetGroupPitch(AudioGroup::Ui, MinAudioPitch, 0).has_value());
+			REQUIRE(engine->SetGroupPitch(AudioGroup::Music, 2.0f, 0).has_value());
+			// 8 x 4 plays at 16, reported as asked; 0.5 x 0.01 plays at MinAudioPitch.
+			const AudioVoiceHandle high = PlayEffectsVoice(*engine, { .Clip = clip, .Settings = { .Pitch = 8.0f, .Loop = true } });
+			CHECK(engine->GetVoiceInfo(high)->Settings.Pitch == 8.0f);
+			CHECK(engine->GetVoiceInfo(high)->EffectivePitch == MaxAudioPitch);
+			const AudioVoiceHandle low = PlayEffectsVoice(*engine, { .Clip = clip, .Settings = { .Group = AudioGroup::Ui, .Pitch = 0.5f, .Loop = true } });
+			CHECK(engine->GetVoiceInfo(low)->EffectivePitch == MinAudioPitch);
+			// A chained voice (an intro and its loop) plays at its pitch times its group's, the intro and the loop alike.
+			const AudioClipHandle intro = RegisterWavClip(*engine, "00000000000000d3", MakeEffectsTone(330.0, 0.5));
+			const AudioClipHandle loop = RegisterWavClip(*engine, "00000000000000d4", MakeEffectsTone(440.0, 2.0));
+			const AudioVoiceHandle chained = PlayEffectsVoice(*engine,
+				{ .Clip = intro, .Settings = { .Group = AudioGroup::Music, .Pitch = 0.75f, .Loop = true }, .Next = loop });
+			CHECK(engine->GetVoiceInfo(chained)->EffectivePitch == 1.5f);
+			PullFresh(*engine, 9600);
+			const AudioVoiceInfo inIntro = *engine->GetVoiceInfo(chained);
+			CHECK_FALSE(inIntro.InNext);
+			CHECK(static_cast<double>(inIntro.CursorFrames) == doctest::Approx(14400.0).epsilon(0.001));
+			PullFresh(*engine, 9600);
+			const AudioVoiceInfo inLoop = *engine->GetVoiceInfo(chained);
+			CHECK(inLoop.InNext);
+			// 28,800 frames of the chain: the intro's 24,000, then 4,800 of the loop.
+			CHECK(static_cast<double>(inLoop.CursorFrames) == doctest::Approx(4800.0).epsilon(0.005));
+			CHECK(inLoop.EffectivePitch == 1.5f);
+			// A voice moved to another group takes that group's pitch at once.
+			REQUIRE(engine->SetVoiceSettings(high, { .Group = AudioGroup::Music, .Pitch = 8.0f, .Loop = true }).has_value());
+			CHECK(engine->GetVoiceInfo(high)->EffectivePitch == MaxAudioPitch);
+			REQUIRE(engine->SetVoiceSettings(high, { .Group = AudioGroup::Ambience, .Pitch = 3.0f, .Loop = true }).has_value());
+			CHECK(engine->GetVoiceInfo(high)->EffectivePitch == 3.0f);
+		}
+
+		TEST_CASE("AudioEngine: a group at pitch 1 mixes bit for bit as before group pitch, and a group pitch ramp's capture is bit-identical across runs")
+		{
+			// Groups set to 1, and a group without voices pitched: the effect-free mix's digest, recorded before group pitch
+			// existed (W56.1, main de62c070), is unchanged.
+			const std::vector<float> atOne = CaptureEffectFreeMix([](AudioEngine& engine)
+			{
+				for (const AudioGroup group : { AudioGroup::Music, AudioGroup::Sfx, AudioGroup::Ui })
+					REQUIRE(engine.SetGroupPitch(group, 1.0f, 0).has_value());
+				REQUIRE(engine.SetGroupPitch(AudioGroup::Ambience, 0.5f, 4800).has_value());
+			});
+			CHECK(DigestSamples(atOne) == 0x18ae6f35196215f7ull);
+			// Every group ramped down and back to 1 (over frame counts that no chunk divides), before the voices start: the
+			// ramps end exactly at 1, so the voices mix as before.
+			const std::vector<float> returned = CaptureEffectFreeMix([](AudioEngine& engine)
+			{
+				for (const AudioGroup group : { AudioGroup::Music, AudioGroup::Sfx, AudioGroup::Ui, AudioGroup::Ambience })
+					REQUIRE(engine.SetGroupPitch(group, 0.37f, 4801).has_value());
+				PullFresh(engine, 5000);
+				for (const AudioGroup group : { AudioGroup::Music, AudioGroup::Sfx, AudioGroup::Ui, AudioGroup::Ambience })
+					REQUIRE(engine.SetGroupPitch(group, 1.0f, 7333).has_value());
+				PullFresh(engine, 8000);
+			});
+			CHECK(DigestSamples(returned) == 0x18ae6f35196215f7ull);
+
+			// A ramp under voices, pulled in tick-sized and odd pulls, is the same capture in every run.
+			const auto ramped = []()
+			{
+				VirtualFileSystem vfs;
+				const EffectsTestEngine engine = CreateEffectsEngine(vfs);
+				const AudioClipHandle music = RegisterWavClip(*engine, "00000000000000d5", MakeEffectsTone(220.0, 3.0, 44100, 2, 0.4), true);
+				const AudioClipHandle hum = RegisterPcmClip(*engine, "00000000000000d6", MakeEffectsTone(110.0, 0.5, 22050, 1, 0.3));
+				PlayEffectsVoice(*engine, { .Clip = music, .Settings = { .Group = AudioGroup::Music, .Volume = 0.6f, .Loop = true } });
+				PlayEffectsVoice(*engine, { .Clip = hum, .Settings = { .Group = AudioGroup::Ambience, .Pitch = 1.3f, .Loop = true } });
+				REQUIRE(engine->SetGroupPitch(AudioGroup::Music, 0.25f, 3 * 48000).has_value());
+				REQUIRE(engine->SetGroupPitch(AudioGroup::Ambience, 0.5f, 47999).has_value());
+				std::vector<float> capture;
+				for (int tick = 0; tick < 100; ++tick)
+					PullInto(*engine, 800, capture);
+				PullInto(*engine, 4321, capture);
+				REQUIRE(engine->SetGroupPitch(AudioGroup::Ambience, 2.0f, 333).has_value());
+				for (int tick = 0; tick < 100; ++tick)
+					PullInto(*engine, 777, capture);
+				return capture;
+			};
+			const std::vector<float> first = ramped();
+			CHECK(MeasureLeftRms(first, 0) > 0.01f);
+			CHECK(first == ramped());
+		}
+
+		TEST_CASE("AudioEngine: SetMix sets every group's pitch at once and GetMix returns the targets")
+		{
+			VirtualFileSystem vfs;
+			const EffectsTestEngine engine = CreateEffectsEngine(vfs);
+			CHECK(engine->GetMix().Pitches == MakeDefaultAudioMix().Pitches);
+			const AudioClipHandle clip = RegisterWavClip(*engine, "00000000000000d7", MakeEffectsTone(220.0, 2.0));
+			const AudioVoiceHandle voice = PlayEffectsVoice(*engine, { .Clip = clip, .Settings = { .Loop = true } });
+			REQUIRE(engine->SetGroupPitch(AudioGroup::Sfx, 0.5f, 48000).has_value());
+			PullFresh(*engine, 9600);
+			// GetMix reports the targets, never a ramp's progress.
+			AudioMix mix = engine->GetMix();
+			CHECK(mix.Pitches[std::to_underlying(AudioGroup::Sfx)] == 0.5f);
+			CHECK(engine->GetVoiceInfo(voice)->EffectivePitch > 0.5f);
+			// SetMix takes every pitch at once, ending the ramp: the next chunk plays at it.
+			mix.Pitches = { 2.0f, 3.0f, 0.5f, 0.25f };
+			REQUIRE(engine->SetMix(mix).has_value());
+			CHECK(engine->GetMix().Pitches == mix.Pitches);
+			PullFresh(*engine, 480);
+			CHECK(engine->GetVoiceInfo(voice)->EffectivePitch == 3.0f);
+			PullFresh(*engine, 48000);
+			CHECK(engine->GetVoiceInfo(voice)->EffectivePitch == 3.0f);
+			// A pitch out of range refuses the whole mix before any of it applies.
+			for (const float pitch : { 0.0f, MinAudioPitch * 0.5f, MaxAudioPitch * 1.5f, std::numeric_limits<float>::quiet_NaN() })
+			{
+				AudioMix bad = MakeDefaultAudioMix();
+				bad.Volumes[0] = 0.25f;
+				bad.Pitches[std::to_underlying(AudioGroup::Ambience)] = pitch;
+				CHECK(ErrorCodeOf(engine->SetMix(bad)) == ErrorCode::InvalidArgument);
+			}
+			CHECK(engine->GetMix() == mix);
+			// The default mix: every group at 1.
+			REQUIRE(engine->SetMix(MakeDefaultAudioMix()).has_value());
+			PullFresh(*engine, 480);
+			CHECK(engine->GetVoiceInfo(voice)->EffectivePitch == 1.0f);
+		}
+
+		TEST_CASE("AudioEngine: SetGroupPitch refuses an unknown group, a pitch outside MinAudioPitch to MaxAudioPitch and a ramp beyond MaxFadeFrames")
+		{
+			VirtualFileSystem vfs;
+			const EffectsTestEngine engine = CreateEffectsEngine(vfs);
+			const float nan = std::numeric_limits<float>::quiet_NaN();
+			const float infinity = std::numeric_limits<float>::infinity();
+			CHECK(ErrorCodeOf(engine->SetGroupPitch(static_cast<AudioGroup>(AudioGroupCount), 1.0f, 0)) == ErrorCode::InvalidArgument);
+			for (const float pitch : { 0.0f, -1.0f, MinAudioPitch * 0.99f, MaxAudioPitch * 1.01f, nan, infinity })
+				CHECK(ErrorCodeOf(engine->SetGroupPitch(AudioGroup::Sfx, pitch, 0)) == ErrorCode::InvalidArgument);
+			CHECK(ErrorCodeOf(engine->SetGroupPitch(AudioGroup::Sfx, 0.5f, AudioEngine::MaxFadeFrames + 1)) == ErrorCode::InvalidArgument);
+			CHECK(engine->GetGroupPitch(AudioGroup::Sfx) == 1.0f);
+			// The bounds themselves, and the longest ramp, are accepted.
+			CHECK(engine->SetGroupPitch(AudioGroup::Sfx, MinAudioPitch, 0).has_value());
+			CHECK(engine->SetGroupPitch(AudioGroup::Ui, MaxAudioPitch, AudioEngine::MaxFadeFrames).has_value());
+			CHECK(engine->GetGroupPitch(AudioGroup::Sfx) == MinAudioPitch);
+			CHECK(engine->GetGroupPitch(AudioGroup::Ui) == MaxAudioPitch);
+		}
+
+		TEST_CASE("AudioEngine: while the device reads, a group pitch ramp steps at each Update by the frames it read")
+		{
+			VirtualFileSystem vfs;
+			const EffectsTestEngine engine = CreateEffectsEngine(vfs, AudioDeviceKind::Null);
+			REQUIRE(engine->GetTimeSource() == AudioTimeSource::Device);
+			const AudioClipHandle clip = RegisterWavClip(*engine, "00000000000000d8", MakeEffectsTone(220.0, 1.0));
+			const AudioVoiceHandle voice = PlayEffectsVoice(*engine, { .Clip = clip, .Settings = { .Pitch = 2.0f, .Loop = true } });
+			// The ramp counts the device's frames from the call: its mark lies between these two reads.
+			const uint64_t markLow = engine->GetStats().DeviceReadFrames;
+			REQUIRE(engine->SetGroupPitch(AudioGroup::Sfx, 0.5f, 48000).has_value());
+			const uint64_t markHigh = engine->GetStats().DeviceReadFrames;
+			const auto groupPitch = [](uint64_t frames)
+			{
+				return 1.0 - 0.5 * static_cast<double>(std::min<uint64_t>(frames, 48000)) / 48000.0;
+			};
+			std::vector<float> seen;
+			double now = 0.0;
+			const bool ended = Test::WaitUntil([&]()
+			{
+				const uint64_t before = engine->GetStats().DeviceReadFrames;
+				now += 0.001;
+				engine->Update(now, 0.0);
+				const uint64_t after = engine->GetStats().DeviceReadFrames;
+				const float pitch = engine->GetVoiceInfo(voice)->EffectivePitch;
+				// Stepped by the frames read since the ramp began, as of this Update (once per voice per Update).
+				CHECK(pitch >= static_cast<float>(2.0 * groupPitch(after - markLow)) * 0.99999f);
+				CHECK(pitch <= static_cast<float>(2.0 * groupPitch(before - std::min(before, markHigh))) * 1.00001f);
+				if (seen.empty() || seen.back() != pitch)
+					seen.push_back(pitch);
+				return pitch == 1.0f;
+			});
+			REQUIRE(ended);
+			// It stepped through values between its ends, at the Updates, and ended exactly at the target.
+			CHECK(seen.size() >= 3);
+			CHECK(seen.back() == 1.0f);
+			CHECK(engine->GetGroupPitch(AudioGroup::Sfx) == 0.5f);
+		}
+
+		TEST_CASE("AudioEngine: a voice's gain ramps over AudioEffectRampFrames before the send split, and a gain of 1 copies exactly")
+		{
+			// A once-played 1 kHz tone; `gain` at its start, then (when given) a change to `to` at frame 4,800 and back to 1 at
+			// frame 14,400 (pull boundaries, where the node takes its command).
+			const auto capture = [](float startGain, std::optional<float> to, float wet = 0.0f)
+			{
+				VirtualFileSystem vfs;
+				const EffectsTestEngine engine = CreateEffectsEngine(vfs);
+				const AudioClipHandle clip = RegisterWavClip(*engine, "00000000000000d9", MakeEffectsTone(1000.0, 1.0));
+				REQUIRE(engine->SetReverb({ .RoomSize = 0.8f, .Wet = wet }, 0).has_value());
+				const AudioVoiceHandle voice = PlayEffectsVoice(*engine, { .Clip = clip, .Settings = { .Gain = startGain } });
+				std::vector<float> samples;
+				PullInto(*engine, 4800, samples);
+				if (to.has_value())
+					REQUIRE(engine->SetVoiceSettings(voice, { .Gain = *to }).has_value());
+				PullInto(*engine, 9600, samples);
+				if (to.has_value())
+					REQUIRE(engine->SetVoiceSettings(voice, { .Gain = 1.0f }).has_value());
+				PullInto(*engine, 24000, samples);
+				return samples;
+			};
+			const std::vector<float> unity = capture(1.0f, std::nullopt);
+			const std::vector<float> changed = capture(1.0f, 0.3f);
+			REQUIRE(unity.size() == changed.size());
+			const auto ramp = [](double from, double to, uint64_t frame)
+			{
+				return static_cast<float>(from + (to - from) * static_cast<double>(frame) / static_cast<double>(AudioEffectRampFrames));
+			};
+			const double low = static_cast<double>(0.3f);
+			for (size_t index = 0; index < unity.size(); ++index)
+			{
+				const uint64_t frame = index / AudioChannelCount;
+				float expected = unity[index];
+				if (frame >= 4800 && frame < 4800 + AudioEffectRampFrames)
+					expected = unity[index] * ramp(1.0, low, frame - 4800 + 1);
+				else if (frame >= 4800 + AudioEffectRampFrames && frame < 14400)
+					expected = unity[index] * 0.3f;
+				else if (frame >= 14400 && frame < 14400 + AudioEffectRampFrames)
+					expected = unity[index] * ramp(low, 1.0, frame - 14400 + 1);
+				if (changed[index] != expected)
+				{
+					FAIL_CHECK("frame " << frame << ": " << changed[index] << " != " << expected);
+					break;
+				}
+			}
+			// After the ramp back the voice copies exactly: bit for bit the unity capture.
+			const size_t settled = static_cast<size_t>(14400 + AudioEffectRampFrames) * AudioChannelCount;
+			CHECK(std::equal(unity.begin() + static_cast<std::ptrdiff_t>(settled), unity.end(), changed.begin() + static_cast<std::ptrdiff_t>(settled)));
+			CHECK(MeasureLeftRms(unity, 16800) > 0.01f);
+			// The gain applies before the send split: the reverb's share scales with it (a voice started at its gain, unramped).
+			const std::vector<float> share = Subtract(capture(1.0f, std::nullopt, 1.0f), unity);
+			const std::vector<float> quieter = Subtract(capture(0.25f, std::nullopt, 1.0f), capture(0.25f, std::nullopt));
+			REQUIRE(MeasureLeftRms(share, 0) > 0.001f);
+			CHECK(MeasureLeftRms(quieter, 0) / MeasureLeftRms(share, 0) == doctest::Approx(0.25f).epsilon(0.001));
+			// Out of range: InvalidArgument.
+			VirtualFileSystem vfs;
+			const EffectsTestEngine engine = CreateEffectsEngine(vfs);
+			const AudioClipHandle clip = RegisterWavClip(*engine, "00000000000000da", MakeEffectsTone(440.0, 0.5));
+			for (const float gain : { -0.1f, 1.5f, std::numeric_limits<float>::quiet_NaN() })
+				CHECK(ErrorCodeOf(engine->PlayVoice({ .Clip = clip, .Settings = { .Gain = gain } })) == ErrorCode::InvalidArgument);
+			CHECK(engine->GetVoices().empty());
 		}
 	}
 

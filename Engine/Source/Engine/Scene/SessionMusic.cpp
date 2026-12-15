@@ -45,8 +45,8 @@ namespace Engine {
 		void FadeOut(const MusicVoice& voice, uint64_t frames);
 		// Releases the oldest voices fading out until `added` more voices fit within MaxMusicVoices.
 		void MakeRoom(uint32_t added);
-		// Fades the playing `voice` from its level to `volume` over `frames` and applies `loop`.
-		void Adjust(const MusicVoice& voice, float volume, uint64_t frames, bool loop);
+		// Fades the playing `voice` from its level to `volume` over `frames` and applies `loop` and (M72) `pitch` at once.
+		void Adjust(const MusicVoice& voice, float volume, uint64_t frames, bool loop, float pitch);
 		// Whether the voice of `request` starts with its Intro: both clips loaded, neither a placeholder. Errors:
 		// InvalidArgument for clips of different sample rates or channel counts.
 		[[nodiscard]] Result<bool> PrepareIntro(const MusicRequest& request);
@@ -139,17 +139,18 @@ namespace Engine {
 		}
 	}
 
-	void SessionMusic::State::Adjust(const MusicVoice& voice, float volume, uint64_t frames, bool loop)
+	void SessionMusic::State::Adjust(const MusicVoice& voice, float volume, uint64_t frames, bool loop, float pitch)
 	{
 		if (const Status faded = Audio->FadeVoice(voice.Voice, volume, frames, AudioFadeEnd::Hold); !faded)
 			ENGINE_CORE_WARN("SessionMusic: fading the music failed: {}", faded.error().ToString());
 		Result<AudioVoiceInfo> info = Audio->GetVoiceInfo(voice.Voice);
-		if (!info || info->Settings.Loop == loop)
+		if (!info || (info->Settings.Loop == loop && info->Settings.Pitch == pitch))
 			return;
 		AudioVoiceSettings settings = info->Settings;
 		settings.Loop = loop;
+		settings.Pitch = pitch;
 		if (const Status applied = Audio->SetVoiceSettings(voice.Voice, settings); !applied)
-			ENGINE_CORE_WARN("SessionMusic: applying Loop to the music failed: {}", applied.error().ToString());
+			ENGINE_CORE_WARN("SessionMusic: applying Loop and Pitch to the music failed: {}", applied.error().ToString());
 	}
 
 	Result<bool> SessionMusic::State::PrepareIntro(const MusicRequest& request)
@@ -203,6 +204,8 @@ namespace Engine {
 		}
 		description.Settings.Group = AudioGroup::Music;
 		description.Settings.Loop = request.Loop;
+		// M72: ValidateMusicRequest keeps Pitch within the engine's range.
+		description.Settings.Pitch = static_cast<float>(request.Pitch);
 		description.Priority = AudioSystemMusicPriority;
 		description.StartPaused = Paused;
 		// The engine's level is a float; ValidateMusicRequest keeps Volume within its range.
@@ -246,7 +249,7 @@ namespace Engine {
 		// The intro's format is checked on every call, so a call's error never depends on whether its voice still plays or on
 		// whether the session has audio.
 		ENGINE_TRY_ASSIGN(const bool intro, state.PrepareIntro(request));
-		state.Request = MusicState{ .Clip = request.Clip, .Volume = request.Volume, .Loop = request.Loop, .Intro = request.Intro };
+		state.Request = MusicState{ .Clip = request.Clip, .Volume = request.Volume, .Loop = request.Loop, .Intro = request.Intro, .Pitch = request.Pitch };
 		// Without audio the request is all (SessionMusic.h, "Without audio").
 		if (state.Audio == nullptr)
 			return {};
@@ -255,7 +258,7 @@ namespace Engine {
 		if (!state.Current.Voice.IsNull() && state.Current.Clip == request.Clip)
 		{
 			// The same music: its voice is kept, its level and Loop follow the request.
-			state.Adjust(state.Current, static_cast<float>(request.Volume), frames, request.Loop);
+			state.Adjust(state.Current, static_cast<float>(request.Volume), frames, request.Loop, static_cast<float>(request.Pitch));
 		}
 		else
 		{
@@ -275,7 +278,7 @@ namespace Engine {
 			if (reclaimed.has_value())
 			{
 				state.Current = *reclaimed;
-				state.Adjust(state.Current, static_cast<float>(request.Volume), frames, request.Loop);
+				state.Adjust(state.Current, static_cast<float>(request.Volume), frames, request.Loop, static_cast<float>(request.Pitch));
 			}
 			else
 			{
@@ -374,6 +377,12 @@ namespace Engine {
 		// A multiplier on the voice's fader, which clips a held level above 1 (the W40.2 review): louder music raises its group.
 		if (!std::isfinite(request.Volume) || request.Volume < 0.0 || request.Volume > 1.0)
 			return MakeError(ErrorCode::InvalidArgument, "the music's Volume must be finite and from 0 to 1 (got {})", request.Volume);
+		// M72: kept as asked; the engine's pitch is a float within its bounds.
+		if (!std::isfinite(request.Pitch) || request.Pitch < static_cast<double>(MinAudioPitch) || request.Pitch > static_cast<double>(MaxAudioPitch))
+		{
+			return MakeError(ErrorCode::InvalidArgument, "the music's Pitch must be finite and from {} to {} (got {})", MinAudioPitch, MaxAudioPitch,
+				request.Pitch);
+		}
 		return ValidateMusicFade(request.FadeSeconds);
 	}
 
