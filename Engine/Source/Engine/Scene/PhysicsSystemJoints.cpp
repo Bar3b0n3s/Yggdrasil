@@ -14,7 +14,6 @@
 #include "Engine/Scene/TransformSystem.h"
 
 #include <algorithm>
-#include <bit>
 #include <format>
 #include <utility>
 #include <vector>
@@ -95,23 +94,6 @@ namespace Engine {
 				.Axis = fields.Axis,
 				.ConnectedAnchor = fields.ConnectedAnchor,
 				.Chain = GetJointChain(entity, plan.Body) };
-		}
-
-		static void AppendJointFloat(std::vector<std::byte>& bytes, float value)
-		{
-			const auto bits = std::bit_cast<uint32_t>(value);
-			for (uint32_t shift = 0; shift < 32; shift += 8)
-				bytes.push_back(static_cast<std::byte>((bits >> shift) & 0xffu));
-		}
-
-		static void AppendJointFrame(std::vector<std::byte>& bytes, const PhysicsJointFrame& frame)
-		{
-			for (const glm::vec3& vector : { frame.Point, frame.Axis, frame.Normal })
-			{
-				AppendJointFloat(bytes, vector.x);
-				AppendJointFloat(bytes, vector.y);
-				AppendJointFloat(bytes, vector.z);
-			}
 		}
 
 	}
@@ -485,7 +467,7 @@ namespace Engine {
 		});
 	}
 
-	void PhysicsSystem::State::AppendJointHash(std::vector<std::byte>& bytes) const
+	void PhysicsSystem::State::AppendJointHash(PhysicsStateSink& sink) const
 	{
 		if (!HasKeptJointFrames())
 			return;
@@ -499,14 +481,20 @@ namespace Engine {
 		std::vector<entt::entity> handles;
 		CollectOwnerHandles(ids, handles);
 		for (const entt::entity handle : handles)
+			AppendJointPart(Specification.RuntimeScene->GetRegistry().get<IDComponent>(handle).ID, sink);
+	}
+
+	void PhysicsSystem::State::AppendJointPart(UUID owner, PhysicsStateSink& sink) const
+	{
+		const auto found = Joints.find(owner);
+		if (found == Joints.end() || !found->second.HasFrames)
+			return;
+		sink.Owner(owner);
+		for (const PhysicsJointFrame* frame : { &found->second.Frame, &found->second.ConnectedFrame })
 		{
-			const UUID id = Specification.RuntimeScene->GetRegistry().get<IDComponent>(handle).ID;
-			const auto found = Joints.find(id);
-			const uint64_t value = id.GetValue();
-			for (uint32_t shift = 0; shift < 64; shift += 8)
-				bytes.push_back(static_cast<std::byte>((value >> shift) & 0xffu));
-			Utils::AppendJointFrame(bytes, found->second.Frame);
-			Utils::AppendJointFrame(bytes, found->second.ConnectedFrame);
+			sink.StateVector(frame->Point);
+			sink.StateVector(frame->Axis);
+			sink.StateVector(frame->Normal);
 		}
 	}
 

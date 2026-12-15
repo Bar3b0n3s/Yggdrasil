@@ -14,6 +14,7 @@
 #include "Engine/Reflection/FieldType.h"
 #include "Engine/Reflection/VariantValue.h"
 #include "Engine/Renderer/RenderSnapshot.h"
+#include "Engine/Scene/EntityFingerprint.h"
 #include "Engine/Scripting/ScriptHost.h"
 #include "Engine/Session/PhotoAlbumSpecification.h"
 #include "Engine/Session/PlayInput.h"
@@ -835,6 +836,11 @@ namespace Engine {
 		// locale block, the session's locale (GetLocale), length-prefixed, while it differs byte-wise from the start locale
 		// (GetStartLocale), and nothing otherwise, so a session that keeps its start locale hashes as before.
 		[[nodiscard]] uint64_t ComputeStateHash() const;
+		// M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decision 3C): the fingerprints of `entities`
+		// under `options` (Scene/EntityFingerprint.h), in order: the options resolved against the registry and the native
+		// module's components (ResolveEntityFingerprintFilter), then ComputeEntityFingerprints over the runtime scene and both
+		// physics systems, as ComputeStateHash reads them. Never part of the state hash. Errors: theirs. Pure.
+		[[nodiscard]] Result<std::vector<uint64_t>> ComputeEntityFingerprints(std::span<const UUID> entities, const EntityFingerprintOptions& options) const;
 
 		// The entity cap (see the class comment).
 		[[nodiscard]] uint32_t GetMaxEntities() const;

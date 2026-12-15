@@ -130,6 +130,15 @@ namespace Engine {
 		// The canonical JSON of the object of `type` at `object`. Errors carry pointers relative to the object.
 		[[nodiscard]] Result<Json> ObjectToJson(const TypeInfo& type, const void* object);
 
+		// M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decision 3A): appends the hash stream of the object
+		// of `type` at `object` to `bytes`, little endian: Bool 1 byte; Int32 and UInt32 4; Float and every float of Vec2, Vec3,
+		// Vec4, Quat (x, y, z, w), Color3 and Color4 as their bit patterns (-0 kept); Bool3 3 bytes; Enum its underlying value as
+		// 8 bytes; String a u32 length and its bytes; EntityRef and AssetRef the 8 bytes of their UUID; Array a u32 count and
+		// its elements; Map a u32 count and each key (length-prefixed) and value in key order; Struct its hash plan
+		// (StructInfo::AppendHashBytes); Variant its canonical minified JSON text, length-prefixed. Errors: Validation for a
+		// non-finite float, carrying a pointer relative to the value, or a Variant JsonWriter cannot write.
+		[[nodiscard]] Status AppendHashBytes(const TypeInfo& type, const void* object, std::vector<std::byte>& bytes);
+
 		// The Value of the object of `type` at `object` (composites element by element; structs list their stored fields).
 		[[nodiscard]] Value ObjectToValue(const TypeInfo& type, const void* object);
 

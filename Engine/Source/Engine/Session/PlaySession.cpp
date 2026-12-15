@@ -13,6 +13,7 @@
 #include "Engine/Core/Log.h"
 #include "Engine/Core/Profiler.h"
 #include "Engine/Native/NativeComponents.h"
+#include "Engine/Native/NativeModule.h"
 #include "Engine/Navigation/NavigationWorld.h"
 #include "Engine/Platform/GamepadRumble.h"
 #include "Engine/Platform/Input/InputActionMap.h"
@@ -2865,6 +2866,20 @@ namespace Engine {
 			hasher.Update(state.Locale);
 		}
 		return hasher.Digest();
+	}
+
+	Result<std::vector<uint64_t>> PlaySession::ComputeEntityFingerprints(std::span<const UUID> entities, const EntityFingerprintOptions& options) const
+	{
+		const State& state = *m_State;
+		std::vector<std::string> nativeNames;
+		if (state.Native != nullptr)
+		{
+			for (const NativeTypeInfo& type : state.Native->GetTypes().GetComponents())
+				nativeNames.push_back(type.RegistryName);
+		}
+		ENGINE_TRY_ASSIGN(const EntityFingerprintFilter filter, ResolveEntityFingerprintFilter(state.RuntimeScene->GetTypeRegistry(), nativeNames, options));
+		const EntityFingerprintSources sources{ .RuntimeScene = state.RuntimeScene.get(), .Physics = state.Physics.get(), .Physics2D = state.Physics2D.get() };
+		return Engine::ComputeEntityFingerprints(sources, entities, filter);
 	}
 
 	uint32_t PlaySession::GetMaxEntities() const

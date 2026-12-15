@@ -16,6 +16,7 @@
 #include "Engine/Scene/Components/WheeledVehicleComponent.h"
 #include "Engine/Scene/PhysicsComposition.h"
 #include "Engine/Scene/PhysicsJoints.h"
+#include "Engine/Scene/PhysicsStateSink.h"
 #include "Engine/Scene/PhysicsSystem.h"
 #include "Engine/Scene/PhysicsVehicles.h"
 
@@ -585,6 +586,11 @@ namespace Engine {
 		void RefreshOwnerLists();
 		// M43: `owners` set to the live, distinct handles of `ids`, in canonical order.
 		void CollectOwnerHandles(const std::vector<UUID>& ids, std::vector<entt::entity>& owners) const;
+		// M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decision 3B): the bodies-and-characters part of
+		// `owner` through `sink` (PhysicsStateSink.h): each of its bodies in BodyOrigins order (Owner, Pose position and
+		// rotation, State linear and angular velocity and sleep byte), then its character (Owner, Pose, State velocity, zero
+		// angular velocity, a 0 sleep byte and its air momentum); nothing for an owner with neither.
+		void AppendBodiesPart(UUID owner, PhysicsStateSink& sink) const;
 		[[nodiscard]] std::vector<PhysicsShapeInput> CaptureShapeInputs(const PhysicsBodyPlan& plan) const;
 		[[nodiscard]] std::vector<PhysicsAssetInput> CaptureAssetInputs(const PhysicsBodyPlan& plan) const;
 		[[nodiscard]] bool CreateBody(const PhysicsBodyPlan& plan, std::optional<std::pair<glm::vec3, glm::vec3>> velocities);
@@ -727,8 +733,11 @@ namespace Engine {
 		// FlushDestroyed's part: the joints of `candidates` that left play (a destroyed entity's entry goes, a disabled one's
 		// keeps its frames).
 		void RemoveLeavingJoints(const std::set<UUID>& candidates);
-		// The joint part of the state hash (AppendStateHash).
-		void AppendJointHash(std::vector<std::byte>& bytes) const;
+		// The joint part of the state hash (AppendStateHash): AppendJointPart for every joint with kept frames, in canonical
+		// order of its live entity.
+		void AppendJointHash(PhysicsStateSink& sink) const;
+		// M71: the joint part of `owner` (Owner, State its two kept frames); nothing without kept frames.
+		void AppendJointPart(UUID owner, PhysicsStateSink& sink) const;
 		// Whether any joint has kept frames (the hash's joint part is not empty).
 		[[nodiscard]] bool HasKeptJointFrames() const;
 		// Destroys every live joint (the session's end, before the bodies); the world's destructor would too.
@@ -780,8 +789,14 @@ namespace Engine {
 		// keeps its frames), a destroyed wheel's frames and authored pose, and the plans composed again at the next
 		// synchronization (a wheel may have left).
 		void RemoveLeavingVehicles(const std::set<UUID>& candidates);
-		// The vehicle part of the state hash (AppendStateHash), after the joint part.
-		void AppendVehicleHash(std::vector<std::byte>& bytes) const;
+		// The vehicle part of the state hash (AppendStateHash), after the joint part: AppendVehiclePart for every vehicle in
+		// canonical order of its live entity, then AppendWheelPosePart for every placed wheel in UUID order.
+		void AppendVehicleHash(PhysicsStateSink& sink) const;
+		// M71: the vehicle part of `owner` (Owner, State each kept frame with its wheel's UUID and, while in force, the
+		// engine's state); nothing without kept frames.
+		void AppendVehiclePart(UUID owner, PhysicsStateSink& sink) const;
+		// M71: the placed wheel `wheel`'s authored pose (Owner, Pose its local translation and rotation); nothing without one.
+		void AppendWheelPosePart(UUID wheel, PhysicsStateSink& sink) const;
 		// Whether any vehicle has kept frames or any placed wheel an authored pose (the hash's vehicle part is not empty).
 		[[nodiscard]] bool HasKeptVehicleFrames() const;
 		// Destroys every live vehicle (the session's end, before the joints and the bodies); the world's destructor would too.
@@ -841,8 +856,12 @@ namespace Engine {
 		void RemoveFoliage(UUID owner, std::set<UUID>& woken);
 		// The owner of the foliage body `body`; the invalid UUID when `body` is no foliage body.
 		[[nodiscard]] UUID FindFoliageOwner(BodyHandle body) const;
-		// The foliage part of the state hash (AppendStateHash), after the vehicle part.
-		void AppendFoliageHash(std::vector<std::byte>& bytes) const;
+		// The foliage part of the state hash (AppendStateHash), after the vehicle part: AppendFoliagePart for every owner with
+		// foliage bodies, in canonical order.
+		void AppendFoliageHash(PhysicsStateSink& sink) const;
+		// M71: the foliage part of `owner`: each of its bodies in cell order (Owner, State its cell, Pose its position and
+		// rotation); nothing without foliage bodies.
+		void AppendFoliagePart(UUID owner, PhysicsStateSink& sink) const;
 		// Destroys every foliage body (the session's end, before the other bodies).
 		void DestroyAllFoliage();
 	};

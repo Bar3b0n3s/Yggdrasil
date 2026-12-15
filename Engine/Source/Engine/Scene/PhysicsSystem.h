@@ -11,10 +11,12 @@
 #include "Engine/Physics/PhysicsLayers.h"
 #include "Engine/Physics/PhysicsTypes.h"
 #include "Engine/Scene/PhysicsComposition.h"
+#include "Engine/Scene/PhysicsStateSink.h"
 
 #include <glm/glm.hpp>
 #include <glm/gtc/quaternion.hpp>
 
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <span>
@@ -862,8 +864,18 @@ namespace Engine {
 		// its wheel (the wheel's UUID and the bits of its centre, up and forward), and while it is in force its engine's,
 		// transmission's and wheels' state (PhysicsWorld::AppendVehicleState); then each placed wheel's authored pose in UUID
 		// order of its wheel (its UUID and the bits of its local Translation and Rotation); nothing without either, so a scene
-		// without vehicles hashes as before.
+		// without vehicles hashes as before. M49: then the foliage part, for every Foliage owner's bodies in canonical order of
+		// the owner and cell order: the owner's UUID, the cell and the body's position and rotation. M71 (Docs/Decisions/
+		// 0095-m71-entity-fingerprints-and-game-version.md decision 3B): every part is written per owner through one
+		// appender over PhysicsStateSink (Scene/PhysicsStateSink.h), which AppendEntityState calls too, so these bytes are
+		// exactly the per-owner parts' in part order and owner order: the contract a later part follows (Architecture §5.1).
 		void AppendStateHash(XXH64Hasher& hasher) const;
+		// M71 (decision 3B): appends `entity`'s physics state to `bytes` (an entity fingerprint's body part, Scene/
+		// EntityFingerprint.h): its parts in AppendStateHash's part order, each through the per-owner appender the hash uses,
+		// in the sink mode of `body` (FingerprintBody::Full: every byte but the entity's own id; Pose: only the positions and
+		// rotations); its bodies in BodyOrigins order, then its character, its joint, vehicle and placed-wheel parts and its
+		// foliage bodies. Nothing for FingerprintBody::None or an entity without physics state. Pure.
+		void AppendEntityState(UUID entity, FingerprintBody body, std::vector<std::byte>& bytes) const;
 
 		// --- Joints (M37, Docs/Decisions/0054-m37-joints.md; Scene/PhysicsSystemJoints.cpp) ---------------------------------
 		// The joint of `entity` (its HingeJoint, SliderJoint, DistanceJoint or FixedJoint) as scripts (HingeJoint:GetAngle and

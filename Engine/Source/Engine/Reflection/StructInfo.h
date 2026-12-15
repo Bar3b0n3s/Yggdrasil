@@ -141,6 +141,26 @@ namespace Engine {
 		// construction, which the registry suite checks).
 		[[nodiscard]] Json MakeDefaultJson() const;
 
+		// M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decision 3A): one step of the struct's hash plan,
+		// a stored field with Meta.Serialized (exactly the fields ToJson writes) and its type.
+		struct HashPlanStep
+		{
+			const FieldInfo* Field = nullptr;
+			const TypeInfo* Type = nullptr;
+		};
+
+		// The hash plan, built by TypeRegistry::Freeze: every stored, serialized field in field (declaration) order. Empty
+		// before Freeze and for a struct outside a registry.
+		[[nodiscard]] std::span<const HashPlanStep> GetHashPlan() const { return m_HashPlan; }
+
+		// Appends the typed little-endian hash stream of `object` (an entity fingerprint's field stream, Scene/
+		// EntityFingerprint.h's layout) to `bytes`: each step of the hash plan in order, through Utils::AppendHashBytes
+		// (Reflection/Private/ReflectionWalk.h): scalars read in place from the field's address, with no Value and no
+		// allocation; strings, arrays, maps and nested structs element by element; a Variant as its canonical minified JSON
+		// text. Errors: Validation for a non-finite float, located at the field's pointer below the object ("/Mass"), as
+		// ToJson refuses it; `bytes` may then hold a partial stream. Thread-safe after Freeze (the plan is immutable).
+		[[nodiscard]] Status AppendHashBytes(const void* object, std::vector<std::byte>& bytes) const;
+
 		// Registration only (before TypeRegistry::Freeze). AddField asserts a non-empty unique name, a non-empty description
 		// and a non-null type, and sets Meta.AssetFilter of AssetRef fields from their type.
 		void AddField(FieldInfo::Specification specification);
@@ -148,6 +168,8 @@ namespace Engine {
 		void AddGenerator(StructGenerator generator);
 		// Sets the struct's own TypeInfo; called once by the registry when it creates the struct.
 		void SetType(const TypeInfo& type);
+		// M71: builds the hash plan from the fields; called once by TypeRegistry::Freeze.
+		void BuildHashPlan();
 	private:
 		std::string m_Name;
 		std::string m_Description;
@@ -159,6 +181,7 @@ namespace Engine {
 		std::vector<Scope<StructGenerator>> m_Generators;
 		Scope<FieldInfo> m_SelfField;
 		Scope<FieldInfo> m_PatchField;
+		std::vector<HashPlanStep> m_HashPlan; // M71: built by BuildHashPlan at Freeze, immutable after
 	private:
 		friend struct Detail::ReflectionAccess;
 	};

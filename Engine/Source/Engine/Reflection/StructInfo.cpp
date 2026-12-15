@@ -57,6 +57,27 @@ namespace Engine {
 
 	StructInfo::~StructInfo() = default;
 
+	Status StructInfo::AppendHashBytes(const void* object, std::vector<std::byte>& bytes) const
+	{
+		for (const HashPlanStep& step : m_HashPlan)
+		{
+			Status appended = Utils::AppendHashBytes(*step.Type, step.Field->GetAddress(object), bytes);
+			if (!appended)
+				return std::unexpected(Utils::PrependPointer(std::move(appended).error(), JsonReader::AppendPointer("", step.Field->GetName())));
+		}
+		return {};
+	}
+
+	void StructInfo::BuildHashPlan()
+	{
+		m_HashPlan.clear();
+		for (const Scope<FieldInfo>& field : m_Fields)
+		{
+			if (field->IsStored() && field->GetMeta().Serialized)
+				m_HashPlan.push_back(HashPlanStep{ .Field = field.get(), .Type = &field->GetType() });
+		}
+	}
+
 	const TypeInfo& StructInfo::GetType() const
 	{
 		ENGINE_CORE_ASSERT(m_Type != nullptr, "Struct '{}' has no TypeInfo yet", m_Name);
