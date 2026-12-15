@@ -450,26 +450,26 @@ namespace Engine {
 				for (const char character : value)
 					expected.push_back(static_cast<std::byte>(character));
 			};
-			u8(0);                                              // Flag
-			u32(std::bit_cast<uint32_t>(int32_t(-2)));          // Count
-			u32(4);                                             // Size
-			f32(1.0f);                                          // Mass
-			f32(0.0f), f32(0.0f);                               // Offset
-			u32(0x80000000u), f32(1.5f), f32(2.0f);             // Position
-			f32(0.0f), f32(1.0f), f32(0.0f), f32(0.0f);         // Plane
-			f32(0.0f), f32(0.0f), f32(0.0f), f32(1.0f);         // Rotation x, y, z, w
-			f32(1.0f), f32(1.0f), f32(1.0f);                    // Tint
-			f32(1.0f), f32(1.0f), f32(1.0f), f32(1.0f);         // Glow
-			u8(0), u8(0), u8(0);                                // Locks
-			text("Ab");                                         // Name
-			u64(0x0102030405060708ull);                         // Target
-			u64(0);                                             // Mesh
-			u64(2);                                             // Shape: Capsule's underlying value
-			u32(1), text("x");                                  // Labels
-			f32(1.0f), text("Inner");                           // Inner: Weight, Label
-			u32(2), text("a"), f32(1.0f), text("b"), f32(2.0f); // Scores in key order
-			text("[1,true]");                                   // Extra: canonical minified JSON
-			f32(1.0f), f32(1.0f), f32(1.0f);                    // Scale
+			u8(0);                                                  // Flag
+			u32(std::bit_cast<uint32_t>(static_cast<int32_t>(-2))); // Count
+			u32(4);                                                 // Size
+			f32(1.0f);                                              // Mass
+			f32(0.0f), f32(0.0f);                                   // Offset
+			u32(0x80000000u), f32(1.5f), f32(2.0f);                 // Position
+			f32(0.0f), f32(1.0f), f32(0.0f), f32(0.0f);             // Plane
+			f32(0.0f), f32(0.0f), f32(0.0f), f32(1.0f);             // Rotation x, y, z, w
+			f32(1.0f), f32(1.0f), f32(1.0f);                        // Tint
+			f32(1.0f), f32(1.0f), f32(1.0f), f32(1.0f);             // Glow
+			u8(0), u8(0), u8(0);                                    // Locks
+			text("Ab");                                             // Name
+			u64(0x0102030405060708ull);                             // Target
+			u64(0);                                                 // Mesh
+			u64(2);                                                 // Shape: Capsule's underlying value
+			u32(1), text("x");                                      // Labels
+			f32(1.0f), text("Inner");                               // Inner: Weight, Label
+			u32(2), text("a"), f32(1.0f), text("b"), f32(2.0f);     // Scores in key order
+			text("[1,true]");                                       // Extra: canonical minified JSON
+			f32(1.0f), f32(1.0f), f32(1.0f);                        // Scale
 
 			std::vector<std::byte> bytes;
 			REQUIRE(type->AppendHashBytes(&object, bytes).has_value());

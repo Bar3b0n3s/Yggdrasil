@@ -4,7 +4,6 @@
 
 #include "Engine/Core/Hash.h"
 #include "Engine/Core/Json/JsonWriter.h"
-#include "Engine/Physics/PhysicsEngine.h"
 #include "Engine/Reflection/ComponentInfo.h"
 #include "Engine/Reflection/RandomValueGenerator.h"
 #include "Engine/Reflection/TypeRegistry.h"
@@ -350,52 +349,85 @@ namespace Engine {
 			// With members their names differ.
 			CHECK(Fingerprint(*session, walker, { .Body = FingerprintBody::None }) != Fingerprint(*session, twin, { .Body = FingerprintBody::None }));
 
-			// A Dynamic prop: nudged in one loop and placed where its body came to rest in another, both asleep: Pose agrees, its
-			// Transform left out. No gravity, strong damping, so it slides to rest and sleeps. A body that falls asleep in a step
-			// keeps the Transform the step before wrote (the write-back skips sleeping bodies), so the living prop's Transform
-			// lags its body by that step's motion, and the twin compares by its body's pose.
-			const EntityFingerprintOptions prop{ .Exclude = { "Transform" }, .Body = FingerprintBody::Pose };
-			const auto runProp = [&prop](const std::optional<PhysicsPose>& placement, PhysicsPose* rest)
+			// A Dynamic prop the game leaves alone (correction 3): a crate resting on a ground under gravity, untouched in a living
+			// loop, where the citizen walks, and in a skipping loop, where the citizen is placed by a Transform write. After the
+			// same ticks its Full fingerprints are equal.
+			const EntityFingerprintOptions full{};
+			const EntityFingerprintOptions bodyPose{ .Exclude = { "Transform" }, .Body = FingerprintBody::Pose };
+			const glm::vec3 home(0.0f, 0.5f, 0.0f);
+			const auto runLoop = [&full, &target, &home](bool skip)
 			{
 				Test::SceneTestFixture loop;
-				Entity crate = Test::AddBoxBody(loop.GetScene(), "Prop", glm::vec3(0.0f, 5.0f, 0.0f), glm::vec3(0.5f), BodyType::Dynamic);
+				static_cast<void>(Test::AddGround(loop.GetScene()));
+				const UUID crate = Test::AddBoxBody(loop.GetScene(), "Crate", glm::vec3(-6.0f, 0.5f, 0.0f), glm::vec3(0.5f), BodyType::Dynamic).GetUUID();
+				const UUID citizen = Test::AddBoxBody(loop.GetScene(), "Citizen", home, glm::vec3(0.5f), BodyType::Kinematic).GetUUID();
+				const Scope<PlaySession> live = StartSession(loop);
+				for (int step = 1; step <= 10; ++step)
+				{
+					if (!skip || step == 10)
+					{
+						PatchTransform(*live, citizen, [step, skip, &target, &home](TransformComponent& transform)
+						{
+							transform.Translation = skip || step == 10 ? target : home + (target - home) * (0.1f * static_cast<float>(step));
+						});
+					}
+					Test::RunTicks(*live, 1);
+				}
+				Test::RunTicks(*live, 120);
+				REQUIRE(IsSleeping(*live, crate));
+				return Fingerprint(*live, crate, full);
+			};
+			CHECK(runLoop(true) == runLoop(false));
+
+			// The limit correction 3 documents: a placement wakes a resting Dynamic body, which settles again under gravity and
+			// contact from a state the living body never had, so a crate nudged to rest in one loop and re-placed at its rest
+			// pose in another does not reach its bits, even by its body's pose alone (the W71.1 record's measured pair).
+			const auto restOnGround = [&bodyPose](const std::function<void(PlaySession&, UUID)>& act, PhysicsPose* restPose)
+			{
+				Test::SceneTestFixture loop;
+				static_cast<void>(Test::AddGround(loop.GetScene()));
+				Entity crate = Test::AddBoxBody(loop.GetScene(), "Crate", glm::vec3(0.0f, 0.5f, 0.0f), glm::vec3(0.5f), BodyType::Dynamic);
 				Test::PatchRigidBody(crate, [](RigidBodyComponent& rigidBody)
 				{
-					rigidBody.GravityFactor = 0.0f;
 					rigidBody.LinearDamping = 5.0f;
 					rigidBody.AngularDamping = 5.0f;
 				});
 				const UUID id = crate.GetUUID();
 				const Scope<PlaySession> live = StartSession(loop);
-				Test::RunTicks(*live, 1);
-				if (placement.has_value())
+				const auto rest = [&live, id]()
 				{
-					PatchTransform(*live, id, [&placement](TransformComponent& transform)
-					{
-						transform.Translation = placement->Position;
-						transform.Rotation = placement->Rotation;
-					});
-				}
-				else
-				{
-					REQUIRE(live->GetPhysics().SetLinearVelocity(id, glm::vec3(1.5f, 0.0f, 0.0f)).has_value());
-				}
-				for (int tick = 0; tick < 600 && !IsSleeping(*live, id); ++tick)
 					Test::RunTicks(*live, 1);
-				REQUIRE(IsSleeping(*live, id));
-				Test::RunTicks(*live, 1);
-				if (rest != nullptr)
+					for (int tick = 0; tick < 600 && !IsSleeping(*live, id); ++tick)
+						Test::RunTicks(*live, 1);
+					REQUIRE(IsSleeping(*live, id));
+					Test::RunTicks(*live, 1);
+				};
+				rest();
+				act(*live, id);
+				rest();
+				if (restPose != nullptr)
 				{
 					const std::optional<PhysicsBodyReport> body = live->GetPhysics().GetBodyInfo(id);
 					REQUIRE(body.has_value());
-					*rest = body->Pose;
+					*restPose = body->Pose;
 				}
-				return Fingerprint(*live, id, prop);
+				return Fingerprint(*live, id, bodyPose);
 			};
 			PhysicsPose rest;
-			const uint64_t lived = runProp(std::nullopt, &rest);
+			const uint64_t nudged = restOnGround([](PlaySession& session, UUID id)
+			{
+				REQUIRE(session.GetPhysics().SetLinearVelocity(id, glm::vec3(3.0f, 0.0f, 0.0f)).has_value());
+			}, &rest);
 			CHECK(rest.Position.x > 0.1f);
-			CHECK(runProp(rest, nullptr) == lived);
+			const uint64_t replaced = restOnGround([&rest](PlaySession& session, UUID id)
+			{
+				PatchTransform(session, id, [&rest](TransformComponent& transform)
+				{
+					transform.Translation = rest.Position;
+					transform.Rotation = rest.Rotation;
+				});
+			}, nullptr);
+			CHECK_NE(replaced, nudged);
 		}
 
 		TEST_CASE("EntityFingerprint: the entity's own id is left out, and Members false leaves its name, parent, flag and tags out")
