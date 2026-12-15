@@ -80,7 +80,16 @@ through exit() or ExitProcess during doctest's run (Windows; Architecture §15.2
 code, no failed test case and no crash report of its own names in its detail, from the log files below its root, the
 last test case its process started (the Tests binary logs "Test case of process <pid>: <name>" as each case starts) and
 the last LOG_LINES_IN_DETAIL lines that thread logged; with --json the step holds "lastTestCase" and the last
-LOG_LINES_IN_DATA lines as "lastLogLines".
+LOG_LINES_IN_DATA lines as "lastLogLines"; so does a run that timed out. A run that did not run its selection to its
+end also names the cases of its selection it never reached, from the skip check's listing above, which also runs
+after a timeout: for a run that timed out or whose process ended with a non-zero exit code and without its report (its
+JUnit report with --junit, doctest's summary without it), as a test case past its time limit (exit code 5) or a crash
+ends it, those after the last case its log started, or all of them when the log names none (shards.unreached_cases);
+for one whose process ended with a non-zero exit code after writing its JUnit report, as doctest's fatal-condition
+handler writes it for a case that crashed, those its report lacks (shards.absent_cases, a case's passes through its
+subcases counting for it). Their count and the first go in its detail, every one in "notRun" and, with --junit, as an
+error row of its report (written for a run without one, appended to the one it wrote), named as the case. A listing
+that fails names none, and leaves the report and the status as they are.
 
 The automation suite (Roadmap M4, Docs/Decisions/0008-m4-decisions.md decisions 33 and 34; its skip rule is
 decision 16):
@@ -253,10 +262,13 @@ processes, one without a measurement gets what is left of the bound, and one the
 timeout. A shard fails as a plain run does (a failed case, an exit code with its last test case, a crash report of its
 own, an AddressSanitizer line), when it times out (naming the last test case its log started) and when its report holds
 other cases than its range; the step fails naming each failed shard ("shard <k>/<n>: ..."), as its failures are named. A
-shard that times out, or that the bound leaves unstarted, also names the cases of its range it never reached
-(shards.unreached_cases: those after the last case its log started, or its whole range when the log names none): their
-count and the first in its detail, and each one as an error row of its report, named as the case, and in "notRun", so a
-rerun can pass them to --filter (Docs/Decisions/0085-phase-12-setup.md decision 1, item 3); the run still fails, and
+shard that times out, that ends with a non-zero exit code and without its report (a test case past its time limit, a
+crash) or that the bound leaves unstarted also names the cases of its range it never reached
+(shards.unreached_cases: those after the last case its log started, or its whole range when the log names none), and
+so does one whose report lacks cases of its range (shards.absent_cases, the "did not run" problems of its report, as
+when doctest's fatal-condition handler wrote it for a case that crashed): their count and the first in its detail, and
+each one as an error row of its report (appended to the one it wrote), named as the case, and in "notRun", so a rerun
+can pass them to --filter (Docs/Decisions/0085-phase-12-setup.md decision 1, item 3); the run still fails, and
 nothing reruns them. The shards' reports merge into the run's (--junit), one test suite per shard naming it in a "shard"
 property; the run's report is removed before it starts, and a run that fails before the merge (no executable, a listing
 that fails, a shard that cannot start, a merge that fails) writes one naming the failure instead. The step counts its
@@ -437,8 +449,9 @@ SHARD_CRASHED = "crashed"
 SHARD_TIMED_OUT = "timed out"
 SHARD_NOT_STARTED = "not started"
 SHARD_OUTCOMES = (SHARD_PASSED, SHARD_FAILED, SHARD_CRASHED, SHARD_TIMED_OUT, SHARD_NOT_STARTED)
-# How the error row of a test case that a timed-out or unstarted shard never reached begins (write_crash_junit,
-# shards.unreached_cases), followed by why.
+# How the error row of a test case that a Tests process never reached begins (a shard or plain run that timed out,
+# ended without its report or ended early after writing it, or a shard that did not start; write_crash_junit,
+# append_not_run, shards.unreached_cases, shards.absent_cases), followed by why.
 NOT_RUN_MESSAGE_PREFIX = "not run: "
 
 # The Vulkan API caps of the gpu suite (§8.1): the Tests option --vulkan-api=<cap>. 1.4 is also the cap of a run
@@ -792,12 +805,6 @@ def check_skips(cases: list[ListedTestCase]) -> SkipCheck:
     return SkipCheck(skipped, child_targets, unexpected)
 
 
-def list_skipped_test_cases(executable: Path, filters: list[str],
-                            environment: dict[str, str] | None = None) -> SkipCheck:
-    """The skip check of the test cases `filters` select (list_test_cases, check_skips). Raises SkipCheckError."""
-    return check_skips(list_test_cases(executable, filters, environment))
-
-
 def describe_unexpected_skips(skips: SkipCheck) -> str:
     names = ", ".join(f"'{name}'" for name in skips.unexpected[:UNEXPECTED_SKIPS_IN_DETAIL])
     more = len(skips.unexpected) - UNEXPECTED_SKIPS_IN_DETAIL
@@ -961,8 +968,9 @@ def write_crash_junit(path: Path, suite_name: str, message: str, output_tail: st
                       not_run_message: str = "") -> None:
     """A JUnit file for a run that produced none (crash, timeout), so CI result viewers show the failure: one error
     test case, "test process", with `message` and `output_tail`, then one error test case per name of `not_run` (the
-    test cases a sharded run's shard never reached, NOT_RUN_MESSAGE_PREFIX and `not_run_message` its message), named
-    as the case itself, so a reader sees every case without a result and a rerun can pass its name to --filter."""
+    test cases the run, or a sharded run's shard, never reached, NOT_RUN_MESSAGE_PREFIX and `not_run_message` its
+    message), named as the case itself, so a reader sees every case without a result and a rerun can pass its name to
+    --filter."""
     timestamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     root = ElementTree.Element("testsuites")
     errors = str(1 + len(not_run))
@@ -973,12 +981,37 @@ def write_crash_junit(path: Path, suite_name: str, message: str, output_tail: st
     )
     case = ElementTree.SubElement(suite, "testcase", {"classname": suite_name, "name": "test process"})
     ElementTree.SubElement(case, "error", {"message": message}).text = output_tail
-    for name in not_run:
-        unreached = ElementTree.SubElement(suite, "testcase", {"classname": suite_name, "name": name})
-        ElementTree.SubElement(unreached, "error", {"message": f"{NOT_RUN_MESSAGE_PREFIX}{not_run_message}"})
+    add_not_run_cases(suite, suite_name, not_run, not_run_message)
     ElementTree.indent(root, space="\t")
     path.parent.mkdir(parents=True, exist_ok=True)
     ElementTree.ElementTree(root).write(path, encoding="utf-8", xml_declaration=True)
+
+
+def add_not_run_cases(suite: ElementTree.Element, suite_name: str, not_run: Sequence[str],
+                      not_run_message: str) -> None:
+    """Appends to the JUnit test suite `suite` one error test case per name of `not_run`, named as the case (classname
+    `suite_name`), its message NOT_RUN_MESSAGE_PREFIX and `not_run_message`."""
+    for name in not_run:
+        case = ElementTree.SubElement(suite, "testcase", {"classname": suite_name, "name": name})
+        ElementTree.SubElement(case, "error", {"message": f"{NOT_RUN_MESSAGE_PREFIX}{not_run_message}"})
+
+
+def append_not_run(path: Path, suite_name: str, not_run: Sequence[str], not_run_message: str) -> None:
+    """Appends the test cases `not_run` that a run whose process wrote the JUnit report `path` never reached
+    (shards.absent_cases) to that report's last test suite as error test cases (add_not_run_cases), raising its "tests"
+    and "errors" counts by as many, so the report names every case without a result, as write_crash_junit's does. Raises
+    OSError or ElementTree.ParseError."""
+    tree = ElementTree.parse(path)
+    root = tree.getroot()
+    suites = list(root.iter("testsuite"))
+    suite = suites[-1] if suites else ElementTree.SubElement(root, "testsuite", {"name": suite_name})
+    add_not_run_cases(suite, suite_name, not_run, not_run_message)
+    for count in ("tests", "errors"):
+        value = suite.get(count, "0")
+        if value.isdigit():
+            suite.set(count, str(int(value) + len(not_run)))
+    ElementTree.indent(root, space="\t")
+    tree.write(path, encoding="utf-8", xml_declaration=True)
 
 
 def plan_runs(suite: str, config: str, arguments: argparse.Namespace) -> list[TestRun]:
@@ -1032,17 +1065,19 @@ def tests_timeout(run: TestRun, arguments: argparse.Namespace) -> float:
 
 def describe_failed_tests(exit_code: int | None, process_id: int | None, counts: TestCounts | None,
                           reports: list[Path], sanitizer_errors: list[str], user_data: Path, executable: Path,
-                          data: dict[str, Any]) -> str:
+                          data: dict[str, Any], log: ProcessLog | None = None) -> str:
     """The detail of a Tests process that exited with a non-zero `exit_code` or printed AddressSanitizer reports: its
     failed test cases, or else its exit code and, without a crash report of its own (`reports`), what its log below
-    `user_data` says (read_process_log, describe_end_without_report; the last test case and log lines also go into
-    `data` as "lastTestCase" and "lastLogLines"); then its sanitizer reports and its crash reports."""
+    `user_data` says (`log` when the caller already read it, read_process_log otherwise; describe_end_without_report;
+    the last test case and log lines also go into `data` as "lastTestCase" and "lastLogLines"); then its sanitizer
+    reports and its crash reports."""
     if counts is not None and counts.failed:
         detail = f"{counts.failed} of {counts.executed} test case(s) failed"
     else:
         detail = f"Tests exited with code {describe_exit_code(exit_code)}"
         if exit_code is not None and exit_code != 0 and not reports and process_id is not None:
-            log = read_process_log(user_data, executable.stem, process_id, LOG_LINES_IN_DATA)
+            if log is None:
+                log = read_process_log(user_data, executable.stem, process_id, LOG_LINES_IN_DATA)
             data["lastTestCase"] = log.last_test_case
             data["lastLogLines"] = log.last_lines
             detail += f"; {describe_end_without_report(exit_code, log)}"
@@ -1109,13 +1144,15 @@ def run_tests(run: TestRun, arguments: argparse.Namespace, console: Console) -> 
         for line in sanitizer_errors:
             console.print(f"SANITIZER: {line.strip()}")
     counts: TestCounts | None = None
+    entries: list[str] = []  # the report's <testcase> names
     if report is not None:
         data["junit"] = paths.display_path(report)
         try:
             counts = read_junit(report, run.junit_suite_name)
+            entries = [name for name, _ in shards.report_entries(report)]
         except (OSError, ElementTree.ParseError):
-            write_crash_junit(report, run.junit_suite_name, f"Tests {result.describe_exit()} without a JUnit report",
-                              result.tail(60))
+            # The report that stands for it is written once the listing below names the cases it never reached.
+            counts = None
     else:
         summary = DOCTEST_SUMMARY_PATTERN.findall(result.output)
         if summary:
@@ -1137,16 +1174,13 @@ def run_tests(run: TestRun, arguments: argparse.Namespace, console: Console) -> 
     if run.suite != "unit":
         data["device"] = device.to_json()
 
-    if result.timed_out:
-        if report is not None:
-            write_crash_junit(report, run.junit_suite_name, f"Tests {result.describe_exit()}", result.tail(60))
-        detail = f"Tests {result.describe_exit()}" + (f"; {describe_crash_reports(reports)}" if reports else "")
-        return Step(run.name, Status.TIMEOUT, detail, result.duration, data=data)
-
     skips: SkipCheck | None = None
+    selection: list[str] | None = None  # the cases the filters select that doctest::skip leaves in, in run order
     skip_error = ""
     try:
-        skips = list_skipped_test_cases(executable, filters, environment)
+        listed = list_test_cases(executable, filters, environment)
+        selection = [case.name for case in listed if not case.skipped]
+        skips = check_skips(listed)
         data["skipCheck"] = skips.to_json(arguments.allow_skips)
         if not arguments.allow_skips:
             for skipped_case in skips.unexpected:
@@ -1156,9 +1190,46 @@ def run_tests(run: TestRun, arguments: argparse.Namespace, console: Console) -> 
         data["skipCheck"] = {"error": skip_error, "allowed": arguments.allow_skips}
         console.print(skip_error)
 
+    # The cases of its selection the process never reached: those after the last one its log names when its timeout
+    # ended it or it ended with a non-zero exit code and without its report (a test case past its time limit, a crash);
+    # those its report lacks when it ended with a non-zero exit code after writing one (doctest's fatal-condition
+    # handler writes the report of a run whose case crashed, and the process ends before the cases after it).
+    log: ProcessLog | None = None
+    unreached: list[str] = []
+    ended = "timed out" if result.timed_out else f"ended with {result.describe_exit()}"
+    not_run_message = f"the run {ended} before it reached this case"
+    if (result.timed_out or (counts is None and result.exit_code != 0)) and result.process_id is not None:
+        log, unreached = read_unreached(user_data, executable, result.process_id, selection, data)
+    elif report is not None and counts is not None and result.exit_code != 0 and selection is not None:
+        unreached = shards.absent_cases(selection, entries)
+        if unreached:
+            data["notRun"] = unreached
+            try:
+                append_not_run(report, run.junit_suite_name, unreached, not_run_message)
+            except (OSError, ElementTree.ParseError) as error:
+                console.print(f"cannot add the test cases it never reached to {paths.display_path(report)}: {error}")
+    reached = f"; {describe_unreached(unreached, 'its selection', report is not None)}" if unreached else ""
+
+    if result.timed_out:
+        detail = f"Tests {result.describe_exit()}"
+        if log is not None:
+            data["lastTestCase"] = log.last_test_case
+            data["lastLogLines"] = log.last_lines
+            if log.last_test_case is not None:
+                detail += f"; the last test case it started: '{log.last_test_case}'"
+        detail += reached + (f"; {describe_crash_reports(reports)}" if reports else "")
+        if report is not None:
+            write_crash_junit(report, run.junit_suite_name, f"Tests {result.describe_exit()}", result.tail(60),
+                              unreached, not_run_message)
+        return Step(run.name, Status.TIMEOUT, detail, result.duration, data=data)
+    if report is not None and counts is None:
+        write_crash_junit(report, run.junit_suite_name, f"Tests {result.describe_exit()} without a JUnit report",
+                          result.tail(60), unreached, not_run_message)
+
     if result.exit_code != 0 or sanitizer_errors:
         detail = describe_failed_tests(result.exit_code, result.process_id, counts, reports, sanitizer_errors,
-                                       user_data, executable, data)
+                                       user_data, executable, data, log)
+        detail += reached
         if device.mismatched:
             detail += f"; golden mismatches: {describe_names(device.mismatched)} (outputs in bin/TestResults/Golden/)"
         if device.class_changed:
@@ -1311,11 +1382,27 @@ def describe_shard_time(shard: ShardProcess) -> str:
     return f"{shard.duration or 0.0:.0f} s from {shard.started:.0f} s{expected}, timeout {shard.timeout:.0f} s"
 
 
-def describe_unreached(unreached: list[str]) -> str:
-    """The detail's part naming the test cases of a shard's range that it never reached (shards.unreached_cases, not
-    empty): their count and the first of them; the shard's data and report name every one."""
-    return (f"{len(unreached)} test case(s) of its range never reached, the first: '{unreached[0]}' (each an error row "
-            f"of the report and in \"notRun\")")
+def read_unreached(user_data: Path, executable: Path, process_id: int, cases: Sequence[str] | None,
+                   data: dict[str, Any]) -> tuple[ProcessLog, list[str]]:
+    """For a Tests process that did not run to its end (its timeout ended it, or it ended with a non-zero exit code and
+    without its report: a test case past its time limit, a crash): what its log below `user_data` says
+    (read_process_log) and the cases of `cases`, its range or selection in run order, that it never reached
+    (shards.unreached_cases), which also go into `data` as "notRun"; none when `cases` is None (a plain run whose
+    listing failed)."""
+    log = read_process_log(user_data, executable.stem, process_id, LOG_LINES_IN_DATA)
+    if cases is None:
+        return log, []
+    unreached = shards.unreached_cases(cases, log.last_test_case)
+    data["notRun"] = unreached
+    return log, unreached
+
+
+def describe_unreached(unreached: list[str], scope: str = "its range", reported: bool = True) -> str:
+    """The detail's part naming the test cases of `scope` (a shard's range, or a plain run's selection) that the run's
+    process never reached (shards.unreached_cases, not empty): their count and the first of them; the data's "notRun"
+    and, when it is `reported`, the report name every one."""
+    named = "an error row of the report and in \"notRun\"" if reported else "in \"notRun\""
+    return f"{len(unreached)} test case(s) of {scope} never reached, the first: '{unreached[0]}' (each {named})"
 
 
 def evaluate_shard(shard: ShardProcess, run: TestRun, executable: Path, bound: float, console: Console) -> ShardOutcome:
@@ -1324,9 +1411,11 @@ def evaluate_shard(shard: ShardProcess, run: TestRun, executable: Path, bound: f
     readable report, and a shard the run's `bound` left unstarted, get a report with an error test case naming the shard
     (write_crash_junit). A shard whose process ran to its end must also have run exactly its range
     (shards.check_shard_cases). A timed-out shard names the last test case its log says it started. A shard that did
-    not run to its end (timed out, or never started) also names the cases of its range it never reached
-    (shards.unreached_cases): their count and the first in its detail, every one in its data's "notRun" and as an error
-    row of its report (write_crash_junit), which the run's merged report keeps. Its data hold its "status", its
+    not run to its end (timed out, ended with a non-zero exit code and without its report, as a test case past its time
+    limit or a crash ends it, or never started) also names the cases of its range it never reached
+    (shards.unreached_cases), and so does one whose report lacks cases of its range (shards.absent_cases): their count
+    and the first in its detail, every one in its data's "notRun" and as an error row of its report (write_crash_junit,
+    or append_not_run on the report it wrote), which the run's merged report keeps. Its data hold its "status", its
     "outcome" (SHARD_OUTCOMES) and its "detail"."""
     plan = shard.plan
     data: dict[str, Any] = {
@@ -1341,7 +1430,7 @@ def evaluate_shard(shard: ShardProcess, run: TestRun, executable: Path, bound: f
 
     if shard.process is None or shard.duration is None:
         detail = f"did not start: the run's {bound:.0f} s ran out first"
-        unreached = shards.unreached_cases(plan, None)
+        unreached = shards.unreached_cases(plan.cases, None)
         data["notRun"] = unreached
         write_crash_junit(shard.report, run.junit_suite_name, f"{plan.label}: {detail}", "", unreached,
                           f"{plan.label} did not start before the run's {bound:.0f} s ran out")
@@ -1363,25 +1452,40 @@ def evaluate_shard(shard: ShardProcess, run: TestRun, executable: Path, bound: f
         data["sanitizerErrors"] = sanitizer_errors
     counts: TestCounts | None = None
     entries: list[tuple[str, float]] = []
-    log = ProcessLog(None, [])
-    unreached: list[str] = []
-    if shard.timed_out:
-        log = read_process_log(shard.user_data, executable.stem, process_id, LOG_LINES_IN_DATA)
-        unreached = shards.unreached_cases(plan, log.last_test_case)
-        data["notRun"] = unreached
-        started_last = f" in '{log.last_test_case}'" if log.last_test_case is not None else ""
-        write_crash_junit(shard.report, run.junit_suite_name, f"{plan.label}: Tests timed out after "
-                                                              f"{shard.duration:.0f} s{started_last}", tail, unreached,
-                          f"{plan.label} timed out before it reached this case")
-    else:
+    if not shard.timed_out:
         try:
             counts = read_junit(shard.report, run.junit_suite_name)
             entries = shards.report_entries(shard.report)
         except (OSError, ElementTree.ParseError):
             counts = None
-            write_crash_junit(shard.report, run.junit_suite_name, f"{plan.label}: Tests exited with code "
-                                                                  f"{describe_exit_code(exit_code)} without a JUnit "
-                                                                  f"report", tail)
+    # A process that its timeout ended, or that ended with a non-zero exit code and without its report (a test case past
+    # its time limit, a crash), never reached the cases of its range after the last one its log names; one that wrote
+    # its report never ran the cases of its range the report lacks (doctest's fatal-condition handler writes the report
+    # of a run whose case crashed, and the process ends before the cases after it).
+    ended_early = shard.timed_out or (counts is None and exit_code != 0)
+    ended = f"exited with code {describe_exit_code(exit_code)}"
+    log = ProcessLog(None, [])
+    unreached: list[str] = []
+    if ended_early:
+        log, unreached = read_unreached(shard.user_data, executable, process_id, plan.cases, data)
+    elif counts is not None:
+        unreached = shards.absent_cases(plan.cases, [name for name, _ in entries])
+        if unreached:
+            data["notRun"] = unreached
+            try:
+                append_not_run(shard.report, run.junit_suite_name, unreached,
+                               f"{plan.label} {ended} before it reached this case")
+            except (OSError, ElementTree.ParseError) as error:
+                console.print(f"{plan.label}: cannot add the test cases it never reached to "
+                              f"{paths.display_path(shard.report)}: {error}")
+    if shard.timed_out:
+        started_last = f" in '{log.last_test_case}'" if log.last_test_case is not None else ""
+        write_crash_junit(shard.report, run.junit_suite_name, f"{plan.label}: Tests timed out after "
+                                                              f"{shard.duration:.0f} s{started_last}", tail, unreached,
+                          f"{plan.label} timed out before it reached this case")
+    elif counts is None:
+        write_crash_junit(shard.report, run.junit_suite_name, f"{plan.label}: Tests {ended} without a JUnit report",
+                          tail, unreached, f"{plan.label} {ended} before it reached this case")
     if counts is not None:
         data.update({"testCases": counts.executed, "passed": counts.passed, "failed": counts.failed,
                      "skipped": counts.skipped})
@@ -1403,7 +1507,9 @@ def evaluate_shard(shard: ShardProcess, run: TestRun, executable: Path, bound: f
         return finish(Status.TIMEOUT, SHARD_TIMED_OUT, detail, counts, entries)
     if exit_code != 0 or sanitizer_errors:
         detail = describe_failed_tests(exit_code, process_id, counts, reports, sanitizer_errors, shard.user_data,
-                                       executable, data)
+                                       executable, data, log if ended_early else None)
+        if unreached:
+            detail += f"; {describe_unreached(unreached)}"
         # A process that ended without its report, or with a crash report of its own, crashed; one whose report counts
         # failed passes, or whose output holds an AddressSanitizer report, failed.
         crashed = exit_code != 0 and (counts is None or bool(reports))
@@ -1412,7 +1518,8 @@ def evaluate_shard(shard: ShardProcess, run: TestRun, executable: Path, bound: f
     if counts is None:
         return finish(Status.FAILED, SHARD_FAILED, "Tests exited with code 0 without a JUnit report")
     if problems:
-        return finish(Status.FAILED, SHARD_FAILED, case_problems, counts, entries)
+        return finish(Status.FAILED, SHARD_FAILED,
+                      case_problems + (f"; {describe_unreached(unreached)}" if unreached else ""), counts, entries)
     return finish(Status.PASSED, SHARD_PASSED, f"{len(plan.cases)} test case(s) passed ({counts.passed} pass(es) "
                                                f"through their subcases)", counts, entries)
 
@@ -1531,7 +1638,7 @@ def run_sharded_tests(run: TestRun, arguments: argparse.Namespace, console: Cons
                  "leastAvailableBytes": least_available})
     if failures:
         data["failures"] = failures
-    # Every case a timed-out or unstarted shard never reached, in run order, so a rerun can pass them to --filter.
+    # Every case a shard that did not run to its end never reached, in run order, so a rerun can pass them to --filter.
     not_run = [name for outcome in outcomes for name in outcome.data.get("notRun", [])]
     if not_run:
         data["notRun"] = not_run

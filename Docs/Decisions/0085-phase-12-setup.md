@@ -2,7 +2,7 @@
 
 - **Status:** accepted. This is the lead's setup before phase 12 forks, which follows the product owner's go-ahead for phase 12 (2026-12-08). It holds a defect the Skerries session found and the tooling the program's one hardened gate needs. It holds no feature.
   - **The record:** each slot's builder records what it built in a section of its own ("The <slot> record"), placed before "Before phase 12 forks".
-  - **Amended** 2026-12-09, at phase 12's landing: the soak reads an editor subject's script heap every 25 ticks, and FeatureTest's SubScenes journal keeps 8 entries; and 2026-12-10, after the hardened gate: the fuzz step's timeout is its budget ("The landing's amendment").
+  - **Amended** 2026-12-09, at phase 12's landing: the soak reads an editor subject's script heap every 25 ticks, and FeatureTest's SubScenes journal keeps 8 entries; and 2026-12-10, after the hardened gate: the fuzz step's timeout is its budget ("The landing's amendment"); and 2026-12-14: a shard or run that ends without its report, or early with one, names the cases it never reached (decision 1, item 3).
 - **Date:** 2026-12-08.
 - **Decided by:** the lead.
 - **Base:** main `eedf519b`, engine 0.12.0, phase 11's gated tree.
@@ -211,6 +211,7 @@ Decision 1's items 2 to 4, and the perf step's bound that the lead added from ph
   - "test_a_shard_that_did_not_run_to_its_end_never_reached_the_cases_after_its_last_started_one" checks `unreached_cases` itself.
 
   All three fail without the change (`item3-before-fix.log`).
+- **Amended 2026-12-14** (a phase-14 builder's Debug unit run, in which six shards ended by a case past its time limit named that case but not the rest of their ranges, which never ran): a shard or a plain unit, gpu or golden run that ends without its report, or ends early with one, also names the cases it never reached, in `notRun`, in its detail and as error rows of its report. Without a report (a case past its time limit, exit code 5, a crash, or a plain run's timeout) they are the cases after the last one its log started, or all of them when the log names none, a plain run's taken from the skip check's listing, whose failure names none and leaves the report and status as before; with a report and a non-zero exit code (doctest's fatal-condition handler writes one for a case that crashed) they are the cases the report lacks (`shards.absent_cases`, which a shard's "did not run" problems use), appended to it (`append_not_run`).
 
 ### Item 4: the hardened gate's bounds
 

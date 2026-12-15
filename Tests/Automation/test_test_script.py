@@ -3,15 +3,17 @@ the run's own directory, bin/TestResults/<report stem>/UserData, so its log and 
 never reach the user's real user-data folder (AGENTS.md "Tests"; the "Milestone review" of
 Docs/Decisions/0029-m18-contract.md): that test runs the Tests binary of the automation suite's configuration. A run
 that ends with a non-zero exit code and no crash report names the last test case its process started and its last log
-lines (Architecture §15.2). The automation suite's run, each gpu run, one per API cap, and the golden run are
-bounded by their suite's and configuration's default unless --timeout is given
+lines (Architecture §15.2), and one that times out, ends with a non-zero exit code without its report (a test case past
+its time limit, a crash) or ends so with a report that lacks cases (a crash under doctest's fatal-condition handler)
+each case of its selection it never reached. The automation suite's run, each gpu run, one per API cap, and the golden
+run are bounded by their suite's and configuration's default unless --timeout is given
 (Docs/Decisions/0039-script-budget-cpu-time.md decision 5 and its amendments): those tests and the ones of a run
-without a report start no process. A sharded unit run (--parallel,
-Lib/shards.py) runs every case of its selection in exactly one shard, n shards at a time, merges the shards' reports,
-keeps the skip check, names a failed shard and bounds each shard by its expected time, and a shard that timed out or
-never started names each case of its range it never reached (Docs/Decisions/0085-phase-12-setup.md decision 1, item 3):
-the plan and the run are tested on stand-in processes, and the shards' --first and --last on the real Tests binary. No
-editor.
+without a report start no process. A sharded unit run (--parallel, Lib/shards.py) runs every case of its selection in
+exactly one shard, n shards at a time, merges the shards' reports, keeps the skip check, names a failed shard and bounds
+each shard by its expected time, and a shard that timed out, ended without its report, never started or whose report
+lacks cases of its range names each case of its range it never reached (Docs/Decisions/0085-phase-12-setup.md decision
+1, item 3, and its amendment): the plan and the run are tested on stand-in processes, and the shards' --first and
+--last on the real Tests binary. No editor.
 """
 
 from __future__ import annotations
@@ -134,7 +136,9 @@ class TestsRunUserDataTests(unittest.TestCase):
 class EndWithoutReportTests(unittest.TestCase):
     """A Tests run that ends with a non-zero exit code, no failed test case and no crash report of its own names, from
     the log files below the run's user-data root, the last test case its process started and the last lines that
-    process's doctest thread logged. No process starts: run_streamed returns the ended run."""
+    process's doctest thread logged; one that times out or ends without its report also names the cases of its
+    selection after that case, which it never reached, and one whose report lacks cases of its selection names those.
+    No process starts: run_streamed returns the ended run."""
 
     PROCESS_ID = 4242
     THREAD = "7700"  # the doctest thread of process 4242
@@ -145,16 +149,32 @@ class EndWithoutReportTests(unittest.TestCase):
     def line(thread: str, level: str, message: str) -> str:
         return f"[2026-11-02 15:36:23.495] [{thread}] [Engine] [{level}] {message}\n"
 
-    def run_without_report(self, logs: dict[str, str], exit_code: int = 1) -> Any:
-        """Runs the gpu suite's Debug run under the 1.4 cap against a Tests process that ended with `exit_code` and left
-        `logs` (file name: text) in its log folder and no crash report; returns the step."""
+    @classmethod
+    def listing(cls) -> list[Any]:
+        """A selection in run order, as the skip check lists it: a case before CASE, CASE, a skipped child-process
+        target (which no run reaches) and two cases after CASE."""
+        return [test_script.ListedTestCase("Application: an earlier case", "Application", False),
+                test_script.ListedTestCase(cls.CASE, "Application", False),
+                test_script.ListedTestCase("Application: a child-process target", test_script.CHILD_TARGET_SUITE, True),
+                test_script.ListedTestCase("Application: a later case", "Application", False),
+                test_script.ListedTestCase("Application: the last case", "Application", False)]
+
+    def run_without_report(self, logs: dict[str, str], exit_code: int = 1, listing: list[Any] | None = None,
+                           junit: bool = False, report: list[tuple[str, float, str | None]] | None = None,
+                           timed_out: bool = False, listing_error: Exception | None = None) -> Any:
+        """Runs the gpu suite's Debug run under the 1.4 cap, with --junit when `junit` is set, against a Tests process
+        that ended with `exit_code`, or that its timeout ended when `timed_out` is set, and left `logs` (file name:
+        text) in its log folder, no crash report and, when `report` is given, a JUnit report of its (name, seconds,
+        failure message or None) entries; the skip check's listing is `listing` (no case by default), or fails with
+        `listing_error`. Returns the step."""
         results = Path(tempfile.mkdtemp(prefix="TestScriptEndWithoutReport-")).resolve()
         self.addCleanup(shutil.rmtree, results, ignore_errors=True)
         executable = results / "bin" / test_script.paths.executable_name("Tests")
         executable.parent.mkdir(parents=True)
         executable.write_bytes(b"")
         with contextlib.redirect_stderr(io.StringIO()):
-            arguments = test_script.parse_arguments(["--suite", "gpu", "--config", "Debug"])
+            arguments = test_script.parse_arguments(["--suite", "gpu", "--config", "Debug",
+                                                     *(["--junit"] if junit else [])])
         run = test_script.TestRun("gpu", "Debug", ("--test-suite=GPU",), ("--vulkan-api=1.4",), "1.4")
         folder = test_script.paths.log_folder(results / run.report_stem / "UserData")
         folder.mkdir(parents=True)
@@ -162,12 +182,21 @@ class EndWithoutReportTests(unittest.TestCase):
             (folder / name).write_text(text, encoding="utf-8")
         console = Console()
         console.stream = io.StringIO()
-        ended = ProcessResult([str(executable)], exit_code, False, 1.0, "", process_id=self.PROCESS_ID)
-        no_skips = test_script.SkipCheck([], [], [])
+
+        def end(command: list[str], **_options: Any) -> ProcessResult:
+            if report is not None:
+                out = next(part for part in command if part.startswith("--out="))
+                write_shard_report(Path(out.removeprefix("--out=")), report)
+            return ProcessResult([str(executable)], None if timed_out else exit_code, timed_out, 1.0, "",
+                                 process_id=self.PROCESS_ID)
+
+        listing_patch = (mock.patch.object(test_script, "list_test_cases", side_effect=listing_error)
+                         if listing_error is not None else
+                         mock.patch.object(test_script, "list_test_cases", return_value=listing or []))
         with mock.patch.object(test_script.paths, "TEST_RESULTS_ROOT", results), \
                 mock.patch.object(test_script, "tests_executable", return_value=executable), \
-                mock.patch.object(test_script, "run_streamed", return_value=ended), \
-                mock.patch.object(test_script, "list_skipped_test_cases", return_value=no_skips):
+                mock.patch.object(test_script, "run_streamed", end), \
+                listing_patch:
             return test_script.run_tests(run, arguments, console)
 
     def test_a_run_that_ends_without_a_report_names_its_last_test_case_and_log_lines(self) -> None:
@@ -236,6 +265,116 @@ class EndWithoutReportTests(unittest.TestCase):
                       step.detail)
         self.assertNotIn("TerminateProcess", step.detail)
         self.assertIn(f"the last test case it started: '{self.CASE}'", step.detail)
+
+    def test_a_run_that_ends_without_its_report_names_each_case_of_its_selection_it_never_reached(self) -> None:
+        listing = self.listing()
+        selection = [case.name for case in listing if not case.skipped]
+        later = selection[2:]
+        # Exit code 5: CASE passed its time limit, and the Tests binary ended the process with the cases after it unrun.
+        log = "".join([
+            self.line(self.THREAD, "trace", f"Test case of process {self.PROCESS_ID}: {selection[0]}"),
+            self.line(self.THREAD, "trace", f"Test case of process {self.PROCESS_ID}: {self.CASE}"),
+            self.line(self.THREAD, "critical", f"Test case '{self.CASE}' exceeded its time limit of 120 s and was "
+                                               f"stopped"),
+        ])
+        step = self.run_without_report({"Tests.log": log}, exit_code=5, listing=listing, junit=True)
+
+        self.assertEqual(step.status, Status.FAILED, step.detail)
+        self.assertEqual(step.data["lastTestCase"], self.CASE)
+        self.assertEqual(step.data["notRun"], later)
+        self.assertIn(f"the last test case it started: '{self.CASE}'", step.detail)
+        self.assertIn(f"2 test case(s) of its selection never reached, the first: '{later[0]}' (each an error row of "
+                      f"the report", step.detail)
+        # The report stands for the one the process never wrote: an error row for the process, then one per case it
+        # never reached, named as the case, so a rerun can pass the names to --filter.
+        rows = list(ElementTree.parse(step.data["junit"]).getroot().iter("testcase"))
+        self.assertEqual([row.get("name") for row in rows], ["test process", *later])
+        for row in rows[1:]:
+            error = row.find("error")
+            self.assertIsNotNone(error, row.get("name"))
+            self.assertTrue((error.get("message", "") if error is not None else "").startswith(
+                test_script.NOT_RUN_MESSAGE_PREFIX), row.get("name"))
+        # A log that names no case cannot say how far the process got: every case of the selection is named, and
+        # without --junit only in "notRun".
+        unlogged = self.run_without_report({}, exit_code=5, listing=listing)
+        self.assertIsNone(unlogged.data["lastTestCase"])
+        self.assertEqual(unlogged.data["notRun"], selection)
+        self.assertIn(f"4 test case(s) of its selection never reached, the first: '{selection[0]}' (each in "
+                      f"\"notRun\")", unlogged.detail)
+        self.assertNotIn("junit", unlogged.data)
+        # A process whose report holds every case of its selection, a failed one or not, ran it to its end: none is
+        # named.
+        reported = self.run_without_report({"Tests.log": log}, exit_code=1, listing=listing, junit=True,
+                                           report=[(name, 1.0, "CHECK( ok ) is NOT correct!" if name == self.CASE
+                                                    else None) for name in selection])
+        self.assertEqual(reported.status, Status.FAILED, reported.detail)
+        self.assertTrue(reported.detail.startswith("1 of 4 test case(s) failed"), reported.detail)
+        self.assertNotIn("notRun", reported.data)
+        self.assertNotIn("never reached", reported.detail)
+
+    def test_a_run_past_its_timeout_names_its_last_case_and_each_case_of_its_selection_it_never_reached(self) -> None:
+        selection = [case.name for case in self.listing() if not case.skipped]
+        later = selection[2:]
+        # The run's timeout ended the process in CASE, with the cases after it unrun.
+        log = "".join([
+            self.line(self.THREAD, "trace", f"Test case of process {self.PROCESS_ID}: {selection[0]}"),
+            self.line(self.THREAD, "trace", f"Test case of process {self.PROCESS_ID}: {self.CASE}"),
+            self.line(self.THREAD, "info", "Frame loop started: Manual clock, 60 Hz, unthrottled"),
+        ])
+        step = self.run_without_report({"Tests.log": log}, listing=self.listing(), junit=True, timed_out=True)
+
+        self.assertEqual(step.status, Status.TIMEOUT, step.detail)
+        self.assertTrue(step.detail.startswith("Tests timed out after 1 s"), step.detail)
+        self.assertEqual(step.data["lastTestCase"], self.CASE)
+        self.assertEqual(step.data["lastLogLines"], log.splitlines()[1:])
+        self.assertEqual(step.data["notRun"], later)
+        self.assertIn(f"the last test case it started: '{self.CASE}'", step.detail)
+        self.assertIn(f"2 test case(s) of its selection never reached, the first: '{later[0]}'", step.detail)
+        # The report names the timeout in its process row, then each case the run never reached, named as the case.
+        rows = list(ElementTree.parse(step.data["junit"]).getroot().iter("testcase"))
+        self.assertEqual([row.get("name") for row in rows], ["test process", *later])
+        messages = [error.get("message", "") for row in rows if (error := row.find("error")) is not None]
+        self.assertEqual(messages[0], "Tests timed out after 1 s")
+        self.assertEqual(messages[1:], [f"{test_script.NOT_RUN_MESSAGE_PREFIX}the run timed out before it reached "
+                                        f"this case"] * len(later))
+        # A listing that fails names no case, and leaves the report and the status as a timeout always had them.
+        unlisted = self.run_without_report({"Tests.log": log}, junit=True, timed_out=True,
+                                           listing_error=test_script.SkipCheckError("the listing failed"))
+        self.assertEqual(unlisted.status, Status.TIMEOUT, unlisted.detail)
+        self.assertNotIn("notRun", unlisted.data)
+        self.assertNotIn("never reached", unlisted.detail)
+        rows = list(ElementTree.parse(unlisted.data["junit"]).getroot().iter("testcase"))
+        self.assertEqual([(row.get("name"), error.get("message")) for row in rows if (error := row.find("error"))
+                          is not None], [("test process", "Tests timed out after 1 s")])
+        self.assertEqual(len(rows), 1)
+
+    def test_a_run_whose_report_lacks_cases_of_its_selection_names_each_as_never_reached(self) -> None:
+        selection = [case.name for case in self.listing() if not case.skipped]
+        later = selection[2:]
+        # doctest's fatal-condition handler wrote the report after CASE crashed in its second pass through its
+        # subcases, and the process ended with exit code 1 before the cases after it. CASE's passes count for it.
+        report = [(selection[0], 1.0, None), (f"{self.CASE}/first", 0.5, None),
+                  (f"{self.CASE}/second", 0.5, "CRASHED")]
+        step = self.run_without_report({}, exit_code=1, listing=self.listing(), junit=True, report=report)
+
+        self.assertEqual(step.status, Status.FAILED, step.detail)
+        self.assertTrue(step.detail.startswith("1 of 3 test case(s) failed"), step.detail)
+        self.assertEqual(step.data["notRun"], later)
+        self.assertIn(f"2 test case(s) of its selection never reached, the first: '{later[0]}' (each an error row of "
+                      f"the report", step.detail)
+        # The report it wrote keeps its rows and gains one per case it never reached, named as the case.
+        root = ElementTree.parse(step.data["junit"]).getroot()
+        rows = list(root.iter("testcase"))
+        self.assertEqual([row.get("name") for row in rows], [name for name, _, _ in report] + later)
+        for row in rows[len(report):]:
+            error = row.find("error")
+            self.assertIsNotNone(error, row.get("name"))
+            self.assertEqual(error.get("message", "") if error is not None else "",
+                             f"{test_script.NOT_RUN_MESSAGE_PREFIX}the run ended with exit code 1 before it reached "
+                             f"this case")
+        suite = root.find("testsuite")
+        self.assertEqual((suite.get("tests"), suite.get("errors")) if suite is not None else None, ("5", "2"))
+        self.assertEqual(step.data["testCases"], 3)
 
 
 class SuiteBoundTests(unittest.TestCase):
@@ -481,11 +620,20 @@ class ShardPlanTests(unittest.TestCase):
     def test_a_shard_that_did_not_run_to_its_end_never_reached_the_cases_after_its_last_started_one(self) -> None:
         cases = tuple(selection_names(4))
         plan = shards.ShardPlan(1, 3, 5, 8, cases, None)
-        self.assertEqual(shards.unreached_cases(plan, cases[1]), list(cases[2:]))
-        self.assertEqual(shards.unreached_cases(plan, cases[3]), [])
+        self.assertEqual(shards.unreached_cases(plan.cases, cases[1]), list(cases[2:]))
+        self.assertEqual(shards.unreached_cases(plan.cases, cases[3]), [])
         # A log that names no case, or one outside the range, cannot say how far the shard got: its whole range.
-        self.assertEqual(shards.unreached_cases(plan, None), list(cases))
-        self.assertEqual(shards.unreached_cases(plan, "Other: case"), list(cases))
+        self.assertEqual(shards.unreached_cases(plan.cases, None), list(cases))
+        self.assertEqual(shards.unreached_cases(plan.cases, "Other: case"), list(cases))
+
+    def test_the_cases_a_report_lacks_are_those_without_a_pass_through_them(self) -> None:
+        cases = ["Json: reads", "Json: reads numbers", "Paths: a/b joins", "Paths: splits"]
+        # "Json: reads/first" and "Json: reads/second" are passes through "Json: reads" and its subcases; "Paths: a/b
+        # joins" is a case whose name holds the separator; an entry of no case is no pass through any.
+        entries = ["Json: reads/first", "Json: reads/second", "Paths: a/b joins", "Other: case"]
+        self.assertEqual(shards.absent_cases(cases, entries), ["Json: reads numbers", "Paths: splits"])
+        self.assertEqual(shards.absent_cases(cases, []), cases)
+        self.assertEqual(shards.absent_cases(cases, [*cases, "Json: reads numbers/subcase"]), [])
 
     def test_the_kept_costs_are_read_by_case(self) -> None:
         directory = Path(tempfile.mkdtemp(prefix="ShardCosts-"))
@@ -608,11 +756,14 @@ class ShardedRunTests(unittest.TestCase):
         costs cannot be written with `unwritable_kept`. Each shard's stand-in passes, or as `behaviour` says by the
         order in which the shards start: "fail" (its first case fails), "crash" (it ends with exit code 3 without a
         report), "crash report" (it ends with exit code 4 without a report, leaving a crash report of its own), "no
-        report" (it ends with exit code 0 without a report), "sanitizer" (it passes, its output holding an
-        AddressSanitizer report), "hang" (it runs, its log naming its first case, until it is ended), "hang unlogged"
-        (it runs, its log naming no case, until it is ended), "everything" (it ignores its range) or "unstartable" (it
-        cannot start). A stand-in that ends runs SHARD_SECONDS on the run's clock from its start; its cases take
-        `seconds(name)` each in its report."""
+        report" (it ends with exit code 0 without a report), "past its limit" (it ends with exit code 5 without a
+        report, its log naming its first case: the Tests binary's end of a case past its time limit), "past its limit
+        unlogged" (the same, its log naming no case), "fatal" (its report holds only its first case, which crashed, and
+        it ends with exit code 1, as doctest's fatal-condition handler leaves it), "sanitizer" (it passes, its output
+        holding an AddressSanitizer report), "hang" (it runs, its log naming its first case, until it is ended), "hang
+        unlogged" (it runs, its log naming no case, until it is ended), "everything" (it ignores its range) or
+        "unstartable" (it cannot start). A stand-in that ends runs SHARD_SECONDS on the run's clock from its start; its
+        cases take `seconds(name)` each in its report."""
         directory = directory if directory is not None else self.new_directory()
         results = directory / "TestResults"
         kept = self.kept_path(directory)
@@ -644,31 +795,32 @@ class ShardedRunTests(unittest.TestCase):
             output.write_bytes(text.encode("utf-8"))
             pid = self.PID_BASE + index
             user_data = Path(values["--user-data-dir"])
-            if kind == "hang":
+            if kind in ("hang", "past its limit"):
                 logs = test_script.paths.log_folder(user_data)
                 logs.mkdir(parents=True, exist_ok=True)
                 (logs / "Tests.log").write_text(f"[2026-11-24 10:00:00.000] [77] [Engine] [trace] Test case of process "
                                                 f"{pid}: {ran[0]}\n", encoding="utf-8")
+            if kind in ("hang", "hang unlogged"):
                 return FakeShardProcess(pid, 1, clock, math.inf)
-            if kind == "hang unlogged":
-                return FakeShardProcess(pid, 1, clock, math.inf)
-            if kind in ("crash", "crash report", "no report"):
+            if kind in ("crash", "crash report", "no report", "past its limit", "past its limit unlogged"):
                 if kind == "crash report":
                     crashes = test_script.paths.crash_report_folder(user_data)
                     crashes.mkdir(parents=True, exist_ok=True)
                     (crashes / f"crash-1700000000-{pid}.txt").write_text("Reason: Fatal error\n", encoding="utf-8")
-                exit_code = {"crash": 3, "crash report": 4, "no report": 0}[kind]
+                exit_code = {"crash": 3, "crash report": 4, "no report": 0, "past its limit": 5,
+                             "past its limit unlogged": 5}[kind]
                 return FakeShardProcess(pid, exit_code, clock, clock.now + self.SHARD_SECONDS)
             entries: list[tuple[str, float, str | None]] = []
-            for name in ran:
-                failure = "CHECK( ok ) is NOT correct!" if kind == "fail" and name == ran[0] else None
+            for name in ran[:1] if kind == "fatal" else ran:
+                failure = ("CHECK( ok ) is NOT correct!" if kind == "fail" and name == ran[0] else
+                           "CRASHED" if kind == "fatal" else None)
                 if name == self.SUBCASES_CASE:
                     entries += [(f"{name}/first", seconds(name) / 2, failure),
                                 (f"{name}/second", seconds(name) / 2, None)]
                 else:
                     entries.append((name, seconds(name), failure))
             write_shard_report(Path(values["--out"]), entries)
-            return FakeShardProcess(pid, 1 if kind == "fail" else 0, clock, clock.now + self.SHARD_SECONDS)
+            return FakeShardProcess(pid, 1 if kind in ("fail", "fatal") else 0, clock, clock.now + self.SHARD_SECONDS)
 
         def terminate(process: FakeShardProcess) -> None:
             process.returncode = 1
@@ -909,6 +1061,85 @@ class ShardedRunTests(unittest.TestCase):
         self.assertEqual(last.shard(0)["notRun"], [])
         self.assertNotIn("notRun", last.step.data)
         self.assertNotIn("never reached", last.step.detail)
+
+    def test_a_shard_that_ends_without_its_report_names_each_case_of_its_range_it_never_reached(self) -> None:
+        # Three shards of three cases (no measurement yet). Shard 0's first case passes its time limit, so the Tests
+        # binary ends its process with exit code 5 and its other two cases never ran; shard 1 ends the same way, its
+        # log naming no case, so none of its range ran as far as anyone can tell; shard 2 passes.
+        sharded = self.run_sharded(("--junit",), behaviour={0: "past its limit", 1: "past its limit unlogged"})
+        step = sharded.step
+        self.assertEqual(step.status, Status.FAILED, step.detail)
+        selection = self.selection()
+        for index in (0, 1):
+            self.assertEqual((sharded.shard(index)["outcome"], sharded.shard(index)["status"],
+                              sharded.shard(index)["exitCode"]), (test_script.SHARD_CRASHED, "failed", 5))
+        self.assertEqual(sharded.shard(0)["notRun"], selection[1:3])
+        self.assertEqual(sharded.shard(0)["lastTestCase"], selection[0])
+        self.assertEqual(sharded.shard(1)["notRun"], selection[3:6])
+        self.assertIsNone(sharded.shard(1)["lastTestCase"])
+        self.assertEqual(sharded.shard(2)["outcome"], test_script.SHARD_PASSED)
+        self.assertNotIn("notRun", sharded.shard(2))
+        # Each shard's detail, and so the step's, gives its count and first; the step's data name every one in run
+        # order.
+        for index, unreached in ((0, selection[1:3]), (1, selection[3:6])):
+            named = f"{len(unreached)} test case(s) of its range never reached, the first: '{unreached[0]}'"
+            self.assertIn(named, sharded.shard(index)["detail"])
+            self.assertIn(named, step.detail)
+        self.assertIn(f"the last test case it started: '{selection[0]}'", sharded.shard(0)["detail"])
+        self.assertEqual(step.data["notRun"], selection[1:6])
+        # The merged report holds an error row per case without a result, named as the case in its shard's suite, after
+        # the shard's own row; shard 2's cases passed and keep their rows; nothing was rerun.
+        entries = self.merged_entries(sharded.results / "Unit-Release.xml")
+        for shard, names in (("0/3", selection[1:3]), ("1/3", selection[3:6])):
+            self.assertEqual([name for each, name in entries if each == shard], ["test process", *names])
+        self.assertEqual([name for each, name in entries if each == "2/3"], selection[6:9])
+        rows = {case.get("name"): case for case in
+                ElementTree.parse(sharded.results / "Unit-Release.xml").getroot().iter("testcase")}
+        for name in selection[1:6]:
+            error = rows[name].find("error")
+            self.assertIsNotNone(error, name)
+            message = error.get("message", "") if error is not None else ""
+            self.assertTrue(message.startswith(test_script.NOT_RUN_MESSAGE_PREFIX), name)
+            self.assertIn("exited with code 5", message)
+        self.assertEqual(len(sharded.commands), 3)
+        # A passing run names none.
+        passing = self.run_sharded(("--junit",))
+        self.assertEqual(passing.step.status, Status.PASSED, passing.step.detail)
+        self.assertNotIn("notRun", passing.step.data)
+        self.assertTrue(all("notRun" not in shard for shard in passing.step.data["shards"]))
+
+    def test_a_shard_whose_report_lacks_cases_of_its_range_names_each_as_never_reached(self) -> None:
+        # Three shards of three cases (no measurement yet). Shard 1's first case crashed: doctest's fatal-condition
+        # handler wrote its report, holding that case alone, and the process ended with exit code 1 before the other
+        # two. The other shards pass.
+        sharded = self.run_sharded(("--junit",), behaviour={1: "fatal"})
+        step = sharded.step
+        self.assertEqual(step.status, Status.FAILED, step.detail)
+        selection = self.selection()
+        unreached = selection[4:6]
+        # Its report's "did not run" problems are the cases it never reached: in "notRun", its detail and the step's.
+        self.assertEqual(sharded.shard(1)["caseProblems"], [f"did not run: {name}" for name in unreached])
+        self.assertEqual(sharded.shard(1)["notRun"], unreached)
+        self.assertEqual((sharded.shard(1)["exitCode"], sharded.shard(1)["failed"]), (1, 1))
+        named = f"2 test case(s) of its range never reached, the first: '{unreached[0]}'"
+        self.assertIn(named, sharded.shard(1)["detail"])
+        self.assertIn(named, step.detail)
+        self.assertEqual(step.data["notRun"], unreached)
+        for index in (0, 2):
+            self.assertNotIn("notRun", sharded.shard(index))
+        # The merged report keeps the case it ran and gains an error row per case it never reached, in its shard's
+        # suite.
+        entries = self.merged_entries(sharded.results / "Unit-Release.xml")
+        self.assertEqual([name for each, name in entries if each == "1/3"], [selection[3], *unreached])
+        rows = {case.get("name"): case for case in
+                ElementTree.parse(sharded.results / "Unit-Release.xml").getroot().iter("testcase")}
+        for name in unreached:
+            error = rows[name].find("error")
+            self.assertIsNotNone(error, name)
+            self.assertEqual(error.get("message", "") if error is not None else "",
+                             f"{test_script.NOT_RUN_MESSAGE_PREFIX}shard 1/3 exited with code 1 before it reached this "
+                             f"case")
+        self.assertEqual(len(sharded.commands), 3)
 
     def test_the_shards_run_n_at_a_time_the_dearest_first_within_the_runs_bound(self) -> None:
         # Measured at 300 s, 200 s and 100 s a case in turn: nine shards of one case each, three at a time, which start

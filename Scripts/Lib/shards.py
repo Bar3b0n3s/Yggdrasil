@@ -221,31 +221,34 @@ def read_case_costs(report: Path, cases: Iterable[str]) -> dict[str, float]:
     return case_seconds(entries, cases)
 
 
-def unreached_cases(plan: ShardPlan, last_started: str | None) -> list[str]:
-    """The cases of `plan` that a shard which did not run to its end (its timeout ended it, or the run's bound left it
-    unstarted) never reached, in run order: those after `last_started`, the last case its log says it started; the
-    whole range when its log names none, or names a case outside the range. The case it started last is not among
-    them: the shard's detail names it."""
-    if last_started is None or last_started not in plan.cases:
-        return list(plan.cases)
-    return list(plan.cases[plan.cases.index(last_started) + 1:])
+def unreached_cases(cases: Sequence[str], last_started: str | None) -> list[str]:
+    """The cases of `cases` (a shard's range, or a plain run's selection, in run order) that a Tests process which did
+    not run to its end (its timeout ended it, it ended without its report and with a non-zero exit code, or the run's
+    bound left it unstarted) never reached, in run order: those after `last_started`, the last case its log says it
+    started; all of `cases` when its log names none, or names a case outside them. The case it started last is not
+    among them: the run's detail names it."""
+    if last_started is None or last_started not in cases:
+        return list(cases)
+    return list(cases[cases.index(last_started) + 1:])
+
+
+def absent_cases(cases: Sequence[str], entries: Sequence[str]) -> list[str]:
+    """The cases of `cases` (a shard's range, or a plain run's selection, in run order) that no <testcase> name of
+    `entries` (a JUnit report's, report_entries) is a pass through (case_of_entry), in order: the cases a Tests process
+    that wrote its report never ran, as when doctest's fatal-condition handler writes the report of a run whose case
+    crashed and the process ends before the cases after it."""
+    planned = frozenset(cases)
+    ran = {case_of_entry(entry, planned) for entry in entries}
+    return [case for case in cases if case not in ran]
 
 
 def check_shard_cases(plan: ShardPlan, entries: Sequence[str]) -> list[str]:
-    """The problems of a shard whose Tests process ran to its end and reported the <testcase> names `entries`: each case
-    of `plan` without an entry ("did not run: <case>"), and each entry of no case of `plan` ("ran outside its range:
-    <entry>"), in order. Empty when the shard ran exactly its range."""
+    """The problems of a shard whose Tests process wrote its report, with the <testcase> names `entries`: each entry of
+    no case of `plan` ("ran outside its range: <entry>"), then each case of `plan` without an entry (absent_cases: "did
+    not run: <case>"), in order. Empty when the shard ran exactly its range."""
     planned = frozenset(plan.cases)
-    ran: set[str] = set()
-    problems: list[str] = []
-    for entry in entries:
-        case = case_of_entry(entry, planned)
-        if case is None:
-            problems.append(f"ran outside its range: {entry}")
-        else:
-            ran.add(case)
-    problems += [f"did not run: {case}" for case in plan.cases if case not in ran]
-    return problems
+    problems = [f"ran outside its range: {entry}" for entry in entries if case_of_entry(entry, planned) is None]
+    return problems + [f"did not run: {case}" for case in absent_cases(plan.cases, entries)]
 
 
 def merge_reports(reports: Sequence[tuple[ShardPlan, Path]], suite_name: str) -> ElementTree.Element:
