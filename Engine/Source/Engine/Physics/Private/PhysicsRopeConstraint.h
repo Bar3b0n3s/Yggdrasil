@@ -106,12 +106,17 @@ namespace Engine::Detail {
 		[[nodiscard]] JPH::Vec3 GetEndDirection() const { return m_EndDirection; }
 		// Each segment's tension (N, >= 0) from the start: a span Jolt solved in its last update (since ClearSolved) carries its
 		// row's impulse over `stepDelta` times the segment's weight; a span it did not (its bodies all static or kinematic, or
-		// the rope asleep) its spring's pull EA / sum w^2 l times its stretch sum w (L - l) as the path lies now.
+		// the rope asleep) its spring's pull EA / sum w l times its stretch sum (L - l) as the path lies now, times the weight.
 		[[nodiscard]] std::vector<float> GetSegmentTensions(float stepDelta) const;
 		// Before Jolt's update: no span solved yet.
 		void ClearSolved() { m_Solved = false; }
 		// Each segment's length along the path now (its straight part and the arc of the run after it), from the bodies' poses.
 		void ComputeSegmentLengths(std::vector<float>& lengths) const;
+		// The same for the path from `start` through `runs` to `end`.
+		static void ComputeSegmentLengths(const RopePathPoint& start, const RopePathPoint& end, std::span<const RopePathRun> runs, std::vector<float>& lengths);
+		// Each segment's rate of length now (m/s): its ends' velocities (each its body's at its point) along its direction from
+		// the last setup or RefreshDirections.
+		void ComputeSegmentRates(std::vector<float>& rates) const;
 
 		[[nodiscard]] JPH::EConstraintSubType GetSubType() const override { return JPH::EConstraintSubType::User2; }
 		[[nodiscard]] bool IsActive() const override;
@@ -130,17 +135,21 @@ namespace Engine::Detail {
 		// A base settings object the engine never reads (the constraint's own, embedded).
 		[[nodiscard]] JPH::Ref<JPH::ConstraintSettings> GetConstraintSettings() const override;
 	private:
-		// One body's part of a row: its linear and angular Jacobian, and the angular part through its inverse inertia.
+		// One body's part of a row: the Jacobian of the span's stretch (Velocity: unweighted, the rate of sum (L - l)), the
+		// direction its impulse goes along (Linear, Angular: each segment's part times its capstan weight, so segment k carries w_k
+		// times the row's force), and that angular part through its inverse inertia.
 		struct Entry
 		{
 			JPH::Body* Body = nullptr;
+			JPH::Vec3 VelocityLinear = JPH::Vec3::sZero();
+			JPH::Vec3 VelocityAngular = JPH::Vec3::sZero();
 			JPH::Vec3 Linear = JPH::Vec3::sZero();
 			JPH::Vec3 Angular = JPH::Vec3::sZero();
 			JPH::Vec3 InverseInertiaAngular = JPH::Vec3::sZero();
 		};
 
-		// One span: its segments (the first and one past the last) and their weights, its entries (each body once, the weights
-		// folded in), and its soft row.
+		// One span: its segments (the first and one past the last) and their weights, its entries (each body once), and its soft
+		// row.
 		struct Row
 		{
 			size_t First = 0;
@@ -158,7 +167,9 @@ namespace Engine::Detail {
 		// Each segment's vector now, from the start: its bodies' centres of mass subtracted, then their arms added, so the
 		// segments keep their precision far from the origin.
 		void ComputeSegmentDeltas(std::vector<JPH::Vec3>& deltas) const;
-		// Adds `body`'s part to `row`: the segment's `direction` times `weight` at `arm` from its centre of mass (world space).
+		static void ComputeSegmentDeltas(const RopePathPoint& start, const RopePathPoint& end, std::span<const RopePathRun> runs, std::vector<JPH::Vec3>& deltas);
+		// Adds `body`'s part to `row`: the segment's `direction` at `arm` from its centre of mass (world space), unweighted for the
+		// velocity and times `weight` for the impulse.
 		static void AddEntry(Row& row, JPH::Body& body, JPH::Vec3Arg arm, JPH::Vec3Arg direction, float weight);
 		static void ApplyImpulse(const Row& row, float lambda);
 	private:

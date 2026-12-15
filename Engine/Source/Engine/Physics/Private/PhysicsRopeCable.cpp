@@ -111,7 +111,7 @@ namespace Engine::Detail {
 				const double stretch = before + after + side.Fixed - side.Material;
 				if (stretch <= 0.0)
 					continue;
-				const double stiffness = side.Stiffness / side.Material;
+				const double stiffness = side.Stiffness / (side.Compliance > 0.0 ? side.Compliance : side.Material);
 				const glm::dvec3 unitBefore = toBefore / before;
 				const glm::dvec3 unitAfter = side.Single ? glm::dvec3(0.0) : toAfter / after;
 				const glm::dvec3 slope = unitBefore + unitAfter;
@@ -273,6 +273,7 @@ namespace Engine::Detail {
 		m_Previous = m_Points;
 		m_Velocities.assign(m_Points.size(), glm::vec3(0.0f));
 		m_Air.assign(m_Points.size(), glm::vec3(0.0f));
+		m_Growth = 0.0f;
 		FitFirstLink();
 	}
 
@@ -294,6 +295,7 @@ namespace Engine::Detail {
 		if (settings.SegmentLength != m_SegmentLength)
 			Respace(settings.SegmentLength);
 		const size_t links = m_Points.size() - 1;
+		m_Growth += settings.Length - m_Length;
 		m_Length = settings.Length;
 		m_Spacing = std::max(settings.SegmentLength, settings.Length / static_cast<float>(MaxRopePoints - 1));
 		m_FirstMaterial = m_Length - static_cast<float>(links - 1) * m_Spacing;
@@ -435,7 +437,9 @@ namespace Engine::Detail {
 			contact.Impulse = glm::vec3(0.0f);
 			contact.Touching = false;
 			contact.Gap = 0.0f;
+			contact.Held = 0.0f;
 		}
+		m_HeldBy.assign(count, -1);
 
 		const size_t last = count - 1;
 		// The cable's length along its pinned ends: the material at the load path's strain, never shorter than the path, so a
@@ -449,6 +453,9 @@ namespace Engine::Detail {
 			rest = std::max(m_Length * (1.0f + strain), input.PathLength);
 		}
 		const float scale = rest / m_Length;
+		m_Strain = strain;
+		m_FirstLag = m_Growth * scale;
+		m_Growth = 0.0f;
 
 		m_RestLengths.assign(last, 0.0f);
 		m_LinkLengths.assign(last, 0.0f);
@@ -473,16 +480,37 @@ namespace Engine::Detail {
 		for (size_t point = 1; point < count; ++point)
 			m_FromStart[point] = m_FromStart[point - 1] + m_RestLengths[point - 1];
 
-		// A taut cable rings as a string between its ends: its points' motion apart from the line between the ends' motions
-		// decays at Damping times the string's fundamental, pi sqrt(T / mu) / L (a rope's internal friction; air alone would
-		// leave a cable between two still ends ringing for minutes).
+		// A cable between two pinned ends rings as a string between them: its points' motion apart from the line between the
+		// ends' motions decays at Damping times the string's fundamental, pi sqrt(T / mu) / L (a rope's internal friction; air
+		// alone would leave a cable between two still ends ringing or swinging for minutes). T is the load path's tension while
+		// it pulls; a slack cable's is its own sag's, the hanging line's horizontal tension mu g L^2 / (8 s) for s its points'
+		// largest distance from the chord between its ends (at least its radius), so a slack power line between two posts
+		// comes to rest too (the W70.2 review's fixes: it swung for minutes in still air and never slept).
 		m_RingDecay = 0.0f;
-		if (input.Taut && input.Start.Pinned && input.End.Pinned && input.Tension > 0.0f && settings.Damping > 0.0f)
+		if (input.Start.Pinned && input.End.Pinned && settings.Damping > 0.0f)
 		{
-			const float fundamental = std::numbers::pi_v<float> * std::sqrt(input.Tension / settings.MassPerMetre) / rest;
-			m_RingDecay = 1.0f - DetMath::Exp(-settings.Damping * fundamental * m_Substep);
-			m_StartVelocity = glm::vec3((input.Start.To - input.Start.From) / static_cast<double>(input.DeltaTime));
-			m_EndVelocity = glm::vec3((input.End.To - input.End.From) / static_cast<double>(input.DeltaTime));
+			float tension = input.Taut ? std::max(input.Tension, 0.0f) : 0.0f;
+			const float gravity = glm::length(input.Gravity);
+			if (!input.Taut && gravity > 0.0f)
+			{
+				const glm::vec3 chord = m_Points[last] - m_Points[0];
+				const float chordLength = glm::length(chord);
+				float sag = settings.Radius;
+				for (size_t point = 1; point < last; ++point)
+				{
+					const glm::vec3 offset = m_Points[point] - m_Points[0];
+					const glm::vec3 across = chordLength > MinDirectionLength ? offset - glm::dot(offset, chord / chordLength) * (chord / chordLength) : offset;
+					sag = std::max(sag, glm::length(across));
+				}
+				tension = settings.MassPerMetre * gravity * rest * rest / (8.0f * sag);
+			}
+			if (tension > 0.0f)
+			{
+				const float fundamental = std::numbers::pi_v<float> * std::sqrt(tension / settings.MassPerMetre) / rest;
+				m_RingDecay = 1.0f - DetMath::Exp(-settings.Damping * fundamental * m_Substep);
+				m_StartVelocity = glm::vec3((input.Start.To - input.Start.From) / static_cast<double>(input.DeltaTime));
+				m_EndVelocity = glm::vec3((input.End.To - input.End.From) / static_cast<double>(input.DeltaTime));
+			}
 		}
 		m_DragFactor = settings.MassPerMetre > 0.0f ? RopeAirDensity * settings.DragCoefficient * settings.Radius / settings.MassPerMetre : 0.0f;
 		m_BendFactor = settings.BendStiffness > 0.0f
@@ -498,6 +526,8 @@ namespace Engine::Detail {
 		const float inverseStep = 1.0f / step;
 		const double along = static_cast<double>(substep + 1) / static_cast<double>(RopeSubsteps);
 		m_Before = m_Points;
+		// The first link's rest length this substep: the winch's growth ramped in (never under a tenth of a millimetre).
+		const float lag = std::min(m_FirstLag * static_cast<float>(1.0 - along), m_RestLengths.empty() ? 0.0f : m_RestLengths[0] - 1.0e-4f);
 		if (m_Input.Start.Pinned)
 			m_Points[0] = ToLocal(m_Input.Start.From + (m_Input.Start.To - m_Input.Start.From) * along);
 		if (m_Input.End.Pinned)
@@ -537,10 +567,11 @@ namespace Engine::Detail {
 				continue;
 			const glm::vec3 delta = m_Points[b] - m_Points[a];
 			const float length = glm::length(delta);
-			if (length <= m_LinkLengths[link] || length <= MinDirectionLength)
+			const float linkLength = link == 0 ? m_LinkLengths[0] - lag / (1.0f + m_Strain) : m_LinkLengths[link];
+			if (length <= linkLength || length <= MinDirectionLength)
 				continue;
-			const float compliance = m_LinkLengths[link] / m_Settings.Stiffness * inverseStep * inverseStep;
-			const float lambda = -(length - m_LinkLengths[link]) / (weight + compliance);
+			const float compliance = linkLength / m_Settings.Stiffness * inverseStep * inverseStep;
+			const float lambda = -(length - linkLength) / (weight + compliance);
 			const glm::vec3 direction = delta / length;
 			const glm::vec3 moveA = -m_InverseMasses[a] * lambda * direction;
 			const glm::vec3 moveB = m_InverseMasses[b] * lambda * direction;
@@ -552,25 +583,30 @@ namespace Engine::Detail {
 				React(b, a, moveA);
 		}
 
-		// Bending: each point moved toward the midpoint of its neighbours and they toward it (C = x - (x_a + x_b) / 2, its
-		// gradients 1 and -1/2, so momentum is kept), by the bend factor of the full projection; a pinned neighbour takes the
-		// reaction of what the others moved.
+		// Bending: each point moved toward where the straight line through its neighbours puts it by its links' rest lengths and
+		// they toward it (C = x - ((1 - alpha) x_a + alpha x_b), alpha = l_a / (l_a + l_b), its gradients 1, -(1 - alpha) and
+		// -alpha, so momentum is kept; the W70.2 review's finding 15: the midpoint pulled a winch's first link, 0.5 to 1.5
+		// spacings, to one spacing), by the bend factor of the full projection; a pinned neighbour takes the reaction of what the
+		// others moved.
 		if (m_BendFactor > 0.0f)
 		{
 			for (size_t point = 1; point < last; ++point)
 			{
 				const size_t a = point - 1;
 				const size_t b = point + 1;
-				const float weight = m_InverseMasses[point] + 0.25f * (m_InverseMasses[a] + m_InverseMasses[b]);
+				const float restA = a == 0 ? m_RestLengths[0] - lag : m_RestLengths[a];
+				const float restB = m_RestLengths[point];
+				const float alpha = restA + restB > 0.0f ? restA / (restA + restB) : 0.5f;
+				const float weight = m_InverseMasses[point] + (1.0f - alpha) * (1.0f - alpha) * m_InverseMasses[a] + alpha * alpha * m_InverseMasses[b];
 				if (weight == 0.0f)
 					continue;
-				const glm::vec3 bend = m_Points[point] - 0.5f * (m_Points[a] + m_Points[b]);
+				const glm::vec3 bend = m_Points[point] - ((1.0f - alpha) * m_Points[a] + alpha * m_Points[b]);
 				if (glm::length(bend) <= MinDirectionLength)
 					continue;
 				const glm::vec3 scaled = bend * (m_BendFactor / weight);
 				const glm::vec3 movePoint = -m_InverseMasses[point] * scaled;
-				const glm::vec3 moveA = 0.5f * m_InverseMasses[a] * scaled;
-				const glm::vec3 moveB = 0.5f * m_InverseMasses[b] * scaled;
+				const glm::vec3 moveA = (1.0f - alpha) * m_InverseMasses[a] * scaled;
+				const glm::vec3 moveB = alpha * m_InverseMasses[b] * scaled;
 				m_Points[point] += movePoint;
 				m_Points[a] += moveA;
 				m_Points[b] += moveB;
@@ -608,7 +644,7 @@ namespace Engine::Detail {
 		if (m_Input.Start.Pinned)
 		{
 			for (size_t point = 1; point < count; ++point)
-				attach(0, point, m_FromStart[point]);
+				attach(0, point, m_FromStart[point] - lag);
 		}
 		if (m_Input.End.Pinned)
 		{
@@ -619,8 +655,9 @@ namespace Engine::Detail {
 		// The body contacts: the held point (a point's own, or a link's nearest the moving contact point) kept Radius above the
 		// moving plane, with Coulomb friction against the surface's motion; the surface takes the particles' impulse.
 		const float elapsed = static_cast<float>(substep + 1) * step;
-		for (RopeBodyContact& contact : m_Contacts)
+		for (size_t index = 0; index < m_Contacts.size(); ++index)
 		{
+			RopeBodyContact& contact = m_Contacts[index];
 			const size_t a = contact.Link;
 			const size_t b = contact.Link + 1;
 			const glm::vec3 surface = contact.Point + contact.SurfaceVelocity * elapsed;
@@ -635,6 +672,9 @@ namespace Engine::Detail {
 			if (depth >= 0.0f)
 				continue;
 			contact.Touching = true;
+			const size_t held = t < 0.5f ? a : b;
+			if (m_InverseMasses[held] != 0.0f && m_HeldBy[held] < 0)
+				m_HeldBy[held] = static_cast<int32_t>(index);
 			// The push out, then the slide: the tangential motion over the substep against the surface's, held while it is under
 			// friction times the push, else slowed by it.
 			glm::vec3 correction = -depth * contact.Normal;
@@ -649,11 +689,8 @@ namespace Engine::Detail {
 			const glm::vec3 moveB = t * m_InverseMasses[b] / weight * correction;
 			m_Points[a] += moveA;
 			m_Points[b] += moveB;
+			// The surface holds the point, so a pinned neighbour takes none of it (the W70.2 review's finding 7).
 			contact.Impulse -= (m_Masses[a] * moveA + m_Masses[b] * moveB) * inverseStep;
-			if (m_InverseMasses[a] == 0.0f && t < 1.0f)
-				React(a, b, moveB);
-			if (m_InverseMasses[b] == 0.0f && t > 0.0f)
-				React(b, a, moveA);
 		}
 	}
 
@@ -750,10 +787,26 @@ namespace Engine::Detail {
 		const size_t count = m_Points.size();
 		RopeCableStepResult result;
 
-		// What the ends take. Taut: half the cable's weight and drag each, the load path carrying the line's mean tension.
-		if (m_Input.Taut && m_Input.Start.Pinned && m_Input.End.Pinned)
+		// The mass each contact held (each held point once, for the first contact that pressed it).
+		float heldMass = 0.0f;
+		for (size_t point = 0; point < count; ++point)
 		{
-			m_StartImpulse = 0.5f * (m_Settings.MassPerMetre * m_Length * m_Input.Gravity * m_Input.DeltaTime + m_DragMomentum);
+			const int32_t by = m_HeldBy[point];
+			if (by < 0 || static_cast<size_t>(by) >= m_Contacts.size())
+				continue;
+			m_Contacts[static_cast<size_t>(by)].Held += m_Masses[point];
+			heldMass += m_Masses[point];
+		}
+		// What the ends take. Taut: half the cable's weight and drag each, the load path carrying the line's mean tension, less
+		// the weight of the points its contacts held (a cable lying across a beam or a skid: the surface takes that part, never
+		// the ends as well; the W70.2 review's finding 7). The contacts' impulses are no measure of it: where the cable bends
+		// round a body they also carry its tension's press, which the load path's run gives that body.
+		result.Taut = m_Input.Taut && m_Input.Start.Pinned && m_Input.End.Pinned;
+		if (result.Taut)
+		{
+			const glm::vec3 weight = m_Settings.MassPerMetre * m_Length * m_Input.Gravity * m_Input.DeltaTime;
+			const glm::vec3 supported = heldMass * m_Input.Gravity * m_Input.DeltaTime;
+			m_StartImpulse = 0.5f * (weight + m_DragMomentum - supported);
 			m_EndImpulse = m_StartImpulse;
 		}
 		// Slack or free: the cable's weight, drag and inertia as its corrections gave them, never more than its weight and drag
@@ -769,11 +822,6 @@ namespace Engine::Detail {
 		};
 		result.StartImpulse = m_Input.Start.Pinned ? limit(m_StartImpulse) : glm::vec3(0.0f);
 		result.EndImpulse = m_Input.End.Pinned ? limit(m_EndImpulse) : glm::vec3(0.0f);
-		for (size_t point = 0; point < count; ++point)
-		{
-			if (m_InverseMasses[point] != 0.0f)
-				result.MaxSpeed = std::max(result.MaxSpeed, glm::length(m_Velocities[point]));
-		}
 		// Where each contact's held point ended, from its plane at the step's end.
 		for (RopeBodyContact& contact : m_Contacts)
 			MeasureContact(contact, m_Input.DeltaTime);
@@ -835,6 +883,7 @@ namespace Engine::Detail {
 		AppendRopeHashValue(bytes, std::bit_cast<uint32_t>(m_Length));
 		AppendRopeHashValue(bytes, std::bit_cast<uint32_t>(m_Spacing));
 		AppendRopeHashValue(bytes, std::bit_cast<uint32_t>(m_FirstMaterial));
+		AppendRopeHashValue(bytes, std::bit_cast<uint32_t>(m_Growth));
 	}
 
 }

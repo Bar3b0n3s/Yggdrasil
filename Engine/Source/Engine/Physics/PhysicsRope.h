@@ -50,9 +50,10 @@ namespace Engine {
 	inline constexpr uint32_t MaxRopePoints = 256;
 	//   - The cable's substeps per world step, one Gauss-Seidel pass each.
 	inline constexpr uint32_t RopeSubsteps = 8;
-	//   - The ticks a cable stays still (both ends asleep or static, every point under RopeSleepSpeed) before it sleeps.
+	//   - The ticks a cable stays still (both ends asleep or static, every point within RopeSleepSpeed times the ticks of where it
+	//     was when they began) before it sleeps.
 	inline constexpr uint32_t RopeSleepTicks = 30;
-	//   - The speed (m/s) under which a cable's point counts as still.
+	//   - The speed (m/s) under which a cable's point counts as still, over RopeSleepTicks ticks (0.5 mm at 60 Hz).
 	inline constexpr float RopeSleepSpeed = 0.001f;
 	//   - The air's density (kg/m^3) in the cable's drag.
 	inline constexpr float RopeAirDensity = 1.225f;

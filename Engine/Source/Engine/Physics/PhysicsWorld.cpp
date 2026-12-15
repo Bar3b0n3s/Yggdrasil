@@ -671,9 +671,10 @@ namespace Engine {
 		if (!live.has_value())
 			return;
 
-		// M70, M44 and M37: its rope ends, its vehicle and its joints first, so no constraint is left with a pointer to the
-		// destroyed body.
+		// M70, M44 and M37: its rope ends and the ropes' wrap runs on it, its vehicle and its joints first, so no constraint is
+		// left with a pointer to the destroyed body.
 		state.FreeRopeEndsOf(live->ID);
+		state.DropRopeRunsOn(live->ID);
 		state.DestroyVehiclesOf(live->ID);
 		state.DestroyJointsOf(live->ID);
 		JPH::BodyInterface& bodyInterface = state.System->GetBodyInterface();

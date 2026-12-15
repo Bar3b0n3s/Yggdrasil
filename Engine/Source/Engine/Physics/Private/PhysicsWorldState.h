@@ -24,6 +24,7 @@
 #include <Jolt/Physics/Vehicle/VehicleConstraint.h>
 #include <Jolt/Physics/Vehicle/WheeledVehicleController.h>
 
+#include <array>
 #include <cstdint>
 #include <map>
 #include <optional>
@@ -91,8 +92,10 @@ namespace Engine {
 		struct PhysicsRopeRun
 		{
 			JPH::BodyID Body{};
-			// The body's user data (its owner's UUID): the hash's name for it.
+			// The body's user data (its owner's UUID) and its centre of mass's bits when the run formed (a Foliage's cell bodies
+			// share their owner): the hash's name for it.
 			uint64_t Owner = 0;
+			std::array<uint32_t, 3> Centre{};
 			// The rope wrap's node it is (its index in PhysicsWorld::State::RopeNodes), or -1 on a body.
 			int32_t Node = -1;
 			uint32_t Entry = 0;
@@ -105,8 +108,11 @@ namespace Engine {
 			bool Slips = false;
 			// +1 while material slides toward the end, -1 toward the start, 0 before it first slid.
 			int8_t Direction = 0;
-			// While it slides: how much material crossed it in the last step (m), 0 when it began to.
-			float Slid = 0.0f;
+			// While it slides: the material's flow across it at the last step's end (m/s, toward the end positive; the rate of the
+			// span's segments after it, from the path bodies' velocities), 0 when it began to, and the steps in a row it flowed
+			// slower than RopeStickSpeed without speeding up (UpdateRopeCapstan's stick rule).
+			float Flow = 0.0f;
+			uint8_t SlowSteps = 0;
 			// The cable's material from the entry and exit points to its end (RopeCable::GetMaterialFromEnd): where the run lies
 			// along the material (the exit ends its segment), kept through a winch's new point or a new spacing.
 			float EntryFromEnd = 0.0f;
@@ -142,8 +148,10 @@ namespace Engine {
 			bool SupporterSlips = false;
 			int8_t HangingDirection = 0;
 			int8_t SupporterDirection = 0;
-			float HangingSlid = 0.0f;
-			float SupporterSlid = 0.0f;
+			float HangingFlow = 0.0f;
+			float SupporterFlow = 0.0f;
+			uint8_t HangingSlowSteps = 0;
+			uint8_t SupporterSlowSteps = 0;
 			// Whether it continues the node of the step before for the same two ropes (their materials carry over).
 			bool Continues = false;
 		};
@@ -203,8 +211,10 @@ namespace Engine {
 			bool KeepsPairApart = false;
 			// The cable is formed again at the next step, between where the ends are then (an end teleported).
 			bool Reform = false;
-			// Sleep: the ticks the cable has stayed still, whether it sleeps, and whether its air changed since the last step.
+			// Sleep: the steps of the cable's still window (0 when none is open), its points when the window began (relative to
+			// the cable anchor), whether it sleeps, and whether its air changed since the last step.
 			uint32_t StillTicks = 0;
+			std::vector<glm::vec3> StillFrom{};
 			bool Sleeping = false;
 			bool AirChanged = false;
 			// The ends' attachments at the start of the step being taken (world space).
@@ -341,8 +351,12 @@ namespace Engine {
 		void FreeRopeEndsOf(const JPH::BodyID& body);
 		// Tells every rope of `body` that its centre of mass moved by `deltaCenterOfMass` in body space (SetShape, SetBodyMass).
 		void NotifyRopesShapeChanged(const JPH::BodyID& body, JPH::Vec3Arg deltaCenterOfMass);
-		// Marks every rope of `body` to form its cable again at the next step (SetPose: a teleport).
+		// Marks every rope of `body` to form its cable again at the next step, and drops every run on it (SetPose: a teleport).
 		void MarkRopesPlaced(const JPH::BodyID& body);
+		// Drops every wrap run on `body` from the ropes' load paths, in solve order (DestroyBody, before the body; SetPose): each
+		// run's two segments become one (the second's material, which holds the run's arc, added to the first's) and the rest of
+		// the path is set again, so no load path keeps a pointer to the body; the rope wakes.
+		void DropRopeRunsOn(const JPH::BodyID& body);
 		// Removes every rope's constraint from the system without waking anything (the world's destructor, before the rest).
 		void DestroyAllRopes();
 		// Before Jolt's update: what each cable gave its bodies in the last step, the rope wraps' nodes, each rope's ends where the

@@ -126,12 +126,17 @@ namespace Engine::Detail {
 
 	void RopeConstraint::ComputeSegmentDeltas(std::vector<JPH::Vec3>& deltas) const
 	{
-		const size_t segments = m_Runs.size() + 1;
+		ComputeSegmentDeltas(m_Start, m_End, m_Runs, deltas);
+	}
+
+	void RopeConstraint::ComputeSegmentDeltas(const RopePathPoint& start, const RopePathPoint& end, std::span<const RopePathRun> runs, std::vector<JPH::Vec3>& deltas)
+	{
+		const size_t segments = runs.size() + 1;
 		deltas.resize(segments);
 		for (size_t segment = 0; segment < segments; ++segment)
 		{
-			const RopePathPoint& from = segment == 0 ? m_Start : m_Runs[segment - 1].Exit;
-			const RopePathPoint& to = segment + 1 == segments ? m_End : m_Runs[segment].Entry;
+			const RopePathPoint& from = segment == 0 ? start : runs[segment - 1].Exit;
+			const RopePathPoint& to = segment + 1 == segments ? end : runs[segment].Entry;
 			deltas[segment] = GetSegmentDelta(from, to);
 		}
 	}
@@ -150,11 +155,29 @@ namespace Engine::Detail {
 
 	void RopeConstraint::ComputeSegmentLengths(std::vector<float>& lengths) const
 	{
+		ComputeSegmentLengths(m_Start, m_End, m_Runs, lengths);
+	}
+
+	void RopeConstraint::ComputeSegmentLengths(const RopePathPoint& start, const RopePathPoint& end, std::span<const RopePathRun> runs, std::vector<float>& lengths)
+	{
 		std::vector<JPH::Vec3> deltas;
-		ComputeSegmentDeltas(deltas);
+		ComputeSegmentDeltas(start, end, runs, deltas);
 		lengths.resize(deltas.size());
 		for (size_t segment = 0; segment < deltas.size(); ++segment)
-			lengths[segment] = deltas[segment].Length() + (segment < m_Runs.size() ? m_Runs[segment].Arc : 0.0f);
+			lengths[segment] = deltas[segment].Length() + (segment < runs.size() ? runs[segment].Arc : 0.0f);
+	}
+
+	void RopeConstraint::ComputeSegmentRates(std::vector<float>& rates) const
+	{
+		const size_t segments = m_Runs.size() + 1;
+		rates.assign(segments, 0.0f);
+		for (size_t segment = 0; segment < segments && segment < m_Directions.size(); ++segment)
+		{
+			const RopePathPoint& from = segment == 0 ? m_Start : m_Runs[segment - 1].Exit;
+			const RopePathPoint& to = segment + 1 == segments ? m_End : m_Runs[segment].Entry;
+			const JPH::Vec3 relative = to.Body->GetPointVelocityCOM(GetArm(to)) - from.Body->GetPointVelocityCOM(GetArm(from));
+			rates[segment] = m_Directions[segment].Dot(relative);
+		}
 	}
 
 	std::vector<float> RopeConstraint::GetSegmentTensions(float stepDelta) const
@@ -175,8 +198,8 @@ namespace Engine::Detail {
 			for (;;)
 			{
 				weights.push_back(weight);
-				error += weight * (lengths[segment] - m_Materials[segment]);
-				compliance += weight * weight * m_Materials[segment];
+				error += lengths[segment] - m_Materials[segment];
+				compliance += weight * m_Materials[segment];
 				if (segment + 1 == segments || !m_Runs[segment].Slips)
 					break;
 				weight *= m_Runs[segment].Capstan;
@@ -248,18 +271,19 @@ namespace Engine::Detail {
 	{
 		if (body.IsStatic())
 			return;
-		const JPH::Vec3 linear = direction * weight;
-		const JPH::Vec3 angular = arm.Cross(linear);
+		const JPH::Vec3 angular = arm.Cross(direction);
 		for (Entry& entry : row.Entries)
 		{
 			if (entry.Body == &body)
 			{
-				entry.Linear += linear;
-				entry.Angular += angular;
+				entry.VelocityLinear += direction;
+				entry.VelocityAngular += angular;
+				entry.Linear += direction * weight;
+				entry.Angular += angular * weight;
 				return;
 			}
 		}
-		row.Entries.push_back(Entry{ .Body = &body, .Linear = linear, .Angular = angular });
+		row.Entries.push_back(Entry{ .Body = &body, .VelocityLinear = direction, .VelocityAngular = angular, .Linear = direction * weight, .Angular = angular * weight });
 	}
 
 	void RopeConstraint::RefreshDirections()
@@ -307,9 +331,12 @@ namespace Engine::Detail {
 			previous.emplace_back(row.First, row.TotalLambda);
 		m_Rows.clear();
 
-		// One row per span: the segments joined by sliding runs, each weighted by the capstan factors of the sliding runs before
-		// it in the span (a sticking run ends a span), C = sum w (L - l), its stiffness EA / sum w^2 l (its segments in series,
-		// each carrying w times the row's force).
+		// One row per span: the segments joined by sliding runs (a sticking run ends a span). Its constraint is the span's stretch
+		// C = sum (L - l), so material slides across its runs freely (the ADR's decision 3C as amended at the W70.2 review,
+		// finding 2: a row of sum w (L - l) resisted a slide that keeps the material, so every frictional slide chattered). Its
+		// impulse goes along sum w J, each segment weighted by the capstan factors e^(+-mu theta) of the sliding runs before it, so
+		// segment k carries w_k times the row's force, the first segment's tension; its stiffness EA / sum w l (the stretch
+		// sum w_k lambda l_k / EA is C), its effective mass from J M^-1 (sum w J)^T.
 		size_t first = 0;
 		while (first < segments)
 		{
@@ -327,8 +354,8 @@ namespace Engine::Detail {
 				AddEntry(row, *to.Body, GetArm(to), m_Directions[segment], weight);
 				AddEntry(row, *from.Body, GetArm(from), -m_Directions[segment], weight);
 				const float material = m_Materials[segment];
-				error += weight * (m_SegmentLengths[segment] - material);
-				compliance += weight * weight * material;
+				error += m_SegmentLengths[segment] - material;
+				compliance += weight * material;
 				if (segment + 1 == segments || !m_Runs[segment].Slips)
 					break;
 				weight *= m_Runs[segment].Capstan;
@@ -343,7 +370,7 @@ namespace Engine::Detail {
 					continue;
 				const JPH::MotionProperties& motion = *entry.Body->GetMotionPropertiesUnchecked();
 				entry.InverseInertiaAngular = motion.MultiplyWorldSpaceInverseInertiaByVector(entry.Body->GetRotation(), entry.Angular);
-				inverseEffectiveMass += motion.GetInverseMass() * entry.Linear.LengthSq() + entry.InverseInertiaAngular.Dot(entry.Angular);
+				inverseEffectiveMass += motion.GetInverseMass() * entry.VelocityLinear.Dot(entry.Linear) + entry.VelocityAngular.Dot(entry.InverseInertiaAngular);
 			}
 			if (inverseEffectiveMass > 0.0f && compliance > 0.0f)
 			{
@@ -402,7 +429,7 @@ namespace Engine::Detail {
 			for (const Entry& entry : row.Entries)
 			{
 				const JPH::MotionProperties& motion = *entry.Body->GetMotionPropertiesUnchecked();
-				velocity += entry.Linear.Dot(motion.GetLinearVelocity()) + entry.Angular.Dot(motion.GetAngularVelocity());
+				velocity += entry.VelocityLinear.Dot(motion.GetLinearVelocity()) + entry.VelocityAngular.Dot(motion.GetAngularVelocity());
 			}
 			const float lambda = -row.EffectiveMass * (velocity + row.Softness * row.TotalLambda + row.Bias);
 			const float total = std::min(row.TotalLambda + lambda, 0.0f);

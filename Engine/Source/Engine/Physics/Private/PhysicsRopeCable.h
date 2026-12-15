@@ -83,10 +83,13 @@ namespace Engine::Detail {
 		// The caller's index of what it touches (its own table of bodies).
 		uint32_t Target = 0;
 		// Results: the impulse (N s, world space) the cable gave the surface over the step, whether the cable pressed on it in any
-		// substep, and the held point's distance from the plane (moved with the surface) less the radius after the step.
+		// substep, the held point's distance from the plane (moved with the surface) less the radius after the step, and the
+		// cable's mass (kg) whose weight it held: the free points it pressed (a link's nearer one), each point counted once, for
+		// the first contact in order that pressed it.
 		glm::vec3 Impulse = glm::vec3(0.0f);
 		bool Touching = false;
 		float Gap = 0.0f;
+		float Held = 0.0f;
 	};
 
 	// Where two cable links touched in a substep: the points along each (0 to 1) and the normal from b's toward a's.
@@ -98,12 +101,13 @@ namespace Engine::Detail {
 	};
 
 	// What a step gave: the impulses (N s, world space) the cable applies to its pinned ends over the step, each bounded by
-	// the cable's weight and drag over it, and the fastest point's speed.
+	// the cable's weight and drag over it, and whether the ends took the taut share (the load path pulling between two pinned
+	// ends: the bodies the cable touches then take the weight its contacts held, the load path's runs its tension's press).
 	struct RopeCableStepResult
 	{
 		glm::vec3 StartImpulse = glm::vec3(0.0f);
 		glm::vec3 EndImpulse = glm::vec3(0.0f);
-		float MaxSpeed = 0.0f;
+		bool Taut = false;
 	};
 
 	class RopeCable
@@ -196,6 +200,10 @@ namespace Engine::Detail {
 		float m_SegmentLength = 0.5f;
 		float m_Spacing = 0.5f;
 		float m_FirstMaterial = 0.0f;
+		// The material the winch added at the start since the cable's last step (m, negative reeling in): the first link's rest
+		// length moves to its new length through the step's substeps, so a cable paid out follows it at its speed instead of
+		// falling free and being caught at each step's start.
+		float m_Growth = 0.0f;
 		float m_Radius = 0.005f;
 		float m_Friction = 0.5f;
 
@@ -209,10 +217,16 @@ namespace Engine::Detail {
 		std::vector<float> m_InverseMasses{};
 		std::vector<float> m_FromStart{};
 		std::vector<glm::vec3> m_Before{};
+		// Each point's contact that held it in the step (its index in m_Contacts, -1 for none): the first in order that pressed it.
+		std::vector<int32_t> m_HeldBy{};
 		float m_Substep = 0.0f;
 		float m_DragFactor = 0.0f;
 		float m_BendFactor = 0.0f;
 		float m_RingDecay = 0.0f;
+		// The load path's strain the links take, and how far the first link's rest length lags its step-end length at the
+		// step's start (the winch's growth at the rest lengths' scale; ramped to 0 by the last substep).
+		float m_Strain = 0.0f;
+		float m_FirstLag = 0.0f;
 		glm::vec3 m_StartVelocity = glm::vec3(0.0f);
 		glm::vec3 m_EndVelocity = glm::vec3(0.0f);
 		float m_DragImpulse = 0.0f;
@@ -233,9 +247,23 @@ namespace Engine::Detail {
 	// The most Newton steps a rope wrap's node takes to its place.
 	inline constexpr uint32_t MaxRopeNodeSteps = 8;
 
+	// The largest capstan exponent mu theta a wrap's hold and its sliding factor use (the W70.2 review's finding 9): e^20 is
+	// 4.9e8, a hold no float load exceeds, and its square stays finite in the load path's row, where mu (up to MaxPhysicsFriction
+	// 1,000 combined) times a wrap's theta would overflow a float.
+	inline constexpr float MaxRopeCapstanExponent = 20.0f;
+
+	// The capstan's stick and slip (decision 3C as amended at the W70.2 review, PhysicsWorld::State::UpdateRopeCapstan): a sticking
+	// run slips once its heavier side's tension passes e^(mu theta) times its lighter side's by this fraction; a sliding run
+	// sticks when the material's flow across it turns against its direction, or after RopeStickSteps steps in a row of flowing
+	// slower than RopeStickSpeed (m/s) without speeding up (a slide coming to rest; one starting from rest speeds up every step).
+	inline constexpr float RopeSlipMargin = 1.0e-3f;
+	inline constexpr float RopeStickSpeed = 1.0e-3f;
+	inline constexpr uint8_t RopeStickSteps = 3;
+
 	// One side of a rope wrap's node (decision 3C): the node's neighbours on a rope's load path (world space), the rest of
-	// that span's length (the parts that do not move with the node), the span's material and its stiffness EA. A sticking
-	// node splits its rope's path: each side then has one neighbour (`Single`).
+	// that span's length (the parts that do not move with the node), the span's material, its stiffness EA and its material
+	// weighted by its sliding runs' capstan factors (sum w l, the load path row's compliance: the side's stiffness is
+	// EA / Compliance; 0 takes Material). A sticking node splits its rope's path: each side then has one neighbour (`Single`).
 	struct RopeNodeSide
 	{
 		glm::dvec3 Before = glm::dvec3(0.0);
@@ -244,6 +272,7 @@ namespace Engine::Detail {
 		double Fixed = 0.0;
 		double Material = 0.0;
 		double Stiffness = 0.0;
+		double Compliance = 0.0;
 	};
 
 	// Where a rope wrap's node sits: the minimum of its sides' summed stretch energy, sum of EA / (2 l)
