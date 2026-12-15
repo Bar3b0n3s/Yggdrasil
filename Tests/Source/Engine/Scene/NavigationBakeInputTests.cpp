@@ -819,6 +819,20 @@ namespace Engine {
 			REQUIRE_FALSE(refused.has_value());
 			CHECK(refused.error().GetCode() == ErrorCode::Validation);
 			CHECK(refused.error().GetMessageText().contains(back.GetUUID().ToString()));
+			// A box beyond the mesh's coordinate range (the passage table holds it) is refused, naming its entity (the W73.1
+			// review's finding 8).
+			back.Patch<NavPassageComponent>([](NavPassageComponent& passage)
+			{
+				passage.Cost = 1.0f;
+			});
+			front.Patch<TransformComponent>([](TransformComponent& transform)
+			{
+				transform.Translation.x = 2.0e9f;
+			});
+			const Result<NavigationBakeInput> far = CollectNavigationBakeInput(scene, MakeLayers(), assets.GetManager());
+			REQUIRE_FALSE(far.has_value());
+			CHECK(far.error().GetCode() == ErrorCode::Validation);
+			CHECK(far.error().GetMessageText().contains(front.GetUUID().ToString()));
 		}
 
 		// M51 (the W51.2 review): the bake input refuses a NavLink whose Radius or Cost lies outside the component's ranges,

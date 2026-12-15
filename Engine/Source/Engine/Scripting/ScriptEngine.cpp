@@ -7,6 +7,7 @@
 #include "Engine/Scene/Components/IDComponent.h"
 #include "Engine/Scene/Components/ScriptComponent.h"
 #include "Engine/Scene/Entity.h"
+#include "Engine/Scene/NavigationPassages.h"
 #include "Engine/Scripting/Private/BindingRegistration.h"
 #include "Engine/Scripting/Private/SandboxAccess.h"
 #include "Engine/Scripting/Private/ScriptEngineState.h"
@@ -784,6 +785,31 @@ namespace Engine {
 		}
 		m_State->LocaleDispatching = false;
 		return {};
+	}
+
+	void ScriptEngine::DispatchNavPassageChanges(std::span<const NavPassageChange> changes)
+	{
+		m_State->AssertOwner();
+		if (changes.empty() || IsReadOnly() || IsStopped())
+			return;
+		// The snapshot, as NotifyLocaleChanged's: the started, enabled instances in (ExecutionOrder, canonical entity, slot)
+		// order with their serials, so an instance a callback creates receives nothing.
+		std::vector<std::pair<State::InstanceKey, uint64_t>> snapshot;
+		for (const State::InstanceKey key : m_State->OrderedInstances(true))
+			snapshot.emplace_back(key, m_State->Instances.find(key)->second.Serial);
+		for (const NavPassageChange& change : changes)
+		{
+			const State::PassageChange arguments{ .Passage = change.Passage, .Open = change.Open };
+			for (const auto& [key, serial] : snapshot)
+			{
+				if (IsStopped())
+					return;
+				const auto found = m_State->Instances.find(key);
+				if (found == m_State->Instances.end() || found->second.Serial != serial || !found->second.Started)
+					continue;
+				m_State->Invoke(key, "OnNavPassageChanged", nullptr, false, nullptr, nullptr, nullptr, &arguments);
+			}
+		}
 	}
 
 	void ScriptEngine::Stop()

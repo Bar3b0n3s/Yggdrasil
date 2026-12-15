@@ -4516,17 +4516,17 @@
 		},
 		{
 			"Path": "Assets/Navigation/Scenes/NavigationPassages.navmesh",
-			"XXH64": "3d24f4f0cc8249bd",
+			"XXH64": "3ac39c966d1c3266",
 			"Method": "navigation.bake",
-			"RequestId": 5,
+			"RequestId": 6,
 			"Client": "batch",
 			"TranscriptLine": null
 		},
 		{
 			"Path": "Assets/Navigation/Scenes/NavigationPassages.navmesh.meta",
-			"XXH64": "feefc9eb41d6ff36",
+			"XXH64": "391057f42ebbc028",
 			"Method": "navigation.bake",
-			"RequestId": 5,
+			"RequestId": 6,
 			"Client": "batch",
 			"TranscriptLine": null
 		},
@@ -6532,18 +6532,18 @@
 		},
 		{
 			"Path": "Assets/Scenes/NavigationPassages.scene",
-			"XXH64": "425891f32aaa205f",
+			"XXH64": "7fffd2a7b5ac5898",
 			"Method": "scene.save",
-			"RequestId": 6,
+			"RequestId": 14,
 			"Client": "batch",
 			"TranscriptLine": null
 		},
 		{
 			"Path": "Assets/Scenes/NavigationPassages.scene.meta",
-			"XXH64": "e2cfe50a54e798ce",
-			"Method": "ui",
-			"RequestId": null,
-			"Client": "ui",
+			"XXH64": "c62379d9ef33d167",
+			"Method": "project.refreshAssets",
+			"RequestId": 5,
+			"Client": "batch",
 			"TranscriptLine": null
 		},
 		{
@@ -8143,6 +8143,70 @@
 			"XXH64": "6049eca939d9378a",
 			"Method": "script.write",
 			"RequestId": 1,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Scripts/NavigationPassages/Doors.luau",
+			"XXH64": "a94fe5cc48217c9d",
+			"Method": "script.write",
+			"RequestId": 10,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Scripts/NavigationPassages/Doors.luau.meta",
+			"XXH64": "5d75f8354d368044",
+			"Method": "script.write",
+			"RequestId": 10,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Scripts/NavigationPassages/Errand.luau",
+			"XXH64": "d1f90decbf6e827b",
+			"Method": "script.write",
+			"RequestId": 9,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Scripts/NavigationPassages/Errand.luau.meta",
+			"XXH64": "b6233bdcbd16ed87",
+			"Method": "script.write",
+			"RequestId": 9,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Scripts/NavigationPassages/PassageLog.luau",
+			"XXH64": "919e5abb03a7933d",
+			"Method": "script.write",
+			"RequestId": 12,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Scripts/NavigationPassages/PassageLog.luau.meta",
+			"XXH64": "473a99596ec34094",
+			"Method": "script.write",
+			"RequestId": 12,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Scripts/NavigationPassages/Walker.luau",
+			"XXH64": "66a52b2921884f00",
+			"Method": "script.write",
+			"RequestId": 11,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Scripts/NavigationPassages/Walker.luau.meta",
+			"XXH64": "a769c6cbf60fb2a7",
+			"Method": "script.write",
+			"RequestId": 11,
 			"Client": "batch",
 			"TranscriptLine": null
 		},
@@ -10596,17 +10660,17 @@
 		},
 		{
 			"Path": "Assets/Tests/NavigationPassages/NavigationPassages.test.luau",
-			"XXH64": "f8901ddb1342ed0f",
+			"XXH64": "796ee9db3c26a8b3",
 			"Method": "script.write",
-			"RequestId": 7,
+			"RequestId": 16,
 			"Client": "batch",
 			"TranscriptLine": null
 		},
 		{
 			"Path": "Assets/Tests/NavigationPassages/NavigationPassages.test.luau.meta",
-			"XXH64": "8bd66cd2465eb7da",
+			"XXH64": "891141fe45248116",
 			"Method": "script.write",
-			"RequestId": 7,
+			"RequestId": 16,
 			"Client": "batch",
 			"TranscriptLine": null
 		},

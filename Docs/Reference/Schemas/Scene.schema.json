@@ -4483,6 +4483,35 @@
 			},
 			"additionalProperties": false
 		},
+		"NavAccess": {
+			"description": "The passages the entity may use and avoid: an Engine NavAgent's moves follow it, and a query's options take it with Access.",
+			"type": "object",
+			"properties": {
+				"Keys": {
+					"description": "The keys the entity holds: a closed NavPassage whose Key is one of them passes; at most 32 keys of 1 to 32 bytes.",
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"Avoid": {
+					"description": "Keys whose NavPassages the entity never passes, open or not (a cellar's ladder it keeps off); at most 32 keys of 1 to 32 bytes.",
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"AvoidPassages": {
+					"description": "NavPassages the entity never passes, open or not (a footbridge without a key); at most 32.",
+					"type": "array",
+					"items": {
+						"type": ["string", "null"],
+						"pattern": "^[0-9a-fA-F]{16}$"
+					}
+				}
+			},
+			"additionalProperties": false
+		},
 		"HingeJoint": {
 			"description": "Joins the body of the RigidBody at or above the entity to another body or the world so it only turns about an axis, like a door or a trap door, with optional limits, motor and breaking.",
 			"type": "object",
@@ -7059,6 +7088,9 @@
 						},
 						"NavPassage": {
 							"$ref": "#/$defs/NavPassage"
+						},
+						"NavAccess": {
+							"$ref": "#/$defs/NavAccess"
 						},
 						"HingeJoint": {
 							"$ref": "#/$defs/HingeJoint"

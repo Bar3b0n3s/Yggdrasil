@@ -6,6 +6,7 @@
 #include "Engine/Navigation/NavigationWorld.h"
 #include "Engine/Physics/CharacterController.h"
 #include "Engine/Scene/Components/CharacterControllerComponent.h"
+#include "Engine/Scene/Components/NavAccessComponent.h"
 #include "Engine/Scene/Components/NavAgentComponent.h"
 #include "Engine/Scene/Components/RuntimeComponents.h"
 #include "Engine/Scene/Entity.h"
@@ -99,6 +100,27 @@ namespace Engine {
 			return std::isfinite(horizontal.x) && std::isfinite(horizontal.y) ? horizontal : glm::vec2(0.0f);
 		}
 
+	}
+
+	std::vector<NavPassageChange> SyncNavigationPassages(Scene& scene, NavigationWorld& navigation)
+	{
+		std::vector<NavPassageChange> changes;
+		const size_t count = navigation.GetPassageCount();
+		if (count == 0)
+			return changes;
+		std::vector<NavMeshPassage> table;
+		table.reserve(count);
+		for (size_t passage = 0; passage < count; ++passage)
+			table.push_back(navigation.GetPassage(passage));
+		std::vector<NavPassageState> evaluated;
+		scene.AddEntitiesVisited(EvaluateNavPassages(scene, table, evaluated));
+		std::vector<NavigationPassageState> states;
+		states.reserve(count);
+		for (NavPassageState& state : evaluated)
+			states.push_back(NavigationPassageState{ .Open = state.Open, .Key = std::move(state.Key) });
+		for (const size_t passage : navigation.SetPassageStates(states))
+			changes.push_back(NavPassageChange{ .Passage = table[passage].Entity, .Open = navigation.IsPassageOpen(passage) });
+		return changes;
 	}
 
 	void StepNavigationAgents(Scene& scene, NavigationWorld* navigation, PhysicsSystem& physics, float deltaTime)
@@ -198,6 +220,13 @@ namespace Engine {
 						NavigationQueryOptions options;
 						if (agent.Agent.MinY > NavAgentNoMinY)
 							options.MinY = agent.Agent.MinY;
+						// M73: its NavAccess's keys and avoidances.
+						NavigationPassageAccess access;
+						if (const NavAccessComponent* keys = entity.TryGetComponent<NavAccessComponent>(); keys != nullptr && navigation->GetPassageCount() > 0)
+						{
+							access = navigation->MakePassageAccess(keys->Keys, keys->Avoid, keys->AvoidPassages);
+							options.Access = &access;
+						}
 						// The separated candidate is scene data pushed by any overlap, so it is bounded as a query takes it (the W62.1
 						// review's finding 1).
 						const glm::vec2 bounded = glm::clamp(result.Candidate, glm::vec2(-MaxNavigationCoordinate), glm::vec2(MaxNavigationCoordinate));

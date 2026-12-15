@@ -844,8 +844,9 @@ return true
 					// decisions 27 and 47), then M23's OnAnimationEvent (Docs/Decisions/0034-m23-contract.md decision 31), then, in
 					// phase 6's landing order, M38's OnLocaleChanged (Docs/Decisions/0055-m38-runtime-locale.md decision 2) and M37's
 					// OnJointBreak (Docs/Decisions/0054-m37-joints.md decision 8), then phase 9's M50 OnSubSceneLoaded and
-					// OnSubSceneUnloaded (Docs/Decisions/0069-m50-island-scenes-in-one-world.md decision 3E).
-					REQUIRE(group.Members.size() == 30);
+					// OnSubSceneUnloaded (Docs/Decisions/0069-m50-island-scenes-in-one-world.md decision 3E), then phase 14's M73
+					// OnNavPassageChanged (Docs/Decisions/0097-m73-doors-that-change-paths.md decision 3F).
+					REQUIRE(group.Members.size() == 31);
 					for (const auto& member : group.Members)
 					{
 						CHECK(member.Kind == ScriptApiMemberKind::Callback);

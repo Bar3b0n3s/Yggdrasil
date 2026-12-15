@@ -18,16 +18,19 @@
 #include <cfloat>
 #include <cmath>
 #include <cstddef>
+#include <deque>
 #include <format>
 #include <limits>
+#include <numeric>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
 
 // The run-time navigation mesh and its queries (NavigationWorld.h; Docs/Decisions/0045-m30-navigation.md decisions 10 and
-// 11; Docs/Decisions/0070-m51-tiled-navigation.md decision 3F).
+// 11; Docs/Decisions/0070-m51-tiled-navigation.md decision 3F; Docs/Decisions/0097-m73-doors-that-change-paths.md decision 3D).
 
 namespace Engine {
 
@@ -35,9 +38,12 @@ namespace Engine {
 
 		// The engine's query filter (M51, Docs/Decisions/0070-m51-tiled-navigation.md decision 3F; Detour's virtual filter,
 		// DT_VIRTUAL_QUERYFILTER): Detour's own flags and area costs, and the query's MinY, which passes a ground polygon only
-		// when its lowest detail height is at least MinY and an off-mesh link only when its lower end is. Pure: equal calls
-		// answer alike. Its agent type's bookkeeping it reads (documented back-references, Architecture §4.7): the filter is a
-		// member of the agent type it reads, which never moves (NavigationWorld::Agent is neither copied nor moved).
+		// when its lowest detail height is at least MinY and an off-mesh link only when its lower end is. M73 (decision 3D):
+		// walking, a polygon or link that Detour flags NavPolyPassageFlag passes only when its passage is open and not avoided,
+		// or closed, keyed and not avoided (the query's access); locating, passages are ignored. Pure: equal calls answer
+		// alike. Its agent type's and world's bookkeeping it reads (documented back-references, Architecture §4.7): the filter
+		// is a member of the agent type it reads, which never moves (NavigationWorld::Agent is neither copied nor moved), and
+		// the world's passage vectors never resize after Create.
 		class NavigationQueryFilter final : public dtQueryFilter
 		{
 		public:
@@ -47,16 +53,73 @@ namespace Engine {
 				m_FirstPolygons = &firstPolygons;
 			}
 
-			// Set by each query from its options before Detour reads the filter.
-			void SetMinY(const std::optional<float>& minY) { m_MinY = minY; }
+			// M73: the passage of each ground polygon per tile (by its user id), of each link of the link table, and each
+			// passage's open byte.
+			void BindPassages(const std::vector<std::vector<uint16_t>>& tilePassages, const std::vector<uint16_t>& linkPassages, const std::vector<uint8_t>& open)
+			{
+				m_TilePassages = &tilePassages;
+				m_LinkPassages = &linkPassages;
+				m_Open = &open;
+			}
+
+			// Set by each query from its options before Detour reads the filter: its MinY and (M73) its access, walking (an
+			// access's vectors empty or of the passage table's size, asserted).
+			void SetOptions(const NavigationQueryOptions& options, size_t passages)
+			{
+				ENGINE_CORE_ASSERT(options.Access == nullptr
+						|| ((options.Access->Allowed.empty() || options.Access->Allowed.size() == passages)
+							&& (options.Access->Avoided.empty() || options.Access->Avoided.size() == passages)),
+					"a query's passage access holds one flag per passage");
+				m_MinY = options.MinY;
+				m_Access = options.Access;
+				m_Locating = false;
+				m_Exempt = 0;
+			}
+
+			// M73: the passage the query's start lies in (0 none, else 1 + its entry), which its walk passes whatever its state
+			// and the access, so a start in a closed or avoided doorway leaves it either way.
+			void SetExempt(uint16_t passage) { m_Exempt = passage; }
+
+			// M73: whether passages are ignored (an end or a closest point being located), for the next Detour calls.
+			void SetLocating(bool locating) { m_Locating = locating; }
+			[[nodiscard]] bool IsLocating() const { return m_Locating; }
 
 			bool passFilter(const dtPolyRef ref, const dtMeshTile* tile, const dtPoly* poly) const override
 			{
 				if (!dtQueryFilter::passFilter(ref, tile, poly))
 					return false;
+				if (!m_Locating && (poly->flags & NavPolyPassageFlag) != 0 && !PassesPassage(GetPassage(*tile, *poly)))
+					return false;
 				if (!m_MinY.has_value())
 					return true;
 				return GetLowestHeight(*tile, *poly) >= *m_MinY;
+			}
+
+			// M73: the passage of `poly` (0 none, else 1 + its entry): a ground polygon's from its tile's table, an off-mesh
+			// link's from the link table's.
+			[[nodiscard]] uint16_t GetPassage(const dtMeshTile& tile, const dtPoly& poly) const
+			{
+				const size_t index = static_cast<size_t>(&poly - tile.polys);
+				if (poly.getType() == DT_POLYTYPE_OFFMESH_CONNECTION)
+				{
+					const unsigned int link = tile.offMeshCons[index - static_cast<size_t>(tile.header->offMeshBase)].userId;
+					return link < m_LinkPassages->size() ? (*m_LinkPassages)[link] : uint16_t{ 0 };
+				}
+				const std::vector<uint16_t>& passages = (*m_TilePassages)[tile.header->userId];
+				return passages.empty() ? uint16_t{ 0 } : passages[index];
+			}
+
+			// M73: whether the walk passes passage `passage` (0 none, else 1 + its entry) under the access.
+			[[nodiscard]] bool PassesPassage(uint16_t passage) const
+			{
+				if (passage == 0 || passage == m_Exempt)
+					return true;
+				const size_t entry = passage - 1U;
+				if (m_Access != nullptr && !m_Access->Avoided.empty() && m_Access->Avoided[entry] != 0)
+					return false;
+				if ((*m_Open)[entry] != 0)
+					return true;
+				return m_Access != nullptr && !m_Access->Allowed.empty() && m_Access->Allowed[entry] != 0;
 			}
 
 			// The lowest height of `poly`'s surface: a ground polygon's lowest detail height (FirstPolygons by the tile's user
@@ -71,6 +134,12 @@ namespace Engine {
 			const std::vector<float>* m_LowestHeights = nullptr;
 			const std::vector<uint32_t>* m_FirstPolygons = nullptr;
 			std::optional<float> m_MinY{};
+			const std::vector<std::vector<uint16_t>>* m_TilePassages = nullptr;
+			const std::vector<uint16_t>* m_LinkPassages = nullptr;
+			const std::vector<uint8_t>* m_Open = nullptr;
+			const NavigationPassageAccess* m_Access = nullptr;
+			bool m_Locating = false;
+			uint16_t m_Exempt = 0;
 		};
 
 	}
@@ -108,6 +177,14 @@ namespace Engine {
 		// FindRandomPointAround's reached flags (scratch, one per polygon, all clear between calls: each call clears the ones
 		// it set, so its cost follows the polygons it reaches, not the world's).
 		std::vector<uint8_t> Reached{};
+		// M73 (decision 3J item 6): per tile (by its user id, its payload index) the passage of each ground polygon (its
+		// payload's PolygonPassages, empty for a tile without one), and the reachability graph: each tile's level and its
+		// top-level edges (those leaving it, sorted), with each tile's first node among the agent's (IsReachable's flat
+		// visited flags, recounted when a level changes).
+		std::vector<std::vector<uint16_t>> TilePassages{};
+		std::vector<NavigationReachabilityTile> Reachability{};
+		std::vector<std::vector<NavigationReachabilityEdge>> TopEdges{};
+		std::vector<uint32_t> NodeBases{};
 
 		Agent() = default;
 		~Agent()
@@ -314,6 +391,7 @@ namespace Engine {
 				"Detour's tile holds every polygon of the payload's tile");
 			agent.TileBases.push_back(mesh.getPolyRefBase(&tile));
 			agent.FirstPolygons.push_back(static_cast<uint32_t>(agent.PolygonCount));
+			agent.TilePassages.push_back(source.PolygonPassages);
 			for (int polygon = 0; polygon < tile.header->offMeshBase; ++polygon)
 			{
 				const double area = Utils::GetPolygonArea(tile, tile.polys[polygon]);
@@ -363,7 +441,8 @@ namespace Engine {
 			{
 				Vertices.insert(Vertices.end(), { start.x, start.y + Lift, start.z, end.x, end.y + Lift, end.z });
 				Radii.push_back(link.Radius);
-				Flags.push_back(1);
+				// M73: a passage's link is flagged, so the walking filter reads its state.
+				Flags.push_back(link.Passage != 0 ? static_cast<unsigned short>(NavPolyWalkableFlag | NavPolyPassageFlag) : NavPolyWalkableFlag);
 				Areas.push_back(link.Area);
 				Directions.push_back(link.Bidirectional ? 1 : 0);
 				UserIds.push_back(link.Link);
@@ -414,7 +493,13 @@ namespace Engine {
 		{
 			const NavMeshTile& tile = source.Tiles[index];
 			const size_t polygonCount = tile.GetPolygonCount();
-			const std::vector<unsigned short> flags(polygonCount, 1);
+			// Every polygon NavPolyWalkableFlag, a passage's also NavPolyPassageFlag (M73, decision 3J item 5).
+			std::vector<unsigned short> flags(polygonCount, NavPolyWalkableFlag);
+			for (size_t polygon = 0; polygon < tile.PolygonPassages.size(); ++polygon)
+			{
+				if (tile.PolygonPassages[polygon] != 0)
+					flags[polygon] = NavPolyWalkableFlag | NavPolyPassageFlag;
+			}
 			const DetourLinks links = GatherDetourLinks(source, index);
 			dtNavMeshCreateParams parameters{};
 			parameters.verts = tile.Vertices.data();
@@ -629,9 +714,207 @@ namespace Engine {
 			return {};
 		}
 
+		// M73 (decision 3J item 6): the level of `agent`'s tile `userId` in its reachability graph: its nodes (each group of
+		// non-passage ground polygons joined by Detour's links within the tile, each passage's polygons joined within it, each
+		// off-mesh link stored in it, numbered by their first polygon in polygon order), each polygon's node and the directed
+		// edges between its nodes, from Detour's links within the tile, sorted, each once. O(the tile's polygons and links).
+		[[nodiscard]] NavigationReachabilityTile BuildReachabilityLevel(const NavigationWorld::Agent& agent, size_t userId)
+		{
+			const dtNavMesh& mesh = *agent.Mesh;
+			const dtMeshTile* tile = nullptr;
+			const dtPoly* base = nullptr;
+			mesh.getTileAndPolyByRefUnsafe(agent.TileBases[userId], &tile, &base);
+			NavigationReachabilityTile level;
+			level.X = tile->header->x;
+			level.Z = tile->header->y;
+			const size_t count = static_cast<size_t>(tile->header->polyCount);
+			const size_t ground = static_cast<size_t>(tile->header->offMeshBase);
+			const std::vector<uint16_t>& passages = agent.TilePassages[userId];
+			const auto passageOf = [&passages, ground](size_t polygon) -> uint16_t
+			{
+				return polygon < ground && !passages.empty() ? passages[polygon] : uint16_t{ 0 };
+			};
+			// The polygon of the tile `link` names, or nullopt for one in another tile.
+			const auto inTile = [&mesh, tile](const dtLink& link) -> std::optional<size_t>
+			{
+				const dtMeshTile* other = nullptr;
+				const dtPoly* poly = nullptr;
+				mesh.getTileAndPolyByRefUnsafe(link.ref, &other, &poly);
+				if (other != tile)
+					return std::nullopt;
+				return static_cast<size_t>(poly - tile->polys);
+			};
+			std::vector<size_t> parent(count);
+			std::iota(parent.begin(), parent.end(), size_t{ 0 });
+			const auto find = [&parent](size_t polygon)
+			{
+				while (parent[polygon] != polygon)
+				{
+					parent[polygon] = parent[parent[polygon]];
+					polygon = parent[polygon];
+				}
+				return polygon;
+			};
+			for (size_t polygon = 0; polygon < ground; ++polygon)
+			{
+				for (unsigned int next = tile->polys[polygon].firstLink; next != DT_NULL_LINK; next = tile->links[next].next)
+				{
+					const dtLink& link = tile->links[next];
+					if (link.ref == 0)
+						continue;
+					const std::optional<size_t> neighbour = inTile(link);
+					if (!neighbour.has_value() || *neighbour >= ground || passageOf(*neighbour) != passageOf(polygon))
+						continue;
+					const size_t a = find(polygon);
+					const size_t b = find(*neighbour);
+					if (a != b)
+						parent[std::max(a, b)] = std::min(a, b);
+				}
+			}
+			level.PolygonNodes.assign(count, 0);
+			std::vector<uint32_t> nodeOfRoot(count, std::numeric_limits<uint32_t>::max());
+			for (size_t polygon = 0; polygon < count; ++polygon)
+			{
+				const size_t root = find(polygon);
+				if (nodeOfRoot[root] == std::numeric_limits<uint32_t>::max())
+				{
+					nodeOfRoot[root] = static_cast<uint32_t>(level.Nodes.size());
+					NavigationReachabilityNode node;
+					if (polygon >= ground)
+					{
+						node.Kind = NavigationReachabilityNodeKind::Link;
+						node.Passage = agent.Filter.GetPassage(*tile, tile->polys[polygon]);
+					}
+					else if (passageOf(polygon) != 0)
+					{
+						node.Kind = NavigationReachabilityNodeKind::Passage;
+						node.Passage = passageOf(polygon);
+					}
+					level.Nodes.push_back(node);
+				}
+				level.PolygonNodes[polygon] = nodeOfRoot[root];
+			}
+			for (size_t polygon = 0; polygon < count; ++polygon)
+			{
+				for (unsigned int next = tile->polys[polygon].firstLink; next != DT_NULL_LINK; next = tile->links[next].next)
+				{
+					const dtLink& link = tile->links[next];
+					if (link.ref == 0)
+						continue;
+					const std::optional<size_t> neighbour = inTile(link);
+					if (!neighbour.has_value())
+						continue;
+					const uint32_t from = level.PolygonNodes[polygon];
+					const uint32_t to = level.PolygonNodes[*neighbour];
+					if (from != to)
+						level.Edges.emplace_back(from, to);
+				}
+			}
+			std::sort(level.Edges.begin(), level.Edges.end());
+			level.Edges.erase(std::unique(level.Edges.begin(), level.Edges.end()), level.Edges.end());
+			return level;
+		}
+
+		// M73: the top-level edges leaving `agent`'s tile `userId` (Detour's links from its polygons to another tile's: a portal's,
+		// an off-mesh link's landing), between the levels' nodes, sorted, each once.
+		[[nodiscard]] std::vector<NavigationReachabilityEdge> BuildTopEdges(const NavigationWorld::Agent& agent, size_t userId)
+		{
+			const dtNavMesh& mesh = *agent.Mesh;
+			const dtMeshTile* tile = nullptr;
+			const dtPoly* base = nullptr;
+			mesh.getTileAndPolyByRefUnsafe(agent.TileBases[userId], &tile, &base);
+			const NavigationReachabilityTile& level = agent.Reachability[userId];
+			std::vector<NavigationReachabilityEdge> edges;
+			for (size_t polygon = 0; polygon < static_cast<size_t>(tile->header->polyCount); ++polygon)
+			{
+				for (unsigned int next = tile->polys[polygon].firstLink; next != DT_NULL_LINK; next = tile->links[next].next)
+				{
+					const dtLink& link = tile->links[next];
+					if (link.ref == 0)
+						continue;
+					const dtMeshTile* other = nullptr;
+					const dtPoly* poly = nullptr;
+					mesh.getTileAndPolyByRefUnsafe(link.ref, &other, &poly);
+					if (other == tile)
+						continue;
+					const uint32_t otherTile = other->header->userId;
+					edges.push_back(NavigationReachabilityEdge{ .FromTile = static_cast<uint32_t>(userId),
+						.FromNode = level.PolygonNodes[polygon],
+						.ToTile = otherTile,
+						.ToNode = agent.Reachability[otherTile].PolygonNodes[static_cast<size_t>(poly - other->polys)] });
+				}
+			}
+			std::sort(edges.begin(), edges.end());
+			edges.erase(std::unique(edges.begin(), edges.end()), edges.end());
+			return edges;
+		}
+
+		// M73: each tile's first node among `agent`'s (IsReachable's flat visited flags).
+		void CountReachabilityNodes(NavigationWorld::Agent& agent)
+		{
+			agent.NodeBases.assign(agent.Reachability.size() + 1, 0);
+			for (size_t tile = 0; tile < agent.Reachability.size(); ++tile)
+				agent.NodeBases[tile + 1] = agent.NodeBases[tile] + static_cast<uint32_t>(agent.Reachability[tile].Nodes.size());
+		}
+
+		// M73: `agent`'s whole reachability graph, tile by tile (in user id order), then the top level.
+		void BuildReachability(NavigationWorld::Agent& agent)
+		{
+			agent.Reachability.clear();
+			agent.TopEdges.clear();
+			for (size_t tile = 0; tile < agent.TileBases.size(); ++tile)
+				agent.Reachability.push_back(BuildReachabilityLevel(agent, tile));
+			for (size_t tile = 0; tile < agent.TileBases.size(); ++tile)
+				agent.TopEdges.push_back(BuildTopEdges(agent, tile));
+			CountReachabilityNodes(agent);
+		}
+
+		// M73: makes the passage of the polygon `start` (where a query starts) passable for the query's walk.
+		void ExemptStartPassage(NavigationWorld::Agent& agent, dtPolyRef start)
+		{
+			const dtMeshTile* tile = nullptr;
+			const dtPoly* poly = nullptr;
+			agent.Mesh->getTileAndPolyByRefUnsafe(start, &tile, &poly);
+			agent.Filter.SetExempt((poly->flags & NavPolyPassageFlag) != 0 ? agent.Filter.GetPassage(*tile, *poly) : uint16_t{ 0 });
+		}
+
+		// M73: whether a walk under `agent`'s filter (walking, its options set) gets from polygon `start` to polygon `goal` across
+		// Detour's links, breadth first (IsReachable with MinY, or from a start whose node the access does not pass): the start
+		// always entered, as Detour's search enters it.
+		[[nodiscard]] bool WalkPolygons(const NavigationWorld::Agent& agent, dtPolyRef start, dtPolyRef goal)
+		{
+			std::set<dtPolyRef> visited{ start };
+			std::deque<dtPolyRef> open{ start };
+			while (!open.empty())
+			{
+				const dtPolyRef current = open.front();
+				open.pop_front();
+				if (current == goal)
+					return true;
+				const dtMeshTile* tile = nullptr;
+				const dtPoly* poly = nullptr;
+				agent.Mesh->getTileAndPolyByRefUnsafe(current, &tile, &poly);
+				for (unsigned int next = poly->firstLink; next != DT_NULL_LINK; next = tile->links[next].next)
+				{
+					const dtPolyRef neighbour = tile->links[next].ref;
+					if (neighbour == 0 || visited.contains(neighbour))
+						continue;
+					const dtMeshTile* neighbourTile = nullptr;
+					const dtPoly* neighbourPoly = nullptr;
+					agent.Mesh->getTileAndPolyByRefUnsafe(neighbour, &neighbourTile, &neighbourPoly);
+					if (!agent.Filter.passFilter(neighbour, neighbourTile, neighbourPoly))
+						continue;
+					visited.insert(neighbour);
+					open.push_back(neighbour);
+				}
+			}
+			return false;
+		}
+
 		// The point of `agent`'s surface nearest to `position` within `maxDistance` (NavigationWorld::FindClosestPoint), with
 		// its polygon. The search box is clipped to the mesh's bounds before Detour sees it.
-		[[nodiscard]] std::optional<Utils::NavigationSurfacePoint> FindNearest(const NavigationWorld::Agent& agent, const glm::vec3& position, float maxDistance)
+		// M73 (decision 3D): an end is located, never walked, so passages are ignored (MinY still holds).
+		[[nodiscard]] std::optional<Utils::NavigationSurfacePoint> FindNearest(NavigationWorld::Agent& agent, const glm::vec3& position, float maxDistance)
 		{
 			if (agent.Query == nullptr)
 				return std::nullopt;
@@ -642,7 +925,11 @@ namespace Engine {
 			const glm::vec3 center = (low + high) * 0.5f;
 			const glm::vec3 halfExtents = (high - low) * 0.5f;
 			Utils::NearestPolygonQuery nearest(*agent.Query, position);
-			if (dtStatusFailed(agent.Query->queryPolygons(&center.x, &halfExtents.x, &agent.Filter, &nearest)))
+			const bool locating = agent.Filter.IsLocating();
+			agent.Filter.SetLocating(true);
+			const dtStatus queried = agent.Query->queryPolygons(&center.x, &halfExtents.x, &agent.Filter, &nearest);
+			agent.Filter.SetLocating(locating);
+			if (dtStatusFailed(queried))
 				return std::nullopt;
 			if (nearest.GetNearest().Ref == 0 || nearest.GetDistanceSquared() > maxDistance * maxDistance)
 				return std::nullopt;
@@ -956,6 +1243,12 @@ namespace Engine {
 						if (shifted.Corner > segment)
 							shifted.Corner += corners.size();
 					}
+					// M73: a passage's corner moves as a link's does.
+					for (NavigationPassageCrossing& shifted : path.Passages)
+					{
+						if (shifted.Corner > segment)
+							shifted.Corner += corners.size();
+					}
 					segment += corners.size();
 					++detours;
 					break;
@@ -976,6 +1269,20 @@ namespace Engine {
 		ENGINE_TRY(WithContext(ValidateNavMeshData(mesh), "while building the navigation world"));
 		Scope<NavigationWorld> world = CreateScope<NavigationWorld>(ConstructionKey{});
 		world->m_Links = mesh.Links;
+		// M73: the passage table, every entry open with an empty key until the first sync, and each link's passage (a NavLink's
+		// passage is its entity's, the same in every agent type's tiles).
+		world->m_Passages = mesh.Passages;
+		world->m_PassageOpen.assign(mesh.Passages.size(), 1);
+		world->m_PassageKeys.assign(mesh.Passages.size(), std::string());
+		world->m_LinkPassages.assign(mesh.Links.size(), 0);
+		for (const NavMeshAgent& source : mesh.Agents)
+		{
+			for (const NavMeshTile& tile : source.Tiles)
+			{
+				for (const NavMeshTileLink& link : tile.Links)
+					world->m_LinkPassages[link.Link] = link.Passage;
+			}
+		}
 		world->m_Agents.reserve(mesh.Agents.size());
 		for (const NavMeshAgent& source : mesh.Agents)
 		{
@@ -985,8 +1292,12 @@ namespace Engine {
 			agent->ConnectedLinks.assign(mesh.Links.size(), 0);
 			for (size_t cost = 0; cost < mesh.AreaCosts.size(); ++cost)
 				agent->Filter.setAreaCost(static_cast<int>(1 + cost), mesh.AreaCosts[cost]);
+			agent->Filter.BindPassages(agent->TilePassages, world->m_LinkPassages, world->m_PassageOpen);
 			if (!source.Tiles.empty())
+			{
 				ENGINE_TRY(WithContext(BuildDetourMesh(source, mesh.Links.size(), *agent), "while building the navigation world"));
+				BuildReachability(*agent);
+			}
 			world->m_Agents.push_back(std::move(agent));
 		}
 		return world;
@@ -1034,6 +1345,118 @@ namespace Engine {
 		return m_Agents[agent]->ConnectedLinks[link] != 0;
 	}
 
+	size_t NavigationWorld::GetPassageCount() const
+	{
+		return m_Passages.size();
+	}
+
+	const NavMeshPassage& NavigationWorld::GetPassage(size_t passage) const
+	{
+		ENGINE_CORE_ASSERT(passage < m_Passages.size(), "Navigation passage {} of {}", passage, m_Passages.size());
+		return m_Passages[passage];
+	}
+
+	std::optional<size_t> NavigationWorld::FindPassage(UUID entity) const
+	{
+		const auto found = std::lower_bound(m_Passages.begin(), m_Passages.end(), entity, [](const NavMeshPassage& passage, UUID value)
+		{
+			return passage.Entity < value;
+		});
+		if (found == m_Passages.end() || found->Entity != entity)
+			return std::nullopt;
+		return static_cast<size_t>(found - m_Passages.begin());
+	}
+
+	bool NavigationWorld::IsPassageOpen(size_t passage) const
+	{
+		ENGINE_CORE_ASSERT(passage < m_Passages.size(), "Navigation passage {} of {}", passage, m_Passages.size());
+		return m_PassageOpen[passage] != 0;
+	}
+
+	std::string_view NavigationWorld::GetPassageKey(size_t passage) const
+	{
+		ENGINE_CORE_ASSERT(passage < m_Passages.size(), "Navigation passage {} of {}", passage, m_Passages.size());
+		return m_PassageKeys[passage];
+	}
+
+	std::vector<size_t> NavigationWorld::SetPassageStates(std::span<const NavigationPassageState> states)
+	{
+		ENGINE_CORE_ASSERT(states.size() == m_Passages.size(), "SetPassageStates takes {} states for {} passages", states.size(), m_Passages.size());
+		std::vector<size_t> changes;
+		bool rekeyed = false;
+		for (size_t passage = 0; passage < states.size(); ++passage)
+		{
+			const uint8_t open = states[passage].Open ? 1 : 0;
+			const bool keyChanged = states[passage].Key != m_PassageKeys[passage];
+			if (open == m_PassageOpen[passage] && !keyChanged)
+				continue;
+			changes.push_back(passage);
+			m_PassageOpen[passage] = open;
+			if (keyChanged)
+			{
+				m_PassageKeys[passage] = states[passage].Key;
+				rekeyed = true;
+			}
+		}
+		if (rekeyed)
+		{
+			// The key index, rebuilt: each non-empty key with its entries in table order, sorted by key.
+			std::vector<size_t> order(m_Passages.size());
+			std::iota(order.begin(), order.end(), size_t{ 0 });
+			std::stable_sort(order.begin(), order.end(), [this](size_t a, size_t b)
+			{
+				return m_PassageKeys[a] < m_PassageKeys[b];
+			});
+			m_KeyIndex.clear();
+			for (const size_t passage : order)
+			{
+				const std::string& key = m_PassageKeys[passage];
+				if (key.empty())
+					continue;
+				if (m_KeyIndex.empty() || m_KeyIndex.back().first != key)
+					m_KeyIndex.emplace_back(key, std::vector<uint16_t>{});
+				m_KeyIndex.back().second.push_back(static_cast<uint16_t>(passage));
+			}
+		}
+		return changes;
+	}
+
+	NavigationPassageAccess NavigationWorld::MakePassageAccess(std::span<const std::string> keys, std::span<const std::string> avoidKeys,
+		std::span<const UUID> avoidPassages) const
+	{
+		NavigationPassageAccess access;
+		if (m_Passages.empty())
+			return access;
+		const auto mark = [this](std::span<const std::string> named, std::vector<uint8_t>& flags)
+		{
+			for (const std::string& key : named)
+			{
+				const auto found = std::lower_bound(m_KeyIndex.begin(), m_KeyIndex.end(), key, [](const std::pair<std::string, std::vector<uint16_t>>& entry, const std::string& value)
+				{
+					return entry.first < value;
+				});
+				if (found == m_KeyIndex.end() || found->first != key)
+					continue;
+				if (flags.empty())
+					flags.assign(m_Passages.size(), 0);
+				for (const uint16_t passage : found->second)
+					flags[passage] = 1;
+			}
+		};
+		mark(keys, access.Allowed);
+		mark(avoidKeys, access.Avoided);
+		for (const UUID entity : avoidPassages)
+		{
+			if (const std::optional<size_t> passage = FindPassage(entity))
+			{
+				if (access.Avoided.empty())
+					access.Avoided.assign(m_Passages.size(), 0);
+				access.Avoided[*passage] = 1;
+			}
+		}
+		return access;
+	}
+
 	std::optional<NavigationPath> NavigationWorld::FindPath(size_t agentIndex, const glm::vec3& from, const glm::vec3& to, size_t maxCorners,
 		const NavigationQueryOptions& options)
 	{
@@ -1042,13 +1465,14 @@ namespace Engine {
 		ENGINE_CORE_ASSERT(maxCorners >= 1, "FindPath returns at least one corner");
 		ENGINE_CORE_ASSERT(Utils::IsQueryOptions(options), "FindPath's MinY is finite and in range");
 		Agent& agent = *m_Agents[agentIndex];
-		agent.Filter.SetMinY(options.MinY);
+		agent.Filter.SetOptions(options, m_Passages.size());
 		const std::optional<Utils::NavigationSurfacePoint> start = FindNearest(agent, from, NavigationEndpointSearchDistance);
 		if (!start.has_value())
 			return std::nullopt;
 		const std::optional<Utils::NavigationSurfacePoint> goal = FindNearest(agent, to, NavigationEndpointSearchDistance);
 		if (!goal.has_value())
 			return std::nullopt;
+		ExemptStartPassage(agent, start->Ref);
 
 		int corridorSize = 0;
 		const dtStatus searched = agent.Query->findPath(start->Ref, goal->Ref, &start->Point.x, &goal->Point.x, &agent.Filter, agent.Corridor.data(), &corridorSize,
@@ -1077,6 +1501,41 @@ namespace Engine {
 		const int cornerCount = std::min(found, static_cast<int>(maxCorners));
 
 		NavigationPath path;
+		// M73 (decision 3D): the passages the corridor crosses, each once a run of its polygons (or its link), up to the last
+		// corner kept, each with the last corner before it: each corner's place in the corridor is the polygon it enters
+		// (Detour's straight path names it; an end corner names none and keeps the place before it).
+		if (!m_Passages.empty())
+		{
+			std::vector<size_t> cornerSteps(static_cast<size_t>(cornerCount), 0);
+			size_t step = 0;
+			for (size_t corner = 0; corner < cornerSteps.size(); ++corner)
+			{
+				size_t look = step;
+				while (look < static_cast<size_t>(corridorSize) && agent.Corridor[look] != entered[corner])
+					++look;
+				if (look < static_cast<size_t>(corridorSize))
+					step = look;
+				cornerSteps[corner] = step;
+			}
+			const size_t last = found > cornerCount ? cornerSteps.back() : static_cast<size_t>(corridorSize) - 1;
+			uint16_t previous = 0;
+			size_t corner = 0;
+			for (size_t index = 0; index <= last; ++index)
+			{
+				const dtMeshTile* tile = nullptr;
+				const dtPoly* poly = nullptr;
+				agent.Mesh->getTileAndPolyByRefUnsafe(agent.Corridor[index], &tile, &poly);
+				const uint16_t passage = (poly->flags & NavPolyPassageFlag) != 0 ? agent.Filter.GetPassage(*tile, *poly) : uint16_t{ 0 };
+				if (passage != 0 && passage != previous)
+				{
+					while (corner + 1 < cornerSteps.size() && cornerSteps[corner + 1] <= index)
+						++corner;
+					path.Passages.push_back(
+						NavigationPassageCrossing{ .Corner = corner, .Passage = static_cast<uint16_t>(passage - 1U), .Open = m_PassageOpen[passage - 1U] != 0 });
+				}
+				previous = passage;
+			}
+		}
 		path.Corners.reserve(static_cast<size_t>(cornerCount));
 		for (int corner = 0; corner < cornerCount; ++corner)
 		{
@@ -1127,7 +1586,7 @@ namespace Engine {
 		ENGINE_CORE_ASSERT(maxDistance > 0.0f && maxDistance <= MaxNavigationSearchDistance, "FindClosestPoint's distance is in range");
 		ENGINE_CORE_ASSERT(Utils::IsQueryOptions(options), "FindClosestPoint's MinY is finite and in range");
 		Agent& agent = *m_Agents[agentIndex];
-		agent.Filter.SetMinY(options.MinY);
+		agent.Filter.SetOptions(options, m_Passages.size());
 		const std::optional<Utils::NavigationSurfacePoint> nearest = FindNearest(agent, position, maxDistance);
 		if (!nearest.has_value())
 			return std::nullopt;
@@ -1140,11 +1599,12 @@ namespace Engine {
 		ENGINE_CORE_ASSERT(Utils::IsNavigationQueryPosition(from) && Utils::IsNavigationQueryPosition(to), "Raycast's ends are finite and in range");
 		ENGINE_CORE_ASSERT(Utils::IsQueryOptions(options), "Raycast's MinY is finite and in range");
 		Agent& agent = *m_Agents[agentIndex];
-		agent.Filter.SetMinY(options.MinY);
+		agent.Filter.SetOptions(options, m_Passages.size());
 		const std::optional<Utils::NavigationSurfacePoint> start = FindNearest(agent, from, NavigationEndpointSearchDistance);
 		if (!start.has_value())
 			return std::nullopt;
 
+		ExemptStartPassage(agent, start->Ref);
 		// Detour's raycast walk (dtNavMeshQuery::raycast without costs), bounded: a line crosses a convex polygon once, so a
 		// walk that would visit more polygons than the mesh holds is a cycle in crafted data, ended as a blocked walk.
 		const glm::vec3 origin = start->Point;
@@ -1220,11 +1680,12 @@ namespace Engine {
 		ENGINE_CORE_ASSERT(Utils::IsNavigationQueryPosition(from) && Utils::IsNavigationQueryPosition(to), "MoveAlongSurface's ends are finite and in range");
 		ENGINE_CORE_ASSERT(Utils::IsQueryOptions(options), "MoveAlongSurface's MinY is finite and in range");
 		Agent& agent = *m_Agents[agentIndex];
-		agent.Filter.SetMinY(options.MinY);
+		agent.Filter.SetOptions(options, m_Passages.size());
 		const std::optional<Utils::NavigationSurfacePoint> start = FindNearest(agent, from, NavigationEndpointSearchDistance);
 		if (!start.has_value())
 			return std::nullopt;
 
+		ExemptStartPassage(agent, start->Ref);
 		// Detour's walk keeps its polygons in its small node pool (64 nodes), so its path from the start's polygon to the end's
 		// holds at most 64 and never fills a buffer one longer: the last polygon it lists holds the end.
 		std::array<dtPolyRef, Utils::NavigationMoveVisitCapacity> visited{};
@@ -1251,7 +1712,7 @@ namespace Engine {
 		ENGINE_CORE_ASSERT(agentIndex < m_Agents.size(), "Navigation agent index {} of {}", agentIndex, m_Agents.size());
 		ENGINE_CORE_ASSERT(Utils::IsQueryOptions(options), "FindRandomPoint's MinY is finite and in range");
 		Agent& agent = *m_Agents[agentIndex];
-		agent.Filter.SetMinY(options.MinY);
+		agent.Filter.SetOptions(options, m_Passages.size());
 		if (agent.Mesh == nullptr)
 			return std::nullopt;
 		if (!options.MinY.has_value())
@@ -1280,11 +1741,12 @@ namespace Engine {
 		ENGINE_CORE_ASSERT(radius > 0.0f && radius <= MaxNavigationSearchDistance, "FindRandomPointAround's radius is in range");
 		ENGINE_CORE_ASSERT(Utils::IsQueryOptions(options), "FindRandomPointAround's MinY is finite and in range");
 		Agent& agent = *m_Agents[agentIndex];
-		agent.Filter.SetMinY(options.MinY);
+		agent.Filter.SetOptions(options, m_Passages.size());
 		const std::optional<Utils::NavigationSurfacePoint> start = FindNearest(agent, center, radius);
 		if (!start.has_value())
 			return std::nullopt;
 
+		ExemptStartPassage(agent, start->Ref);
 		// The polygons reached from the start's across an edge within the radius, breadth first in Detour's link order, as
 		// Detour's findRandomPointAroundCircle walks: never into an off-mesh link, and across a tile's border by the part of
 		// the edge its link covers.
@@ -1356,6 +1818,102 @@ namespace Engine {
 		// Every drawn point fell outside the circle: the last polygon came within the radius, so its point closest to the
 		// center does too.
 		return ClosestPointOnPolygon(agent, drawn, center);
+	}
+
+	std::optional<bool> NavigationWorld::IsReachable(size_t agentIndex, const glm::vec3& from, const glm::vec3& to, const NavigationQueryOptions& options)
+	{
+		ENGINE_CORE_ASSERT(agentIndex < m_Agents.size(), "Navigation agent index {} of {}", agentIndex, m_Agents.size());
+		ENGINE_CORE_ASSERT(Utils::IsNavigationQueryPosition(from) && Utils::IsNavigationQueryPosition(to), "IsReachable's ends are finite and in range");
+		ENGINE_CORE_ASSERT(Utils::IsQueryOptions(options), "IsReachable's MinY is finite and in range");
+		ENGINE_CORE_ASSERT(options.Obstacles.empty(), "IsReachable takes no obstacles: they are FindPath's only");
+		Agent& agent = *m_Agents[agentIndex];
+		agent.Filter.SetOptions(options, m_Passages.size());
+		const std::optional<Utils::NavigationSurfacePoint> start = FindNearest(agent, from, NavigationEndpointSearchDistance);
+		if (!start.has_value())
+			return std::nullopt;
+		const std::optional<Utils::NavigationSurfacePoint> goal = FindNearest(agent, to, NavigationEndpointSearchDistance);
+		if (!goal.has_value())
+			return std::nullopt;
+		if (start->Ref == goal->Ref)
+			return true;
+		ExemptStartPassage(agent, start->Ref);
+		// The node of `ref`: its tile's user id and its node there.
+		const auto nodeOf = [&agent](dtPolyRef ref)
+		{
+			const dtMeshTile* tile = nullptr;
+			const dtPoly* poly = nullptr;
+			agent.Mesh->getTileAndPolyByRefUnsafe(ref, &tile, &poly);
+			const uint32_t user = tile->header->userId;
+			return std::pair<uint32_t, uint32_t>(user, agent.Reachability[user].PolygonNodes[static_cast<size_t>(poly - tile->polys)]);
+		};
+		const auto passes = [&agent](uint32_t tile, uint32_t node)
+		{
+			return agent.Filter.PassesPassage(agent.Reachability[tile].Nodes[node].Passage);
+		};
+		const std::pair<uint32_t, uint32_t> first = nodeOf(start->Ref);
+		const std::pair<uint32_t, uint32_t> target = nodeOf(goal->Ref);
+		// The graph holds no heights: with MinY, polygon by polygon.
+		if (options.MinY.has_value())
+			return WalkPolygons(agent, start->Ref, goal->Ref);
+		std::vector<uint8_t> visited(agent.NodeBases.back(), 0);
+		std::deque<std::pair<uint32_t, uint32_t>> open{ first };
+		visited[agent.NodeBases[first.first] + first.second] = 1;
+		const auto enter = [&agent, &visited, &open, &passes](uint32_t tile, uint32_t node)
+		{
+			uint8_t& seen = visited[agent.NodeBases[tile] + node];
+			if (seen != 0 || !passes(tile, node))
+				return;
+			seen = 1;
+			open.emplace_back(tile, node);
+		};
+		while (!open.empty())
+		{
+			const auto [tile, node] = open.front();
+			open.pop_front();
+			if (tile == target.first && node == target.second)
+				return true;
+			const std::vector<std::pair<uint32_t, uint32_t>>& edges = agent.Reachability[tile].Edges;
+			for (auto edge = std::lower_bound(edges.begin(), edges.end(), std::pair<uint32_t, uint32_t>(node, 0)); edge != edges.end() && edge->first == node; ++edge)
+				enter(tile, edge->second);
+			const std::vector<NavigationReachabilityEdge>& top = agent.TopEdges[tile];
+			for (auto edge = std::lower_bound(top.begin(), top.end(), NavigationReachabilityEdge{ .FromTile = tile, .FromNode = node });
+				edge != top.end() && edge->FromNode == node; ++edge)
+				enter(edge->ToTile, edge->ToNode);
+		}
+		return false;
+	}
+
+	void NavigationWorld::RebuildReachabilityTile(size_t agentIndex, int32_t x, int32_t z)
+	{
+		ENGINE_CORE_ASSERT(agentIndex < m_Agents.size(), "Navigation agent index {} of {}", agentIndex, m_Agents.size());
+		Agent& agent = *m_Agents[agentIndex];
+		const auto rebuilt = std::find_if(agent.Reachability.begin(), agent.Reachability.end(), [x, z](const NavigationReachabilityTile& level)
+		{
+			return level.X == x && level.Z == z;
+		});
+		if (rebuilt == agent.Reachability.end())
+			return;
+		const size_t user = static_cast<size_t>(rebuilt - agent.Reachability.begin());
+		agent.Reachability[user] = BuildReachabilityLevel(agent, user);
+		// The top level's edges that touch it: its own and those of the tiles beside it (a portal or a link's landing).
+		for (size_t tile = 0; tile < agent.Reachability.size(); ++tile)
+		{
+			const NavigationReachabilityTile& level = agent.Reachability[tile];
+			if (std::abs(int64_t{ level.X } - x) <= 1 && std::abs(int64_t{ level.Z } - z) <= 1)
+				agent.TopEdges[tile] = BuildTopEdges(agent, tile);
+		}
+		CountReachabilityNodes(agent);
+	}
+
+	NavigationReachabilityGraph NavigationWorld::DescribeReachability(size_t agentIndex) const
+	{
+		ENGINE_CORE_ASSERT(agentIndex < m_Agents.size(), "Navigation agent index {} of {}", agentIndex, m_Agents.size());
+		const Agent& agent = *m_Agents[agentIndex];
+		NavigationReachabilityGraph graph;
+		graph.Tiles = agent.Reachability;
+		for (const std::vector<NavigationReachabilityEdge>& edges : agent.TopEdges)
+			graph.Edges.insert(graph.Edges.end(), edges.begin(), edges.end());
+		return graph;
 	}
 
 }

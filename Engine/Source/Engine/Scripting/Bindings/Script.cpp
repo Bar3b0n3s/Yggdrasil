@@ -657,6 +657,12 @@ namespace Engine {
 			behaviour.Callback("OnSubSceneUnloaded", "(self: ScriptInstance) -> ()",
 				"Called on this SubScene anchor's behaviours in the fixed step whose SubScenes phase destroyed its island, before the island's "
 				"OnDestroy at that tick's destroy flush, in canonical order of the anchors.");
+			// M73 (Docs/Decisions/0097-m73-doors-that-change-paths.md decision 3F): a passage's change, appended after M50's.
+			behaviour.Callback("OnNavPassageChanged", "(self: ScriptInstance, passage: Entity, open: boolean) -> ()",
+				"Called in Play in the fixed step's NavigationAgents phase when a NavPassage's open state or key changes (a script's write, a Box "
+				"NavObstacle that covers or uncovers a ClosedByObstacles passage), before the crowd moves: on every started, enabled behaviour that "
+				"defines it, in execution order, each change in the passage table's order; the queries already see the new state (re-plan a path "
+				"that crosses it here). Never while the world is paused, and not for the state a session starts with.");
 			return {};
 		}
 

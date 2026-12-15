@@ -327,6 +327,7 @@ namespace Engine {
 			// 14's codes in train order (ADR 0091's phase 14 ledger: after phase 12's last, M64's RENDER_VOLUMETRIC_FOG_EMPTY), an
 			// array of its own (NavPassageDiagnosticCodes), checked inside CheckNavigation after the links' codes.
 			NavPassageEmptyCode,
+			NavAccessUnknownKeyCode,
 		};
 
 		// The documentation of every code, in ValidatorCodes order (M14, ADR 0022 decision 10): Docs/Reference/Validation.md, the
@@ -578,7 +579,8 @@ namespace Engine {
 				"A scene's Navigation component has no NavMesh, or its NavMesh does not load; every navigation query finds nothing.",
 				"Bake the scene's navigation with navigation.bake (the editor's Bake Navigation) and save the scene." },
 			ValidationCodeInfo{ NavMeshStaleCode, "Warning", false,
-				"A scene's static colliders, NavModifiers, NavLinks or Navigation settings, or a world scene's saved SubScene islands, "
+				"A scene's static colliders, NavModifiers, NavLinks, NavPassages (their boxes and costs) or Navigation settings, or a world "
+				"scene's saved SubScene islands, "
 				"changed after its navigation mesh was baked, or its bake input can no longer be read (an unknown layer, a setting out of "
 				"range, an island that does not load); queries follow the old mesh.",
 				"Bake the scene's navigation again with navigation.bake (the editor's Bake Navigation) and save the scene." },
@@ -760,6 +762,11 @@ namespace Engine {
 				"since the bake (with NAV_MESH_STALE). A world's islands' passages are reported on their anchors.",
 				"Make the passage's box reach below the doorway's floor and across its threshold, widen the doorway, then bake again with "
 				"navigation.bake." },
+			ValidationCodeInfo{ NavAccessUnknownKeyCode, "Warning", false,
+				"A NavAccess names a key (in Keys or Avoid) that no NavPassage of the scene holds, or an AvoidPassages entity that holds no "
+				"NavPassage, so it passes or avoids nothing; a world's islands' passages count, and its islands' NavAccesses are reported on their "
+				"anchors. An island scene alone is not checked, since its keys may name its worlds' passages.",
+				"Name a Key a NavPassage of the scene holds, or an entity with a NavPassage, or remove the entry." },
 		};
 
 		// The code documentation lists exactly the codes, in order.

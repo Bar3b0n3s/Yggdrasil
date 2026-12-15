@@ -43,8 +43,9 @@ namespace Engine {
 				MakePassage(4, 20.0f, 20.0f, 21.0f, 21.0f), // D: off the tile
 				MakePassage(5, 1.0f, 2.2f, 3.0f, 3.0f),     // E: banded, touching A and B
 				MakePassage(6, 7.6f, 6.0f, 8.0f, 7.0f),     // F: 0.6 m from C, more than two cells
+				MakePassage(9, 10.0f, 4.0f, 11.0f, 5.0f),   // G: touching only the tile's +X edge
 			};
-			const std::vector<uint8_t> banded = { 0, 0, 0, 0, 1, 0 };
+			const std::vector<uint8_t> banded = { 0, 0, 0, 0, 1, 0, 0 };
 			const Result<std::vector<NavPassageColour>> colours = ColourNavPassages(request, passages, banded);
 			REQUIRE_MESSAGE(colours.has_value(), colours.error().ToString());
 			REQUIRE(colours->size() == passages.size());
@@ -54,7 +55,9 @@ namespace Engine {
 			CHECK_FALSE((*colours)[3].IsColoured());
 			CHECK((*colours)[4] == NavPassageColour{ .Even = 60, .Odd = 59 });
 			CHECK((*colours)[5] == NavPassageColour{ .Even = 62, .Odd = 62 });
-			// A passage that only touches the tile's border meets it; the colours never go below the lowest free id: here 61 and 62
+			// A passage that only touches the tile's border meets it.
+			CHECK((*colours)[6] == NavPassageColour{ .Even = 62, .Odd = 62 });
+			// The colours never go below the lowest free id: here 61 and 62
 			// are left, and the banded passage needs two more than its touching predecessors leave.
 			NavPassageColourRequest tight = request;
 			tight.LowestFreeArea = 61;

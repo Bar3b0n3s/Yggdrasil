@@ -987,7 +987,7 @@ namespace Engine {
 			largest.Agents[0].Tiles[0].PolygonPassages = { static_cast<uint16_t>(MaxNavMeshPassages) };
 			largest.Agents[0].Tiles[1].PolygonPassages = { 0 };
 			CHECK(IsValid(largest));
-			// A count past the table's limit is refused by the reader before anything is allocated.
+			// The largest table round-trips through the reader.
 			const Result<NavMeshData> roundTrip = DeserializeNavMeshPayload(SerializeNavMeshPayload(largest));
 			REQUIRE_MESSAGE(roundTrip.has_value(), roundTrip.error().ToString());
 			CHECK(roundTrip->Passages.size() == MaxNavMeshPassages);

@@ -92,9 +92,6 @@ namespace Engine {
 			CHECK_FALSE(std::filesystem::exists(fixture.GetProjectRoot() / "Assets" / "Navigation", error));
 		}
 
-		// Roadmap M30's acceptance "two bakes give identical bytes" and World Tree's brief 1 ("the method writes the baked data
-		// beside the scene, imports it and references it from the scene in one undoable step"). The fixture's editor has no
-		// renderer: the bake is CPU only.
 		// M73 (Docs/Decisions/0097-m73-doors-that-change-paths.md decision 3C): each agent type's summary counts its polygons a
 		// passage marked, and the result names, in canonical order, the passages that marked no polygon and no link for any agent
 		// type; a passage whose NavLink the mesh holds is not empty though its box marks no polygon.
@@ -134,6 +131,9 @@ namespace Engine {
 			CHECK(baked->EmptyPassages == std::vector<UUID>{ attic.GetUUID(), cupboard.GetUUID() });
 		}
 
+		// Roadmap M30's acceptance "two bakes give identical bytes" and World Tree's brief 1 ("the method writes the baked data
+		// beside the scene, imports it and references it from the scene in one undoable step"). The fixture's editor has no
+		// renderer: the bake is CPU only.
 		TEST_CASE("NavigationBake: a bake writes, imports and assigns the mesh in one undo step, and a rebake writes identical bytes and no step")
 		{
 			Test::EditorTestFixture fixture("NavigationBakeTwice");

@@ -88,6 +88,7 @@ Every component of the type registry, in canonical component order: the order of
 | `NavAgent` | Navigation | Serializable, ScriptVisible, EditorVisible, Removable | An agent of the crowd: each tick the engine avoids every other agent and NavObstacle at DesiredVelocity, moves the entity by Move and writes Velocity. |
 | `NavObstacle` | Navigation | Serializable, ScriptVisible, EditorVisible, Removable | A cylinder or box that every NavAgent avoids and Navigation.FindPath {AroundObstacles = true} routes round; it never changes the navigation mesh. |
 | `NavPassage` | Navigation | Serializable, ScriptVisible, EditorVisible, Removable | A doorway, gate or bridge the next bake marks in the navigation mesh, which scripts open and close at run time: a closed passage is a wall to paths and the crowd, except for the queries and agents that hold its Key. |
+| `NavAccess` | Navigation | Serializable, ScriptVisible, EditorVisible, Removable | The passages the entity may use and avoid: an Engine NavAgent's moves follow it, and a query's options take it with Access. |
 | `HingeJoint` | Joints | Serializable, ScriptVisible, EditorVisible, Removable | Joins the body of the RigidBody at or above the entity to another body or the world so it only turns about an axis, like a door or a trap door, with optional limits, motor and breaking. |
 | `SliderJoint` | Joints | Serializable, ScriptVisible, EditorVisible, Removable | Joins the body of the RigidBody at or above the entity to another body or the world so it only moves along an axis without turning, like a piston or a rail, with optional limits, motor and breaking. |
 | `DistanceJoint` | Joints | Serializable, ScriptVisible, EditorVisible, Removable | Keeps a point of the body of the RigidBody at or above the entity between a minimum and a maximum distance from a point of another body or of the world, like a rope, a chain link or a rod, with an optional spring and breaking. |
@@ -2631,6 +2632,30 @@ Script members of `NavPassage`:
 | `ClosedByObstacles` | proxy field | `boolean` | read/write | All | Whether a Box NavObstacle covering the passage's baked box also closes it (a handcart in a lane); a Cylinder (a walker) never does. |
 | `Key` | proxy field | `string` | read/write | All | The key that passes the passage while it is closed (NavAccess.Keys, a query's Keys), at most 32 bytes; empty: none passes it closed (a jammed lock). A value a script writes holds at most 4096 bytes of text. |
 | `Open` | proxy field | `boolean` | read/write | All | Whether paths and Engine agents pass; a closed passage is a wall but to the queries and agents that hold its Key, from the next NavigationAgents phase. |
+
+## NavAccess
+
+The passages the entity may use and avoid: an Engine NavAgent's moves follow it, and a query's options take it with Access.
+
+- Category: Navigation
+- Version: 1
+- Flags: Serializable, ScriptVisible, EditorVisible, Removable
+- Requires: `Transform`
+- Excludes: none
+
+| Field | Type | Default | Range | Unit | Notes | Description |
+|---|---|---|---|---|---|---|
+| `Keys` | `Array<String>` | `[]` |  |  |  | The keys the entity holds: a closed NavPassage whose Key is one of them passes; at most 32 keys of 1 to 32 bytes. |
+| `Avoid` | `Array<String>` | `[]` |  |  |  | Keys whose NavPassages the entity never passes, open or not (a cellar's ladder it keeps off); at most 32 keys of 1 to 32 bytes. |
+| `AvoidPassages` | `Array<EntityRef>` | `[]` |  |  |  | NavPassages the entity never passes, open or not (a footbridge without a key); at most 32. |
+
+Script members of `NavAccess`:
+
+| Member | Kind | Signature | Access | Modes | Description |
+|---|---|---|---|---|---|
+| `Avoid` | proxy field | `{string}` | read/write | All | Keys whose NavPassages the entity never passes, open or not (a cellar's ladder it keeps off); at most 32 keys of 1 to 32 bytes. A value a script writes holds at most 4096 bytes of text. |
+| `AvoidPassages` | proxy field | `{Entity?}` | read/write | All | NavPassages the entity never passes, open or not (a footbridge without a key); at most 32. |
+| `Keys` | proxy field | `{string}` | read/write | All | The keys the entity holds: a closed NavPassage whose Key is one of them passes; at most 32 keys of 1 to 32 bytes. A value a script writes holds at most 4096 bytes of text. |
 
 ## HingeJoint
 

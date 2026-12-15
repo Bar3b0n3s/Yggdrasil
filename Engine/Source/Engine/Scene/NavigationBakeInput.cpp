@@ -361,6 +361,16 @@ namespace Engine {
 			return box;
 		}
 
+		// M73: whether every corner and the vertical extent of `passage` lie within MaxNavMeshCoordinate of the origin, as the
+		// mesh's passage table holds them (ValidateNavMeshData).
+		[[nodiscard]] static bool IsWithinNavMeshCoordinates(const NavBakePassage& passage)
+		{
+			bool within = std::abs(passage.MinY) <= MaxNavMeshCoordinate && std::abs(passage.MaxY) <= MaxNavMeshCoordinate;
+			for (const glm::vec2& corner : passage.Corners)
+				within = within && std::abs(corner.x) <= MaxNavMeshCoordinate && std::abs(corner.y) <= MaxNavMeshCoordinate;
+			return within;
+		}
+
 		// Whether every corner and the vertical extent of `passage` are finite.
 		[[nodiscard]] static bool IsFinite(const NavBakePassage& passage)
 		{
@@ -546,17 +556,21 @@ namespace Engine {
 			for (const NavBakeLink& link : input.Links)
 				ENGINE_TRY(Utils::CheckLink(link));
 
-			// M73: every effectively enabled NavPassage, in canonical order, its box as a NavModifier's.
+			// M73: every effectively enabled NavPassage, in canonical order, its box as a NavModifier's; its box is stored in the
+			// mesh's passage table, so it lies within MaxNavMeshCoordinate of the origin (the W73.1 review's finding 8).
 			std::optional<UUID> unplacedPassage;
-			scene.ForEachCanonical([&input, &unplacedPassage](ConstEntity entity)
+			std::optional<UUID> farPassage;
+			scene.ForEachCanonical([&input, &unplacedPassage, &farPassage](ConstEntity entity)
 			{
-				if (unplacedPassage.has_value() || !entity.IsActive())
+				if (unplacedPassage.has_value() || farPassage.has_value() || !entity.IsActive())
 					return;
 				if (const NavPassageComponent* passage = entity.TryGetComponent<NavPassageComponent>())
 				{
 					input.Passages.push_back(Utils::MakePassage(entity, *passage));
 					if (!Utils::IsFinite(input.Passages.back()))
 						unplacedPassage = entity.GetUUID();
+					else if (!Utils::IsWithinNavMeshCoordinates(input.Passages.back()))
+						farPassage = entity.GetUUID();
 				}
 			});
 			if (unplacedPassage.has_value())
@@ -564,6 +578,13 @@ namespace Engine {
 				return std::unexpected(Error(ErrorCode::Validation,
 					std::format("the NavPassage of {} is placed where a coordinate is not finite: its world transform overflows", unplacedPassage->ToString()))
 						.WithHint("keep the entity's and its parents' translations and scales within float's range"));
+			}
+			if (farPassage.has_value())
+			{
+				return std::unexpected(Error(ErrorCode::Validation,
+					std::format("the NavPassage of {} has a box reaching beyond {} metres of the origin, which a navigation mesh cannot hold", farPassage->ToString(),
+						MaxNavMeshCoordinate))
+						.WithHint("move the NavPassage to the doorway it marks"));
 			}
 			for (const NavBakePassage& passage : input.Passages)
 			{

@@ -1520,7 +1520,8 @@ end
 			CHECK(position(ParticleSubemitterInvalidCode) + 1 == position(RenderVolumetricFogEmptyCode));
 			// Phase 14's in train order (ADR 0091's ledger): M73's first.
 			CHECK(position(RenderVolumetricFogEmptyCode) + 1 == position(NavPassageEmptyCode));
-			CHECK(codes.back() == NavPassageEmptyCode);
+			CHECK(position(NavPassageEmptyCode) + 1 == position(NavAccessUnknownKeyCode));
+			CHECK(codes.back() == NavAccessUnknownKeyCode);
 			CHECK(position(AudioNoListenerCode) + 1 == position(AudioMultiplePrimaryListenersCode));
 			CHECK(position(AudioMultiplePrimaryListenersCode) < position(RenderLightLimitExceededCode));
 			CHECK(position(RenderLightLimitExceededCode) < position(BuildStartSceneMissingCode));

@@ -1398,8 +1398,11 @@ namespace Engine {
 			ClearPendingTransition();
 			return;
 		}
-		// M30 (decision 11): the new scene's navigation, which reads only its mesh.
+		// M30 (decision 11): the new scene's navigation, which reads only its mesh; M73 (decision 3E): its passages synced once,
+		// without an event, before the new scene's first startup callback.
 		Scope<NavigationWorld> navigation = Utils::CreateSceneNavigation(*PendingScene, Assets);
+		if (navigation != nullptr)
+			static_cast<void>(SyncNavigationPassages(*PendingScene, *navigation));
 		ReplacingScene = true;
 		if (Scripts != nullptr)
 			Scripts->Stop();
@@ -2286,8 +2289,12 @@ namespace Engine {
 		// M26 (Docs/Decisions/0037-m26-contract.md decision 6): the Particles phase's system, stepping at the fixed delta; M61
 		// (Docs/Decisions/0082-m61-weather.md decision 3B): with the session's asset manager, for the terrains a ParticleWorld meets.
 		state.Particles = CreateScope<ParticleSystem>(state.FixedDelta, state.Assets);
-		// M30 (Docs/Decisions/0045-m30-navigation.md decision 11): the scene's navigation, from its baked mesh.
+		// M30 (Docs/Decisions/0045-m30-navigation.md decision 11): the scene's navigation, from its baked mesh; M73
+		// (Docs/Decisions/0097-m73-doors-that-change-paths.md decision 3E): its passages synced once, without an event, before
+		// the first startup callback.
 		state.Navigation = Utils::CreateSceneNavigation(*state.RuntimeScene, state.Assets);
+		if (state.Navigation != nullptr)
+			static_cast<void>(SyncNavigationPassages(*state.RuntimeScene, *state.Navigation));
 
 		if (specification.Audio != nullptr && specification.Mode == PlayMode::Play)
 		{
@@ -2466,6 +2473,15 @@ namespace Engine {
 			// agent's move is the tick's last and PreStep's update takes it; in Play and Simulate alike.
 			ENGINE_PROFILE_SCOPE("PlaySession::NavigationAgents");
 			state.EnterPhase(*this, PlaySessionPhase::NavigationAgents, tick);
+			// M73 (Docs/Decisions/0097-m73-doors-that-change-paths.md decision 3E): first the passages' sync, the tick's writes
+			// reaching the crowd below and every query from here on; in Play its changes reach OnNavPassageChanged, in table
+			// order, before the crowd moves.
+			if (state.Navigation != nullptr && state.Navigation->GetPassageCount() > 0)
+			{
+				const std::vector<NavPassageChange> changes = SyncNavigationPassages(*state.RuntimeScene, *state.Navigation);
+				if (state.Mode == PlayMode::Play && state.Scripts != nullptr && !changes.empty())
+					state.Scripts->DispatchNavPassageChanges(changes);
+			}
 			StepNavigationAgents(*state.RuntimeScene, state.Navigation.get(), *state.Physics, static_cast<float>(worldStep.FixedDelta));
 		}
 		state.EnterPhase(*this, PlaySessionPhase::PreStepTransformUpdate, tick);

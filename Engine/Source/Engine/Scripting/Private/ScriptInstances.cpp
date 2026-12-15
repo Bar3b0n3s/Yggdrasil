@@ -289,7 +289,7 @@ namespace Engine {
 	}
 
 	void ScriptEngine::State::Invoke(InstanceKey key, std::string_view callback, const PhysicsEvent* event, bool destroying,
-		const AnimationEventRecord* animation, const LocaleChange* locale, const PhysicsJointBreak* jointBreak)
+		const AnimationEventRecord* animation, const LocaleChange* locale, const PhysicsJointBreak* jointBreak, const PassageChange* passage)
 	{
 		if (Engine.IsStopped() || Engine.IsReadOnly())
 			return;
@@ -311,7 +311,7 @@ namespace Engine {
 		const ScriptTaskOwner owner{ .Entity = key.Entity, .Case = {}, .Slot = key.Slot };
 		const bool outerSignal = std::exchange(TestSignalRaised, false);
 		std::optional<ScriptError> callbackFailure;
-		const auto operation = [this, tableReference, callback, event, animation, locale, jointBreak, &callbackFailure](ScriptCall& call) -> int
+		const auto operation = [this, tableReference, callback, event, animation, locale, jointBreak, passage, &callbackFailure](ScriptCall& call) -> int
 		{
 			lua_getref(call.State, tableReference);
 			const int self = lua_gettop(call.State);
@@ -378,6 +378,13 @@ namespace Engine {
 				// OnJointBreak(self, force, torque) (M37, Docs/Decisions/0054-m37-joints.md decision 8).
 				Lua::Push(call, jointBreak->Force);
 				Lua::Push(call, jointBreak->Torque);
+				arguments += 2;
+			}
+			if (passage != nullptr)
+			{
+				// OnNavPassageChanged(self, passage, open) (M73, Docs/Decisions/0097-m73-doors-that-change-paths.md decision 3E).
+				Lua::Push(call, ScriptEntityIdentity{ passage->Passage, Engine.GetHost().GetSceneGeneration() });
+				Lua::Push(call, passage->Open);
 				arguments += 2;
 			}
 			const auto result = Lua::ProtectedCall(call, arguments, 0);

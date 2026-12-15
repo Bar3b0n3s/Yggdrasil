@@ -96,7 +96,7 @@ COMPONENT_ORDER = [
     "Animator", "SkinnedMesh", "BoneAttachment", "AnimatorIk", "ParticleEmitter", "ParticleLook", "Trail",
     "ParticleWorld", "IrradianceVolume", "ReflectionProbe", "PlanarReflection", "Terrain", "TerrainCollider", "Foliage",
     "MaterialParameters", "Fog", "VolumetricFog",
-    "Navigation", "NavModifier", "NavLink", "NavAgent", "NavObstacle", "NavPassage",
+    "Navigation", "NavModifier", "NavLink", "NavAgent", "NavObstacle", "NavPassage", "NavAccess",
     "HingeJoint", "SliderJoint", "DistanceJoint", "FixedJoint", "WheeledVehicle", "VehicleWheel", "RenderDistance",
     "Wind", "Water", "Buoyancy", "Decal", "DecalSet", "Weather", "ValidatorTarget",
     "ValidatorFollower",
@@ -1314,6 +1314,13 @@ return Script.Define("Jumper", Jumper)
         "Transform": transform(), "Navigation": {"NavMesh": "4e41000000000001"}}))
     item.entities.append(entity("e000000000000043", "FrontDoor", {
         "Transform": transform(0, 0, 3), "NavPassage": {"Key": "Inn"}}))
+
+    # M73 (decision 3H): a NavAccess holding a key no NavPassage of the scene holds.
+    item = fixture("NAV_ACCESS_UNKNOWN_KEY")
+    item.entities.append(entity("e000000000000043", "BackDoor", {
+        "Transform": transform(0, 0, 3), "NavPassage": {"Key": "Inn"}}))
+    item.entities.append(entity("e000000000000044", "Housekeeper", {
+        "Transform": transform(2, 0, 0), "NavAccess": {"Keys": ["Inn", "Workshop"]}}))
 
     return fixtures
 

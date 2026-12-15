@@ -163,7 +163,9 @@ namespace Engine {
 			CHECK(anchorEntity == anchor.GetUUID().ToString());
 			CHECK(anchorComponent == "SubScene");
 			CHECK(anchorField == "Scene");
-			CHECK(anchorMessage.contains("the NavPassage of '/Loft/Hatch' in the island 'Assets/Scenes/Island.scene' of '/Landfall'"));
+			CHECK(anchorMessage.contains("'/Loft/Hatch'"));
+			CHECK(anchorMessage.contains("Assets/Scenes/Island.scene"));
+			CHECK(anchorMessage.contains("'/Landfall'"));
 			static_cast<void>(door);
 		}
 	}

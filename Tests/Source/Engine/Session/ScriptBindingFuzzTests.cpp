@@ -8,8 +8,10 @@
 #include "Engine/Scene/Components/AudioSourceComponent.h"
 #include "Engine/Scene/Components/CharacterControllerComponent.h"
 #include "Engine/Scene/Components/DecalSetComponent.h"
+#include "Engine/Scene/Components/NavAccessComponent.h"
 #include "Engine/Scene/Components/NavAgentComponent.h"
 #include "Engine/Scene/Components/NavObstacleComponent.h"
+#include "Engine/Scene/Components/NavPassageComponent.h"
 #include "Engine/Scene/Components/TransformComponent.h"
 #include "Engine/Scene/Components/SubSceneComponent.h"
 #include "Engine/Scene/Components/TerrainComponent.h"
@@ -188,6 +190,26 @@ namespace Engine {
 			AddFuzzFamily(cases, "DesiredVelocity", "herd.DesiredVelocity = @", invalidVectors, finiteVectors);
 			AddFuzzFamily(cases, "Radius", "post.Radius = @", invalidNumbers, positiveNumbers);
 			cases.push_back({ "read-only agent velocity", "herd.Velocity = vector.zero", "Velocity" });
+			// M73 (Docs/Decisions/0097-m73-doors-that-change-paths.md decision 6): the walking queries' passage keys (FindPath's
+			// and IsReachable's), ClosestPoint's refusal of them, IsPassageOpen's argument (the scene has no navigation mesh, so
+			// the arguments are checked and nothing is found), and the passage's and the access's proxies' writes.
+			const std::array<std::string_view, 9> invalidPassageOptions = { "{Keys = 'Inn'}", "{Keys = {''}}", "{Keys = {string.rep('k', 33)}}", "{Keys = {1}}",
+				"{Avoid = {true}}", "{AvoidPassages = {1}}", "{AvoidPassages = 'Gate'}", "{Access = 5}", "{Keys = table.create(33, 'Inn')}" };
+			const std::array<std::string_view, 3> validPassageOptions = { "{Keys = {'Inn'}, Avoid = {'Cellar'}}",
+				"{AvoidPassages = {Scene.FindByName('Gate')}, Access = Scene.FindByName('Porter')}", "nil" };
+			AddFuzzFamily(cases, "Navigation.FindPath", "Navigation.FindPath(vector.zero, vector.create(1,0,1), nil, @)", invalidPassageOptions, validPassageOptions);
+			AddFuzzFamily(cases, "Navigation.IsReachable", "Navigation.IsReachable(vector.zero, vector.create(1,0,1), nil, @)", invalidPassageOptions,
+				validPassageOptions);
+			AddFuzzFamily(cases, "Navigation.ClosestPoint", "Navigation.ClosestPoint(vector.zero, nil, nil, @)",
+				std::array<std::string_view, 2>{ "{Keys = {'Inn'}}", "{Access = Scene.FindByName('Porter')}" }, std::array<std::string_view, 1>{ "{MinY = 0}" });
+			AddFuzzFamily(cases, "Navigation.IsPassageOpen", "Navigation.IsPassageOpen(@)", std::array<std::string_view, 3>{ "nil", "5", "'Gate'" },
+				std::array<std::string_view, 1>{ "Scene.FindByName('Gate')" });
+			AddFuzzFamily(cases, "Key", "gate.Key = @", std::array<std::string_view, 3>{ "string.rep('k', 33)", "5", "nil" },
+				std::array<std::string_view, 2>{ "''", "'Inn'" });
+			AddFuzzFamily(cases, "Keys", "porter.Keys = @", std::array<std::string_view, 4>{ "{''}", "{string.rep('k', 33)}", "table.create(33, 'Inn')", "'Inn'" },
+				std::array<std::string_view, 2>{ "{}", "{'Inn', 'Cellar'}" });
+			AddFuzzFamily(cases, "AvoidPassages", "porter.AvoidPassages = @", std::array<std::string_view, 2>{ "{5}", "'Gate'" },
+				std::array<std::string_view, 1>{ "{Scene.FindByName('Gate')}" });
 			AddFuzzFamily(cases, "CharacterController:Move",
 				"local fresh = Scene.FindByName('Fresh'); fresh:AddComponent('CharacterController'); "
 				"local moved, failure = pcall(function() fresh.CharacterController:Move(@) end); fresh:RemoveComponent('CharacterController'); "
@@ -318,7 +340,7 @@ namespace Engine {
 							   "local kinematic = Scene.FindByName('Kinematic').RigidBody\n"
 							   "local fixed = Scene.FindByName('Fixed').RigidBody\n"
 							   "local character = Scene.FindByName('Character').CharacterController\n"
-							   "local saved = Scene.FindByName('Keeper'):GetScript(); local k = {} / 4; local water = Scene.FindByName('Pool').Water; local anchor = Scene.FindByName('Island').SubScene; local radio = Scene.FindByName('Radio').AudioSource; local rig = Scene.FindByName('Rig'); local herd = Scene.FindByName('Herd').NavAgent; local post = Scene.FindByName('Post').NavObstacle; local terrain = Scene.FindByName('Islet').Terrain; local wheel = Scene.FindByName('Rim').VehicleWheel; local page = Scene.FindByName('Page').UiRawImage; local tracks = Scene.FindByName('Tracks').DecalSet; local wake = Scene.FindByName('Wake').Trail\n"
+							   "local saved = Scene.FindByName('Keeper'):GetScript(); local k = {} / 4; local water = Scene.FindByName('Pool').Water; local anchor = Scene.FindByName('Island').SubScene; local radio = Scene.FindByName('Radio').AudioSource; local rig = Scene.FindByName('Rig'); local herd = Scene.FindByName('Herd').NavAgent; local post = Scene.FindByName('Post').NavObstacle; local gate = Scene.FindByName('Gate').NavPassage; local porter = Scene.FindByName('Porter').NavAccess; local terrain = Scene.FindByName('Islet').Terrain; local wheel = Scene.FindByName('Rim').VehicleWheel; local page = Scene.FindByName('Page').UiRawImage; local tracks = Scene.FindByName('Tracks').DecalSet; local wake = Scene.FindByName('Wake').Trail\n"
 							   "{}\nreturn true",
 				magnitude, item.Statement);
 		}
@@ -545,6 +567,9 @@ return true
 			{
 				transform.Translation = glm::vec3(160, 0, 0);
 			});
+			// M73: the passage's and the access's proxies' receivers.
+			edit.CreateEntity("Gate").AddComponent<NavPassageComponent>(NavPassageComponent{ .Key = "Inn" });
+			edit.CreateEntity("Porter").AddComponent<NavAccessComponent>(NavAccessComponent{ .Keys = { "Inn" } });
 			// M60: the UiRawImage presentation methods' receiver, a raw image on a Screen canvas.
 			const Entity journal = edit.CreateEntity("Journal");
 			journal.AddComponent<UiCanvasComponent>();

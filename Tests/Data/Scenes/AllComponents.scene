@@ -48,6 +48,7 @@
 		"NavAgent": 1,
 		"NavObstacle": 1,
 		"NavPassage": 1,
+		"NavAccess": 1,
 		"Water": 1,
 		"Buoyancy": 1,
 		"Decal": 1,
@@ -1125,6 +1126,25 @@
 					"Open": false,
 					"Key": "Inn",
 					"ClosedByObstacles": true
+				}
+			}
+		},
+		{
+			"ID": "2b00000000000065",
+			"Name": "Porter",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [5, 0, 2],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"NavAccess": {
+					"Keys": ["Inn", "Cellar"],
+					"Avoid": ["Workshop"],
+					"AvoidPassages": ["2b00000000000064"]
 				}
 			}
 		}
