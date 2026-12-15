@@ -45,6 +45,7 @@ namespace Engine {
 		const AssetHandle LoggerScript(0x7300a002);
 		const AssetHandle QuietScript(0x7300a003);
 		const AssetHandle CrossMesh(0x7300a004);
+		const AssetHandle SeriesMesh(0x7300a005);
 
 		// The hall, baked into HallMesh and assigned to its Navigation component. Returns the Door's and the Gate's entities.
 		std::pair<Entity, Entity> BuildHall(Test::ScriptTestFixture& fixture)
@@ -85,6 +86,32 @@ namespace Engine {
 				component.NavMesh.SetHandle(CrossMesh);
 			});
 			return door;
+		}
+
+		// The W73.3 review's finding 2: two doors in series. A corridor along Z between walls at x = -1 and 1 (z -4 to 4) in a
+		// hall (x -6 to 6) holds the closed passages Inner (z -2 to 0) and Outer (z 0 to 2), each 2.4 m wide and 2 m deep, so
+		// each door plane runs across the corridor (Inner's z = -1), baked into SeriesMesh. Returns Inner.
+		Entity BuildSeriesHall(Test::ScriptTestFixture& fixture)
+		{
+			Scene& scene = fixture.GetScene();
+			Entity navigation = Test::AddNavigationHall(scene, -6.0f, 6.0f);
+			for (const float side : { -1.0f, 1.0f })
+			{
+				Entity wall = scene.CreateEntity(side < 0.0f ? "WestSide" : "EastSide");
+				wall.Patch<TransformComponent>([side](TransformComponent& transform)
+				{
+					transform.Translation = glm::vec3(side, 1.5f, 0.0f);
+				});
+				wall.AddComponent<BoxColliderComponent>(BoxColliderComponent{ .HalfExtents = glm::vec3(0.15f, 1.5f, 4.0f) });
+			}
+			const Entity inner = Test::AddNavPassage(scene, "Inner", glm::vec3(0.0f, 0.0f, -1.0f), glm::vec3(1.2f, 1.25f, 1.0f), NavPassageComponent{ .Open = false });
+			static_cast<void>(Test::AddNavPassage(scene, "Outer", glm::vec3(0.0f, 0.0f, 1.0f), glm::vec3(1.2f, 1.25f, 1.0f), NavPassageComponent{ .Open = false }));
+			fixture.GetAssetManager().Publish(SeriesMesh, CreateRef<NavMeshData>(Test::BakeNavigationScene(scene, fixture.GetAssetManager())), "Assets/Navigation/Series.navmesh");
+			navigation.Patch<NavigationComponent>([](NavigationComponent& component)
+			{
+				component.NavMesh.SetHandle(SeriesMesh);
+			});
+			return inner;
 		}
 
 		// A session of the fixture's scene; `mode` and `testMode` for a coverage scenario (the Test API on, its calls counted).
@@ -405,6 +432,27 @@ return Script.Define("Quiet", Q)
 					fixture.GetScene().DestroyEntity(walker);
 				}
 			}
+		}
+
+		// The W73.3 review's finding 2: an Engine agent standing in the closed Inner passage on the half next to the closed Outer
+		// one, walking at Inner's far side, is confined: it stays on its side of Inner's door plane (z = -1) at every tick, where
+		// it stands.
+		TEST_CASE("NavigationAgents: an Engine agent between two closed passages in series stays on its side of the first")
+		{
+			Test::ScriptTestFixture fixture;
+			const Entity inner = BuildSeriesHall(fixture);
+			static_cast<void>(AddAgent(fixture.GetScene(), "Walker", glm::vec3(0.0f, 0.0f, -0.5f), glm::vec3(0.0f, 0.0f, -2.0f)));
+			Scope<PlaySession> session = Start(fixture);
+			CHECK_FALSE(IsOpen(*session, inner));
+			const Entity played = session->GetScene().FindEntityByPath("/Walker");
+			bool stayed = true;
+			for (int tick = 0; tick < 240; ++tick)
+			{
+				session->FixedStep();
+				stayed = stayed && TransformSystem::GetWorldPosition(played).z > -1.0f;
+			}
+			CHECK(stayed);
+			CHECK(TransformSystem::GetWorldPosition(played).z == doctest::Approx(-0.5f));
 		}
 
 		// Perf.py's navigation/Town45/switchTickMs finds the switching ticks of a profiler capture by the dispatch's zone (the W73.3

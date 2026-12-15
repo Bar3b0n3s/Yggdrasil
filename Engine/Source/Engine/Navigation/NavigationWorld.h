@@ -52,13 +52,21 @@
 //     ignores passages, so a goal behind a closed passage is found and is unreachable (Complete false, Cut false); of two
 //     polygons equally near, one the walk passes wins over one it does not, so a point on a closed passage's edge is
 //     located on the ground beside it. A walk whose start lies in a passage it does not pass (decision 3D as the W73.2
-//     review amended it) begins at the passage's exit on the start's side: the nearest point, within
-//     NavigationEndpointSearchDistance, of a polygon the walk passes that borders the passage's polygons joined to the
-//     start's (across Detour's links), on the start's side of the passage's door plane (the plane through the box's centre
-//     across its thinner horizontal axis, its X axis when the two are equal; a start on the plane takes that axis' side); it
-//     walks from there with every passage filtered, so a start in front of a closed door never crosses it, and never leaves
-//     through a wall. Only without such an exit (a start deep in a long passage) does the walk pass the start's passage,
-//     leaving it either way. MinY holds in both modes.
+//     and W73.3 reviews amended it) goes by what borders the passage's polygons joined to the start's (across Detour's
+//     links; never an off-mesh link, never the passage's own polygons) on the start's side of the passage's door plane (the
+//     plane through the box's centre across its thinner horizontal axis, its X axis when the two are equal; a start on the
+//     plane takes that axis' side), within NavigationEndpointSearchDistance (2 m) of the start, three ways:
+//       - an exit, the nearest such point of a polygon the walk passes: the walk begins there with every passage filtered,
+//         so a start in front of a closed door never crosses it, and never leaves through a wall;
+//       - no exit, but a bordering polygon there that the walk does not pass (another closed or avoided passage, ground
+//         below MinY): the walk is confined to the start's polygon, so a citizen locked between two doors stays there:
+//         FindPath gives the start's point alone, neither Complete nor Cut (a goal in that polygon: the path to it),
+//         listing no passage either way; IsReachable is true only for a goal in that polygon; Raycast is blocked where
+//         it starts (not Clear, Point the start's point, Fraction 0); MoveAlongSurface stays at the start's point; and
+//         FindRandomPointAround draws in that polygon only;
+//       - no bordering polygon at all on the start's side within 2 m (a start more than 2 m from its side's end of a long
+//         passage, or a side that borders nothing): the walk passes the start's passage, leaving it either way.
+//     MinY holds in both modes.
 //   - The reachability graph (decision 3J item 6), per agent type and two-level, which IsReachable walks breadth first:
 //     per tile (by its user id, its payload index) the tile's nodes (each group of non-passage ground polygons joined by
 //     Detour's links within the tile, each passage's polygons joined within it, each off-mesh link stored in it) and the
@@ -278,7 +286,8 @@ namespace Engine {
 		bool Clear = false;       // nothing blocks the walk: it reaches the target's XZ
 		glm::vec3 Point{ 0.0f };  // where the walk ends, on the surface: the target's point when Clear, else the blocking edge
 		glm::vec3 Normal{ 0.0f }; // the blocking edge's horizontal unit normal, facing the walk; zero when Clear
-		float Fraction = 0.0f;    // of the way from the start's point to the target, in XZ: 1 when Clear
+		// Of the way from where the walk begins (the start's point, or its passage's exit) to the target, in XZ: 1 when Clear.
+		float Fraction = 0.0f;
 	};
 
 	class NavigationWorld
@@ -361,7 +370,9 @@ namespace Engine {
 		// a path a cap cut (the node pool, the corridor, the corners) from one to an unreachable goal, and with the options'
 		// Obstacles the path goes round them (NavigationQueryOptions), within the corner cap. M73: a start in a passage the
 		// walk does not pass searches from where its walk begins (the file comment), the path's first corner the start's point
-		// and its second that point (under a cap of 1, the start's point alone, Cut); the crossings count both.
+		// and its second that point (under a cap of 1, the start's point alone, Cut); the crossings count both. A confined
+		// walk's path (the file comment) is the start's point alone, neither Complete nor Cut, unless the goal lies in the
+		// start's polygon, and lists no passage.
 		[[nodiscard]] std::optional<NavigationPath> FindPath(size_t agent, const glm::vec3& from, const glm::vec3& to, size_t maxCorners,
 			const NavigationQueryOptions& options = {});
 
@@ -371,11 +382,14 @@ namespace Engine {
 
 		// A straight walk along agent type `agent`'s surface from `from`'s point on the mesh (within
 		// NavigationEndpointSearchDistance) toward `to`'s XZ, polygon to polygon, as Detour's raycast walks: nullopt when
-		// `from` has no point on the mesh; otherwise where it ends and what blocks it (NavigationRaycast).
+		// `from` has no point on the mesh; otherwise where it ends and what blocks it (NavigationRaycast). M73: a start in a
+		// passage the walk does not pass walks from that passage's exit on its side (the file comment); a confined walk is
+		// not Clear, its Point the start's point and its Fraction 0.
 		[[nodiscard]] std::optional<NavigationRaycast> Raycast(size_t agent, const glm::vec3& from, const glm::vec3& to, const NavigationQueryOptions& options = {});
 
 		// M73: a start in a passage the walk does not pass first steps toward where its walk begins (the file comment), at
-		// most the move's length in XZ, through that passage for this move only; the rest of the move goes on from there.
+		// most the move's length in XZ, through that passage for this move only; the rest of the move goes on from there. A
+		// confined walk ends at the start's point.
 		// M62 (Docs/Decisions/0083-m62-wildlife-crowds.md decision 3C; the crowd's Engine move): a move along agent type
 		// `agent`'s surface from `from`'s point on the mesh (its polygon the nearest within NavigationEndpointSearchDistance
 		// that the options pass) toward `to`'s XZ, each a position within MaxNavigationCoordinate (asserted), as Detour's
@@ -398,16 +412,18 @@ namespace Engine {
 		// across an off-mesh link (ADR 0070 decision 3F). Each
 		// attempt draws as FindRandomPoint does over those polygons; the first point within `radius` in XZ is the result,
 		// and after MaxNavigationRandomPointAttempts the last drawn polygon's point closest to `center`. nullopt (no draw)
-		// when the reached polygons have no area.
+		// when the reached polygons have no area. M73: the spread starts where the walk begins (the file comment); a confined
+		// walk reaches its start's polygon only.
 		[[nodiscard]] std::optional<glm::vec3> FindRandomPointAround(size_t agent, const glm::vec3& center, float radius, Random& random,
 			const NavigationQueryOptions& options = {});
 
 		// M73 (decision 3D): whether agent type `agent` can walk from `from`'s point on the mesh to `to`'s, each located as
 		// FindPath locates them (within NavigationEndpointSearchDistance, passages ignored): nullopt when either has no point;
 		// otherwise a breadth-first walk of the reachability graph under the options' Access from where the walk begins (a
-		// start in a passage the walk does not pass begins on its side of the door, as every walk does), or with MinY (which
-		// the graph does not hold) of the polygons under the walking filter. It agrees with FindPath's Complete wherever no
-		// cap cuts the search. The options' Obstacles are FindPath's only (asserted empty).
+		// start in a passage the walk does not pass begins on its side of the door, as every walk does; a confined walk
+		// reaches only its start's polygon, the file comment), or with MinY (which the graph does not hold) of the polygons
+		// under the walking filter. It agrees with FindPath's Complete wherever no cap cuts the search. The options' Obstacles
+		// are FindPath's only (asserted empty).
 		[[nodiscard]] std::optional<bool> IsReachable(size_t agent, const glm::vec3& from, const glm::vec3& to, const NavigationQueryOptions& options = {});
 
 		// M73 (decision 3J item 6): rebuilds tile (x, z)'s level of agent type `agent`'s reachability graph and the top level's

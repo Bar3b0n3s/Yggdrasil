@@ -88,7 +88,8 @@ namespace Engine {
 			}
 
 			// M73: a passage the query's walk passes whatever its state and the access (0 none, else 1 + its entry): the start's,
-			// when no polygon the walk passes lies within reach on the start's side of the door (PrepareWalkStart).
+			// when no polygon borders it within reach on the start's side of the door (PrepareWalkStart), and for
+			// MoveAlongSurface's step toward an exit.
 			void SetExempt(uint16_t passage) { m_Exempt = passage; }
 
 			// M73: whether passages are ignored (an end or a closest point being located), for the next Detour calls.
@@ -999,18 +1000,27 @@ namespace Engine {
 			return nearest.GetNearest();
 		}
 
-		// M73 (decision 3D as the W73.2 review amended it): the exit of passage `passage` (1 + its entry) on `side` of `plane`
-		// for a start at `start`: the polygons of that passage joined to the start's across Detour's links, breadth first in
-		// link order, and of the polygons bordering them that the walk passes (the filter walking: MinY and every passage),
-		// never an off-mesh link, the one whose closest point to the start lies on `side` of the plane (or on it) and is
-		// nearest, within NavigationEndpointSearchDistance, the first visited winning a tie; nullopt without one.
-		[[nodiscard]] std::optional<Utils::NavigationSurfacePoint> FindPassageExit(NavigationWorld::Agent& agent, const Utils::NavigationSurfacePoint& start,
-			uint16_t passage, const Utils::NavigationDoorPlane& plane, float side)
+		// M73: what borders a start's passage on the start's side of its door (FindPassageExit).
+		struct NavigationPassageExit
+		{
+			std::optional<Utils::NavigationSurfacePoint> Exit{}; // the nearest point the walk may begin at; nullopt: none
+			bool SideWithinReach = false;                        // a bordering polygon on the side within reach, passed or not
+		};
+
+		// M73 (decision 3D as the W73.2 and W73.3 reviews amended it): what borders passage `passage` (1 + its entry) on `side`
+		// of `plane` for a start at `start`: the polygons of that passage joined to the start's across Detour's links, breadth
+		// first in link order, and the polygons bordering them, never an off-mesh link and never one of the passage's own,
+		// each measured by its closest point to the start. SideWithinReach: such a point lies on `side` of the plane (or on
+		// it) within NavigationEndpointSearchDistance, whether or not the walk passes its polygon. Exit: of those whose
+		// polygon the walk passes (the filter walking: MinY and every passage), the nearest, the first visited winning a tie.
+		[[nodiscard]] NavigationPassageExit FindPassageExit(NavigationWorld::Agent& agent, const Utils::NavigationSurfacePoint& start, uint16_t passage,
+			const Utils::NavigationDoorPlane& plane, float side)
 		{
 			std::vector<dtPolyRef> inside{ start.Ref };
 			std::set<dtPolyRef> seen{ start.Ref };
-			std::optional<Utils::NavigationSurfacePoint> exit;
-			float nearest = NavigationEndpointSearchDistance * NavigationEndpointSearchDistance;
+			NavigationPassageExit found;
+			const float reach = NavigationEndpointSearchDistance * NavigationEndpointSearchDistance;
+			float nearest = reach;
 			for (size_t next = 0; next < inside.size(); ++next)
 			{
 				const dtMeshTile* tile = nullptr;
@@ -1031,8 +1041,6 @@ namespace Engine {
 						inside.push_back(neighbour);
 						continue;
 					}
-					if (!agent.Filter.passFilter(neighbour, neighbourTile, neighbourPoly))
-						continue;
 					float closest[3] = {};
 					if (dtStatusFailed(agent.Query->closestPointOnPoly(neighbour, &start.Point.x, closest, nullptr)))
 						continue;
@@ -1040,28 +1048,37 @@ namespace Engine {
 					if (!plane.IsOnSide(point, side))
 						continue;
 					const float distance = dtVdistSqr(&start.Point.x, closest);
-					if (distance < nearest || (!exit.has_value() && distance == nearest))
+					if (distance > reach)
+						continue;
+					found.SideWithinReach = true;
+					if (!agent.Filter.passFilter(neighbour, neighbourTile, neighbourPoly))
+						continue;
+					if (distance < nearest || (!found.Exit.has_value() && distance == nearest))
 					{
 						nearest = distance;
-						exit = Utils::NavigationSurfacePoint{ .Ref = neighbour, .Point = point };
+						found.Exit = Utils::NavigationSurfacePoint{ .Ref = neighbour, .Point = point };
 					}
 				}
 			}
-			return exit;
+			return found;
 		}
 
-		// M73 (decision 3D as the W73.2 review amended it): where a walk begins.
+		// M73 (decision 3D as the W73.2 and W73.3 reviews amended it): where a walk begins.
 		struct NavigationWalkStart
 		{
 			Utils::NavigationSurfacePoint Point{}; // where the walk begins
 			uint16_t Passage = 0;                  // the passage the start lies in that the walk does not pass (0 none, else 1 + its entry)
-			bool Exempt = false;                   // no point to step out to: the walk passes Passage
+			bool Exempt = false;                   // nothing borders it on the start's side within reach: the walk passes Passage
+			bool Confined = false;                 // no exit, but a bordering polygon the walk does not pass: the walk keeps to the start's polygon
 		};
 
 		// The walk of a query located at `start`: a start in a passage the walk does not pass (closed without its key, or
-		// avoided) begins at the passage's exit on the start's side of its door plane (FindPassageExit), the walk filtering
-		// every passage as usual; without such an exit it begins at the start and the filter passes the start's passage
-		// (Exempt), so the walk leaves it either way.
+		// avoided) is sorted by what borders that passage on the start's side of its door plane within reach
+		// (FindPassageExit): with an exit, the walk begins there, filtering every passage as usual; without one but with a
+		// bordering polygon the walk does not pass (another closed or avoided passage, ground below MinY), it is Confined to
+		// the start's polygon, each query answering so; with no bordering polygon at all on that side within reach (a start
+		// deep in a long passage), it begins at the start and the filter passes the start's passage (Exempt), so the walk
+		// leaves it either way.
 		[[nodiscard]] NavigationWalkStart PrepareWalkStart(NavigationWorld::Agent& agent, std::span<const NavMeshPassage> passages,
 			const Utils::NavigationSurfacePoint& start)
 		{
@@ -1076,9 +1093,15 @@ namespace Engine {
 				return walk;
 			walk.Passage = passage;
 			const Utils::NavigationDoorPlane plane = Utils::GetDoorPlane(passages[passage - 1U]);
-			if (const std::optional<Utils::NavigationSurfacePoint> outside = FindPassageExit(agent, start, passage, plane, plane.GetSide(start.Point)))
+			const NavigationPassageExit found = FindPassageExit(agent, start, passage, plane, plane.GetSide(start.Point));
+			if (found.Exit.has_value())
 			{
-				walk.Point = *outside;
+				walk.Point = *found.Exit;
+				return walk;
+			}
+			if (found.SideWithinReach)
+			{
+				walk.Confined = true;
 				return walk;
 			}
 			walk.Exempt = true;
@@ -1653,9 +1676,17 @@ namespace Engine {
 		const std::optional<Utils::NavigationSurfacePoint> goal = FindNearest(agent, to, NavigationEndpointSearchDistance);
 		if (!goal.has_value())
 			return std::nullopt;
-		// M73 (decision 3D as the W73.2 review amended it): a start in a passage the walk does not pass walks from the nearest
-		// point it may stand on, on its side of the door; the path's first corner stays the start's point, then that point.
+		// M73 (decision 3D as the W73.2 and W73.3 reviews amended it): a start in a passage the walk does not pass walks from
+		// the nearest point it may stand on, on its side of the door; the path's first corner stays the start's point, then
+		// that point. A confined walk reaches only its start's polygon and crosses no passage: for a goal elsewhere, the
+		// start's point alone, neither complete nor cut.
 		const NavigationWalkStart walk = PrepareWalkStart(agent, m_Passages, *start);
+		if (walk.Confined && goal->Ref != start->Ref)
+		{
+			NavigationPath path;
+			path.Corners.push_back(start->Point);
+			return path;
+		}
 		const bool stepped = walk.Point.Point != start->Point;
 		if (stepped && maxCorners == 1)
 		{
@@ -1695,8 +1726,9 @@ namespace Engine {
 		NavigationPath path;
 		// M73 (decision 3D): the passages the corridor crosses, each once a run of its polygons (or its link), up to the last
 		// corner kept, each with the last corner before it: each corner's place in the corridor is the polygon it enters
-		// (Detour's straight path names it; an end corner names none and keeps the place before it).
-		if (!m_Passages.empty())
+		// (Detour's straight path names it; an end corner names none and keeps the place before it). A confined walk's path
+		// stays in its start's polygon: none.
+		if (!m_Passages.empty() && !walk.Confined)
 		{
 			std::vector<size_t> cornerSteps(static_cast<size_t>(cornerCount), 0);
 			size_t step = 0;
@@ -1800,8 +1832,11 @@ namespace Engine {
 		if (!start.has_value())
 			return std::nullopt;
 
-		// M73 (decision 3D as the W73.2 review amended it): from where the walk begins.
+		// M73 (decision 3D as the W73.2 and W73.3 reviews amended it): from where the walk begins; a confined walk is blocked
+		// where it stands.
 		const NavigationWalkStart walk = PrepareWalkStart(agent, m_Passages, *start);
+		if (walk.Confined)
+			return NavigationRaycast{ .Point = start->Point };
 		// Detour's raycast walk (dtNavMeshQuery::raycast without costs), bounded: a line crosses a convex polygon once, so a
 		// walk that would visit more polygons than the mesh holds is a cycle in crafted data, ended as a blocked walk.
 		const glm::vec3 origin = walk.Point.Point;
@@ -1882,10 +1917,13 @@ namespace Engine {
 		if (!start.has_value())
 			return std::nullopt;
 
-		// M73 (decision 3D as the W73.2 review amended it): a start in a passage the walk does not pass steps out toward where
-		// its walk begins, on its side of the door, by at most the move's length in XZ and through that passage for this
-		// move only; what remains of the move goes on from there under the filter.
+		// M73 (decision 3D as the W73.2 and W73.3 reviews amended it): a start in a passage the walk does not pass steps out
+		// toward where its walk begins, on its side of the door, by at most the move's length in XZ and through that passage
+		// for this move only; what remains of the move goes on from there under the filter. A confined walk stays where it
+		// stands.
 		const NavigationWalkStart walk = PrepareWalkStart(agent, m_Passages, *start);
+		if (walk.Confined)
+			return start->Point;
 		Utils::NavigationSurfacePoint origin = walk.Point;
 		glm::vec3 target = to;
 		if (!walk.Exempt && walk.Point.Point != start->Point)
@@ -1966,7 +2004,8 @@ namespace Engine {
 		if (!start.has_value())
 			return std::nullopt;
 
-		// M73 (decision 3D as the W73.2 review amended it): the spread from where the walk begins.
+		// M73 (decision 3D as the W73.2 and W73.3 reviews amended it): the spread from where the walk begins; a confined walk
+		// draws in the start's polygon only.
 		const NavigationWalkStart walk = PrepareWalkStart(agent, m_Passages, *start);
 		// The polygons reached from the start's across an edge within the radius, breadth first in Detour's link order, as
 		// Detour's findRandomPointAroundCircle walks: never into an off-mesh link, and across a tile's border by the part of
@@ -1982,7 +2021,7 @@ namespace Engine {
 			reachedIndices.push_back(Utils::GetPolygonIndex(agent, *tile, *poly));
 			reachedFlags[reachedIndices.back()] = 1;
 		}
-		for (size_t next = 0; next < reached.size(); ++next)
+		for (size_t next = 0; !walk.Confined && next < reached.size(); ++next)
 		{
 			const dtMeshTile* tile = nullptr;
 			const dtPoly* poly = nullptr;
@@ -2055,10 +2094,13 @@ namespace Engine {
 		const std::optional<Utils::NavigationSurfacePoint> goal = FindNearest(agent, to, NavigationEndpointSearchDistance);
 		if (!goal.has_value())
 			return std::nullopt;
-		// M73 (decision 3D as the W73.2 review amended it): from where the walk begins, as FindPath's search.
+		// M73 (decision 3D as the W73.2 and W73.3 reviews amended it): from where the walk begins, as FindPath's search; a
+		// confined walk reaches only its start's polygon.
 		const NavigationWalkStart walk = PrepareWalkStart(agent, m_Passages, *start);
 		if (walk.Point.Ref == goal->Ref)
 			return true;
+		if (walk.Confined)
+			return false;
 		// The node of `ref`: its tile's user id and its node there.
 		const auto nodeOf = [&agent](dtPolyRef ref)
 		{

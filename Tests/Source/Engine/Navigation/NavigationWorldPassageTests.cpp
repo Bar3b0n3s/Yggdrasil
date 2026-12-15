@@ -144,6 +144,32 @@ namespace Engine {
 			return corridor;
 		}
 
+		// The W73.3 review's finding 2: two doors in series. The corridor of BakeCorridor (walls x = -1 and 1, z -4 to 4, in a
+		// hall x -6 to 6) holds two touching passages across it, Inner (z -2 to 0) and Outer (z 0 to 2), each 2.4 m wide
+		// (through both walls) and 2 m deep, so each door plane runs across the corridor: Inner's z = -1, Outer's z = 1.
+		struct Series
+		{
+			NavMeshData Mesh{};
+			UUID Inner{};
+			UUID Outer{};
+		};
+
+		Series BakeSeries()
+		{
+			Test::AssetTestFixture assets;
+			assets.OpenProject();
+			Test::SceneTestFixture fixture;
+			Scene& scene = fixture.GetScene();
+			static_cast<void>(Test::AddNavigationHall(scene, -6.0f, 6.0f));
+			AddWallSegment(scene, "WestSide", -1.0f, -4.0f, 4.0f);
+			AddWallSegment(scene, "EastSide", 1.0f, -4.0f, 4.0f);
+			Series series;
+			series.Inner = Test::AddNavPassage(scene, "Inner", glm::vec3(0.0f, 0.0f, -1.0f), glm::vec3(1.2f, 1.25f, 1.0f)).GetUUID();
+			series.Outer = Test::AddNavPassage(scene, "Outer", glm::vec3(0.0f, 0.0f, 1.0f), glm::vec3(1.2f, 1.25f, 1.0f)).GetUUID();
+			series.Mesh = Test::BakeNavigationScene(scene, assets.GetManager());
+			return series;
+		}
+
 		// Whether `point` lies in XZ inside the axis-aligned box at `center` with `halfExtents` (x, z).
 		[[nodiscard]] bool IsInBox(const glm::vec3& point, const glm::vec2& center, const glm::vec2& halfExtents)
 		{
@@ -267,8 +293,9 @@ namespace Engine {
 		// passage's exit on its side of the door plane. In front of the closed Front door (its box's aprons reach 0.45 m past
 		// the wall's faces), FindPath, IsReachable, MoveAlongSurface and Raycast stay on the start's side, which they still
 		// reach, the path's first corner the start and its second the exit; on the plane itself the walk leaves toward the
-		// box's +X side; a walk that holds the key passes as before; and a start deep in the closed corridor, whose exits lie
-		// beyond reach, leaves it either way through its ends, never through its walls.
+		// box's +X side; a walk that holds the key passes as before; the corner cap counts the start and the exit; a point on
+		// the edge between the closed passage and the ground beside it is located on that ground; and a start deep in the
+		// closed corridor, which nothing borders within reach, leaves it either way through its ends, never through its walls.
 		TEST_CASE("NavigationWorld: a start inside a closed passage leaves it on the side it stands on")
 		{
 			const House house = BakeHouse();
@@ -328,8 +355,85 @@ namespace Engine {
 			// Beyond the doorway the other walls stand: the shed's closed door is not passed.
 			CHECK(world->IsReachable(Small, glm::vec3(-0.5f, 0.0f, -3.0f), Inside) == std::optional<bool>(false));
 
-			// No exit within reach: with the corridor closed, its middle leaves through either end, the wall beside it never
-			// crossed.
+			// The W73.3 review's finding 3(b): the corner cap counts the start and the exit. Under a cap of 1 the path is the
+			// start's point alone, cut; under a cap of 2 the start's point and the exit, cut.
+			const glm::vec3 apron(-0.5f, 0.0f, -3.0f);
+			const std::optional<NavigationPath> one = world->FindPath(Small, apron, westRoom, 1);
+			REQUIRE(one.has_value());
+			REQUIRE(one->Corners.size() == 1);
+			CHECK(one->Corners[0].x == doctest::Approx(apron.x));
+			CHECK(one->Corners[0].z == doctest::Approx(apron.z));
+			CHECK(one->Cut);
+			CHECK_FALSE(one->Complete);
+			const std::optional<NavigationPath> two = world->FindPath(Small, apron, westRoom, 2);
+			REQUIRE(two.has_value());
+			REQUIRE(two->Corners.size() == 2);
+			CHECK(two->Corners[0].x == doctest::Approx(apron.x));
+			CHECK(two->Corners[0].z == doctest::Approx(apron.z));
+			CHECK(two->Corners[1].x < -0.55f);
+			CHECK(two->Cut);
+			CHECK_FALSE(two->Complete);
+
+			// The W73.3 review's finding 3(a): locating breaks a tie toward the polygon the walk passes. Every vertex a Front
+			// polygon shares with a ground polygon of its tile (both measure exactly 0 to it) is located on that ground, so it is
+			// reachable from the room on its side (the tile x -1 holds the west room, the tile x 0 the east).
+			const NavMeshAgent& baked = house.Mesh.Agents[Small];
+			const uint16_t front = static_cast<uint16_t>(*world->FindPassage(house.Front) + 1);
+			std::vector<std::pair<glm::vec3, glm::vec3>> shared;
+			for (const NavMeshTile& tile : baked.Tiles)
+			{
+				if (tile.PolygonPassages.empty())
+					continue;
+				const size_t stride = 2 * size_t{ tile.VerticesPerPolygon };
+				const auto holds = [&tile, stride](size_t polygon, uint16_t vertex)
+				{
+					for (size_t corner = 0; corner < tile.VerticesPerPolygon; ++corner)
+					{
+						if (tile.Polygons[polygon * stride + corner] == vertex)
+							return true;
+					}
+					return false;
+				};
+				for (size_t polygon = 0; polygon < tile.GetPolygonCount(); ++polygon)
+				{
+					if (tile.PolygonPassages[polygon] != front)
+						continue;
+					for (size_t corner = 0; corner < tile.VerticesPerPolygon; ++corner)
+					{
+						const uint16_t vertex = tile.Polygons[polygon * stride + corner];
+						if (vertex == NavMeshNullIndex)
+							break;
+						bool ground = false;
+						for (size_t other = 0; other < tile.GetPolygonCount() && !ground; ++other)
+							ground = tile.PolygonPassages[other] == 0 && holds(other, vertex);
+						if (!ground)
+							continue;
+						// Detour's vertex: the tile's minimum plus the quantized vertex in cells (dtCreateNavMeshData).
+						const glm::vec3 point(tile.BoundsMin.x + static_cast<float>(tile.Vertices[vertex * 3]) * baked.CellSize,
+							tile.BoundsMin.y + static_cast<float>(tile.Vertices[vertex * 3 + 1]) * baked.CellHeight,
+							tile.BoundsMin.z + static_cast<float>(tile.Vertices[vertex * 3 + 2]) * baked.CellSize);
+						shared.emplace_back(point, tile.X < 0 ? westRoom : eastRoom);
+					}
+				}
+			}
+			REQUIRE(std::any_of(shared.begin(), shared.end(), [&westRoom](const auto& entry)
+			{
+				return entry.second == westRoom;
+			}));
+			REQUIRE(std::any_of(shared.begin(), shared.end(), [&eastRoom](const auto& entry)
+			{
+				return entry.second == eastRoom;
+			}));
+			for (const auto& [vertex, room] : shared)
+			{
+				CAPTURE(vertex.x);
+				CAPTURE(vertex.z);
+				CHECK(world->FindPath(Small, room, vertex, AnyCorners)->Complete);
+				CHECK(world->IsReachable(Small, room, vertex) == std::optional<bool>(true));
+			}
+
+			// No polygon borders the start's side within reach (its ends lie 4 m away): with the corridor closed, its middle
+			// leaves through either end, the wall beside it never crossed.
 			const Corridor corridor = BakeCorridor();
 			Scope<NavigationWorld> lane = CreateWorld(corridor.Mesh);
 			REQUIRE(lane->GetPassageCount() == 1);
@@ -349,6 +453,62 @@ namespace Engine {
 			{
 				return std::abs(corner.z) > 3.5f;
 			}));
+		}
+
+		// The W73.3 review's finding 2: a start in the closed Inner passage, on the half next to the closed Outer one, has no
+		// exit on its side (only Outer borders it there) but a bordering polygon within reach, so its walk is confined to its
+		// polygon: FindPath past Inner gives the start's point alone (neither complete nor cut), IsReachable says no, Raycast is
+		// blocked where it starts, MoveAlongSurface keeps the start's side of Inner's plane and the spread stays in Inner. A goal
+		// in its own polygon is reached, crossing no passage. Outer opened, its border is the exit, and the walk goes out through
+		// Outer and round the walls, never back through Inner.
+		TEST_CASE("NavigationWorld: a start in a closed passage whose side meets only another closed passage is confined to its polygon")
+		{
+			const Series series = BakeSeries();
+			Scope<NavigationWorld> world = CreateWorld(series.Mesh);
+			REQUIRE(world->GetPassageCount() == 2);
+			SetOpen(*world, series.Inner, false);
+			SetOpen(*world, series.Outer, false);
+			const glm::vec3 start(0.0f, 0.0f, -0.5f);
+			const glm::vec3 beyond(0.0f, 0.0f, -5.0f); // past Inner, in the hall south of the corridor
+			const std::optional<NavigationPath> path = world->FindPath(Small, start, beyond, AnyCorners);
+			REQUIRE(path.has_value());
+			CHECK_FALSE(path->Complete);
+			CHECK_FALSE(path->Cut);
+			CHECK(path->Passages.empty());
+			REQUIRE(path->Corners.size() == 1);
+			CHECK(path->Corners[0].x == doctest::Approx(start.x));
+			CHECK(path->Corners[0].z == doctest::Approx(start.z));
+			CHECK(world->IsReachable(Small, start, beyond) == std::optional<bool>(false));
+			const std::optional<NavigationRaycast> ray = world->Raycast(Small, start, beyond);
+			REQUIRE(ray.has_value());
+			CHECK_FALSE(ray->Clear);
+			CHECK(ray->Fraction == 0.0f);
+			CHECK(ray->Point.z == doctest::Approx(start.z));
+			const std::optional<glm::vec3> moved = world->MoveAlongSurface(Small, start, beyond);
+			REQUIRE(moved.has_value());
+			CHECK(moved->z > -1.0f);
+			Random draws(0x73);
+			for (int draw = 0; draw < 32; ++draw)
+			{
+				const std::optional<glm::vec3> point = world->FindRandomPointAround(Small, start, 2.0f, draws);
+				REQUIRE(point.has_value());
+				CHECK(IsInBox(*point, glm::vec2(0.0f, -1.0f), glm::vec2(1.2f, 1.0f)));
+			}
+			const std::optional<NavigationPath> stay = world->FindPath(Small, start, start, AnyCorners);
+			REQUIRE(stay.has_value());
+			CHECK(stay->Complete);
+			CHECK(stay->Passages.empty());
+			CHECK(world->IsReachable(Small, start, start) == std::optional<bool>(true));
+
+			SetOpen(*world, series.Outer, true);
+			const std::optional<NavigationPath> around = world->FindPath(Small, start, beyond, AnyCorners);
+			REQUIRE(around.has_value());
+			CHECK(around->Complete);
+			REQUIRE(around->Passages.size() == 1);
+			CHECK(world->GetPassage(around->Passages[0].Passage).Entity == series.Outer);
+			for (const glm::vec3& corner : around->Corners)
+				CHECK_FALSE((std::abs(corner.x) < 0.85f && corner.z < -1.0f && corner.z > -4.0f));
+			CHECK(world->IsReachable(Small, start, beyond) == std::optional<bool>(true));
 		}
 
 		// FindPath lists, in corridor order, each passage its corridor crosses (once a run), with the last corner before it and
