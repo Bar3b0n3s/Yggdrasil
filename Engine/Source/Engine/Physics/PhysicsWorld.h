@@ -56,8 +56,9 @@
 // (Physics/PhysicsBuoyancy.h; Docs/Decisions/0065-m47-water.md decision 3); M49 adds CreateBodies after CreateBody
 // (Docs/Decisions/0068-m49-scatter.md decision 3G); M55 documents ApplyBuoyancy's float capacity
 // (Docs/Decisions/0075-m55-riding-and-seating.md decision 3E); M54 appends the layer surfaces (PhysicsLayerSurface,
-// SetLayerSurfaces, GetSubShapeLayer; Docs/Decisions/0074-m54-terrain-for-islands.md decision 3H); each reviewed as a
-// change to a frozen interface.
+// SetLayerSurfaces, GetSubShapeLayer; Docs/Decisions/0074-m54-terrain-for-islands.md decision 3H); M69 appends
+// GetJointCouplingPhase to the joints section and extends its types (Physics/PhysicsJoint.h;
+// Docs/Decisions/0093-m69-joints-ii.md decision 3B); each reviewed as a change to a frozen interface.
 
 namespace Engine {
 
@@ -382,21 +383,36 @@ namespace Engine {
 		// SetJointSettings), the pair's cached contacts are dropped (Jolt's InvalidateContactCache), so it collides afresh at
 		// the next step. Jolt solves a joint only while one of its bodies is Dynamic and awake. Main thread, between steps.
 		//
+		// M69 (Docs/Decisions/0093-m69-joints-ii.md decision 3B): a coupling (a gear or a rack and pinion) couples two live
+		// joints, and its bodies are theirs (each joint's body and connected body, two to four), so the world destroys every
+		// coupling that names a joint before the joint: DestroyJoint of a hinge or slider, DestroyBody and the world's
+		// destructor all do. A coupling counts each hinge's whole turns once per collision step, so its phase never drifts
+		// whatever its ratio and however fast a hinge turns; SetPose of a body of a coupling makes it mesh again where its
+		// joints then are, at its next step (a placed body would otherwise unwrap from the angle before the placement).
+		//
 		// Creates a joint (Jolt's constraint in the bodies' space, its frames converted from the origins to the centres of
 		// mass) and wakes its bodies. Errors, with nothing created: InvalidArgument for an unknown type or motor, a Body that
 		// names no live body, a ConnectedBody that is neither invalid nor live, the same body twice, a frame point that is
 		// not finite or beyond MaxPhysicsCoordinate, an axis or normal that is not unit or not perpendicular to its axis, a
 		// setting that is not finite or outside PhysicsJointSettings' range, or a hinge's or slider's equal limits while
-		// UseLimits holds.
+		// UseLimits holds and LimitFrequency is 0. M69: an unknown motor direction, swing type, axis mode or path rotation;
+		// solver steps above MaxPhysicsJointSolverSteps; swing or twist limits outside [0, pi] or [-pi, pi], or crossed; a cone
+		// half angle outside [0, pi]; a six-DOF Limited axis whose Lower is above its Upper, or a rotation limit outside
+		// [-pi, pi]; a path PhysicsJointPath refuses; a pulley ratio outside [MinPhysicsJointRatio, MaxPhysicsJointRatio], a
+		// fixed point not finite or beyond MaxPhysicsCoordinate, or lengths that are not 0 <= MinLength <= MaxLength once a
+		// MaxLength of -1 is the length now; a coupling that names a dead joint, a joint of the wrong type, the same joint
+		// twice or two joints whose bodies are one, or a ratio of too small or too large a magnitude.
 		[[nodiscard]] Result<JointHandle> CreateJoint(const PhysicsJointDescription& description);
 		// Destroys a joint and wakes its bodies. A handle that names no live joint of this world (one destroyed with a body
-		// included) is ignored.
+		// included) is ignored. M69: the couplings that name it are destroyed first.
 		void DestroyJoint(JointHandle joint);
 		// Whether `joint` names a live joint of this world.
 		[[nodiscard]] bool IsJointValid(JointHandle joint) const;
 		// Applies `settings` to a live joint in place (its limits, friction, motor, spring and CollideConnected; its type,
 		// bodies and frames stay) and wakes its bodies. Errors: InvalidArgument for a dead handle or invalid settings (as
-		// CreateJoint), with nothing changed.
+		// CreateJoint), with nothing changed. M69: a setting Jolt cannot change in place (a pulley's ratio, a path's rotation,
+		// a swing-twist's or six-DOF's swing type) makes the joint's Jolt constraint again on the same handle, and a
+		// coupling's ratio meshes it again where its joints are.
 		[[nodiscard]] Status SetJointSettings(JointHandle joint, const PhysicsJointSettings& settings);
 		// Sets a live joint's solver priority (PhysicsJointDescription::Priority); a dead handle is ignored.
 		void SetJointPriority(JointHandle joint, uint32_t priority);
@@ -404,6 +420,9 @@ namespace Engine {
 		[[nodiscard]] PhysicsJointState GetJointState(JointHandle joint) const;
 		// The number of live joints.
 		[[nodiscard]] uint32_t GetJointCount() const;
+		// M69: a live coupling's phase (PhysicsJointCouplingPhase), what its owner keeps to make it again where it was; zero for
+		// a dead handle or a joint of another type.
+		[[nodiscard]] PhysicsJointCouplingPhase GetJointCouplingPhase(JointHandle joint) const;
 
 		// --- Centres of mass (M44, Docs/Decisions/0062-m44-wheeled-vehicles.md decision 3) --------------------------------
 		// The world position of the body's centre of mass (Jolt's GetCenterOfMassPosition: its colliders' centre of mass,

@@ -994,6 +994,8 @@ namespace Engine {
 		const JPH::AABox oldBounds = isStatic ? bodyInterface.GetTransformedShape(live->ID).GetWorldSpaceBounds() : JPH::AABox();
 		bodyInterface.SetPositionAndRotation(live->ID, Detail::ToJolt(pose.Position), Detail::ToJoltRotation(pose.Rotation),
 			activate ? JPH::EActivation::Activate : JPH::EActivation::DontActivate);
+		// M69: a coupling over the placed body meshes again where its joints are (PhysicsWorld.h's joints section).
+		m_State->NotifyJointsPlaced(live->ID);
 		// A static body cannot wake; what rested on it, or now touches it, does.
 		if (isStatic && activate)
 		{

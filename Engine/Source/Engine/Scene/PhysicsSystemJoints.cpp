@@ -541,6 +541,16 @@ namespace Engine {
 			case PhysicsJointType::Slider:   report.Position = reading.Value; break;
 			case PhysicsJointType::Distance: report.Distance = reading.Value; break;
 			case PhysicsJointType::Fixed:    break;
+			// M69's types have no component yet (Docs/Decisions/0093-m69-joints-ii.md decision 2: W69.2 adds them).
+			case PhysicsJointType::Point:
+			case PhysicsJointType::SwingTwist:
+			case PhysicsJointType::Cone:
+			case PhysicsJointType::SixDof:
+			case PhysicsJointType::Path:
+			case PhysicsJointType::Pulley:
+			case PhysicsJointType::Gear:
+			case PhysicsJointType::RackAndPinion:
+				break;
 		}
 		report.Force = reading.Force;
 		report.Torque = reading.Torque;

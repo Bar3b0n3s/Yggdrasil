@@ -325,6 +325,15 @@ namespace Engine {
 			case PhysicsJointType::Slider:   return "SliderJoint";
 			case PhysicsJointType::Distance: return "DistanceJoint";
 			case PhysicsJointType::Fixed:    return "FixedJoint";
+			// M69 (Docs/Decisions/0093-m69-joints-ii.md decision 3A).
+			case PhysicsJointType::Point:         return "PointJoint";
+			case PhysicsJointType::SwingTwist:    return "SwingTwistJoint";
+			case PhysicsJointType::Cone:          return "ConeJoint";
+			case PhysicsJointType::SixDof:        return "SixDofJoint";
+			case PhysicsJointType::Path:          return "PathJoint";
+			case PhysicsJointType::Pulley:        return "PulleyJoint";
+			case PhysicsJointType::Gear:          return "GearJoint";
+			case PhysicsJointType::RackAndPinion: return "RackAndPinionJoint";
 		}
 		return "";
 	}
