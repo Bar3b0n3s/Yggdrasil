@@ -114,16 +114,26 @@ namespace Engine {
 			{
 				CAPTURE(offset.x);
 				CAPTURE(offset.z);
+				// The origin of every snapshot each render extracts.
+				std::vector<glm::dvec3> origins;
 				Test::GoldenSceneOptions twin{ .PrepareScene = &PoseAnimators };
-				twin.InspectSnapshot = [&offset](const RenderSnapshot& snapshot)
+				twin.InspectSnapshot = [&origins](const RenderSnapshot& snapshot)
 				{
-					CHECK((snapshot.Origin == offset || snapshot.Origin == glm::dvec3(0.0)));
+					origins.push_back(snapshot.Origin);
 					CHECK(snapshot.AnchorOrigin == glm::dvec3(0.0));
 				};
 				if (offset == TwinOffsets.back())
 				{
 					const Result<Test::FarTwinImages> images = Test::RenderFarTwin(gpu, "LargeWorld", offset, twin);
 					REQUIRE_MESSAGE(images.has_value(), images.error().ToString());
+					// The twin at the offset first, then its reference at home: both origins, nothing else.
+					REQUIRE_FALSE(origins.empty());
+					CHECK(origins.front() == offset);
+					CHECK(origins.back() == glm::dvec3(0.0));
+					CHECK(std::ranges::all_of(origins, [&offset](const glm::dvec3& origin)
+					{
+						return origin == offset || origin == glm::dvec3(0.0);
+					}));
 					const std::string reference = DescribeDifference(images->Reference, *home);
 					CHECK_MESSAGE(reference == "equal", reference);
 					const std::string difference = DescribeDifference(images->Twin, images->Reference);
@@ -133,6 +143,11 @@ namespace Engine {
 				twin.Offset = offset;
 				const Result<Image> image = Test::RenderGoldenScene(gpu, "LargeWorld", twin);
 				REQUIRE_MESSAGE(image.has_value(), image.error().ToString());
+				REQUIRE_FALSE(origins.empty());
+				CHECK(std::ranges::all_of(origins, [&offset](const glm::dvec3& origin)
+				{
+					return origin == offset;
+				}));
 				const std::string difference = DescribeDifference(*image, *home);
 				CHECK_MESSAGE(difference == "equal", difference);
 			}

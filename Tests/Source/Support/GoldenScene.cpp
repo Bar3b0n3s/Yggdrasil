@@ -184,8 +184,6 @@ namespace Engine {
 				return text;
 			}
 
-			// The render itself of the golden scene `scene` over the project copy at `projectRoot`; every GPU object it creates
-			// is gone when it returns.
 			// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3M): moves every root of `scene` by `offset` (each
 			// float translation t to the float nearest t + offset) or, for the reference, to float(t + offset) - offset, then
 			// updates the world transforms. Errors: InvalidArgument for an offset that is not a finite multiple of
@@ -214,6 +212,8 @@ namespace Engine {
 				return {};
 			}
 
+			// The render itself of the golden scene `scene` over the project copy at `projectRoot`; every GPU object it creates
+			// is gone when it returns.
 			Result<Image> RenderProjectCopy(HeadlessGpuFixture& gpu, const std::filesystem::path& projectRoot, const GoldenSceneEntry& scene,
 				const GoldenSceneOptions& options)
 			{

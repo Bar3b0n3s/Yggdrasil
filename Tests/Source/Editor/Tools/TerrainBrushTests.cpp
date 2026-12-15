@@ -14,11 +14,14 @@
 #include "Engine/Scene/Scene.h"
 #include "Engine/Scene/TransformSystem.h"
 
+#include <glm/glm.hpp>
+#include <glm/gtc/matrix_transform.hpp>
 #include <imgui_internal.h>
 #include <nlohmann/json.hpp>
 
 #include <cmath>
 #include <functional>
+#include <limits>
 #include <optional>
 #include <string>
 #include <vector>
@@ -200,6 +203,51 @@ namespace Engine {
 			CHECK_FALSE(IntersectTerrainSurface({ .Origin = glm::vec3(12.0f, 0.5f, 9.0f), .Direction = glm::vec3(0.0f, -1.0f, 0.0f) }, world, ramp, extent).has_value());
 			// A matrix without an inverse places no surface.
 			CHECK_FALSE(IntersectTerrainSurface({ .Origin = glm::vec3(12.0f, 100.0f, 9.0f), .Direction = glm::vec3(0.0f, -1.0f, 0.0f) }, glm::mat4(0.0f), ramp, extent).has_value());
+		}
+
+		// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3K; the W68.2 review's finding 1): the circle is
+		// projected through the displayed image's camera, which is in the render space of the image's origin. A terrain 300 m out
+		// in a view rendered at origin (256, 0, 0) gets the circle the same view of the same terrain at home gets, around the
+		// cursor's point.
+		TEST_CASE("TerrainBrush: the brush circle surrounds the cursor's point far from the world origin")
+		{
+			const HeightfieldData ramp = MakeRamp();
+			const TerrainExtent extent{ .Size = glm::vec2(8.0f), .HeightScale = 8.0f };
+			const glm::dvec3 origin(256.0, 0.0, 0.0);
+			const glm::vec3 home(44.0f, 1.0f, 5.0f);
+			const glm::mat4 scale = glm::scale(glm::mat4(1.0f), glm::vec3(2.0f, 1.0f, 2.0f));
+			const glm::mat4 homeWorld = glm::translate(glm::mat4(1.0f), home) * scale;
+			const glm::mat4 farWorld = glm::translate(glm::mat4(1.0f), home + glm::vec3(origin)) * scale;
+			const std::optional<float> height = SampleTerrainHeight(ramp, extent, glm::vec2(4.0f));
+			REQUIRE(height.has_value());
+			const glm::vec3 centre = home + glm::vec3(8.0f, *height, 8.0f);
+			// The camera's render-space values, the same at home (origin 0) and 300 m out (origin 256 m).
+			CameraData camera;
+			camera.View = glm::lookAt(centre + glm::vec3(6.0f, 14.0f, 18.0f), centre, glm::vec3(0.0f, 1.0f, 0.0f));
+			camera.Projection = glm::perspective(glm::radians(60.0f), 16.0f / 9.0f, 0.1f, 500.0f);
+			const glm::vec2 size(640.0f, 360.0f);
+
+			const auto homeCircle = ComputeTerrainBrushCircle(camera, glm::dvec3(0.0), size, homeWorld, ramp, extent, centre, 3.0f);
+			const auto farCircle = ComputeTerrainBrushCircle(camera, origin, size, farWorld, ramp, extent, centre + glm::vec3(origin), 3.0f);
+			REQUIRE(homeCircle.has_value());
+			REQUIRE(farCircle.has_value());
+			glm::vec2 lowest(std::numeric_limits<float>::max());
+			glm::vec2 highest(std::numeric_limits<float>::lowest());
+			for (uint32_t segment = 0; segment < TerrainBrushCircleSegments; ++segment)
+			{
+				CAPTURE(segment);
+				CHECK(glm::length((*farCircle)[segment] - (*homeCircle)[segment]) < 1e-3f);
+				lowest = glm::min(lowest, (*farCircle)[segment]);
+				highest = glm::max(highest, (*farCircle)[segment]);
+			}
+			// The cursor's point, projected at home, lies inside the circle's bounds, which lie on the view.
+			const glm::vec4 clip = camera.Projection * camera.View * glm::vec4(centre, 1.0f);
+			REQUIRE(clip.w > 0.0f);
+			const glm::vec2 pixel((clip.x / clip.w * 0.5f + 0.5f) * size.x, (0.5f - clip.y / clip.w * 0.5f) * size.y);
+			CHECK(glm::all(glm::greaterThan(pixel, lowest)));
+			CHECK(glm::all(glm::lessThan(pixel, highest)));
+			CHECK(glm::all(glm::greaterThanEqual(lowest, glm::vec2(0.0f))));
+			CHECK(glm::all(glm::lessThanEqual(highest, size)));
 		}
 
 		TEST_CASE("TerrainBrush: a left stroke in the scene view is one terrain.edit of the points it picked on the surface, one undo step")

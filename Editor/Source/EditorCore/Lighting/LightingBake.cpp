@@ -69,6 +69,9 @@ namespace Engine {
 			UUID Entity{};
 			bool IsVolume = false;
 			glm::mat4 World = glm::mat4(1.0f);
+			// M68 (the W68.2 review's finding 6): the entity's precise translation (ComputeRenderedTranslation), from which a
+			// capture far from the world's origin takes its position (ToRenderSpacePoint).
+			glm::dvec3 Translation = glm::dvec3(0.0);
 			IrradianceVolumeComponent Volume{};
 			ReflectionProbeComponent Reflection{};
 			// The baked file: its path and bytes, and whether it is a relightable volume's (M45).
@@ -88,14 +91,21 @@ namespace Engine {
 				if (options.IrradianceVolumes)
 				{
 					if (const IrradianceVolumeComponent* volume = entity.TryGetComponent<IrradianceVolumeComponent>())
-						probes.push_back({ .Entity = entity.GetUUID(), .IsVolume = true, .World = ComputeRenderedWorldMatrix(entity, 1.0f), .Volume = *volume });
+						probes.push_back({ .Entity = entity.GetUUID(),
+							.IsVolume = true,
+							.World = ComputeRenderedWorldMatrix(entity, 1.0f),
+							.Translation = ComputeRenderedTranslation(entity, 1.0f),
+							.Volume = *volume });
 				}
 				if (options.ReflectionProbes)
 				{
 					if (const ReflectionProbeComponent* reflection = entity.TryGetComponent<ReflectionProbeComponent>())
 					{
-						probes.push_back(
-							{ .Entity = entity.GetUUID(), .IsVolume = false, .World = ComputeRenderedWorldMatrix(entity, 1.0f), .Reflection = *reflection });
+						probes.push_back({ .Entity = entity.GetUUID(),
+							.IsVolume = false,
+							.World = ComputeRenderedWorldMatrix(entity, 1.0f),
+							.Translation = ComputeRenderedTranslation(entity, 1.0f),
+							.Reflection = *reflection });
 					}
 				}
 			});
@@ -178,8 +188,9 @@ namespace Engine {
 					{
 						const glm::vec3 fraction = glm::vec3(static_cast<float>(x), static_cast<float>(y), static_cast<float>(z)) / counts;
 						const glm::vec3 local = -0.5f * volume.Size + volume.Size * fraction;
-						// M68: the probe's world position in the snapshot's render space.
-						const glm::vec3 position = ToRenderSpace(glm::vec3(probe.World * glm::vec4(local, 1.0f)), snapshot.Origin);
+						// M68: the probe's world position in the snapshot's render space, composed in double from the entity's
+						// precise translation far from the world's origin, the float product at home (ToRenderSpacePoint).
+						const glm::vec3 position = ToRenderSpacePoint(probe.World, probe.Translation, local, snapshot.Origin);
 						const size_t index = GetIrradianceProbeIndex(volume, x, y, z);
 						const std::string context = std::format("capturing probe ({}, {}, {}) of the IrradianceVolume of {}", x, y, z, probe.Entity.ToString());
 						if (relight == nullptr)
@@ -208,7 +219,9 @@ namespace Engine {
 		// position, as an equirectangular Radiance HDR image.
 		[[nodiscard]] static Result<Buffer> BakeReflection(ProbeCapture& capture, const RenderSnapshot& snapshot, const PendingProbe& probe)
 		{
-			const glm::vec3 position = ToRenderSpace(glm::vec3(probe.World[3]), snapshot.Origin); // M68: in render space
+			// M68: in render space, the entity's precise translation less the origin in double far from the world's origin; its
+			// world translation at home.
+			const glm::vec3 position = snapshot.Origin == glm::dvec3(0.0) ? glm::vec3(probe.World[3]) : glm::vec3(probe.Translation - snapshot.Origin);
 			const uint32_t resolution = probe.Reflection.Resolution;
 			ENGINE_TRY_ASSIGN(const ProbeCubeCapture cube,
 				WithContext(capture.Capture(snapshot, position, resolution), std::format("capturing the ReflectionProbe of {}", probe.Entity.ToString())));

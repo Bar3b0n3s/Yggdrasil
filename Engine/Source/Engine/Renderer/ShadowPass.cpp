@@ -241,7 +241,9 @@ namespace Engine {
 
 		// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3E): caster `caster` of `cell` in the render space of
 		// `origin`, as its record draws it: its matrix from its item's precise translation and its box's centre, each less the
-		// origin in double, rounded once; at an origin of 0 the caster's own, as before M68.
+		// origin in double, rounded once, the box grown by GetRebasedBoxPad of its largest absolute coordinate (computed from the
+		// rounded absolute matrix, it may lie inside what the record draws: the W68.2 review's finding 2); at an origin of 0 the
+		// caster's own, as before M68.
 		struct StaticCasterPlacement
 		{
 			glm::mat4 World = glm::mat4(1.0f);
@@ -253,8 +255,10 @@ namespace Engine {
 			if (origin == glm::dvec3(0.0))
 				return StaticCasterPlacement{ .World = caster.World, .Box = caster.Box };
 			const glm::dvec3 translation = caster.Item < cell.Translations.size() ? cell.Translations[caster.Item] : glm::dvec3(glm::vec3(caster.World[3]));
+			const glm::vec3 reach = glm::abs(caster.Box.Centre) + caster.Box.HalfExtent;
+			const float pad = GetRebasedBoxPad(std::max({ reach.x, reach.y, reach.z }));
 			return StaticCasterPlacement{ .World = ToRenderSpaceWorld(caster.World, translation, origin),
-				.Box = ShadowBox{ .Centre = ToRenderSpace(caster.Box.Centre, origin), .HalfExtent = caster.Box.HalfExtent } };
+				.Box = ShadowBox{ .Centre = ToRenderSpace(caster.Box.Centre, origin), .HalfExtent = caster.Box.HalfExtent + glm::vec3(pad) } };
 		}
 
 		// M43: the cells a face of the light box `light` (null: a cascade's, every cell) may draw from: those whose box is not

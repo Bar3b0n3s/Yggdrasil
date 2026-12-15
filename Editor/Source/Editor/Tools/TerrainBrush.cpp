@@ -15,6 +15,7 @@
 #include "Engine/Scene/TransformSystem.h"
 
 #include <glm/gtc/matrix_inverse.hpp>
+#include <glm/gtc/matrix_transform.hpp>
 #include <imgui.h>
 #include <nlohmann/json.hpp>
 
@@ -44,9 +45,6 @@ namespace Engine {
 		// The bisection steps that refine a crossing found by the march, and the most steps the march takes.
 		constexpr uint32_t SurfaceRefinements = 24;
 		constexpr uint32_t MaxSurfaceSteps = 1U << 16U;
-		// The segments of the brush's circle.
-		constexpr uint32_t CircleSegments = 48;
-
 		// Continues the toolbar's row when an item of `width` still fits before `toolbarRight` (SceneViewportPanel's rule).
 		void PlaceToolbarItem(float toolbarRight, float width)
 		{
@@ -319,26 +317,40 @@ namespace Engine {
 		return {};
 	}
 
+	std::optional<std::array<glm::vec2, TerrainBrushCircleSegments>> ComputeTerrainBrushCircle(const CameraData& camera, const glm::dvec3& origin,
+		const glm::vec2& size, const glm::mat4& world, const HeightfieldData& heightfield, const TerrainExtent& extent, const glm::vec3& centre, float radius)
+	{
+		const glm::mat4 viewProjection = camera.Projection * camera.View;
+		// M68: the terrain's local space to the camera's render space, the absolute matrix less the origin in double, rounded
+		// once (the matrix itself at an origin of 0).
+		const glm::mat4 relative(glm::translate(glm::dmat4(1.0), -origin) * glm::dmat4(world));
+		const glm::vec3 local(glm::affineInverse(world) * glm::vec4(centre, 1.0f));
+		std::array<glm::vec2, TerrainBrushCircleSegments> points{};
+		for (uint32_t segment = 0; segment < TerrainBrushCircleSegments; ++segment)
+		{
+			const float angle = 2.0f * std::numbers::pi_v<float> * static_cast<float>(segment) / static_cast<float>(TerrainBrushCircleSegments);
+			const glm::vec2 around(local.x + radius * std::cos(angle), local.z + radius * std::sin(angle));
+			const float height = SampleTerrainHeight(heightfield, extent, around, TerrainHoles::Ignore).value_or(local.y);
+			const glm::vec4 clip = viewProjection * relative * glm::vec4(around.x, height, around.y, 1.0f);
+			if (!(clip.w > 0.0f))
+				return std::nullopt;
+			points[segment] = glm::vec2((clip.x / clip.w * 0.5f + 0.5f) * size.x, (0.5f - clip.y / clip.w * 0.5f) * size.y);
+		}
+		return points;
+	}
+
 	void DrawTerrainBrushCircle(const EditorViewportRect& rectangle, const EditorViewportImage& image, const glm::mat4& world, const HeightfieldData& heightfield,
 		const TerrainExtent& extent, const glm::vec3& centre, float radius)
 	{
 		if (image.Width == 0 || image.Height == 0 || rectangle.Size.x <= 0.0f || rectangle.Size.y <= 0.0f)
 			return;
-		const glm::mat4 viewProjection = image.Camera.Projection * image.Camera.View;
-		const glm::vec3 local(glm::affineInverse(world) * glm::vec4(centre, 1.0f));
-		std::array<ImVec2, CircleSegments> outline{};
-		for (uint32_t segment = 0; segment < CircleSegments; ++segment)
-		{
-			const float angle = 2.0f * std::numbers::pi_v<float> * static_cast<float>(segment) / static_cast<float>(CircleSegments);
-			const glm::vec2 around(local.x + radius * std::cos(angle), local.z + radius * std::sin(angle));
-			const float height = SampleTerrainHeight(heightfield, extent, around, TerrainHoles::Ignore).value_or(local.y);
-			const glm::vec4 clip = viewProjection * world * glm::vec4(around.x, height, around.y, 1.0f);
-			if (!(clip.w > 0.0f))
-				return;
-			const float x = (clip.x / clip.w * 0.5f + 0.5f) * rectangle.Size.x;
-			const float y = (0.5f - clip.y / clip.w * 0.5f) * rectangle.Size.y;
-			outline[segment] = ImVec2(rectangle.Min.x + x, rectangle.Min.y + y);
-		}
+		const std::optional<std::array<glm::vec2, TerrainBrushCircleSegments>> points =
+			ComputeTerrainBrushCircle(image.Camera, image.Origin, rectangle.Size, world, heightfield, extent, centre, radius);
+		if (!points)
+			return;
+		std::array<ImVec2, TerrainBrushCircleSegments> outline{};
+		for (uint32_t segment = 0; segment < TerrainBrushCircleSegments; ++segment)
+			outline[segment] = ImVec2(rectangle.Min.x + (*points)[segment].x, rectangle.Min.y + (*points)[segment].y);
 		ImDrawList* drawList = ImGui::GetWindowDrawList();
 		drawList->PushClipRect(ImVec2(rectangle.Min.x, rectangle.Min.y), ImVec2(rectangle.Min.x + rectangle.Size.x, rectangle.Min.y + rectangle.Size.y), true);
 		drawList->AddPolyline(outline.data(), static_cast<int>(outline.size()), IM_COL32(255, 220, 90, 230), ImDrawFlags_Closed, 1.5f);

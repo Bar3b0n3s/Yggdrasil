@@ -7,6 +7,7 @@
 
 #include <glm/glm.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <limits>
@@ -133,17 +134,32 @@ namespace Engine {
 		return ComputeStaticCell(origin);
 	}
 
+	// M68 (the W68.2 review's finding 2): the pad a box computed in float at absolute coordinates up to `magnitude` takes when it
+	// is rebased into render space: twice the float step at that magnitude. Such a box comes from its items' rounded absolute
+	// matrices (ComputeShadowCasterBox), so its faces may lie up to about 1.5 steps inside the geometry its records draw at their
+	// precise translations; before the rebase the culling margins grew with the absolute magnitude and covered that, after it
+	// they grow with render-space magnitudes only. 0 for a magnitude that is not finite (an unbounded box stays as it is).
+	[[nodiscard]] inline float GetRebasedBoxPad(float magnitude)
+	{
+		if (!std::isfinite(magnitude))
+			return 0.0f;
+		return 2.0f * (std::nextafter(magnitude, std::numeric_limits<float>::infinity()) - magnitude);
+	}
+
 	// M68 (decision 3E; decision 4.12, the builder's choice: a view rebases what it culls and measures, never the shared
 	// cells): `box` (absolute, float: a prepared cell's box, its casters' box or a caster's) in the render space of `origin`,
-	// each corner less the origin in double, rounded once (exact for a float corner wherever the result fits its precision);
-	// an empty box, and any box at an origin of 0, as it is.
+	// each corner less the origin in double, grown by GetRebasedBoxPad of its largest absolute coordinate, rounded once, so it
+	// holds what its items draw (the W68.2 review's finding 2); an empty box, and any box at an origin of 0, as it is.
 	[[nodiscard]] inline Aabb ToRenderSpaceBox(const Aabb& box, const glm::dvec3& origin)
 	{
 		if (box.IsEmpty() || origin == glm::dvec3(0.0))
 			return box;
+		const float magnitude = std::max({ std::abs(box.Min.x), std::abs(box.Min.y), std::abs(box.Min.z), std::abs(box.Max.x), std::abs(box.Max.y),
+			std::abs(box.Max.z) });
+		const glm::dvec3 pad(static_cast<double>(GetRebasedBoxPad(magnitude)));
 		Aabb relative;
-		relative.Min = glm::vec3(glm::dvec3(box.Min) - origin);
-		relative.Max = glm::vec3(glm::dvec3(box.Max) - origin);
+		relative.Min = glm::vec3(glm::dvec3(box.Min) - origin - pad);
+		relative.Max = glm::vec3(glm::dvec3(box.Max) - origin + pad);
 		return relative;
 	}
 

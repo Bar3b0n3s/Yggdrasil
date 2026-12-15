@@ -232,6 +232,13 @@ namespace Engine {
 	// to float, which is exact wherever the result fits the position's own precision (origin a multiple of RenderOriginGrid).
 	[[nodiscard]] glm::vec3 ToRenderSpace(const glm::vec3& position, const glm::dvec3& origin);
 
+	// M68 (decision 3C, rule 2; the W68.2 review's finding 6): the point `local` of an entity whose world matrix is `world`
+	// (absolute, float) and whose precise translation is `translation` (WorldTransformComponent::Translation,
+	// ComputeRenderedTranslation), in the render space of `origin`: translation + world's linear part times local, less the
+	// origin, in double, rounded once, so a point far from the world's origin never rounds at its magnitude; at an origin of 0
+	// the float product world * local, as before M68, bit for bit.
+	[[nodiscard]] glm::vec3 ToRenderSpacePoint(const glm::mat4& world, const glm::dvec3& translation, const glm::vec3& local, const glm::dvec3& origin);
+
 	// M68 (decision 3C, the one rebase point of the debug drawings): appends every command of `source` (absolute, as its
 	// producers emit them) to `target` with its positions in the render space of `origin` (DebugDrawList::Rebase of a copy, so
 	// each command keeps its duration and remaining time); target.Append(source) at an origin of 0.

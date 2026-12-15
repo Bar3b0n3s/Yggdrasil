@@ -483,7 +483,8 @@ namespace Engine {
 		}
 
 		// Decision 3B: without an override, extraction chooses the view's render origin from its camera's rendered absolute
-		// translation (SelectRenderOrigin): an explicit camera's Position, the primary camera's translation; it keeps the view's
+		// translation (SelectRenderOrigin): an explicit camera's Position, the primary camera's translation, a named camera
+		// entity's translation (the W68.2 review's finding 9: viewport.screenshot's camera, photos); it keeps the view's
 		// last origin (PreviousOrigin) while the camera stays within reach of it, and a view without a camera keeps it, or takes 0.
 		// The anchor is the origin, and the camera's render-space position is its absolute one less the origin.
 		TEST_CASE("RenderExtraction: a view's render origin follows its camera and keeps its last origin within reach")
@@ -532,6 +533,19 @@ namespace Engine {
 			REQUIRE(snapshot->HasCamera);
 			CHECK(snapshot->Origin == glm::dvec3(-7936.0, 0.0, 7936.0));
 			CHECK(snapshot->Camera.Position == glm::vec3(36.0f, 10.0f, -36.0f));
+
+			// A named camera entity that is not the primary one, 15 km out: its own translation, never the primary camera's.
+			Entity named = scene.CreateEntity("Named");
+			SetLocal(named, glm::vec3(15000.0f, 20.0f, -14900.0f));
+			named.AddComponent<CameraComponent>(CameraComponent{ .Primary = false });
+			TransformSystem::Update(scene);
+			const RenderExtractionRequest entity{ .Camera = RenderCameraSource::Entity, .CameraEntity = named.GetUUID(), .Width = 8, .Height = 8 };
+			snapshot = ExtractRenderSnapshot(scene, entity);
+			REQUIRE_MESSAGE(snapshot.has_value(), snapshot.error().ToString());
+			REQUIRE(snapshot->HasCamera);
+			CHECK(snapshot->Origin == glm::dvec3(15104.0, 0.0, -14848.0));
+			CHECK(snapshot->AnchorOrigin == snapshot->Origin);
+			CHECK(snapshot->Camera.Position == glm::vec3(-104.0f, 20.0f, -52.0f));
 		}
 
 		// Decision 3J: a texture view whose camera lies more than RenderTextureViewOwnOriginDistance from its snapshot's origin

@@ -3,9 +3,12 @@
 #include "Engine/Renderer/RenderSnapshot.h"
 
 #include <glm/glm.hpp>
+#include <glm/gtc/matrix_transform.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstring>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -130,6 +133,40 @@ namespace Engine {
 			for (glm::length_t axis = 0; axis < 3; ++axis)
 				CHECK(far[axis] / RenderOriginGrid == std::floor(far[axis] / RenderOriginGrid));
 			CHECK(far == glm::dvec3(-1234688.0, 9984.0, 31415808.0));
+		}
+
+		// M68 (decision 3C, rule 2; the W68.2 review's finding 6, a bake's capture positions): a point of an entity far from the
+		// world's origin is composed in double from the entity's precise translation and rounded once in render space, never at
+		// its absolute magnitude; at an origin of 0 it is the float product world * local bit for bit, so a bake at home keeps
+		// its bytes.
+		TEST_CASE("RenderSnapshot: a point of an entity enters render space from its precise translation, and at an origin of 0 is the float product")
+		{
+			float largestFloatError = 0.0f;
+			for (int k = 0; k < 24; ++k)
+			{
+				CAPTURE(k);
+				glm::mat4 world = glm::mat4(glm::mat3(glm::rotate(glm::mat4(1.0f), 0.41f * static_cast<float>(k), glm::normalize(glm::vec3(0.3f, 1.0f, -0.2f)))))
+					* glm::mat4(glm::mat3(glm::scale(glm::mat4(1.0f), glm::vec3(1.0f + 0.25f * static_cast<float>(k % 4), 0.5f, 2.0f))));
+				const glm::dvec3 translation(99840.0 + k / 3.0, 2.0 + k / 7.0, 24576.0 + k / 5.0);
+				world[3] = glm::vec4(glm::vec3(translation), 1.0f);
+				const glm::dvec3 origin = SelectRenderOrigin(translation, std::nullopt);
+				REQUIRE(origin == glm::dvec3(99840.0, 0.0, 24576.0));
+				for (int index = 0; index < 27; ++index)
+				{
+					const glm::vec3 local = glm::vec3(-2.0f, -1.5f, -3.0f) + glm::vec3(2.0f, 1.5f, 3.0f) * glm::vec3(static_cast<float>(index % 3), static_cast<float>(index / 3 % 3), static_cast<float>(index / 9)) * 0.7f;
+					// Far: within a rounding of the exact composition at render-space magnitudes.
+					const glm::dvec3 exact = translation + glm::dmat3(glm::mat3(world)) * glm::dvec3(local) - origin;
+					const glm::vec3 point = ToRenderSpacePoint(world, translation, local, origin);
+					CHECK(glm::length(glm::dvec3(point) - exact) < 1e-5);
+					// The float product at the absolute magnitude, the path this replaces, misses by millimetres.
+					largestFloatError = std::max(largestFloatError, static_cast<float>(glm::length(glm::dvec3(ToRenderSpace(glm::vec3(world * glm::vec4(local, 1.0f)), origin)) - exact)));
+					// At home: the float product, bit for bit, whatever the precise translation.
+					const glm::vec3 home = ToRenderSpacePoint(world, translation, local, glm::dvec3(0.0));
+					const glm::vec3 product(world * glm::vec4(local, 1.0f));
+					CHECK(std::memcmp(&home, &product, sizeof(home)) == 0);
+				}
+			}
+			CHECK(largestFloatError > 1e-3f);
 		}
 
 		// M68 (decision 3C, the one rebase point): a debug drawing's positions enter render space once, each less the origin in

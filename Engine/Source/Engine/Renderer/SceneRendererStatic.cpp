@@ -172,7 +172,9 @@ namespace Engine {
 		// centres, in double, clears the cell's largest CullDistance by a margin above the per-item test's single-precision
 		// rounding (a ten-thousandth of it and a millimetre). A cell this does not settle is measured item by item. M68
 		// (decision 3E): `position` is the camera's absolute position in double (its render-space position plus the snapshot's
-		// Origin), the centres being absolute.
+		// Origin), the centres being absolute; the reach grows by GetRebasedBoxPad of the centres' largest coordinate, which
+		// covers their rounding at that magnitude, as the per-item test now measures from precise translations (the W68.2
+		// review's finding 2).
 		[[nodiscard]] static bool IsStaticCellBeyondCullDistance(const Detail::SceneRendererStaticCell& cell, const glm::dvec3& position)
 		{
 			if (cell.DrawableItems == 0 || !std::isfinite(cell.MaxCullDistance) || cell.Centres.IsEmpty())
@@ -186,7 +188,9 @@ namespace Engine {
 				const double gap = std::max({ below, above, 0.0 });
 				squared += gap * gap;
 			}
-			const double reach = static_cast<double>(cell.MaxCullDistance) * 1.0001 + 0.001;
+			const float magnitude = std::max({ std::abs(cell.Centres.Min.x), std::abs(cell.Centres.Min.y), std::abs(cell.Centres.Min.z),
+				std::abs(cell.Centres.Max.x), std::abs(cell.Centres.Max.y), std::abs(cell.Centres.Max.z) });
+			const double reach = static_cast<double>(cell.MaxCullDistance) * 1.0001 + 0.001 + static_cast<double>(GetRebasedBoxPad(magnitude));
 			return squared >= reach * reach;
 		}
 

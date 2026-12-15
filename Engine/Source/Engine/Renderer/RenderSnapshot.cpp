@@ -123,6 +123,13 @@ namespace Engine {
 		return glm::vec3(glm::dvec3(position) - origin);
 	}
 
+	glm::vec3 ToRenderSpacePoint(const glm::mat4& world, const glm::dvec3& translation, const glm::vec3& local, const glm::dvec3& origin)
+	{
+		if (origin == glm::dvec3(0.0))
+			return glm::vec3(world * glm::vec4(local, 1.0f));
+		return glm::vec3(translation + glm::dmat3(glm::mat3(world)) * glm::dvec3(local) - origin);
+	}
+
 	void AppendRebasedDebugDraw(DebugDrawList& target, const DebugDrawList& source, const glm::dvec3& origin)
 	{
 		if (origin == glm::dvec3(0.0))
