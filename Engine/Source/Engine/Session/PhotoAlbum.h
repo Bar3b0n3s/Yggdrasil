@@ -78,7 +78,9 @@ namespace Engine {
 
 	// The extraction a photo renders (IPlaySessionHost::CapturePhoto's request): `request`'s camera (Primary, or Entity for a
 	// valid Camera), its size (ComputePhotoSize of the session's view), the project's quality, sorting and render layers, and
-	// ScreenUi = request.Ui. The session's ExtractView fills the alpha, the time and the UI's presentation. Pure.
+	// ScreenUi = request.Ui. The session's ExtractView fills the alpha, the time and the UI's presentation. M68
+	// (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3J): no PreviousOrigin or Origin, so a photo is its own
+	// extraction at its own camera's render origin. Pure.
 	[[nodiscard]] RenderExtractionRequest MakePhotoExtractionRequest(const PhotoRequest& request, glm::uvec2 viewSize, const ProjectSettings& project);
 
 	// A shown image of `image` (a capture or a decoded PNG, display-encoded): downscaled to at most MaxShownPhotoDimension a

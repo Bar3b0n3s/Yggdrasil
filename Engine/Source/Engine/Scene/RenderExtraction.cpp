@@ -1153,9 +1153,34 @@ namespace Engine {
 			}
 		}
 
+		// ExtractRenderSnapshot's extraction; without `textureViews`, a far texture view's own snapshot (ExtractTextureViews),
+		// which lists no texture view of its own.
+		static Result<RenderSnapshot> ExtractSnapshot(const Scene& scene, const RenderExtractionRequest& request, std::pmr::memory_resource* resource,
+			bool textureViews);
+
+		// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3J): whether a texture view's camera at `camera`
+		// (absolute, in double) lies farther than RenderTextureViewOwnOriginDistance from its parent's `origin` on any axis; never
+		// for a camera that is not finite (whose view the renderer refuses).
+		static bool IsFarTextureView(const glm::dvec3& camera, const glm::dvec3& origin)
+		{
+			if (!std::isfinite(camera.x) || !std::isfinite(camera.y) || !std::isfinite(camera.z))
+				return false;
+			for (glm::length_t axis = 0; axis < 3; ++axis)
+			{
+				if (std::abs(camera[axis] - origin[axis]) > RenderTextureViewOwnOriginDistance)
+					return true;
+			}
+			return false;
+		}
+
 		// M52 (decision 3D): RenderSnapshot::TextureViews from the drawn raw images (ExtractRenderSnapshot's M52 paragraph), and
-		// each such raw image's UiDrawItem::TextureView.
-		static void ExtractTextureViews(const Scene& scene, const RenderExtractionRequest& request, RenderSnapshot& snapshot)
+		// each such raw image's UiDrawItem::TextureView. M68 (decision 3J): a view whose camera is far from the snapshot's
+		// origin (IsFarTextureView) gets a snapshot of its own (TextureViewItem::Snapshot): the request's extraction from that
+		// camera at its target's size, without Screen UI or texture views, at the camera's own render origin, SelectRenderOrigin
+		// without a previous origin (a pure function of the camera, since the extraction keeps no view's state; the slot that
+		// renders it rebases its history across a move, rule 5), allocated from the default memory resource (it may outlive the
+		// request's arena). Errors: those of that extraction.
+		static Status ExtractTextureViews(const Scene& scene, const RenderExtractionRequest& request, RenderSnapshot& snapshot)
 		{
 			UiDrawList& ui = snapshot.Ui;
 			std::vector<std::pair<size_t, entt::entity>> shown; // a raw image's item and the target camera it names
@@ -1180,7 +1205,7 @@ namespace Engine {
 				cameras.push_back(camera.GetHandle());
 			}
 			if (cameras.empty())
-				return;
+				return {};
 			std::ranges::sort(cameras);
 			cameras.erase(std::unique(cameras.begin(), cameras.end()), cameras.end());
 			scene.SortCanonical(cameras);
@@ -1189,10 +1214,25 @@ namespace Engine {
 			{
 				const ConstEntity camera(handle, &scene);
 				const CameraTargetComponent& target = camera.GetComponent<CameraTargetComponent>();
+				const RenderedPose pose = ComputeRenderedPose(camera, request.Alpha);
+				Ref<const RenderSnapshot> own;
+				if (IsFarTextureView(pose.Translation, snapshot.Origin))
+				{
+					RenderExtractionRequest ownRequest = request;
+					ownRequest.Camera = RenderCameraSource::Entity;
+					ownRequest.CameraEntity = camera.GetUUID();
+					ownRequest.Width = std::max(target.Width, 1u);
+					ownRequest.Height = std::max(target.Height, 1u);
+					ownRequest.ScreenUi = false;
+					ownRequest.PreviousOrigin.reset();
+					ownRequest.Origin = SelectRenderOrigin(pose.Translation, std::nullopt);
+					ENGINE_TRY_ASSIGN(RenderSnapshot extracted, ExtractSnapshot(scene, ownRequest, std::pmr::get_default_resource(), false));
+					own = CreateRef<RenderSnapshot>(std::move(extracted));
+				}
 				RenderOutputSettings unused;
 				TextureViewItem view{
-					.Camera = MakeEntityCameraData(camera, camera.GetComponent<CameraComponent>(), ComputeRenderedPose(camera, request.Alpha), snapshot.Origin,
-						target.Width, target.Height, unused, false),
+					.Camera = MakeEntityCameraData(camera, camera.GetComponent<CameraComponent>(), pose, own != nullptr ? own->Origin : snapshot.Origin, target.Width,
+						target.Height, unused, false),
 					.Width = target.Width,
 					.Height = target.Height,
 					.UpdateInterval = target.UpdateInterval,
@@ -1200,6 +1240,7 @@ namespace Engine {
 				};
 				view.Camera.LayerMask = ComputeCameraLayerMask(camera, request.RenderLayers);
 				view.Camera.Lens = MakeRenderLens(camera); // M60 (decision 3E): the view's renderer applies it on the Full path only
+				view.Snapshot = std::move(own);            // M68
 				snapshot.TextureViews.push_back(std::move(view));
 			}
 			for (const auto& [index, handle] : shown)
@@ -1207,6 +1248,7 @@ namespace Engine {
 				const auto found = std::ranges::find(cameras, handle);
 				ui.Items[index].TextureView = static_cast<uint32_t>(found - cameras.begin());
 			}
+			return {};
 		}
 
 	}
@@ -1322,6 +1364,11 @@ namespace Engine {
 	{
 		ENGINE_PROFILE_SCOPE("ExtractRenderSnapshot");
 		ENGINE_CORE_ASSERT(resource != nullptr, "ExtractRenderSnapshot needs a memory resource");
+		return Utils::ExtractSnapshot(scene, request, resource, true);
+	}
+
+	Result<RenderSnapshot> Utils::ExtractSnapshot(const Scene& scene, const RenderExtractionRequest& request, std::pmr::memory_resource* resource, bool textureViews)
+	{
 		// M30 (Docs/Decisions/0045-m30-navigation.md decision 12): through Navigation, 1 << 7.
 		constexpr uint32_t ValidFlags = (1u << 8) - 1u;
 		if ((std::to_underlying(request.Flags) & ~ValidFlags) != 0)
@@ -1693,7 +1740,8 @@ namespace Engine {
 		// texture views the drawn raw images name.
 		if (layered)
 			Utils::ResolveWorldCanvasLayers(scene, request, snapshot.Ui);
-		Utils::ExtractTextureViews(scene, request, snapshot);
+		if (textureViews)
+			ENGINE_TRY(Utils::ExtractTextureViews(scene, request, snapshot));
 		// Moved, so the containers keep `resource` (a copy would allocate from the default resource).
 		return Result<RenderSnapshot>(std::move(snapshot));
 	}

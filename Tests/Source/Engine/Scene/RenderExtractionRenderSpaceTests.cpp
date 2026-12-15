@@ -10,6 +10,7 @@
 #include "Engine/Scene/Components/AnimatorComponent.h"
 #include "Engine/Scene/Components/BoneAttachmentComponent.h"
 #include "Engine/Scene/Components/CameraComponent.h"
+#include "Engine/Scene/Components/CameraTargetComponent.h"
 #include "Engine/Scene/Components/DecalComponent.h"
 #include "Engine/Scene/Components/FogComponent.h"
 #include "Engine/Scene/Components/MeshRendererComponent.h"
@@ -26,6 +27,8 @@
 #include "Engine/Scene/Components/TrailStateComponent.h"
 #include "Engine/Scene/Components/TransformComponent.h"
 #include "Engine/Scene/Components/UiCanvasComponent.h"
+#include "Engine/Scene/Components/UiRawImageComponent.h"
+#include "Engine/Scene/Components/UiRectComponent.h"
 #include "Engine/Scene/Components/WaterComponent.h"
 #include "Engine/Scene/Entity.h"
 #include "Engine/Scene/Scene.h"
@@ -529,6 +532,77 @@ namespace Engine {
 			REQUIRE(snapshot->HasCamera);
 			CHECK(snapshot->Origin == glm::dvec3(-7936.0, 0.0, 7936.0));
 			CHECK(snapshot->Camera.Position == glm::vec3(36.0f, 10.0f, -36.0f));
+		}
+
+		// Decision 3J: a texture view whose camera lies more than RenderTextureViewOwnOriginDistance from its snapshot's origin
+		// on an axis gets a snapshot of its own, extracted from that camera at the camera's own origin (its camera, items and
+		// static items in that render space, exactly the home values for a scene on the grid, no Screen UI and no texture view
+		// of its own); a nearer one renders its parent's snapshot. The far snapshot is one extraction's: a second extraction
+		// gives the same.
+		TEST_CASE("RenderExtraction: a texture view far from its snapshot's origin gets a snapshot of its own at its camera's origin")
+		{
+			for (const double distance : { 2000.0, 2048.0, 2048.5, 21248.0 })
+			{
+				CAPTURE(distance);
+				Test::SceneTestFixture fixture;
+				Scene& scene = fixture.GetScene();
+				Entity main = scene.CreateEntity("Main");
+				main.AddComponent<CameraComponent>(CameraComponent{ .Primary = true });
+				const glm::vec3 place(static_cast<float>(distance), 0.0f, 0.0f);
+				Entity viewfinder = scene.CreateEntity("Viewfinder");
+				SetLocal(viewfinder, place + glm::vec3(0.25f, 1.5f, 3.0f));
+				viewfinder.AddComponent<CameraComponent>(CameraComponent{});
+				viewfinder.AddComponent<CameraTargetComponent>(CameraTargetComponent{ .Width = 32, .Height = 16, .UpdateInterval = 1, .Path = CameraTargetPath::Full });
+				Entity panel = scene.CreateEntity("Panel");
+				SetLocal(panel, place + glm::vec3(0.5f, 1.25f, -0.75f));
+				panel.AddComponent<MeshRendererComponent>().Mesh = TypedAssetHandle<AssetType::Mesh>(UUID(9));
+				Entity canvas = scene.CreateEntity("Hud");
+				canvas.AddComponent<UiCanvasComponent>();
+				Entity image = scene.CreateEntity("Finder", canvas);
+				image.AddComponent<UiRectComponent>(UiRectComponent{ .Size = glm::vec2(8.0f) });
+				image.AddComponent<UiRawImageComponent>(UiRawImageComponent{ .Camera = viewfinder.GetUUID() });
+				TransformSystem::Update(scene);
+
+				const RenderExtractionRequest request{ .Width = 64, .Height = 32 };
+				const Result<RenderSnapshot> snapshot = ExtractRenderSnapshot(scene, request);
+				REQUIRE_MESSAGE(snapshot.has_value(), snapshot.error().ToString());
+				CHECK(snapshot->Origin == glm::dvec3(0.0));
+				REQUIRE(snapshot->TextureViews.size() == 1);
+				const TextureViewItem& view = snapshot->TextureViews.front();
+				CHECK(view.Camera.Entity == viewfinder.GetUUID());
+				const bool far = distance + 0.25 > RenderTextureViewOwnOriginDistance;
+				CHECK((view.Snapshot != nullptr) == far);
+				if (!far)
+				{
+					// The parent's render space.
+					CHECK(view.Camera.Position == place + glm::vec3(0.25f, 1.5f, 3.0f));
+					continue;
+				}
+				const RenderSnapshot& own = *view.Snapshot;
+				const glm::dvec3 origin = SelectRenderOrigin(glm::dvec3(place) + glm::dvec3(0.25, 1.5, 3.0), std::nullopt);
+				CHECK(own.Origin == origin);
+				CHECK(own.AnchorOrigin == origin);
+				CHECK(own.HasCamera);
+				CHECK(own.Camera.Entity == viewfinder.GetUUID());
+				CHECK(own.TextureViews.empty());
+				CHECK(own.Ui.Items.empty()); // no Screen UI
+				// The view's camera and the panel in the own snapshot's render space, exactly.
+				const glm::vec3 offset = glm::vec3(glm::dvec3(place) - origin);
+				CHECK(view.Camera.Position == offset + glm::vec3(0.25f, 1.5f, 3.0f));
+				CHECK(view.Camera.View == own.Camera.View);
+				REQUIRE(own.Meshes.size() == 1);
+				CHECK(own.Meshes.front().World[3] == glm::vec4(offset + glm::vec3(0.5f, 1.25f, -0.75f), 1.0f));
+				// The parent's own items stay in its render space.
+				REQUIRE(snapshot->Meshes.size() == 1);
+				CHECK(snapshot->Meshes.front().World[3] == glm::vec4(place + glm::vec3(0.5f, 1.25f, -0.75f), 1.0f));
+				// One extraction's: a second gives the same own snapshot.
+				const Result<RenderSnapshot> again = ExtractRenderSnapshot(scene, request);
+				REQUIRE(again.has_value());
+				REQUIRE(again->TextureViews.size() == 1);
+				REQUIRE(again->TextureViews.front().Snapshot != nullptr);
+				CHECK(again->TextureViews.front().Snapshot->Origin == own.Origin);
+				CHECK(again->TextureViews.front().Camera.View == view.Camera.View);
+			}
 		}
 	}
 

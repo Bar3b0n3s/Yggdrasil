@@ -46,6 +46,7 @@
 #include "Engine/Renderer/SpotShadowAtlas.h"
 #include "Engine/Renderer/SsrPass.h"
 #include "Engine/Renderer/TaaPass.h"
+#include "Engine/Renderer/TemporalHistory.h"
 #include "Engine/Renderer/TerrainPass.h"
 #include "Engine/Renderer/TextRenderer.h"
 #include "Engine/Renderer/TextureViews.h"
@@ -501,6 +502,10 @@ namespace Engine {
 			// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3G): the render origin of the snapshot the slot
 			// last rendered, whose space PreviousViewProjection takes.
 			glm::dvec3 Origin = glm::dvec3(0.0);
+			// M68 (decision 3J): the history of the far view's own snapshots (TextureViewItem::Snapshot), which fills a copy of
+			// each with its items' previous frame as the slot last rendered them; OwnSnapshot: the slot's last render was one.
+			RenderViewHistory OwnHistory{};
+			bool OwnSnapshot = false;
 			uint32_t JitterFrame = 0;
 			float DeltaTime = 0.0f;
 			RenderProjection ProjectionKind = RenderProjection::Perspective;

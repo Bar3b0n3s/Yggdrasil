@@ -345,7 +345,12 @@ namespace Engine {
 	//     at its rendered pose at request.Alpha, made for the target's Width x Height (its PixelPerfectCamera not applied),
 	//     with its own ComputeCameraLayerMask and empty temporal inputs, and the target's UpdateInterval and Path. Each such
 	//     raw image's item names its view (UiDrawItem::TextureView); a raw image whose Camera names any other entity keeps
-	//     UiNoTextureView and draws its Color.
+	//     UiNoTextureView and draws its Color. M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3J): a
+	//     camera farther than RenderTextureViewOwnOriginDistance from the snapshot's Origin on any axis gets its own snapshot
+	//     (TextureViewItem::Snapshot, its Camera in that snapshot's render space): this extraction from that camera (the
+	//     Entity source) at the target's size, without Screen UI and without texture views of its own, at the render origin
+	//     SelectRenderOrigin(camera, no previous origin), from the default memory resource; a nearer one's Snapshot is null
+	//     and its Camera is in the snapshot's own render space. An error of that extraction is the request's.
 	// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3D): decals and trails, after the scatters.
 	//   - Decals: every effectively enabled Decal with a Material, in canonical order, its box its rendered world matrix times
 	//     its Size; then every effectively enabled DecalSet's placements alive at request.SimulationTime, oldest first, in

@@ -59,6 +59,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 // lighting.bake's work (M26, C26.1, R-GI-PROBE; Docs/Decisions/0037-m26-contract.md decision 8, stream Q-A): BakeLighting's
 // refusals without a renderer, and, on the GPU, the acceptance "two probe bakes are byte-identical" (the first bake writes,
@@ -471,6 +472,24 @@ namespace Engine {
 				REQUIRE(editor.GetHistory().Undo(editor).has_value());
 				CHECK_FALSE(scene.FindEntityByID(RoomVolumeId).GetComponent<IrradianceVolumeComponent>().Data.IsValid());
 				CHECK_FALSE(scene.FindEntityByID(RoomMirrorId).GetComponent<ReflectionProbeComponent>().Data.IsValid());
+
+				// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3J): the room moved to the map's corner bakes
+				// its probes from a snapshot extracted at their snapped centre, so its captures are home's and so are the files.
+				const std::vector<UUID> roots(scene.GetRootEntities().begin(), scene.GetRootEntities().end());
+				for (const UUID id : roots)
+				{
+					scene.FindEntityByID(id).Patch<TransformComponent>([](TransformComponent& transform)
+					{
+						transform.Translation += glm::vec3(24576.0f, 0.0f, 24576.0f);
+					});
+				}
+				const Result<LightingBakeResult> corner = BakeLighting(editor, editor.GetActiveSceneId(), {});
+				REQUIRE_MESSAGE(corner.has_value(), corner.error().ToString());
+				REQUIRE(corner->IrradianceVolumes.size() == 1);
+				REQUIRE(corner->ReflectionProbes.size() == 1);
+				CHECK_FALSE(corner->IrradianceVolumes.front().Changed);
+				CHECK_FALSE(corner->ReflectionProbes.front().Changed);
+				CHECK(ReadBakedFiles(setup.GetProjectRoot(), *corner) == baked);
 			}
 			gpu.GetDevice().RunGarbageCollection();
 		}

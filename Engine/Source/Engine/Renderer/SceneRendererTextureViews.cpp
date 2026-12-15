@@ -20,6 +20,7 @@
 #include <cstdint>
 #include <format>
 #include <limits>
+#include <optional>
 #include <span>
 #include <utility>
 
@@ -29,10 +30,13 @@
 // first in the Deform stage, before the view's own passes record anything that samples the image. The child's final image (an
 // RGBA8_UNORM display-encoded image) is copied into the slot's TextureViewImageFormat image of the same size, the sRGB view of
 // those bytes, so the Ui pass's Ldr quads decode it and encode it again unchanged: no shader, vertex layout or pipeline of its
-// own. A child is never registered with the recreation registry (a registration cannot be dropped while the registry runs,
-// GpuRecreation.cpp): it is a per-view object of its parent's state (the placement rule's place 2), which the parent's Release
-// drops, its next Render creates again and its TrimUnused hook trims. It records no profiler zone of its own (no stage zones,
-// no GPU profiler frame): its parent's row times its whole render, so profiler.capture and Perf.py count a frame's stages once.
+// own. M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3J): a far view (TextureViewItem::Snapshot set)
+// renders a copy of its own snapshot instead, its items' previous frame filled by the slot's own RenderViewHistory (restarted
+// with the slot's camera history and whenever the slot's last render was its parent's snapshot). A child is never registered
+// with the recreation registry (a registration cannot be dropped while the registry runs, GpuRecreation.cpp): it is a per-view
+// object of its parent's state (the placement rule's place 2), which the parent's Release drops, its next Render creates again
+// and its TrimUnused hook trims. It records no profiler zone of its own (no stage zones, no GPU profiler frame): its parent's
+// row times its whole render, so profiler.capture and Perf.py count a frame's stages once.
 
 namespace Engine {
 
@@ -118,7 +122,20 @@ namespace Engine {
 	Status SceneRenderer::State::RenderTextureView(Detail::SceneRendererFrame& frame, uint32_t slot, const TextureViewItem& view, bool reset, bool& recorded)
 	{
 		Detail::SceneRendererTextureViewSlot& entry = TextureViewSlots[slot];
-		const RenderSnapshot& snapshot = *frame.Snapshot;
+		// M68 (decision 3J): the snapshot the child renders, the parent's or a far view's own, whose history is the slot's.
+		std::optional<RenderSnapshot> own;
+		if (view.Snapshot != nullptr)
+		{
+			if (reset || !entry.OwnSnapshot)
+				entry.OwnHistory.Reset();
+			own.emplace(*view.Snapshot);
+			// The parent's frame: its host's index and revision, which the child's submission identifies its image by.
+			own->FrameIndex = frame.Snapshot->FrameIndex;
+			own->SceneRevision = frame.Snapshot->SceneRevision;
+			entry.OwnHistory.Apply(*own, 0.0f);
+		}
+		entry.OwnSnapshot = own.has_value();
+		const RenderSnapshot& snapshot = own.has_value() ? *own : *frame.Snapshot;
 		const bool full = view.Path == RenderTextureViewPath::Full;
 		Detail::TextureViewOverride textureView{ .Camera = view.Camera,
 			.Path = view.Path,
@@ -149,7 +166,7 @@ namespace Engine {
 		camera.Jitter = full && textureView.Post.AntiAliasing == RenderAntiAliasing::Taa ? GetTaaJitter(entry.JitterFrame) : glm::vec2(0.0f);
 		// A Simple view is exposed as its view is (decision 3G): by the view's adapted exposure of its last render (this render's
 		// Exposure pass records after the texture views), while the view exposes by Auto and continues its history.
-		if (!full && snapshot.Post.ExposureMode == RenderExposureMode::Auto && frame.IsLit && !frame.Wireframe && !frame.PixelArt && frame.HasCamera
+		if (!full && frame.Snapshot->Post.ExposureMode == RenderExposureMode::Auto && frame.IsLit && !frame.Wireframe && !frame.PixelArt && frame.HasCamera
 			&& frame.Camera.PreviousViewProjection.has_value() && ExposureValid && ExposureStateBuffer != nullptr)
 			textureView.AdaptedExposure = ExposureStateBuffer.Get();
 

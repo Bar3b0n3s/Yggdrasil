@@ -1369,6 +1369,62 @@ namespace Engine {
 			compare("orthographic", panned, ReadFarInScatter(gpu.GetDevice(), fixture.Renderer(), 64), 0, 28);
 		}
 
+		// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3G): the still view's warm-up at origin 0, then the
+		// same view of the same beam seen from an origin a grid step away (the camera and the lamp at render-space positions a
+		// grid step apart, the same absolute ones): the volume's history is reprojected through T(Origin - its Origin), so one
+		// render is a fresh warm-up's within the turned camera's tolerance (its keyed clamp fires once, the lights' render-space
+		// positions having moved: decision 3G), never a restarted history's.
+		TEST_CASE("VolumetricFog: an origin move reprojects the volume's history" * doctest::test_suite(Test::GpuSuite))
+		{
+			Test::HeadlessGpuFixture gpu;
+			ENGINE_REQUIRE_GPU(gpu);
+			constexpr uint32_t Size = 256;
+			constexpr uint32_t Columns = 32;
+			Test::SceneRendererIntegrationFixture fixture(gpu, Size, Size);
+			uint64_t frame = 300;
+			RenderViewHistory history;
+			const RenderSnapshot home = MakeHardConeSnapshot(fixture);
+			for (const glm::dvec3& origin : { glm::dvec3(RenderOriginGrid, 0.0, 0.0), glm::dvec3(-RenderOriginGrid, RenderOriginGrid, 2.0 * RenderOriginGrid) })
+			{
+				CAPTURE(origin.x);
+				CAPTURE(origin.y);
+				CAPTURE(origin.z);
+				// The same absolute view from `origin`: its render-space camera and lamp moved by -origin, exactly.
+				RenderSnapshot moved = home;
+				const glm::vec3 shift(-origin);
+				moved.Origin = origin;
+				moved.Camera.Position += shift;
+				moved.Camera.View = glm::mat4(glm::dmat4(home.Camera.View) * glm::translate(glm::dmat4(1.0), glm::dvec3(origin)));
+				for (LightData& light : moved.Lights)
+					light.Position += shift;
+				moved.Fog.BaseHeight = static_cast<float>(static_cast<double>(home.Fog.BaseHeight) - origin.y);
+
+				RenderWarmup(fixture, history, home, frame);
+				RenderThrough(fixture, history, moved, 0.0f, frame);
+				const std::vector<double> reprojected = ReadFarInScatter(gpu.GetDevice(), fixture.Renderer(), 64);
+				history.Reset();
+				RenderThrough(fixture, history, moved, 0.0f, frame);
+				const std::vector<double> restarted = ReadFarInScatter(gpu.GetDevice(), fixture.Renderer(), 64);
+				RenderWarmup(fixture, history, moved, frame);
+				const std::vector<double> fresh = ReadFarInScatter(gpu.GetDevice(), fixture.Renderer(), 64);
+				double difference = 0.0;
+				double restartedDifference = 0.0;
+				double total = 0.0;
+				for (size_t index = 0; index < fresh.size(); ++index)
+				{
+					difference += std::abs(reprojected[index] - fresh[index]);
+					restartedDifference += std::abs(restarted[index] - fresh[index]);
+					total += fresh[index];
+				}
+				INFO("difference " << difference << ", restarted " << restartedDifference << " of " << total);
+				REQUIRE(fresh.size() == static_cast<size_t>(Columns) * Columns);
+				REQUIRE(total > 1.0);
+				CHECK(difference < 0.05 * total);
+				CHECK(reprojected != restarted);
+				CHECK(difference < restartedDifference);
+			}
+		}
+
 		// M66 (decisions 3C step 4 and 4.5): a hard spot lights the view in live frames (a positive delta time) until its history
 		// settles, then turns 40 degrees away; one live render later the froxels it left are dark: the history is clamped to the
 		// render's 3 x 3 neighbourhood, so the turned beam leaves no trail (without the clamp they keep 7/8 of their light).

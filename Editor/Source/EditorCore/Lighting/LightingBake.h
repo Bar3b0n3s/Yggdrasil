@@ -80,7 +80,10 @@ namespace Engine {
 	// skybox draws, so a probe sees the scene's light and nothing an editor's clear colour adds. The scene's world matrices
 	// are current (BakeLighting updates them first). M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision
 	// 3K): its camera draws the layers the scene's primary camera draws (ComputeCameraLayerMask; every layer without one), so
-	// what only a map camera shows never bakes into the probes. Errors: those of ExtractRenderSnapshot.
+	// what only a map camera shows never bakes into the probes. M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md
+	// decision 3J): this extraction at the render origin of its default camera (0); a bake captures each probe from the same
+	// extraction at the probe's snapped centre, its capture positions in that snapshot's render space. Errors: those of
+	// ExtractRenderSnapshot.
 	[[nodiscard]] Result<RenderSnapshot> ExtractLightingBakeSnapshot(EditorContext& editor, const Scene& scene);
 
 	// Bakes the open edit scene `scene` (see the file comment). Errors: InvalidState for a scene never saved (the hint names

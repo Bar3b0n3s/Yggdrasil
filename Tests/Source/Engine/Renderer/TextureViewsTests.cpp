@@ -1025,6 +1025,78 @@ namespace Engine {
 			}
 			gpu.GetDevice().RunGarbageCollection();
 		}
+
+		// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3J): a texture view whose camera is far from its
+		// parent's origin renders its own snapshot, extracted at its own origin, with the slot's own history. The island moved
+		// 99,840 m along +X and seen from the origin there (its static quad's absolute translation exact, its render-space data
+		// and its anchor home's), as the far view's own snapshot, draws the near view's image byte for byte, on the Simple path
+		// and on the Full one (TAA, GTAO, bloom and auto-exposure through a capture's warm-up), and a live Simple view switching
+		// between the far view and the near one draws the near one's image at every render.
+		TEST_CASE("TextureViews: a texture view far from its parent's origin renders its own snapshot as precisely as a near one" * doctest::test_suite(Test::GpuSuite))
+		{
+			Test::HeadlessGpuFixture gpu;
+			ENGINE_REQUIRE_GPU(gpu);
+			{
+				CaptureSetup setup(gpu);
+				const glm::dvec3 offset(99840.0, 0.0, 0.0);
+				for (const RenderTextureViewPath path : { RenderTextureViewPath::Simple, RenderTextureViewPath::Full })
+				{
+					CAPTURE(static_cast<int>(path));
+					RenderSnapshot island = MakeIsland(setup.Fixture, MakeCamera(glm::vec3(0.0f, 0.3f, 1.5f), glm::vec3(0.0f, -0.5f, -3.5f), Size, Size, 1));
+					if (path == RenderTextureViewPath::Full)
+					{
+						island.Post.SsaoEnabled = true;
+						island.Post.BloomEnabled = true;
+						island.Post.AntiAliasing = RenderAntiAliasing::Taa;
+						island.Post.ExposureMode = RenderExposureMode::Auto;
+					}
+					// The far view's own snapshot as extraction makes it (the island from the view's camera, without UI or texture
+					// views), its static cell moved by `offset` (absolute), seen from `offset`.
+					RenderSnapshot own = island;
+					own.Camera = MakeTextureView(Size, Size, path, 1).Camera;
+					own.Ui = {};
+					own.TextureViews.clear();
+					Ref<RenderStaticSet> moved = CreateRef<RenderStaticSet>(*own.StaticSet);
+					for (Ref<const RenderStaticCell>& cell : moved->Cells)
+					{
+						Ref<RenderStaticCell> copy = CreateRef<RenderStaticCell>(*cell);
+						for (MeshDrawItem& item : copy->Items)
+							item.World[3] += glm::vec4(glm::vec3(offset), 0.0f);
+						copy->Key = glm::ivec2(ComputeStaticCell(glm::dvec3(glm::vec3(copy->Items.front().World[3]))).x, copy->Key.y);
+						cell = copy;
+					}
+					own.StaticSet = moved;
+					own.Origin = offset;
+					own.AnchorOrigin = glm::dvec3(0.0);
+					REQUIRE(glm::dvec3(glm::vec3(own.StaticSet->Cells.front()->Items.front().World[3])).x > 99000.0);
+					RenderSnapshot nearView = island;
+					nearView.TextureViews.push_back(MakeTextureView(Size, Size, path, 1));
+					nearView.Ui.Items.push_back(MakeRawImage(glm::vec2(0.0f), glm::vec2(static_cast<float>(Size)), 0));
+					RenderSnapshot shown = nearView;
+					shown.TextureViews.front().Snapshot = CreateRef<RenderSnapshot>(own);
+					const Image nearImage = setup.Shoot(nearView);
+					const std::string difference = DescribeDifference(setup.Shoot(shown).Pixels, nearImage.Pixels, Size);
+					CHECK_MESSAGE(difference == "equal", difference);
+					CHECK(setup.Shoot(island).Pixels != nearImage.Pixels);
+
+					// Live: the far view, the near one and the far one again, continuing the view's history (the slot's own one
+					// restarted at each switch).
+					if (path != RenderTextureViewPath::Simple)
+						continue;
+					RenderViewHistory history;
+					for (uint64_t frame = 0; frame < 6; ++frame)
+					{
+						CAPTURE(frame);
+						RenderSnapshot live = frame / 2 == 1 ? nearView : shown;
+						history.Apply(live, 1.0f / 60.0f);
+						live.FrameIndex = 600 + frame;
+						const std::string liveDifference = DescribeDifference(setup.Fixture.Render(live).Pixels, nearImage.Pixels, Size);
+						CHECK_MESSAGE(liveDifference == "equal", liveDifference);
+					}
+				}
+			}
+			gpu.GetDevice().RunGarbageCollection();
+		}
 	}
 
 }

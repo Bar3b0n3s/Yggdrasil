@@ -71,8 +71,8 @@
 // Weather last) and ParticleEmitterItem's Lit and Anisotropy after its LayerMask. Additions are frozen-header changes
 // reviewed by their contract owner; no member here changes meaning, but for M68's one reviewed change of meaning below.
 //
-// Render space (M68, Docs/Decisions/0092-m68-camera-relative-rendering.md decisions 3B to 3D, amending ADR 0012 decision 6's
-// rule): every position and matrix of a snapshot's own members is relative to its Origin, a double that
+// Render space (Architecture §8.2 "Render space"; M68, Docs/Decisions/0092-m68-camera-relative-rendering.md decisions 3B to
+// 3D, amending ADR 0012 decision 6's rule): every position and matrix of a snapshot's own members is relative to its Origin, a double that
 // render extraction snaps to the RenderOriginGrid (SelectRenderOrigin): the camera (View, Position, PreviousViewProjection),
 // every item's World, PreviousWorld, JointPalette and Position, DebugDraw, AnnotationDraw, the Ui's World canvases, Icons,
 // a texture view's Camera, and RenderFog::BaseHeight; directions, sizes and times are unchanged. An Origin of 0, which every
@@ -81,8 +81,9 @@
 // relative to its Cell), since the renderer caches them across frames and views. Render space's six rules, which every
 // renderer change from M68 on follows, are ADR 0092 decision 3D's: the origin is exact; per-frame positions are computed once
 // in double as (absolute - Origin) and rounded once; cross-frame GPU data is cell-anchored and rebased on the GPU only by
-// one GPU function; world-anchored patterns are computed from AnchorOrigin in double; previous-frame data lives in
-// the current origin; caches keyed on render-space data include the origin or are cell-anchored.
+// one GPU function (Common/RenderSpace.slang's ApplyRenderSpace); world-anchored patterns are computed from AnchorOrigin in
+// double; previous-frame data lives in the current origin; caches keyed on render-space data include the origin or are
+// cell-anchored.
 // A plain value type: copyable, movable, thread-compatible.
 //
 // Containers (M18, R-ARENA): the snapshot's own containers that grow with the scene (Meshes, Lights, Texts, PickTable,

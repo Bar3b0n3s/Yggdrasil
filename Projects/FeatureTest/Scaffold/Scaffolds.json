@@ -950,6 +950,15 @@
 			]
 		},
 		{
+			"File": "GoldenLargeWorld.jsonl",
+			"IdSeed": 6503,
+			"Renderer": "none",
+			"GoldenDirectories": [
+				"Assets/Materials/GoldenLargeWorld",
+				"Assets/Scenes/GoldenLargeWorld"
+			]
+		},
+		{
 			"File": "Suites.jsonl",
 			"IdSeed": 1515,
 			"Renderer": "none"

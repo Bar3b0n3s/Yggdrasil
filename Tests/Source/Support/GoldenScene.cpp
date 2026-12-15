@@ -17,6 +17,7 @@
 #include "Engine/Renderer/GpuResourceCache.h"
 #include "Engine/Renderer/SceneRenderer.h"
 #include "Engine/Renderer/ViewportCapture.h"
+#include "Engine/Scene/Components/TransformComponent.h"
 #include "Engine/Scene/Entity.h"
 #include "Engine/Scene/LoadReport.h"
 #include "Engine/Scene/RenderAnnotations.h"
@@ -29,9 +30,11 @@
 #include "Support/TempDirectory.h"
 #include "Support/TestData.h"
 
+#include <glm/glm.hpp>
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -183,6 +186,34 @@ namespace Engine {
 
 			// The render itself of the golden scene `scene` over the project copy at `projectRoot`; every GPU object it creates
 			// is gone when it returns.
+			// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3M): moves every root of `scene` by `offset` (each
+			// float translation t to the float nearest t + offset) or, for the reference, to float(t + offset) - offset, then
+			// updates the world transforms. Errors: InvalidArgument for an offset that is not a finite multiple of
+			// RenderOriginGrid on every axis with y 0.
+			Status PlaceFarTwin(Scene& scene, const glm::dvec3& offset, bool reference)
+			{
+				for (glm::length_t axis = 0; axis < 3; ++axis)
+				{
+					const double cells = offset[axis] / RenderOriginGrid;
+					if (!std::isfinite(offset[axis]) || cells != std::floor(cells) || (axis == 1 && offset[axis] != 0.0))
+						return MakeError(ErrorCode::InvalidArgument, "a far twin's offset ({}, {}, {}) is not a multiple of {} m with y 0", offset.x, offset.y, offset.z, RenderOriginGrid);
+				}
+				const std::vector<UUID> roots(scene.GetRootEntities().begin(), scene.GetRootEntities().end());
+				for (const UUID id : roots)
+				{
+					Entity root = scene.FindEntityByID(id);
+					if (!root.IsValid())
+						continue;
+					root.Patch<TransformComponent>([&offset, reference](TransformComponent& transform)
+					{
+						const glm::vec3 moved(glm::dvec3(transform.Translation) + offset);
+						transform.Translation = reference ? glm::vec3(glm::dvec3(moved) - offset) : moved;
+					});
+				}
+				TransformSystem::Update(scene);
+				return {};
+			}
+
 			Result<Image> RenderProjectCopy(HeadlessGpuFixture& gpu, const std::filesystem::path& projectRoot, const GoldenSceneEntry& scene,
 				const GoldenSceneOptions& options)
 			{
@@ -223,6 +254,9 @@ namespace Engine {
 				if (!report.Diagnostics.empty())
 					return MakeError(ErrorCode::Validation, "the golden scene '{}' loads with diagnostics: {}", name, DescribeLoadDiagnostics(report));
 				TransformSystem::Update(*loaded);
+				const bool twin = options.Offset != glm::dvec3(0.0);
+				if (twin)
+					ENGINE_TRY(WithContext(PlaceFarTwin(*loaded, options.Offset, options.OffsetReference), std::format("placing the far twin of '{}'", name)));
 				ENGINE_TRY_ASSIGN(const std::string sceneBefore, SceneSerializer::SaveToString(*loaded));
 				if (options.PrepareScene)
 					ENGINE_TRY(WithContext(options.PrepareScene(*loaded, assets.GetManager()), std::format("preparing the golden scene '{}'", name)));
@@ -258,6 +292,8 @@ namespace Engine {
 				ENGINE_TRY_ASSIGN(RenderSnapshot snapshot, ExtractRenderSnapshot(*loaded, request));
 				if (!snapshot.HasCamera)
 					return MakeError(ErrorCode::Validation, "the golden scene '{}' has no primary camera", name);
+				if (twin && !options.OffsetReference)
+					snapshot.AnchorOrigin = snapshot.Origin - options.Offset; // M68: the patterns anchored as at home
 				if (options.EditSnapshot)
 					options.EditSnapshot(snapshot);
 				// Use the actual loaded scene and assets, as the screenshot host does. No borrowed scene state escapes.
@@ -341,6 +377,19 @@ namespace Engine {
 			// The render's objects are released; let the device destroy them now rather than at its next collection.
 			gpu.GetDevice().RunGarbageCollection();
 			return image;
+		}
+
+		Result<FarTwinImages> RenderFarTwin(HeadlessGpuFixture& gpu, std::string_view name, const glm::dvec3& offset, GoldenSceneOptions options)
+		{
+			if (offset == glm::dvec3(0.0))
+				return MakeError(ErrorCode::InvalidArgument, "a far twin of '{}' needs an offset other than 0", name);
+			FarTwinImages images;
+			options.Offset = offset;
+			options.OffsetReference = false;
+			ENGINE_TRY_ASSIGN(images.Twin, WithContext(RenderGoldenScene(gpu, name, options), "rendering the far twin"));
+			options.OffsetReference = true;
+			ENGINE_TRY_ASSIGN(images.Reference, WithContext(RenderGoldenScene(gpu, name, options), "rendering the far twin's reference"));
+			return images;
 		}
 
 		Result<Image> ComposeImageGrid(std::span<const Image> images, uint32_t columns)
