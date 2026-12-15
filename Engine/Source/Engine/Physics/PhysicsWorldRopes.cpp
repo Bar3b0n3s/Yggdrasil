@@ -17,6 +17,7 @@
 #include <Jolt/Physics/Body/BodyLockInterface.h>
 #include <Jolt/Physics/Body/MotionProperties.h>
 #include <Jolt/Physics/Collision/BroadPhase/BroadPhaseQuery.h>
+#include <Jolt/Physics/Collision/CollidePointResult.h>
 #include <Jolt/Physics/Collision/CollideShape.h>
 #include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
 #include <Jolt/Physics/Collision/CollisionDispatch.h>
@@ -122,6 +123,15 @@ namespace Engine {
 					return MakeError(ErrorCode::InvalidArgument, "a rope joins two bodies, and both of its ends are 0x{:08x}", end.ConnectedBody.GetValue());
 			}
 			return {};
+		}
+
+		// The cable's polyline from its first point to each of `points` (the first 0).
+		[[nodiscard]] static std::vector<float> GetRopePolyline(const std::vector<glm::vec3>& points)
+		{
+			std::vector<float> along(points.size(), 0.0f);
+			for (size_t point = 1; point < points.size(); ++point)
+				along[point] = along[point - 1] + glm::length(points[point] - points[point - 1]);
+			return along;
 		}
 
 		// `anchor`'s (relative to the body's origin) arm from the body's centre of mass, world space.
@@ -236,7 +246,9 @@ namespace Engine {
 			record.PathStartFolded = false;
 			record.PathEndFolded = false;
 			record.StartFoldFromEnd = -1.0f;
+			record.StartFoldArc = 0.0f;
 			record.EndFoldFromEnd = -1.0f;
+			record.EndFoldArc = 0.0f;
 		}
 
 	}
@@ -1418,6 +1430,20 @@ namespace Engine {
 			bent[point] = on[point] && bends[point] > (stays[point] ? Stay : Enter);
 		}
 
+		// Whether an end's attachment lies inside its body: a fold is the cable leaving its attachment along the body's surface,
+		// and one that leaves it from inside (an attachment at its centre) is no fold, however the cable whips round the body.
+		const auto attachedInside = [this](const JPH::BodyID& id, const glm::vec3& anchor)
+		{
+			const JPH::Body* body = id.IsInvalid() ? nullptr : Utils::FindRopeBody(*System, id);
+			if (body == nullptr)
+				return false;
+			JPH::AnyHitCollisionCollector<JPH::CollidePointCollector> collector;
+			body->GetShape()->CollidePoint(Detail::ToJolt(anchor) - body->GetShape()->GetCenterOfMass(), JPH::SubShapeIDCreator(), collector);
+			return collector.HadHit();
+		};
+		const bool startInside = attachedInside(record.Body, record.Anchor);
+		const bool endInside = attachedInside(record.ConnectedBody, record.ConnectedAnchor);
+
 		// The spans: the points near one body from a bent point to the last bent one, the start's and the end's folds marked.
 		enum class SpanKind : uint8_t
 		{
@@ -1474,12 +1500,12 @@ namespace Engine {
 			if (body == record.Body && spans.empty())
 			{
 				span.Kind = SpanKind::StartFold;
-				span.Dropped = !liesAlong(1, span.Entry, 0);
+				span.Dropped = startInside || !liesAlong(1, span.Entry, 0);
 			}
 			else if (body == record.ConnectedBody)
 			{
 				span.Kind = SpanKind::EndFold;
-				span.Dropped = next >= count || !liesAlong(span.Exit + 1, count - 1, count - 1);
+				span.Dropped = endInside || next >= count || !liesAlong(span.Exit + 1, count - 1, count - 1);
 			}
 			spans.push_back(span);
 			if (span.Kind == SpanKind::EndFold)
@@ -1997,29 +2023,46 @@ namespace Engine {
 			return;
 		const bool startFolded = record.StartFold > 0;
 		const bool endFolded = record.EndFolded && endBody != &JPH::Body::sFixedToWorld;
-		// A fold's point on its body (centre-of-mass space): kept while the fold leaves the cable at the same material, as a
-		// run's is.
-		const auto foldPoint = [&cable, &anchor, &points](const JPH::Body& body, uint32_t index, float& fromEnd, glm::vec3& local)
+		// The cable's polyline from its start to each point: the cable a fold holds, as its path counts it.
+		const std::vector<float> along = Utils::GetRopePolyline(points);
+		const auto between = [&along](uint32_t from, uint32_t to)
+		{
+			const size_t last = along.size() - 1;
+			return std::max(along[std::min<size_t>(to, last)] - along[std::min<size_t>(from, last)], 0.0f);
+		};
+		// A fold's point on its body (centre-of-mass space) and the cable it holds: kept while the fold leaves the cable at the
+		// same material, as a run's are.
+		const auto foldPoint = [&cable, &anchor, &points](const JPH::Body& body, uint32_t index, float arc, float& fromEnd, glm::vec3& local, float& kept)
 		{
 			const float at = cable.GetMaterialFromEnd(index);
 			if (at != fromEnd)
 			{
 				fromEnd = at;
 				local = Utils::ToRopeBodyPoint(body, anchor + glm::dvec3(points[index]));
+				kept = arc;
 			}
 		};
 		if (startFolded)
-			foldPoint(*startBody, record.StartFold, record.StartFoldFromEnd, record.StartFoldPoint);
+			foldPoint(*startBody, record.StartFold, between(0, record.StartFold), record.StartFoldFromEnd, record.StartFoldPoint, record.StartFoldArc);
 		else
+		{
 			record.StartFoldFromEnd = -1.0f;
+			record.StartFoldArc = 0.0f;
+		}
 		if (endFolded)
-			foldPoint(*endBody, record.EndFold, record.EndFoldFromEnd, record.EndFoldPoint);
+			foldPoint(*endBody, record.EndFold, between(record.EndFold, static_cast<uint32_t>(points.size() - 1)), record.EndFoldFromEnd, record.EndFoldPoint,
+				record.EndFoldArc);
 		else
+		{
 			record.EndFoldFromEnd = -1.0f;
-		const Detail::RopePathPoint start = startFolded ? Detail::RopePathPoint{ .Body = startBody, .LocalPoint = Detail::ToJolt(record.StartFoldPoint) }
-														: Utils::MakePathPoint(*startBody, record.Anchor);
-		const Detail::RopePathPoint end = endFolded ? Detail::RopePathPoint{ .Body = endBody, .LocalPoint = Detail::ToJolt(record.EndFoldPoint) }
-													: Utils::MakePathPoint(*endBody, record.ConnectedAnchor);
+			record.EndFoldArc = 0.0f;
+		}
+		const Detail::RopePathPoint start = startFolded
+			? Detail::RopePathPoint{ .Body = startBody, .LocalPoint = Detail::ToJolt(record.StartFoldPoint), .Fold = record.StartFoldArc }
+			: Utils::MakePathPoint(*startBody, record.Anchor);
+		const Detail::RopePathPoint end = endFolded
+			? Detail::RopePathPoint{ .Body = endBody, .LocalPoint = Detail::ToJolt(record.EndFoldPoint), .Fold = record.EndFoldArc }
+			: Utils::MakePathPoint(*endBody, record.ConnectedAnchor);
 
 		// A run whose body went (or whose node did) leaves the path.
 		std::erase_if(record.Runs, [this, &locks](const Detail::PhysicsRopeRun& run)
@@ -2052,13 +2095,14 @@ namespace Engine {
 				.Capstan = capstan });
 		}
 
-		// The breaks along the material, from the cable's end.
+		// The breaks along the material, from the cable's end: its start, each run's exit, its end (a fold's cable is its
+		// segment's, as the path holds it, so folding moves no break).
 		std::vector<float> breaks;
 		breaks.reserve(record.Runs.size() + 2);
-		breaks.push_back(cable.GetMaterialFromEnd(record.StartFold));
+		breaks.push_back(cable.GetMaterialFromEnd(0));
 		for (const Detail::PhysicsRopeRun& run : record.Runs)
 			breaks.push_back(run.ExitFromEnd);
-		breaks.push_back(endFolded ? cable.GetMaterialFromEnd(record.EndFold) : 0.0f);
+		breaks.push_back(0.0f);
 		const bool sameLayout = record.Materials.size() == runs.size() + 1 && record.BreakFromEnd.size() == breaks.size()
 			&& record.PathStartFolded == startFolded && record.PathEndFolded == endFolded
 			&& std::all_of(record.Runs.begin(), record.Runs.end(), [](const Detail::PhysicsRopeRun& run)
@@ -2094,7 +2138,7 @@ namespace Engine {
 		}
 		else if (!sameLayout)
 		{
-			// A new layout takes the cable's material between its breaks, each run's arc the material between its ends.
+			// A new layout takes each run's arc as the material between its ends.
 			for (size_t index = 0; index < runs.size(); ++index)
 			{
 				if (record.Runs[index].Node >= 0)
@@ -2102,6 +2146,17 @@ namespace Engine {
 				record.Runs[index].Arc = record.Runs[index].EntryFromEnd - record.Runs[index].ExitFromEnd;
 				runs[index].Arc = record.Runs[index].Arc;
 			}
+		}
+
+		// A run's arc is never shorter than the straight line between its entry and exit (a sliding run's arc collects every
+		// step's corner cutting; a run that unwinds would otherwise leave the path shorter than its chord, and a dropped run's
+		// straight path longer than the path it replaces).
+		for (size_t index = 0; index < runs.size(); ++index)
+		{
+			if (record.Runs[index].Node >= 0)
+				continue;
+			runs[index].Arc = std::max(runs[index].Arc, Detail::RopeConstraint::ComputeRunChord(runs[index]));
+			record.Runs[index].Arc = runs[index].Arc;
 		}
 
 		// With the same layout each break's move along the cable moves material between its segments, except at a run that slid
@@ -2236,11 +2291,11 @@ namespace Engine {
 			std::span<const float>(&material, 1));
 	}
 
-	// A new Length (the winch's, a setting's): the change is the start's segment's, unless the start is folded (the folded cable
-	// takes it), and the cable's material follows.
+	// A new Length (the winch's, a setting's): the change is the start's segment's (its fold's, when folded: the cable its path
+	// holds there), and the cable's material follows.
 	void PhysicsWorld::State::ChangeRopeLength(Detail::PhysicsRopeRecord& record, const PhysicsRopeSettings& settings, float delta)
 	{
-		if (delta != 0.0f && record.StartFold == 0)
+		if (delta != 0.0f)
 		{
 			if (record.Constraint != nullptr)
 				record.Constraint->AddLength(delta);
@@ -2510,6 +2565,7 @@ namespace Engine {
 		reading.Tension = record.Tension;
 		reading.MaxTension = record.MaxTension;
 		reading.PathLength = record.PathLength;
+		reading.MaterialExcess = record.Constraint != nullptr ? record.MaterialExcess : 0.0f;
 		reading.Length = record.Settings.Length;
 		reading.WinchSpeed = record.WinchSpeed;
 		reading.Attached = record.Attached;
@@ -2679,8 +2735,8 @@ namespace Engine {
 		for (const float value : record.BreakFromEnd)
 			Detail::AppendRopeHashValue(bytes, std::bit_cast<uint32_t>(value));
 		Detail::AppendRopeHashValue(bytes, static_cast<uint8_t>((record.PathStartFolded ? 1 : 0) | (record.PathEndFolded ? 2 : 0)));
-		for (const float value : { record.StartFoldFromEnd, record.StartFoldPoint.x, record.StartFoldPoint.y, record.StartFoldPoint.z, record.EndFoldFromEnd,
-				 record.EndFoldPoint.x, record.EndFoldPoint.y, record.EndFoldPoint.z })
+		for (const float value : { record.StartFoldFromEnd, record.StartFoldPoint.x, record.StartFoldPoint.y, record.StartFoldPoint.z, record.StartFoldArc,
+				 record.EndFoldFromEnd, record.EndFoldPoint.x, record.EndFoldPoint.y, record.EndFoldPoint.z, record.EndFoldArc })
 			Detail::AppendRopeHashValue(bytes, std::bit_cast<uint32_t>(value));
 		// The other rope's name in the hash: its priority (the session's canonical rank), never its handle.
 		const auto priorityOf = [this](RopeHandle other)

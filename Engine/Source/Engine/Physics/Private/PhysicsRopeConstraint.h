@@ -41,6 +41,10 @@ namespace Engine::Detail {
 		JPH::Vec3 LocalPoint = JPH::Vec3::sZero();
 		// On the fixed body: the world point in double (a world end, a rope wrap's node), which the segments read.
 		glm::dvec3 World = glm::dvec3(0.0);
+		// A path's start or end only: the cable folded along its body between the attachment and this point (the length of its
+		// points' polyline), counted in its segment's length as a run's arc is, so the path holds the cable its fold holds. 0
+		// without a fold and at a run.
+		float Fold = 0.0f;
 	};
 
 	// A point of a load path on the fixed body at `point` (world space).
@@ -114,6 +118,8 @@ namespace Engine::Detail {
 		void ComputeSegmentLengths(std::vector<float>& lengths) const;
 		// The same for the path from `start` through `runs` to `end`.
 		static void ComputeSegmentLengths(const RopePathPoint& start, const RopePathPoint& end, std::span<const RopePathRun> runs, std::vector<float>& lengths);
+		// The straight distance between a run's entry and exit now, from their bodies' poses: the least cable it can hold.
+		[[nodiscard]] static float ComputeRunChord(const RopePathRun& run);
 		// Each segment's rate of length now (m/s): its ends' velocities (each its body's at its point) along its direction from
 		// the last setup or RefreshDirections.
 		void ComputeSegmentRates(std::vector<float>& rates) const;

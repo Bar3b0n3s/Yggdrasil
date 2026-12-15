@@ -150,7 +150,7 @@ namespace Engine::Detail {
 			length += delta.Length();
 		for (const RopePathRun& run : m_Runs)
 			length += run.Arc;
-		return length;
+		return length + m_Start.Fold + m_End.Fold;
 	}
 
 	void RopeConstraint::ComputeSegmentLengths(std::vector<float>& lengths) const
@@ -165,6 +165,16 @@ namespace Engine::Detail {
 		lengths.resize(deltas.size());
 		for (size_t segment = 0; segment < deltas.size(); ++segment)
 			lengths[segment] = deltas[segment].Length() + (segment < runs.size() ? runs[segment].Arc : 0.0f);
+		if (!lengths.empty())
+		{
+			lengths.front() += start.Fold;
+			lengths.back() += end.Fold;
+		}
+	}
+
+	float RopeConstraint::ComputeRunChord(const RopePathRun& run)
+	{
+		return GetSegmentDelta(run.Entry, run.Exit).Length();
 	}
 
 	void RopeConstraint::ComputeSegmentRates(std::vector<float>& rates) const
@@ -323,6 +333,8 @@ namespace Engine::Detail {
 		m_SegmentLengths.assign(segments, 0.0f);
 		for (size_t segment = 0; segment < segments; ++segment)
 			m_SegmentLengths[segment] = lengths[segment] + (segment < m_Runs.size() ? m_Runs[segment].Arc : 0.0f);
+		m_SegmentLengths.front() += m_Start.Fold;
+		m_SegmentLengths.back() += m_End.Fold;
 
 		// The previous rows' impulses carry over as the warm start when the rows keep their layout.
 		std::vector<std::pair<size_t, float>> previous;

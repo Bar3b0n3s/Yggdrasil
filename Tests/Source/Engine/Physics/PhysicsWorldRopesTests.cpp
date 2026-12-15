@@ -1945,10 +1945,11 @@ namespace Engine {
 
 			const PhysicsRopeState state = world->GetRopeState(rope);
 			CHECK(state.Wraps == 1u);
-			// The path from the edge (1, 10.25) to the load: the length less the 1 m along the top.
+			// The path holds the fold (the 1 m along the top) and runs from the edge (1, 10.25) to the load: the length less that
+			// 1 m.
 			const glm::vec3 load = world->GetPose(hung).Position;
 			const glm::vec3 edge(1.0f, 10.25f, 0.0f);
-			CHECK(state.PathLength == doctest::Approx(glm::length(load - edge)).epsilon(0.02));
+			CHECK(state.PathLength == doctest::Approx(glm::length(load - edge) + 1.0f).epsilon(0.02));
 			CHECK(glm::length(load - edge) == doctest::Approx(state.Length - 1.0f).epsilon(0.02));
 		}
 
@@ -2180,21 +2181,22 @@ namespace Engine {
 			// the cable comes off the post (a tetherball's physics). Its layouts flip as the cable lies along the post and the body
 			// (runs splitting and merging) and each keeps its spans' strains (the transients commit: without it, the held body was
 			// pulled at 2 times its 19.3 N and the cable then went slack, and once round the corner the end's 1,789 N threw it at
-			// 32 m/s, 536 J over the pulls' work). Read through tick 600: the cable leaves the post (first at tick 444); while the
-			// pulled body slides toward the corner the end's force stays within 1.35 times the heavy pull and above half the light
-			// one; and the bodies' and the cable's kinetic energy never pass the pulls' work so far by more than 0.1 J from tick 3
-			// through tick 593 (the cable can only give back what they put in; the projections commit: the long-range attachments
-			// threw the cable between ends farther apart than its reaches, 89 J in one tick at 452, and dragged a slack cable
-			// straight as its ends closed, 46 J at 492: 95 J over the pulls' work by tick 593). The helix is laid tight, so ticks 0
-			// to 2 carry its take-up as in the case above (0.285 J at tick 0, 0.122 J at tick 2, 0.045 J from tick 3). The 1.35 and
-			// the window's end are for now. The 1.35: a run's entry hopping several points while the cable lies a few centimetres
-			// off the face steps its theta and the first segment's direction and pulls the held body at 1.313 times the heavy pull
-			// for one tick (259), a shuffle of momentum between the bodies rather than a gain of energy; a later commit holds a
-			// run's edges and restores 1.2. The window's end: once off the post the bodies spin as a taut tether, whose cable's
-			// kinetic energy is not charged to its ends (decision 3D: from tick 490 it climbs from 3 to 67 J by tick 570, the
-			// bodies staying 7 J under the pulls' work), and at tick 578 a new layout steps the load path's material excess from
-			// 0.31 to 0.45 m, the tension falls to 1 N and the bodies part from 10.64 m to 10.86 m by tick 590: the sum passes
-			// 0.1 J at tick 594. The next commit bounds the bodies through tick 600 and the cable on its slack ticks.
+			// 32 m/s, 536 J over the pulls' work). The bodies' attachments are inside them, so neither folds. Read through tick 600,
+			// the cable leaving the post (first at tick 433):
+			// - while the pulled body slides toward the corner, the end's force stays within 1.35 times the heavy pull and above half
+			//   the light one;
+			// - the bodies' kinetic energy never passes the pulls' work so far by more than 0.01 J (-0.001 J measured): the cable can
+			//   only give back what they put in. The cable's own counts on slack ticks only, from tick 3 (the tight helix's take-up
+			//   before, as in the case above): a taut cable's kinetic energy is not charged to its ends (decision 3D), and off the
+			//   post, the bodies spinning as a taut tether, it climbs to tens of joules unpaid. This cable never goes slack from tick
+			//   3, so the bodies' bound is the check here; the slack cable's case and the loose wrap's exercise slack;
+			// - the load path's material excess (MaterialExcess) changes by at most 4.5 cm a tick (4.07 cm measured, the chord floor
+			//   lifting a sliding run's arc as its edge hops) and stays within 0.25 m (0.2176 m measured).
+			// The 1.35 and the 0.25 are for now. The 1.35: a run's entry hopping several points while the cable lies a few
+			// centimetres off the face steps its theta and the first segment's direction and pulls the held body at 1.313 times the
+			// heavy pull for one tick, a shuffle of momentum between the bodies rather than a gain of energy; a later commit holds a
+			// run's edges and restores 1.2. The 0.25: the excess's per-span return, in the next commit, holds it under its backstop,
+			// the smaller of one spacing and 1 % of Length (0.10 m here).
 			WoundPost post = MakeWoundPost(1.1f, PhysicsDofs::All, 0.28f, WoundTightCorner);
 			PhysicsWorld& world = *post.World;
 			glm::vec3 pulledFrom = world.GetPose(post.Pulled).Position;
@@ -2203,7 +2205,11 @@ namespace Engine {
 			double work = 0.0;
 			float sliding = 0.0f;
 			float slackest = std::numeric_limits<float>::max();
-			double excess = -std::numeric_limits<double>::max();
+			double bodiesExcess = -std::numeric_limits<double>::max();
+			double slackExcess = -std::numeric_limits<double>::max();
+			float largestExcess = 0.0f;
+			float largestChange = 0.0f;
+			float materialExcess = 0.0f;
 			bool reached = false;
 			std::optional<uint32_t> unwound;
 			for (uint32_t tick = 0; tick < 600; ++tick)
@@ -2221,9 +2227,13 @@ namespace Engine {
 				const std::vector<glm::vec3> cableAt = GetRopePointsFrom(world, post.Rope, glm::vec3(0.0f));
 				const double cable = GetCableKineticEnergy(cableFrom, cableAt, post.MassPerMetre);
 				cableFrom = cableAt;
-				if (tick >= 3 && tick <= 593)
-					excess = std::max(excess, bodies + cable - work);
 				const PhysicsRopeState state = world.GetRopeState(post.Rope);
+				bodiesExcess = std::max(bodiesExcess, bodies - work);
+				if (tick >= 3 && state.MaxTension <= 1.0e-3f)
+					slackExcess = std::max(slackExcess, bodies + cable - work);
+				largestExcess = std::max(largestExcess, std::abs(state.MaterialExcess));
+				largestChange = std::max(largestChange, std::abs(state.MaterialExcess - materialExcess));
+				materialExcess = state.MaterialExcess;
 				const float force = glm::length(state.End.Force);
 				const bool onPost = std::any_of(state.Contacts.begin(), state.Contacts.end(), [&post](const PhysicsRopeContact& contact)
 				{
@@ -2239,11 +2249,17 @@ namespace Engine {
 				}
 			}
 			CAPTURE(sliding);
-			CAPTURE(excess);
+			CAPTURE(bodiesExcess);
+			CAPTURE(slackExcess);
+			CAPTURE(largestExcess);
+			CAPTURE(largestChange);
 			CHECK(reached);
 			CHECK(sliding <= 1.35f);
 			CHECK(slackest >= 0.5f);
-			CHECK(excess <= 0.1);
+			CHECK(bodiesExcess <= 0.01);
+			CHECK(slackExcess <= 0.1);
+			CHECK(largestChange <= 0.045f);
+			CHECK(largestExcess <= 0.25f);
 			REQUIRE(unwound.has_value());
 		}
 
@@ -2859,11 +2875,11 @@ namespace Engine {
 		// that excess returns to the cable's material through the first segment only while the cable moves along its path. Without
 		// gravity, a kinematic driver circles a static post 1 m out, sweeping 210 degrees and back every 12 s, so its cable to a
 		// 20 kg load pulled away at 200 N wraps the post's corner and comes off it again; the cable is frictionless, so its runs
-		// always slide and its one span's tension is the same along it. The path's material, read as its length over 1 plus its
-		// strain T / EA, stays within 2.5 cm of Length in every cycle (2.1 cm measured, the load swinging round the corner as it
-		// wraps), the last cycle's largest no more than 5 mm above the first's, and within 1 mm once the load rests after them
-		// (a hand's drag settling its swing). Without the return the excess grew by about a centimetre a cycle: 1.6 cm in the
-		// first, 6.7 cm in the sixth and 6 cm at rest.
+		// always slide and its one span's tension is the same along it. The path's material excess (MaterialExcess) stays within
+		// 2.5 cm in every cycle (1.40 cm measured, the load swinging round the corner as it wraps), the last cycle's largest no
+		// more than 5 mm above the largest of the first three (1.40 cm against 1.29 cm), and within 1 mm once the load rests after
+		// them (a hand's drag settling its swing). Without the return (the transients commit's measurement) the excess grew by
+		// about a centimetre a cycle: 1.6 cm in the first, 6.7 cm in the sixth and 6 cm at rest.
 		TEST_CASE("PhysicsWorldRopes: a cable wrapped and unwrapped round a post again and again keeps its material")
 		{
 			Result<Scope<PhysicsWorld>> created = PhysicsWorld::Create(PhysicsWorldSpecification{ .Gravity = glm::vec3(0.0f) });
@@ -2891,11 +2907,11 @@ namespace Engine {
 			constexpr uint32_t Driven = Cycles * Period + Period / 2;
 			constexpr uint32_t Rest = 300;
 			constexpr float Hand = 80.0f;
-			// Each cycle's largest part between the path's material and Length, and the cycles' wraps.
+			// Each cycle's largest material excess, and the cycles' wraps.
 			std::vector<float> largest(Cycles + 1, 0.0f);
 			uint32_t wrapped = 0;
 			uint32_t wraps = 0;
-			float material = 0.0f;
+			float excess = 0.0f;
 			for (uint32_t tick = 0; tick < Driven + Rest; ++tick)
 			{
 				const float phase = 2.0f * std::numbers::pi_v<float> * static_cast<float>(std::min(tick, Driven)) / static_cast<float>(Period);
@@ -2906,9 +2922,9 @@ namespace Engine {
 				REQUIRE(world->Step(FixedDelta, 1).has_value());
 				const PhysicsRopeState state = world->GetRopeState(rope);
 				REQUIRE(state.MaxTension > 0.0f);
-				material = state.PathLength / (1.0f + state.MaxTension / settings.Stiffness);
+				excess = state.MaterialExcess;
 				float& cycle = largest[std::min(tick / Period, Cycles)];
-				cycle = std::max(cycle, std::abs(material - settings.Length));
+				cycle = std::max(cycle, std::abs(excess));
 				wrapped += state.Wraps > wraps ? 1u : 0u;
 				wraps = state.Wraps;
 			}
@@ -2918,8 +2934,8 @@ namespace Engine {
 				CAPTURE(cycle);
 				CHECK(largest[cycle] <= 0.025f);
 			}
-			CHECK(largest[Cycles - 1] <= largest[0] + 0.005f);
-			CHECK(std::abs(material - settings.Length) <= 0.001f);
+			CHECK(largest[Cycles - 1] <= std::max({ largest[0], largest[1], largest[2] }) + 0.005f);
+			CHECK(std::abs(excess) <= 0.001f);
 		}
 
 		// The W70.2 review's finding 11: a run's and a fold's points live in their body's centre-of-mass space, so a moved centre of

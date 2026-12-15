@@ -262,12 +262,15 @@ namespace Engine {
 			float MaterialExcess = 0.0f;
 			bool PathStartFolded = false;
 			bool PathEndFolded = false;
-			// Each fold's point on its body (centre-of-mass space) and the material from it to the cable's end (-1 without one):
-			// kept while the fold leaves the cable at the same material.
+			// Each fold's point on its body (centre-of-mass space), the material from it to the cable's end (-1 without one) and
+			// the cable it holds (its points' polyline from the attachment, the path's fold): kept while the fold leaves the cable
+			// at the same material.
 			glm::vec3 StartFoldPoint = glm::vec3(0.0f);
 			float StartFoldFromEnd = -1.0f;
+			float StartFoldArc = 0.0f;
 			glm::vec3 EndFoldPoint = glm::vec3(0.0f);
 			float EndFoldFromEnd = -1.0f;
+			float EndFoldArc = 0.0f;
 			// The last segment's tension (the end's), beside Tension (the start's).
 			float EndTension = 0.0f;
 			// What the cable gives its bodies at the next step's start (PrepareRopes), in the order the step found them.

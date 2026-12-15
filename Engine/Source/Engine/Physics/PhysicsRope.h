@@ -193,6 +193,10 @@ namespace Engine {
 		float MaxTension = 0.0f;
 		// The load path's length now (m), along its wraps; the cable's for a free end.
 		float PathLength = 0.0f;
+		// The load path's material less its cable's (m): the model's geometric error that a layout change keeps rather than
+		// stepping a span's stretch, returning to 0 as the cable moves along its path (Docs/Decisions/0094-m70-ropes.md
+		// decision 3C). 0 for a free end.
+		float MaterialExcess = 0.0f;
 		// The unstretched length now (the winch's) and the winch's speed (m/s).
 		float Length = 0.0f;
 		float WinchSpeed = 0.0f;
