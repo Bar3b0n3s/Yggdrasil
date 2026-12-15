@@ -89,7 +89,7 @@ namespace Engine {
 		float MinLength = 0.5f;
 		float MaxLength = 100.0f;
 		// The winch: the target speed (m/s, positive pays out) in [-MaxRopeWinchSpeed, MaxRopeWinchSpeed], the ramp to it
-		// (m/s^2), and the start's tension (N) above which reeling in stalls (0: never).
+		// (m/s^2), and the start's tension (N, PhysicsRopeState::Tension) above which reeling in stalls (0: never).
 		float WinchSpeed = 0.0f;
 		float WinchAcceleration = 2.0f;
 		float WinchMaxForce = 0.0f;
@@ -182,9 +182,12 @@ namespace Engine {
 	// A rope's reading after the last step (PhysicsWorld::GetRopeState).
 	struct PhysicsRopeState
 	{
-		// The load path's tension (N) at the start, and the largest of its spans' (the break measure): its impulse in the last
-		// collision step divided by that step's duration. 0 while slack, free or before the first step.
+		// The start's tension (N): the magnitude of Start.Force while the load path pulls (its tension along its first segment
+		// and the cable's own weight and drag the start takes, so a hoist's drum reads its load's weight and the cable's), 0
+		// while slack, free or before the first step. WinchMaxForce's stall reads it.
 		float Tension = 0.0f;
+		// The load path's largest span tension (N, the break measure, the strain the path holds: a span stretches by
+		// MaxTension L / EA): its impulse in the last collision step divided by that step's duration. 0 while slack or free.
 		float MaxTension = 0.0f;
 		// The load path's length now (m), along its wraps; the cable's for a free end.
 		float PathLength = 0.0f;

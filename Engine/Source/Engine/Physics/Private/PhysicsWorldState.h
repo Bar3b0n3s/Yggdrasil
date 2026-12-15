@@ -115,8 +115,10 @@ namespace Engine {
 			// The ends' attachments at the start of the step being taken (world space).
 			glm::dvec3 StartFrom = glm::dvec3(0.0);
 			glm::dvec3 EndFrom = glm::dvec3(0.0);
-			// The last step's readings (PhysicsRopeState).
+			// The last step's readings (PhysicsRopeState): the start's tension (the magnitude of its force while the load path
+			// pulls), the load path's at the start and its largest span's.
 			float Tension = 0.0f;
+			float PathTension = 0.0f;
 			float MaxTension = 0.0f;
 			float PathLength = 0.0f;
 			glm::vec3 StartDirection = glm::vec3(0.0f);

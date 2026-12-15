@@ -148,6 +148,7 @@ namespace Engine::Detail {
 	{
 		m_Anchor = GetRopeCableAnchorFor(start);
 		m_Length = settings.Length;
+		m_SegmentLength = settings.SegmentLength;
 		m_Spacing = std::max(settings.SegmentLength, settings.Length / static_cast<float>(MaxRopePoints - 1));
 
 		std::vector<glm::dvec3> world;
@@ -199,11 +200,56 @@ namespace Engine::Detail {
 
 	void RopeCable::UpdateMaterial(const PhysicsRopeSettings& settings)
 	{
+		if (settings.SegmentLength != m_SegmentLength)
+			Respace(settings.SegmentLength);
 		const size_t links = m_Points.size() - 1;
 		m_Length = settings.Length;
 		m_Spacing = std::max(settings.SegmentLength, settings.Length / static_cast<float>(MaxRopePoints - 1));
 		m_FirstMaterial = m_Length - static_cast<float>(links - 1) * m_Spacing;
 		FitFirstLink();
+	}
+
+	void RopeCable::Respace(float segmentLength)
+	{
+		// Each point's material arc from the start now: 0, the first link's material, then a spacing each, the end at Length.
+		const size_t count = m_Points.size();
+		std::vector<double> arcs(count, 0.0);
+		for (size_t point = 1; point < count; ++point)
+			arcs[point] = static_cast<double>(m_FirstMaterial) + static_cast<double>(point - 1) * m_Spacing;
+		arcs.back() = m_Length;
+
+		// The new spacing's points at their own arcs, each placed by linear interpolation along the old arcs.
+		const float spacing = std::max(segmentLength, m_Length / static_cast<float>(MaxRopePoints - 1));
+		const uint32_t links = std::clamp(static_cast<uint32_t>(std::floor(static_cast<double>(m_Length) / spacing + 0.5)), 1u, MaxRopePoints - 1);
+		const float firstMaterial = m_Length - static_cast<float>(links - 1) * spacing;
+		std::vector<glm::vec3> points(links + 1);
+		std::vector<glm::vec3> previous(links + 1);
+		std::vector<glm::vec3> velocities(links + 1);
+		std::vector<glm::vec3> air(links + 1);
+		size_t segment = 0;
+		for (uint32_t point = 0; point <= links; ++point)
+		{
+			const double arc = point == 0 ? 0.0 : (point == links ? static_cast<double>(m_Length) : static_cast<double>(firstMaterial) + (point - 1) * static_cast<double>(spacing));
+			while (segment + 2 < count && arcs[segment + 1] < arc)
+				++segment;
+			const double span = arcs[segment + 1] - arcs[segment];
+			const float fraction = span > 0.0 ? static_cast<float>(std::clamp((arc - arcs[segment]) / span, 0.0, 1.0)) : 0.0f;
+			const auto blend = [segment, fraction](const std::vector<glm::vec3>& values)
+			{
+				return values[segment] + (values[segment + 1] - values[segment]) * fraction;
+			};
+			points[point] = blend(m_Points);
+			previous[point] = blend(m_Previous);
+			velocities[point] = blend(m_Velocities);
+			air[point] = blend(m_Air);
+		}
+		m_Points = std::move(points);
+		m_Previous = std::move(previous);
+		m_Velocities = std::move(velocities);
+		m_Air = std::move(air);
+		m_Spacing = spacing;
+		m_FirstMaterial = firstMaterial;
+		m_SegmentLength = segmentLength;
 	}
 
 	void RopeCable::FitFirstLink()
@@ -397,31 +443,43 @@ namespace Engine::Detail {
 					react(b == last ? endImpulse : startImpulse, a, moveA);
 			}
 
-			// Bending: each point's neighbours pushed apart toward the straight line.
+			// Bending: each point moved toward the midpoint of its neighbours and they toward it (C = x - (x_a + x_b) / 2, its
+			// gradients 1 and -1/2, so momentum is kept), by bendFactor of the full projection; a pinned neighbour takes the
+			// reaction of what the others moved.
 			if (bendFactor > 0.0f)
 			{
 				for (size_t point = 1; point < last; ++point)
 				{
 					const size_t a = point - 1;
 					const size_t b = point + 1;
-					const float weight = inverseMasses[a] + inverseMasses[b];
+					const float weight = inverseMasses[point] + 0.25f * (inverseMasses[a] + inverseMasses[b]);
 					if (weight == 0.0f)
 						continue;
-					const glm::vec3 delta = m_Points[b] - m_Points[a];
-					const float length = glm::length(delta);
-					const float straight = restLengths[a] + restLengths[point];
-					if (length <= MinDirectionLength || length >= straight)
+					const glm::vec3 bend = m_Points[point] - 0.5f * (m_Points[a] + m_Points[b]);
+					if (glm::length(bend) <= MinDirectionLength)
 						continue;
-					const float correction = (straight - length) * bendFactor / weight;
-					const glm::vec3 direction = delta / length;
-					const glm::vec3 moveA = -inverseMasses[a] * correction * direction;
-					const glm::vec3 moveB = inverseMasses[b] * correction * direction;
+					const glm::vec3 scaled = bend * (bendFactor / weight);
+					const glm::vec3 movePoint = -inverseMasses[point] * scaled;
+					const glm::vec3 moveA = 0.5f * inverseMasses[a] * scaled;
+					const glm::vec3 moveB = 0.5f * inverseMasses[b] * scaled;
+					m_Points[point] += movePoint;
 					m_Points[a] += moveA;
 					m_Points[b] += moveB;
-					if (inverseMasses[a] == 0.0f)
-						react(a == 0 ? startImpulse : endImpulse, b, moveB);
-					if (inverseMasses[b] == 0.0f)
-						react(b == last ? endImpulse : startImpulse, a, moveA);
+					const bool pinnedA = inverseMasses[a] == 0.0f;
+					const bool pinnedB = inverseMasses[b] == 0.0f;
+					if (!pinnedA && !pinnedB)
+						continue;
+					glm::vec3 reaction(0.0f);
+					react(reaction, point, movePoint);
+					if (!pinnedA)
+						react(reaction, a, moveA);
+					if (!pinnedB)
+						react(reaction, b, moveB);
+					const float share = pinnedA && pinnedB ? 0.5f : 1.0f;
+					if (pinnedA)
+						(a == 0 ? startImpulse : endImpulse) += share * reaction;
+					if (pinnedB)
+						(b == last ? endImpulse : startImpulse) += share * reaction;
 				}
 			}
 
@@ -499,6 +557,7 @@ namespace Engine::Detail {
 			AppendVector(bytes, m_Points[point]);
 			AppendVector(bytes, m_Previous[point]);
 			AppendVector(bytes, m_Velocities[point]);
+			AppendVector(bytes, m_Air[point]);
 		}
 		AppendRopeHashValue(bytes, std::bit_cast<uint32_t>(m_Length));
 		AppendRopeHashValue(bytes, std::bit_cast<uint32_t>(m_Spacing));

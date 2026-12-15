@@ -28,10 +28,6 @@ namespace Engine {
 
 	namespace Utils {
 
-		// A sleeping end body takes the cable's impulse only when it would move it faster than Jolt's sleep threshold (its
-		// mPointVelocitySleepThreshold); smaller pulls on a resting body are what its contacts hold anyway.
-		constexpr float RopeWakeSpeed = 0.03f;
-
 		[[nodiscard]] static JPH::Body* FindRopeBody(const JPH::PhysicsSystem& system, BodyHandle body)
 		{
 			const std::optional<JPH::BodyID> id = Detail::ToJoltBodyID(body);
@@ -111,11 +107,20 @@ namespace Engine {
 			return {};
 		}
 
-		// `anchor` (relative to the body's origin) on `body`, in world space, double.
+		// `anchor`'s (relative to the body's origin) arm from the body's centre of mass, world space.
+		[[nodiscard]] static JPH::Vec3 GetRopeArm(const JPH::Body& body, const glm::vec3& anchor)
+		{
+			return body.GetRotation() * (Detail::ToJolt(anchor) - body.GetShape()->GetCenterOfMass());
+		}
+
+		// `anchor` (relative to the body's origin) on `body`, in world space, double: the body's centre of mass plus the arm,
+		// added in double, so the attachment keeps the arm's precision far from the origin (a float sum there would round it to
+		// the coordinate's float step).
 		[[nodiscard]] static glm::dvec3 GetRopeAttachment(const JPH::Body& body, const glm::vec3& anchor)
 		{
-			const JPH::RVec3 world = body.GetWorldTransform() * Detail::ToJolt(anchor);
-			return glm::dvec3(world.GetX(), world.GetY(), world.GetZ());
+			const JPH::RVec3 centre = body.GetCenterOfMassPosition();
+			const JPH::Vec3 arm = GetRopeArm(body, anchor);
+			return glm::dvec3(centre.GetX(), centre.GetY(), centre.GetZ()) + glm::dvec3(arm.GetX(), arm.GetY(), arm.GetZ());
 		}
 
 		// The load path's point for `anchor` on `body`: relative to its centre of mass (world space for the fixed body).
@@ -173,6 +178,7 @@ namespace Engine {
 		Utils::WakeRopeBody(*System, record.Body);
 		Utils::WakeRopeBody(*System, record.ConnectedBody);
 		record.Tension = 0.0f;
+		record.PathTension = 0.0f;
 		record.MaxTension = 0.0f;
 	}
 
@@ -331,7 +337,7 @@ namespace Engine {
 			// The load path's readings: its impulses over the last collision step.
 			if (record.Constraint != nullptr && CollisionStepDelta > 0.0f)
 			{
-				record.Tension = record.Constraint->GetStartImpulse() / CollisionStepDelta;
+				record.PathTension = record.Constraint->GetStartImpulse() / CollisionStepDelta;
 				record.MaxTension = record.Constraint->GetMaxImpulse() / CollisionStepDelta;
 				record.PathLength = record.Constraint->ComputePathLength();
 				record.StartDirection = Detail::ToGlm(record.Constraint->GetStartDirection());
@@ -339,7 +345,7 @@ namespace Engine {
 			}
 			else
 			{
-				record.Tension = 0.0f;
+				record.PathTension = 0.0f;
 				record.MaxTension = 0.0f;
 			}
 
@@ -378,15 +384,27 @@ namespace Engine {
 			{
 				return body != nullptr && body->IsActive();
 			};
+			// The start's tension: the load path's pull along its first segment and the cable's weight and drag the start takes
+			// (a sleeping cable keeps its last step's), 0 while the load path is slack or free.
+			const auto readTension = [&record]()
+			{
+				record.Tension = 0.0f;
+				if (record.PathTension > 0.0f)
+					record.Tension = glm::length(record.PathTension * record.StartDirection + record.StartImpulse / record.StepDelta);
+			};
 			const bool endsAwake = isAwake(startBody) || isAwake(endBody);
 			if (record.Sleeping && !endsAwake && !record.AirChanged)
 			{
-				record.StartImpulse = glm::vec3(0.0f);
-				record.EndImpulse = glm::vec3(0.0f);
 				record.Cable.Hold();
+				readTension();
 				continue;
 			}
-			record.Sleeping = false;
+			// A cable woken (by its air or an end) counts its still ticks again.
+			if (record.Sleeping)
+			{
+				record.Sleeping = false;
+				record.StillTicks = 0;
+			}
 			record.AirChanged = false;
 
 			Detail::RopeCableStepInput input;
@@ -395,14 +413,17 @@ namespace Engine {
 			input.Start = Detail::RopeCableEnd{ .Pinned = startBody != nullptr, .From = record.StartFrom, .To = start };
 			input.End = Detail::RopeCableEnd{ .Pinned = endPinned, .From = record.EndFrom, .To = end };
 			input.PathLength = record.Constraint != nullptr ? record.PathLength : 0.0f;
-			input.Tension = record.Tension;
-			input.Taut = record.Constraint != nullptr && record.Tension > 0.0f;
+			input.Tension = record.PathTension;
+			input.Taut = record.Constraint != nullptr && record.PathTension > 0.0f;
 			const Detail::RopeCableStepResult result = record.Cable.Step(input, record.Settings);
 			record.StartImpulse = result.StartImpulse;
 			record.EndImpulse = result.EndImpulse;
+			readTension();
 
-			// What the cable gives its Dynamic ends, at their attachments.
-			const auto give = [this, &locks](const JPH::BodyID& id, const glm::vec3& impulse, const glm::dvec3& at)
+			// What the cable gives its Dynamic ends, at their attachments. A sleeping end takes it only when it would move faster
+			// than Jolt's sleep threshold: smaller pulls on a resting body are what its contacts hold anyway.
+			const float wakeSpeed = System->GetPhysicsSettings().mPointVelocitySleepThreshold;
+			const auto give = [this, &locks, wakeSpeed](const JPH::BodyID& id, const glm::vec3& impulse, const glm::vec3& anchor)
 			{
 				if (id.IsInvalid() || impulse == glm::vec3(0.0f))
 					return;
@@ -411,16 +432,18 @@ namespace Engine {
 					return;
 				JPH::Body& body = lock.GetBody();
 				const float change = glm::length(impulse) * body.GetMotionProperties()->GetInverseMass();
-				if (!body.IsActive() && change < Utils::RopeWakeSpeed)
+				if (!body.IsActive() && change < wakeSpeed)
 					return;
-				body.AddImpulse(Detail::ToJolt(impulse), JPH::RVec3(static_cast<float>(at.x), static_cast<float>(at.y), static_cast<float>(at.z)));
+				const JPH::Vec3 joltImpulse = Detail::ToJolt(impulse);
+				body.AddImpulse(joltImpulse);
+				body.AddAngularImpulse(Utils::GetRopeArm(body, anchor).Cross(joltImpulse));
 				if (!body.IsActive())
 					System->GetBodyInterfaceNoLock().ActivateBody(id);
 			};
 			if (startBody != nullptr)
-				give(record.Body, result.StartImpulse, start);
+				give(record.Body, result.StartImpulse, record.Anchor);
 			if (endPinned)
-				give(record.ConnectedBody, result.EndImpulse, end);
+				give(record.ConnectedBody, result.EndImpulse, record.ConnectedAnchor);
 
 			const bool endsStill = !isAwake(startBody) && !isAwake(endBody);
 			if (endsStill && result.MaxSpeed < RopeSleepSpeed)
@@ -572,8 +595,18 @@ namespace Engine {
 		const glm::dvec3 cableStart = record.Cable.GetWorldPoint(0);
 		record.Body = start->GetID();
 		record.Anchor = anchor;
+		// A body made again where the start already was keeps the cable; a start elsewhere forms it again under the attach rule.
 		if (!State::IsRopePointNear(cableStart, Utils::GetRopeAttachment(*start, anchor), record.Cable.GetSpacing()))
+		{
+			glm::dvec3 startPoint(0.0);
+			glm::dvec3 endPoint(0.0);
+			if (state.GetRopeEnds(record, startPoint, endPoint))
+			{
+				State::ApplyRopeAttachRule(startPoint, endPoint, record.Settings);
+				record.Cable.UpdateMaterial(record.Settings);
+			}
 			state.FormRopeCable(record);
+		}
 		state.AddRopeConstraint(record);
 		state.WakeRope(record);
 		return {};
@@ -623,7 +656,8 @@ namespace Engine {
 		Detail::PhysicsRopeRecord& record = found->second;
 		PhysicsRopeSettings& settings = record.Settings;
 
-		// The target: WinchSpeed, or no faster than standing while reeling in against more than WinchMaxForce (a stall).
+		// The target: WinchSpeed, or no faster than standing while reeling in against a start's tension above WinchMaxForce
+		// (a stall).
 		float target = settings.WinchSpeed;
 		if (settings.WinchMaxForce > 0.0f && record.Tension > settings.WinchMaxForce)
 			target = std::max(target, 0.0f);
@@ -680,9 +714,8 @@ namespace Engine {
 			const JPH::Body* body = Utils::FindRopeBody(*state.System, id);
 			if (body != nullptr)
 			{
-				const JPH::RVec3 point = body->GetWorldTransform() * Detail::ToJolt(anchor);
-				end.Position = Detail::ToGlm(point);
-				end.Velocity = body->IsStatic() ? glm::vec3(0.0f) : Detail::ToGlm(body->GetPointVelocity(point));
+				end.Position = glm::vec3(Utils::GetRopeAttachment(*body, anchor));
+				end.Velocity = body->IsStatic() ? glm::vec3(0.0f) : Detail::ToGlm(body->GetPointVelocityCOM(Utils::GetRopeArm(*body, anchor)));
 				return;
 			}
 			const size_t index = isStart ? 0 : cable.GetPoints().size() - 1;
@@ -694,7 +727,7 @@ namespace Engine {
 			reading.End.Position = record.ConnectedAnchor;
 		else
 			readEnd(record.Attached ? record.ConnectedBody : JPH::BodyID(), record.ConnectedAnchor, false, reading.End);
-		const float pull = record.Constraint != nullptr ? record.Tension : 0.0f;
+		const float pull = record.Constraint != nullptr ? record.PathTension : 0.0f;
 		reading.Start.Force = pull * record.StartDirection + record.StartImpulse * inverseDelta;
 		reading.End.Force = pull * record.EndDirection + record.EndImpulse * inverseDelta;
 		return reading;

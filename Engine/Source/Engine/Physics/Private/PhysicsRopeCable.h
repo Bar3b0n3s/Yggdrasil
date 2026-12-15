@@ -80,6 +80,7 @@ namespace Engine::Detail {
 		// axis, re-expressing every point.
 		void Reanchor(const glm::dvec3& start);
 		// Sets the material to `settings` (its Length and spacing), splitting or merging the first link as the winch moved it.
+		// A new SegmentLength first re-spaces the cable along its material (Respace), so no point moves.
 		void UpdateMaterial(const PhysicsRopeSettings& settings);
 		// One world step of `input.DeltaTime` in RopeSubsteps substeps. The previous points become this step's start.
 		[[nodiscard]] RopeCableStepResult Step(const RopeCableStepInput& input, const PhysicsRopeSettings& settings);
@@ -103,12 +104,16 @@ namespace Engine::Detail {
 		// The material of the first link (the winch's), and the spacing of the others.
 		[[nodiscard]] float GetFirstMaterial() const { return m_FirstMaterial; }
 		[[nodiscard]] float GetSpacing() const { return m_Spacing; }
-		// The cable's state for a state hash: the anchor, the point count, each point's position, previous position and
-		// velocity bits, the material.
+		// The cable's state for a state hash: the anchor, the point count, each point's position, previous position, velocity
+		// and air bits, the material.
 		void AppendState(std::vector<std::byte>& bytes) const;
 	private:
 		// Splits or merges the first link until its material is within [0.5, 1.5] spacings (or the cable has one link).
 		void FitFirstLink();
+		// Re-spaces the cable for `segmentLength` at its Length: the new points at their material arcs (the first link's
+		// material, then a spacing each), each point's position, previous position, velocity and air interpolated along the old
+		// points' arcs, so the cable keeps its shape and motion.
+		void Respace(float segmentLength);
 		[[nodiscard]] glm::vec3 ToLocal(const glm::dvec3& world) const;
 	private:
 		glm::dvec3 m_Anchor = glm::dvec3(0.0);
@@ -117,6 +122,8 @@ namespace Engine::Detail {
 		std::vector<glm::vec3> m_Velocities{};
 		std::vector<glm::vec3> m_Air{};
 		float m_Length = 0.0f;
+		// The SegmentLength the spacing was made from (the spacing grows beyond it on a cable of more than MaxRopePoints).
+		float m_SegmentLength = 0.5f;
 		float m_Spacing = 0.5f;
 		float m_FirstMaterial = 0.0f;
 	};

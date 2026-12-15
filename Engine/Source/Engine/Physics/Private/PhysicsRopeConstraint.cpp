@@ -20,9 +20,24 @@ namespace Engine::Detail {
 		// A segment shorter than this keeps its last direction, so no division by zero reaches Debug's floating-point traps.
 		constexpr float MinSegmentLength = 1.0e-6f;
 
-		[[nodiscard]] JPH::Vec3 ToWorld(const RopePathPoint& point)
+		// The point's arm from its body's centre of mass, world space (none on the fixed body, whose point is world space).
+		[[nodiscard]] JPH::Vec3 GetArm(const RopePathPoint& point)
 		{
-			return JPH::Vec3(point.Body->GetCenterOfMassTransform() * point.LocalPoint);
+			if (point.Body == &JPH::Body::sFixedToWorld)
+				return JPH::Vec3::sZero();
+			return point.Body->GetRotation() * point.LocalPoint;
+		}
+
+		// The vector from `from` to `to`: the difference of their bodies' centres of mass (the fixed body's point standing for
+		// its own) plus the difference of their arms. Two nearby centres far from the origin subtract exactly, so only small
+		// vectors are rounded: the path's segments keep their precision at the map's corner.
+		[[nodiscard]] JPH::Vec3 GetSegmentDelta(const RopePathPoint& from, const RopePathPoint& to)
+		{
+			const auto centre = [](const RopePathPoint& point)
+			{
+				return point.Body == &JPH::Body::sFixedToWorld ? point.LocalPoint : JPH::Vec3(point.Body->GetCenterOfMassPosition());
+			};
+			return (centre(to) - centre(from)) + (GetArm(to) - GetArm(from));
 		}
 
 		void AddUnique(std::vector<JPH::Body*>& bodies, JPH::Body* body)
@@ -59,38 +74,28 @@ namespace Engine::Detail {
 		m_DampingRatio = dampingRatio;
 	}
 
-	void RopeConstraint::ComputeNodes(std::vector<JPH::Vec3>& nodes) const
+	void RopeConstraint::ComputeSegmentDeltas(std::vector<JPH::Vec3>& deltas) const
 	{
-		nodes.clear();
-		nodes.push_back(ToWorld(m_Start));
-		for (const RopePathRun& run : m_Runs)
+		const size_t segments = m_Runs.size() + 1;
+		deltas.resize(segments);
+		for (size_t segment = 0; segment < segments; ++segment)
 		{
-			nodes.push_back(ToWorld(run.Entry));
-			nodes.push_back(ToWorld(run.Exit));
+			const RopePathPoint& from = segment == 0 ? m_Start : m_Runs[segment - 1].Exit;
+			const RopePathPoint& to = segment + 1 == segments ? m_End : m_Runs[segment].Entry;
+			deltas[segment] = GetSegmentDelta(from, to);
 		}
-		nodes.push_back(ToWorld(m_End));
 	}
 
 	float RopeConstraint::ComputePathLength() const
 	{
-		std::vector<JPH::Vec3> nodes;
-		ComputeNodes(nodes);
+		std::vector<JPH::Vec3> deltas;
+		ComputeSegmentDeltas(deltas);
 		float length = 0.0f;
-		for (size_t segment = 0; segment + 1 < nodes.size(); segment += 2)
-			length += (nodes[segment + 1] - nodes[segment]).Length();
+		for (const JPH::Vec3& delta : deltas)
+			length += delta.Length();
 		for (const RopePathRun& run : m_Runs)
 			length += run.Arc;
 		return length;
-	}
-
-	JPH::Vec3 RopeConstraint::GetWorldStart() const
-	{
-		return ToWorld(m_Start);
-	}
-
-	JPH::Vec3 RopeConstraint::GetWorldEnd() const
-	{
-		return ToWorld(m_End);
 	}
 
 	float RopeConstraint::GetStartImpulse() const
@@ -147,11 +152,10 @@ namespace Engine::Detail {
 			row.TotalLambda = 0.0f;
 	}
 
-	void RopeConstraint::AddEntry(Row& row, JPH::Body& body, JPH::Vec3Arg worldPoint, JPH::Vec3Arg direction, float weight)
+	void RopeConstraint::AddEntry(Row& row, JPH::Body& body, JPH::Vec3Arg arm, JPH::Vec3Arg direction, float weight)
 	{
 		if (body.IsStatic())
 			return;
-		const JPH::Vec3 arm = JPH::Vec3(worldPoint - body.GetCenterOfMassPosition());
 		const JPH::Vec3 linear = direction * weight;
 		const JPH::Vec3 angular = arm.Cross(linear);
 		for (Entry& entry : row.Entries)
@@ -168,14 +172,14 @@ namespace Engine::Detail {
 
 	void RopeConstraint::SetupVelocityConstraint(float deltaTime)
 	{
-		std::vector<JPH::Vec3> nodes;
-		ComputeNodes(nodes);
+		std::vector<JPH::Vec3> deltas;
+		ComputeSegmentDeltas(deltas);
 		const size_t segments = m_Runs.size() + 1;
 		m_Directions.resize(segments, JPH::Vec3(0.0f, -1.0f, 0.0f));
 		std::vector<float> lengths(segments, 0.0f);
 		for (size_t segment = 0; segment < segments; ++segment)
 		{
-			const JPH::Vec3 delta = nodes[2 * segment + 1] - nodes[2 * segment];
+			const JPH::Vec3 delta = deltas[segment];
 			const float length = delta.Length();
 			lengths[segment] = length;
 			if (length > MinSegmentLength)
@@ -196,10 +200,10 @@ namespace Engine::Detail {
 		float pathLength = 0.0f;
 		for (size_t segment = 0; segment < segments; ++segment)
 		{
-			JPH::Body& from = segment == 0 ? *m_Start.Body : *m_Runs[segment - 1].Exit.Body;
-			JPH::Body& to = segment + 1 == segments ? *m_End.Body : *m_Runs[segment].Entry.Body;
-			AddEntry(row, to, nodes[2 * segment + 1], m_Directions[segment], 1.0f);
-			AddEntry(row, from, nodes[2 * segment], -m_Directions[segment], 1.0f);
+			const RopePathPoint& from = segment == 0 ? m_Start : m_Runs[segment - 1].Exit;
+			const RopePathPoint& to = segment + 1 == segments ? m_End : m_Runs[segment].Entry;
+			AddEntry(row, *to.Body, GetArm(to), m_Directions[segment], 1.0f);
+			AddEntry(row, *from.Body, GetArm(from), -m_Directions[segment], 1.0f);
 			pathLength += lengths[segment];
 		}
 		for (const RopePathRun& run : m_Runs)

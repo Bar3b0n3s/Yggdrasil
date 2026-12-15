@@ -534,15 +534,17 @@ namespace Engine {
 		// Whether `rope` names a live rope of this world.
 		[[nodiscard]] bool IsRopeValid(RopeHandle rope) const;
 		// Applies `settings` in place (the length, the winch, the material, the solver steps) and wakes the rope and its bodies.
-		// Errors: InvalidArgument for a dead handle or invalid settings (as CreateRope), with nothing changed.
+		// A new SegmentLength re-spaces the cable along its material without moving it. Errors: InvalidArgument for a dead
+		// handle or invalid settings (as CreateRope), with nothing changed.
 		[[nodiscard]] Status SetRopeSettings(RopeHandle rope, const PhysicsRopeSettings& settings);
 		// Attaches, detaches or re-targets the connected end. An end that attaches where the cable's end already is (a body made
 		// again) keeps the cable; one that attaches elsewhere forms it again between the ends, under the attach rule. Errors:
 		// InvalidArgument for a dead handle or an invalid end (as CreateRope), with nothing changed.
 		[[nodiscard]] Status SetRopeEnd(RopeHandle rope, const PhysicsRopeEndDescription& end);
 		// Re-targets the start to `body` at `anchor` (the start's body made again, or a start DestroyBody freed), keeping the
-		// cable when the start is where its first point is, else forming it again. Errors: InvalidArgument for a dead handle, a
-		// body that is not live or is the connected end's, or an anchor not finite or beyond MaxPhysicsCoordinate.
+		// cable when the start is where its first point is, else forming it again between the ends under the attach rule.
+		// Errors: InvalidArgument for a dead handle, a body that is not live or is the connected end's, or an anchor not finite
+		// or beyond MaxPhysicsCoordinate, with nothing changed.
 		[[nodiscard]] Status SetRopeStart(RopeHandle rope, BodyHandle body, const glm::vec3& anchor);
 		// Sets a live rope's solver priority (PhysicsRopeDescription::Priority); a dead handle is ignored.
 		void SetRopePriority(RopeHandle rope, uint32_t priority);
@@ -550,22 +552,23 @@ namespace Engine {
 		// call; a change wakes a sleeping cable. Errors: InvalidArgument for a dead handle, a count other than the points', or a
 		// velocity that is not finite or longer than MaxPhysicsCoordinate.
 		[[nodiscard]] Status SetRopeAir(RopeHandle rope, std::span<const glm::vec3> air);
-		// The winch over `deltaTime` (> 0): its speed ramps toward WinchSpeed at WinchAcceleration, toward 0 while reeling in and
-		// the start's tension (the last step's) exceeds a non-zero WinchMaxForce (it stalls), and the length moves by it, stopped
-		// at MinLength and MaxLength (the speed then 0), in place, waking the rope and its bodies when it moves. The new Length.
-		// Errors: InvalidArgument for a dead handle or a delta that is not finite and positive.
+		// The winch over `deltaTime` (> 0): its speed ramps toward WinchSpeed at WinchAcceleration, and the length moves by it,
+		// stopped at MinLength and MaxLength (the speed then 0), in place, waking the rope and its bodies when it moves. Reeling
+		// in against a start's tension (the last step's PhysicsRopeState::Tension) above a non-zero WinchMaxForce stalls it: its
+		// speed ramps toward 0 while the tension exceeds it. The new Length. Errors: InvalidArgument for a dead handle or a delta
+		// that is not finite and positive, with nothing changed.
 		[[nodiscard]] Result<float> StepRopeWinch(RopeHandle rope, float deltaTime);
 		// The rope's reading after the last step (PhysicsRopeState); zero for a dead handle.
 		[[nodiscard]] PhysicsRopeState GetRopeState(RopeHandle rope) const;
 		// The cable's points now and after the step before (relative to GetRopeCableAnchor), from the start to the end; empty for
-		// a dead handle. The counts may differ by the winch's insertions.
+		// a dead handle. Always the same count: a winch's insertion splits both.
 		[[nodiscard]] std::vector<glm::vec3> GetRopePoints(RopeHandle rope) const;
 		[[nodiscard]] std::vector<glm::vec3> GetRopePreviousPoints(RopeHandle rope) const;
 		// The cable's anchor (world space, on RopeCableAnchorGrid); zero for a dead handle.
 		[[nodiscard]] glm::dvec3 GetRopeCableAnchor(RopeHandle rope) const;
-		// The rope's simulation state for a state hash, appended to `bytes`: the winch's speed, the attachment, the sleep state
-		// and the cable's (its anchor, points, previous points, velocities and material); nothing for a dead handle. Never the
-		// load path's warm start or anything that depends on body IDs.
+		// The rope's simulation state for a state hash, appended to `bytes`: the winch's speed, the attachment, the
+		// sleep state and the cable's (its anchor, points, previous points, velocities, air and material); nothing for a dead
+		// handle. Never the load path's warm start or anything that depends on body IDs.
 		void AppendRopeState(RopeHandle rope, std::vector<std::byte>& bytes) const;
 		// The number of live ropes.
 		[[nodiscard]] uint32_t GetRopeCount() const;

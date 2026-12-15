@@ -73,9 +73,6 @@ namespace Engine::Detail {
 		[[nodiscard]] std::span<const RopePathRun> GetRuns() const { return m_Runs; }
 		// The path's length now (its segments and arcs), from the bodies' current poses.
 		[[nodiscard]] float ComputePathLength() const;
-		// The world positions of the start's and end's attachments now.
-		[[nodiscard]] JPH::Vec3 GetWorldStart() const;
-		[[nodiscard]] JPH::Vec3 GetWorldEnd() const;
 		// The unit direction of the path's first segment (from the start) and its last (from the end), from the last setup.
 		[[nodiscard]] JPH::Vec3 GetStartDirection() const { return m_StartDirection; }
 		[[nodiscard]] JPH::Vec3 GetEndDirection() const { return m_EndDirection; }
@@ -121,9 +118,11 @@ namespace Engine::Detail {
 			bool Active = false;
 		};
 
-		// The world positions of the path's nodes now: the start, each run's entry and exit, the end.
-		void ComputeNodes(std::vector<JPH::Vec3>& nodes) const;
-		static void AddEntry(Row& row, JPH::Body& body, JPH::Vec3Arg worldPoint, JPH::Vec3Arg direction, float weight);
+		// Each segment's vector now, from the start: its bodies' centres of mass subtracted, then their arms added, so the
+		// segments keep their precision far from the origin.
+		void ComputeSegmentDeltas(std::vector<JPH::Vec3>& deltas) const;
+		// Adds `body`'s part to `row`: the segment's `direction` times `weight` at `arm` from its centre of mass (world space).
+		static void AddEntry(Row& row, JPH::Body& body, JPH::Vec3Arg arm, JPH::Vec3Arg direction, float weight);
 		static void ApplyImpulse(const Row& row, float lambda);
 	private:
 		// Embedded, so Jolt's references never delete it.
