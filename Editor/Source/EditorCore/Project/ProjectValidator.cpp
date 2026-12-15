@@ -323,6 +323,10 @@ namespace Engine {
 			// (ADR 0060's phase 12 ledger: after phase 11's last, M61's PARTICLE_SUBEMITTER_INVALID), an array of its own
 			// (VolumetricFogDiagnosticCodes).
 			RenderVolumetricFogEmptyCode,
+			// M73 (Scene/NavigationValidation.h, Docs/Decisions/0097-m73-doors-that-change-paths.md decision 3H), the first of phase
+			// 14's codes in train order (ADR 0091's phase 14 ledger: after phase 12's last, M64's RENDER_VOLUMETRIC_FOG_EMPTY), an
+			// array of its own (NavPassageDiagnosticCodes), checked inside CheckNavigation after the links' codes.
+			NavPassageEmptyCode,
 		};
 
 		// The documentation of every code, in ValidatorCodes order (M14, ADR 0022 decision 10): Docs/Reference/Validation.md, the
@@ -750,6 +754,12 @@ namespace Engine {
 				"MaxDistance): the volume's pass runs and draws nothing.",
 				"Give the Fog a Density or HeightDensity above 0 (a storm ramps Fog.Density), or raise MaxDistance past the Fog's StartDistance; "
 				"or remove the VolumetricFog." },
+			ValidationCodeInfo{ NavPassageEmptyCode, "Warning", false,
+				"The scene's navigation mesh holds no polygon or link of a NavPassage for any agent type, so opening and closing it changes "
+				"nothing: a doorway narrower than twice an agent type's Radius (eroded away), a box that misses the floor, or a passage added "
+				"since the bake (with NAV_MESH_STALE). A world's islands' passages are reported on their anchors.",
+				"Make the passage's box reach below the doorway's floor and across its threshold, widen the doorway, then bake again with "
+				"navigation.bake." },
 		};
 
 		// The code documentation lists exactly the codes, in order.

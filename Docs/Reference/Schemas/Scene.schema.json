@@ -4435,6 +4435,54 @@
 			},
 			"additionalProperties": false
 		},
+		"NavPassage": {
+			"description": "A doorway, gate or bridge the next bake marks in the navigation mesh, which scripts open and close at run time: a closed passage is a wall to paths and the crowd, except for the queries and agents that hold its Key.",
+			"type": "object",
+			"properties": {
+				"HalfExtents": {
+					"description": "Half the passage's box along the entity's axes, in metres, which the next bake marks; the entity's scale applies and its rotation's yaw turns it. Reach below the doorway's floor and across its threshold.",
+					"type": "array",
+					"prefixItems": [
+						{
+							"type": "number",
+							"minimum": 0.01,
+							"maximum": 10000
+						},
+						{
+							"type": "number",
+							"minimum": 0.01,
+							"maximum": 10000
+						},
+						{
+							"type": "number",
+							"minimum": 0.01,
+							"maximum": 10000
+						}
+					],
+					"minItems": 3,
+					"maxItems": 3
+				},
+				"Cost": {
+					"description": "How many times its length a path through the passage costs, from the next bake.",
+					"type": "number",
+					"minimum": 1,
+					"maximum": 10000
+				},
+				"Open": {
+					"description": "Whether paths and Engine agents pass; a closed passage is a wall but to the queries and agents that hold its Key, from the next NavigationAgents phase.",
+					"type": "boolean"
+				},
+				"Key": {
+					"description": "The key that passes the passage while it is closed (NavAccess.Keys, a query's Keys), at most 32 bytes; empty: none passes it closed (a jammed lock).",
+					"type": "string"
+				},
+				"ClosedByObstacles": {
+					"description": "Whether a Box NavObstacle covering the passage's baked box also closes it (a handcart in a lane); a Cylinder (a walker) never does.",
+					"type": "boolean"
+				}
+			},
+			"additionalProperties": false
+		},
 		"HingeJoint": {
 			"description": "Joins the body of the RigidBody at or above the entity to another body or the world so it only turns about an axis, like a door or a trap door, with optional limits, motor and breaking.",
 			"type": "object",
@@ -7008,6 +7056,9 @@
 						},
 						"NavObstacle": {
 							"$ref": "#/$defs/NavObstacle"
+						},
+						"NavPassage": {
+							"$ref": "#/$defs/NavPassage"
 						},
 						"HingeJoint": {
 							"$ref": "#/$defs/HingeJoint"

@@ -17,7 +17,8 @@
 #include <vector>
 
 // Navigation meshes (M30, Docs/Decisions/0045-m30-navigation.md decision 4; M51, Docs/Decisions/0070-m51-tiled-navigation.md
-// decisions 3A and 3B): a scene's baked navigation mesh as an asset (AssetType::NavMesh, format version 2). `navigation.bake`
+// decisions 3A and 3B; M73, Docs/Decisions/0097-m73-doors-that-change-paths.md decision 3B): a scene's baked navigation mesh as
+// an asset (AssetType::NavMesh, format version 3). `navigation.bake`
 // (EditorCore/Navigation/NavigationBake.h) builds one mesh per agent type of the scene's Navigation component with Recast and
 // writes the source file, `<scene>.navmesh`, committed with the scene it was baked for; NavMeshImporter (version 1) cooks it,
 // and the Navigation component's NavMesh references it, so a play session builds Detour's mesh from it (Navigation module)
@@ -50,13 +51,20 @@
 //   - A version 1 mesh (engine 0.9.0's, one tile per agent type without a border) reads as one ungridded tile per agent type
 //     (TileCells 0): its own bounds, no portal and no link. It answers every query as engine 0.9.0 does, so a game that does
 //     not rebake keeps its hashes (M51 decision 3F).
+//   - Passages (M73 decision 3B, frozen for the carving extra by decision 3J item 1): the mesh's passage table, one
+//     NavMeshPassage per NavPassage the bake read (its entity and its baked box), sorted by UUID, an entry's index its place;
+//     a tile's PolygonPassages, empty or one value per polygon (0 none, else 1 + the passage's index), and each tile link's
+//     Passage (likewise), so the run time switches a passage's polygons and links without a rebake. The bake keeps every
+//     polygon inside one passage's box (Asset/NavMeshPassages.h). An entry no polygon or link names is valid (the bake
+//     reports it in emptyPassages).
 //   - InputHash is the bake input's XXH64 (Scene/NavigationBakeInput.h's HashNavigationBakeInput: the static geometry, the
 //     modifiers, the links and the Navigation component's settings), which project.validate recomputes to report
 //     NAV_MESH_STALE.
 //
 // The source file is the 8-byte source header ("ENAV" then the uint32 version, little-endian) followed by the payload of its
-// version: navigation.bake writes version 2, and ReadNavMeshSource reads 1 and 2. The cooked artifact (§6.8) carries the
-// version 2 payload after its CookedHeader, whichever version its source is.
+// version: navigation.bake writes version 3 (M73), and ReadNavMeshSource reads 1, 2 and 3; a version 1 or 2 source reads with
+// no passages. The cooked artifact (§6.8) carries the version 3 payload after its CookedHeader, whichever version its source
+// is.
 
 namespace Engine {
 
@@ -132,8 +140,30 @@ namespace Engine {
 	inline constexpr size_t MaxNavLinkKindLength = 32;
 	inline constexpr float MinNavLinkRadius = 0.05f;
 	inline constexpr float MaxNavLinkRadius = 10.0f;
+	// Passages (M73, Docs/Decisions/0097-m73-doors-that-change-paths.md decisions 3A and 3B): at most MaxNavMeshPassages entries
+	// in a mesh's table; a NavPassage's Key is 0 to MaxNavPassageKeyLength bytes of UTF-8 (empty: no key passes it closed), and
+	// a NavAccess holds at most MaxNavAccessEntries keys, avoided keys and avoided passages, each key 1 to
+	// MaxNavPassageKeyLength bytes. Detour's flags (decision 3J item 5): NavPolyWalkableFlag on every polygon and link,
+	// NavPolyPassageFlag also on a passage's, the other 14 bits reserved for the carving extra.
+	inline constexpr uint32_t MaxNavMeshPassages = 4096;
+	inline constexpr size_t MaxNavPassageKeyLength = 32;
+	inline constexpr size_t MaxNavAccessEntries = 32;
+	inline constexpr uint16_t NavPolyWalkableFlag = 0x1;
+	inline constexpr uint16_t NavPolyPassageFlag = 0x2;
 	// The source file's magic, its first four bytes.
 	inline constexpr std::array<char, 4> NavMeshSourceMagic = { 'E', 'N', 'A', 'V' };
+
+	// One entry of a mesh's passage table (M73): the NavPassage it was baked from and its baked box (NavBakePassage's, the yawed
+	// box its polygons were marked from), so ClosedByObstacles tests the geometry the bake used and the view draws it.
+	struct NavMeshPassage
+	{
+		UUID Entity{};
+		std::array<glm::vec2, 4> Corners{}; // (x, z), going around: +X +Z, +X -Z, -X -Z, -X +Z in its yawed axes
+		float MinY = 0.0f;
+		float MaxY = 0.0f;
+
+		bool operator==(const NavMeshPassage&) const = default;
+	};
 
 	// One entry of a mesh's link table: the NavLink it was baked from, which a path's crossing names.
 	struct NavMeshLink
@@ -154,6 +184,7 @@ namespace Engine {
 		bool Bidirectional = true;          // a one-way link is walked from Start to End only
 		uint8_t Area = NavMeshWalkableArea; // NavMeshWalkableArea or 1 + i for AreaCosts[i], as a polygon's
 		uint32_t Link = 0;                  // its entry of NavMeshData::Links
+		uint16_t Passage = 0;               // M73: 0 none, else 1 + the entry of NavMeshData::Passages of its NavLink's entity
 
 		bool operator==(const NavMeshTileLink&) const = default;
 	};
@@ -168,13 +199,14 @@ namespace Engine {
 		glm::vec3 BoundsMin{ 0.0f };
 		glm::vec3 BoundsMax{ 0.0f };
 		uint32_t VerticesPerPolygon = NavMeshMaxVerticesPerPolygon;
-		std::vector<uint16_t> Vertices{};       // 3 per vertex
-		std::vector<uint16_t> Polygons{};       // 2 * VerticesPerPolygon per polygon
-		std::vector<uint8_t> Areas{};           // 1 per polygon
-		std::vector<uint32_t> DetailMeshes{};   // 4 per polygon
-		std::vector<float> DetailVertices{};    // 3 per detail vertex
-		std::vector<uint8_t> DetailTriangles{}; // 4 per detail triangle
-		std::vector<NavMeshTileLink> Links{};   // in the order they were baked
+		std::vector<uint16_t> Vertices{};        // 3 per vertex
+		std::vector<uint16_t> Polygons{};        // 2 * VerticesPerPolygon per polygon
+		std::vector<uint8_t> Areas{};            // 1 per polygon
+		std::vector<uint32_t> DetailMeshes{};    // 4 per polygon
+		std::vector<float> DetailVertices{};     // 3 per detail vertex
+		std::vector<uint8_t> DetailTriangles{};  // 4 per detail triangle
+		std::vector<uint16_t> PolygonPassages{}; // M73: empty, or 1 per polygon: 0 none, else 1 + its entry of NavMeshData::Passages
+		std::vector<NavMeshTileLink> Links{};    // in the order they were baked
 
 		[[nodiscard]] size_t GetVertexCount() const { return Vertices.size() / 3; }
 		[[nodiscard]] size_t GetPolygonCount() const { return Areas.size(); }
@@ -210,9 +242,9 @@ namespace Engine {
 	struct NavMeshData : Asset
 	{
 		static constexpr AssetType StaticType = AssetType::NavMesh;
-		// The cooked payload layout below and the newest source file version (M51: tiles, portals and links; version 1 is still
-		// read from a source).
-		static constexpr uint16_t FormatVersion = 2;
+		// The cooked payload layout below and the newest source file version (M51: tiles, portals and links; M73: passages;
+		// versions 1 and 2 are still read from a source).
+		static constexpr uint16_t FormatVersion = 3;
 
 		NavMeshData()
 			: Asset(StaticType)
@@ -220,9 +252,10 @@ namespace Engine {
 		}
 
 		uint64_t InputHash = 0;
-		std::vector<float> AreaCosts{};     // area 1 + i costs AreaCosts[i]
-		std::vector<NavMeshLink> Links{};   // the link table, which the tiles' links name by index
-		std::vector<NavMeshAgent> Agents{}; // 1 to MaxNavAgentTypes, names unique
+		std::vector<float> AreaCosts{};         // area 1 + i costs AreaCosts[i]
+		std::vector<NavMeshLink> Links{};       // the link table, which the tiles' links name by index
+		std::vector<NavMeshPassage> Passages{}; // M73: the passage table, sorted by UUID, which polygons and links name by index
+		std::vector<NavMeshAgent> Agents{};     // 1 to MaxNavAgentTypes, names unique
 	};
 
 	// A tile's bounds along X and Z (GetNavTileBounds): the half-open box [Min, Max).
@@ -248,7 +281,8 @@ namespace Engine {
 	// The invariants every producer guarantees and every reader re-checks on untrusted data (the file comment's layout):
 	//   - 1 to MaxNavAgentTypes agents with unique names of 1 to MaxNavAgentNameLength bytes; at most MaxNavMeshAreaCosts
 	//     area costs, each finite and in [1, MaxNavAreaCost]; at most MaxNavMeshLinks links, each Kind of 1 to
-	//     MaxNavLinkKindLength bytes;
+	//     MaxNavLinkKindLength bytes; (M73) at most MaxNavMeshPassages passages, sorted by UUID without duplicates, each box's
+	//     corners and vertical extent finite and within MaxNavMeshCoordinate of the origin, with MinY <= MaxY;
 	//   - per agent: Radius, Height, MaxSlope and MaxStep finite and in their ranges; CellSize and CellHeight finite and in
 	//     [MinNavCellSize, MaxNavCellSize]; TileCells NavTileCells or 0; an ungridded agent (0) holds at most one tile, at
 	//     (0, 0), without a portal or a link; a gridded one holds its tiles strictly in grid order, each with its grid bounds
@@ -270,18 +304,20 @@ namespace Engine {
 	//     (NavMeshDetailBoundaryEdges), each triangle's three indices below its vertex count; the extra detail vertices of all
 	//     polygons together at most MaxNavMeshExtraDetailVertices; every detail vertex finite and within the bounds grown by
 	//     MaxNavMeshDetailMarginCells cells;
+	//   - (M73) a tile's PolygonPassages empty or one per polygon, each value at most Passages.size();
 	//   - every tile link (at most MaxNavMeshTileLinks a tile, and the tile's vertices plus two per link below
 	//     NavMeshNullIndex): its ends finite and within MaxNavMeshCoordinate; its start in the tile's bounds by Detour's
 	//     classifier (BoundsMin <= x < BoundsMax along X and Z), its end in the tile's or a neighbour's; Radius in
 	//     [MinNavLinkRadius, MaxNavLinkRadius]; Area NavMeshWalkableArea or in [1, AreaCosts.size()]; Link below Links.size(),
-	//     and each entry at most once in an agent type.
+	//     and each entry at most once in an agent type; (M73) Passage at most Passages.size().
 	// Pure. Errors: Validation naming the first violation ("agent 'Small': tile (0, -1): polygon 12's vertex 3 is 70 of 64").
 	[[nodiscard]] Status ValidateNavMeshData(const NavMeshData& mesh);
 
-	// The payload (FormatVersion 2), little-endian, floats as their bits:
+	// The payload (FormatVersion 3), little-endian, floats as their bits:
 	//     uint64 InputHash
 	//     uint32 AreaCostCount; AreaCostCount x f32
 	//     uint32 LinkCount; per link: uint64 Entity; string Kind (uint32 byte length, UTF-8)
+	//     uint32 PassageCount; per passage: uint64 Entity; 4 x (f32 x, f32 z) Corners; f32 MinY, MaxY (version 3)
 	//     uint32 AgentCount; per agent:
 	//         string Name; f32 Radius, Height, MaxSlope, MaxStep, CellSize, CellHeight; uint32 TileCells
 	//         uint32 TileCount; per tile:
@@ -291,7 +327,10 @@ namespace Engine {
 	//                 4 x PolygonCount x uint32 (detail meshes)
 	//             uint32 DetailVertexCount; 3 x DetailVertexCount x f32
 	//             uint32 DetailTriangleCount; 4 x DetailTriangleCount x uint8
-	//             uint32 LinkCount; per link: f32x3 Start; f32x3 End; f32 Radius; uint8 Bidirectional; uint8 Area; uint32 Link
+	//             uint32 PolygonPassageCount (0 or PolygonCount); PolygonPassageCount x uint16 (version 3)
+	//             uint32 LinkCount; per link: f32x3 Start; f32x3 End; f32 Radius; uint8 Bidirectional; uint8 Area; uint32 Link;
+	//                 uint16 Passage (version 3)
+	// Version 2's payload is the same without the three parts marked version 3.
 	// Asserts ValidateNavMeshData. Pure; equal meshes give equal bytes in every configuration (no padding), so two bakes that
 	// build equal meshes write byte-identical files.
 	[[nodiscard]] Buffer SerializeNavMeshPayload(const NavMeshData& mesh);
@@ -306,8 +345,9 @@ namespace Engine {
 	// SerializeNavMeshPayload. What navigation.bake writes. Asserts ValidateNavMeshData.
 	[[nodiscard]] Buffer WriteNavMeshSource(const NavMeshData& mesh);
 
-	// Reads a source file (the importer's input, external input): the magic, then the version, then its payload: version 2
-	// through DeserializeNavMeshPayload; version 1 (engine 0.9.0's layout, ADR 0045 decision 4: per agent its bounds and one
+	// Reads a source file (the importer's input, external input): the magic, then the version, then its payload: version 3
+	// through DeserializeNavMeshPayload; version 2 (M51's) by the same reader without the passages' parts, so with no
+	// passages; version 1 (engine 0.9.0's layout, ADR 0045 decision 4: per agent its bounds and one
 	// polygon mesh) as one ungridded tile per agent type at (0, 0) with the agent's bounds (none for an agent without
 	// polygons), its bounds and arrays checked by version 1's rules first. Errors: Parse for a missing or wrong magic;
 	// UnsupportedVersion for another version (naming it); those of the payload's reader.

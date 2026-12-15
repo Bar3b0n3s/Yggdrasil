@@ -8,6 +8,7 @@
 #include "Engine/Asset/NavMeshData.h"
 #include "Engine/AssetPipeline/EditorAssetManager.h"
 #include "Engine/Core/FileSystem.h"
+#include "Engine/Scene/Components/NavPassageComponent.h"
 #include "Engine/Scene/Components/NavigationComponent.h"
 #include "Engine/Scene/Components/TransformComponent.h"
 #include "Engine/Scene/Entity.h"
@@ -19,12 +20,14 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <cstddef>
 #include <filesystem>
 #include <optional>
 #include <span>
 #include <string>
 #include <string_view>
+#include <vector>
 
 // navigation.bake's work (EditorCore/Navigation/NavigationBake.h; Docs/Decisions/0045-m30-navigation.md decision 8): its
 // refusals, the acceptance "two bakes give identical bytes" (the first bake writes, imports and assigns the mesh in one undo
@@ -92,6 +95,45 @@ namespace Engine {
 		// Roadmap M30's acceptance "two bakes give identical bytes" and World Tree's brief 1 ("the method writes the baked data
 		// beside the scene, imports it and references it from the scene in one undoable step"). The fixture's editor has no
 		// renderer: the bake is CPU only.
+		// M73 (Docs/Decisions/0097-m73-doors-that-change-paths.md decision 3C): each agent type's summary counts its polygons a
+		// passage marked, and the result names, in canonical order, the passages that marked no polygon and no link for any agent
+		// type; a passage whose NavLink the mesh holds is not empty though its box marks no polygon.
+		TEST_CASE("NavigationBake: the result counts each agent type's passage polygons and names the passages that marked nothing")
+		{
+			Test::EditorTestFixture fixture("NavigationBakePassages");
+			EditorContext& editor = fixture.GetEditor();
+			fixture.CreateAndOpenProject();
+			fixture.CreateAndOpenScene("Assets/Scenes/Hall.scene");
+			Scene& scene = editor.GetScene();
+			static_cast<void>(Test::AddNavigationHall(scene, -12.0f, 12.0f));
+			Test::AddNavigationWall(scene, "Wall", 0.0f, -1.0f, 1.0f);
+			static_cast<void>(Test::AddNavPassage(scene, "Door", glm::vec3(0.0f), glm::vec3(0.6f, 1.25f, 1.0f)));
+			// Its box above the floor, and a ladder whose box holds no column's centre but whose NavLink joins the floor.
+			const Entity attic = Test::AddNavPassage(scene, "Attic", glm::vec3(6.0f, 4.0f, 0.0f), glm::vec3(1.0f, 0.5f, 1.0f));
+			Entity ladder = Test::AddNavLink(scene, "Ladder", glm::vec3(-5.0f, 0.0f, -3.0f), glm::vec3(-5.0f, 0.0f, -5.0f), NavLinkComponent{ .Kind = "Climb" });
+			ladder.AddComponent<NavPassageComponent>(NavPassageComponent{ .HalfExtents = glm::vec3(0.01f, 1.0f, 0.01f) });
+			const Entity cupboard = Test::AddNavPassage(scene, "Cupboard", glm::vec3(-8.0f, 6.0f, 3.0f), glm::vec3(0.5f));
+			const Result<NavigationBakeResult> baked = BakeNavigation(editor, editor.GetActiveSceneId());
+			REQUIRE_MESSAGE(baked.has_value(), baked.error().ToString());
+			REQUIRE(baked->Agents.size() == 1);
+			const std::optional<Buffer> bytes = ReadProjectBytes(fixture, baked->Path);
+			REQUIRE(bytes.has_value());
+			const Result<NavMeshData> read = ReadNavMeshSource(*bytes);
+			REQUIRE_MESSAGE(read.has_value(), read.error().ToString());
+			CHECK(read->Passages.size() == 4);
+			uint32_t marked = 0;
+			for (const NavMeshTile& tile : read->Agents[0].Tiles)
+				marked += static_cast<uint32_t>(std::count_if(tile.PolygonPassages.begin(), tile.PolygonPassages.end(), [](uint16_t passage)
+				{
+					return passage != 0;
+				}));
+			CHECK(marked > 0);
+			CHECK(baked->Agents[0].Passages == marked);
+			CHECK(baked->Agents[0].Links == 1);
+			// The attic and the cupboard, in canonical order; the door marks its polygons and the ladder its link.
+			CHECK(baked->EmptyPassages == std::vector<UUID>{ attic.GetUUID(), cupboard.GetUUID() });
+		}
+
 		TEST_CASE("NavigationBake: a bake writes, imports and assigns the mesh in one undo step, and a rebake writes identical bytes and no step")
 		{
 			Test::EditorTestFixture fixture("NavigationBakeTwice");

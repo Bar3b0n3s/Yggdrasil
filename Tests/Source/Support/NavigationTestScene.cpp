@@ -6,6 +6,7 @@
 #include "Engine/Scene/Components/BoxColliderComponent.h"
 #include "Engine/Scene/Components/NavLinkComponent.h"
 #include "Engine/Scene/Components/NavModifierComponent.h"
+#include "Engine/Scene/Components/NavPassageComponent.h"
 #include "Engine/Scene/Components/NavigationComponent.h"
 #include "Engine/Scene/Components/TransformComponent.h"
 #include "Engine/Scene/NavigationBakeInput.h"
@@ -107,6 +108,41 @@ namespace Engine {
 			settings.CellHeight = 0.1f;
 			navigation.AddComponent<NavigationComponent>(settings);
 			return navigation;
+		}
+
+		Entity AddNavigationHall(Scene& scene, float minX, float maxX)
+		{
+			static_cast<void>(AddBox(scene, "Floor", glm::vec3((minX + maxX) * 0.5f, -0.5f, 0.0f), glm::vec3((maxX - minX) * 0.5f, 0.5f, NavHallHalfDepth)));
+			Entity navigation = scene.CreateEntity("Navigation");
+			NavigationComponent settings;
+			settings.AgentTypes = { NavAgentType{ .Name = "Small", .Radius = 0.4f, .Height = 1.8f, .MaxSlope = 45.0f, .MaxStep = 0.4f } };
+			settings.CellSize = 0.2f;
+			settings.CellHeight = 0.1f;
+			navigation.AddComponent<NavigationComponent>(settings);
+			return navigation;
+		}
+
+		void AddNavigationWall(Scene& scene, std::string_view name, float x, float doorMinZ, float doorMaxZ)
+		{
+			const float halfHeight = NavHallWallHeight * 0.5f;
+			const float below = (doorMinZ + NavHallHalfDepth) * 0.5f;
+			const float above = (NavHallHalfDepth - doorMaxZ) * 0.5f;
+			static_cast<void>(AddBox(scene, std::format("{}A", name), glm::vec3(x, halfHeight, -NavHallHalfDepth + below),
+				glm::vec3(NavHallWallHalfThickness, halfHeight, below)));
+			static_cast<void>(AddBox(scene, std::format("{}B", name), glm::vec3(x, halfHeight, NavHallHalfDepth - above),
+				glm::vec3(NavHallWallHalfThickness, halfHeight, above)));
+		}
+
+		Entity AddNavPassage(Scene& scene, std::string_view name, const glm::vec3& center, const glm::vec3& halfExtents, NavPassageComponent passage)
+		{
+			Entity entity = scene.CreateEntity(name);
+			entity.Patch<TransformComponent>([&center](TransformComponent& transform)
+			{
+				transform.Translation = center;
+			});
+			passage.HalfExtents = halfExtents;
+			entity.AddComponent<NavPassageComponent>(passage);
+			return entity;
 		}
 
 		Entity AddNavLink(Scene& scene, std::string_view name, const glm::vec3& start, const glm::vec3& end, NavLinkComponent link)

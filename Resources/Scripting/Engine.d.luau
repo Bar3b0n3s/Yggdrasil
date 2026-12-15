@@ -1109,6 +1109,7 @@ declare extern type Entity with
 	function GetComponent(self, name: "VolumetricFog"): VolumetricFog?
 	function GetComponent(self, name: "NavAgent"): NavAgent?
 	function GetComponent(self, name: "NavObstacle"): NavObstacle?
+	function GetComponent(self, name: "NavPassage"): NavPassage?
 	function GetComponent(self, name: "HingeJoint"): HingeJoint?
 	function GetComponent(self, name: "SliderJoint"): SliderJoint?
 	function GetComponent(self, name: "DistanceJoint"): DistanceJoint?
@@ -1164,6 +1165,8 @@ declare extern type Entity with
 	NavAgent: NavAgent?
 	-- The entity's NavObstacle component, or nil when absent. [All modes; Runtime|Test; pure/read]
 	NavObstacle: NavObstacle?
+	-- The entity's NavPassage component, or nil when absent. [All modes; Runtime|Test; pure/read]
+	NavPassage: NavPassage?
 	-- The entity's ParticleEmitter component, or nil when absent. [All modes; Runtime|Test; pure/read]
 	ParticleEmitter: ParticleEmitter?
 	-- The entity's ParticleLook component, or nil when absent. [All modes; Runtime|Test; pure/read]
@@ -1528,6 +1531,16 @@ declare extern type NavObstacle with
 	Radius: number
 	-- A cylinder (Radius and Height) or a box (HalfExtents), centred on the entity. [All modes; Runtime|Test; pure/read; setter mutates]
 	Shape: NavObstacleShape
+end
+
+-- A doorway, gate or bridge the next bake marks in the navigation mesh, which scripts open and close at run time: a closed passage is a wall to paths and the crowd, except for the queries and agents that hold its Key.
+declare extern type NavPassage with
+	-- Whether a Box NavObstacle covering the passage's baked box also closes it (a handcart in a lane); a Cylinder (a walker) never does. [All modes; Runtime|Test; pure/read; setter mutates]
+	ClosedByObstacles: boolean
+	-- The key that passes the passage while it is closed (NavAccess.Keys, a query's Keys), at most 32 bytes; empty: none passes it closed (a jammed lock). A value a script writes holds at most 4096 bytes of text. [All modes; Runtime|Test; pure/read; setter mutates]
+	Key: string
+	-- Whether paths and Engine agents pass; a closed passage is a wall but to the queries and agents that hold its Key, from the next NavigationAgents phase. [All modes; Runtime|Test; pure/read; setter mutates]
+	Open: boolean
 end
 
 -- Emits camera-facing textured particles from the entity: a presentation-only, seeded simulation that never changes the state hash and has no gameplay collision.

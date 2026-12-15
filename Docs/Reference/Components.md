@@ -87,6 +87,7 @@ Every component of the type registry, in canonical component order: the order of
 | `NavLink` | Navigation | Serializable, EditorVisible, Removable | An off-mesh link from the entity to End (a jump, a drop) that the next bake joins to the navigation mesh, which paths take and Navigation.FindPath reports so a script plays the leap. |
 | `NavAgent` | Navigation | Serializable, ScriptVisible, EditorVisible, Removable | An agent of the crowd: each tick the engine avoids every other agent and NavObstacle at DesiredVelocity, moves the entity by Move and writes Velocity. |
 | `NavObstacle` | Navigation | Serializable, ScriptVisible, EditorVisible, Removable | A cylinder or box that every NavAgent avoids and Navigation.FindPath {AroundObstacles = true} routes round; it never changes the navigation mesh. |
+| `NavPassage` | Navigation | Serializable, ScriptVisible, EditorVisible, Removable | A doorway, gate or bridge the next bake marks in the navigation mesh, which scripts open and close at run time: a closed passage is a wall to paths and the crowd, except for the queries and agents that hold its Key. |
 | `HingeJoint` | Joints | Serializable, ScriptVisible, EditorVisible, Removable | Joins the body of the RigidBody at or above the entity to another body or the world so it only turns about an axis, like a door or a trap door, with optional limits, motor and breaking. |
 | `SliderJoint` | Joints | Serializable, ScriptVisible, EditorVisible, Removable | Joins the body of the RigidBody at or above the entity to another body or the world so it only moves along an axis without turning, like a piston or a rail, with optional limits, motor and breaking. |
 | `DistanceJoint` | Joints | Serializable, ScriptVisible, EditorVisible, Removable | Keeps a point of the body of the RigidBody at or above the entity between a minimum and a maximum distance from a point of another body or of the world, like a rope, a chain link or a rod, with an optional spring and breaking. |
@@ -2604,6 +2605,32 @@ Script members of `NavObstacle`:
 | `Height` | proxy field | `number` | read/write | All | The cylinder's height, centred on the entity, in metres. |
 | `Radius` | proxy field | `number` | read/write | All | The cylinder's radius, in metres. |
 | `Shape` | proxy field | `NavObstacleShape` | read/write | All | A cylinder (Radius and Height) or a box (HalfExtents), centred on the entity. |
+
+## NavPassage
+
+A doorway, gate or bridge the next bake marks in the navigation mesh, which scripts open and close at run time: a closed passage is a wall to paths and the crowd, except for the queries and agents that hold its Key.
+
+- Category: Navigation
+- Version: 1
+- Flags: Serializable, ScriptVisible, EditorVisible, Removable
+- Requires: `Transform`
+- Excludes: none
+
+| Field | Type | Default | Range | Unit | Notes | Description |
+|---|---|---|---|---|---|---|
+| `HalfExtents` | `Vec3` | `[0.75,1.25,0.5]` | 0.01 to 10000 | m | not scriptable | Half the passage's box along the entity's axes, in metres, which the next bake marks; the entity's scale applies and its rotation's yaw turns it. Reach below the doorway's floor and across its threshold. |
+| `Cost` | `Float` | `1` | 1 to 10000 |  | not scriptable | How many times its length a path through the passage costs, from the next bake. |
+| `Open` | `Bool` | `true` |  |  |  | Whether paths and Engine agents pass; a closed passage is a wall but to the queries and agents that hold its Key, from the next NavigationAgents phase. |
+| `Key` | `String` | `""` |  |  |  | The key that passes the passage while it is closed (NavAccess.Keys, a query's Keys), at most 32 bytes; empty: none passes it closed (a jammed lock). |
+| `ClosedByObstacles` | `Bool` | `false` |  |  |  | Whether a Box NavObstacle covering the passage's baked box also closes it (a handcart in a lane); a Cylinder (a walker) never does. |
+
+Script members of `NavPassage`:
+
+| Member | Kind | Signature | Access | Modes | Description |
+|---|---|---|---|---|---|
+| `ClosedByObstacles` | proxy field | `boolean` | read/write | All | Whether a Box NavObstacle covering the passage's baked box also closes it (a handcart in a lane); a Cylinder (a walker) never does. |
+| `Key` | proxy field | `string` | read/write | All | The key that passes the passage while it is closed (NavAccess.Keys, a query's Keys), at most 32 bytes; empty: none passes it closed (a jammed lock). A value a script writes holds at most 4096 bytes of text. |
+| `Open` | proxy field | `boolean` | read/write | All | Whether paths and Engine agents pass; a closed passage is a wall but to the queries and agents that hold its Key, from the next NavigationAgents phase. |
 
 ## HingeJoint
 

@@ -4468,7 +4468,7 @@
 		},
 		{
 			"Path": "Assets/Navigation/Scenes/Navigation.navmesh",
-			"XXH64": "7d5cf3404c0f9bb3",
+			"XXH64": "f2656c64725a8e3a",
 			"Method": "navigation.bake",
 			"RequestId": 4,
 			"Client": "batch",
@@ -4484,7 +4484,7 @@
 		},
 		{
 			"Path": "Assets/Navigation/Scenes/NavigationCrowd.navmesh",
-			"XXH64": "24250621111c382e",
+			"XXH64": "d8b29f06b20ea881",
 			"Method": "navigation.bake",
 			"RequestId": 4,
 			"Client": "batch",
@@ -4500,7 +4500,7 @@
 		},
 		{
 			"Path": "Assets/Navigation/Scenes/NavigationLinks.navmesh",
-			"XXH64": "38f30fb6106b1415",
+			"XXH64": "c880c5ea696897f2",
 			"Method": "navigation.bake",
 			"RequestId": 4,
 			"Client": "batch",
@@ -4511,6 +4511,22 @@
 			"XXH64": "26455756b605f795",
 			"Method": "navigation.bake",
 			"RequestId": 4,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Navigation/Scenes/NavigationPassages.navmesh",
+			"XXH64": "3d24f4f0cc8249bd",
+			"Method": "navigation.bake",
+			"RequestId": 5,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Navigation/Scenes/NavigationPassages.navmesh.meta",
+			"XXH64": "feefc9eb41d6ff36",
+			"Method": "navigation.bake",
+			"RequestId": 5,
 			"Client": "batch",
 			"TranscriptLine": null
 		},
@@ -6512,6 +6528,22 @@
 			"Method": "project.refreshAssets",
 			"RequestId": 7,
 			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Scenes/NavigationPassages.scene",
+			"XXH64": "425891f32aaa205f",
+			"Method": "scene.save",
+			"RequestId": 6,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Scenes/NavigationPassages.scene.meta",
+			"XXH64": "e2cfe50a54e798ce",
+			"Method": "ui",
+			"RequestId": null,
+			"Client": "ui",
 			"TranscriptLine": null
 		},
 		{
@@ -10563,6 +10595,22 @@
 			"TranscriptLine": null
 		},
 		{
+			"Path": "Assets/Tests/NavigationPassages/NavigationPassages.test.luau",
+			"XXH64": "f8901ddb1342ed0f",
+			"Method": "script.write",
+			"RequestId": 7,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Tests/NavigationPassages/NavigationPassages.test.luau.meta",
+			"XXH64": "8bd66cd2465eb7da",
+			"Method": "script.write",
+			"RequestId": 7,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
 			"Path": "Assets/Tests/NestedPrefabs/NestedPrefabs.test.luau",
 			"XXH64": "eb404c52c6ab5a84",
 			"Method": "script.write",
@@ -11236,7 +11284,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/Navigation.replay",
-			"XXH64": "8e6b096b1e2b2042",
+			"XXH64": "788d98c63c89abaa",
 			"Method": "input.record",
 			"RequestId": 8,
 			"Client": "batch",
@@ -11252,7 +11300,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/NavigationCrowd.replay",
-			"XXH64": "b0213a6188c23145",
+			"XXH64": "e28e8168c13e8d5c",
 			"Method": "test.run",
 			"RequestId": 4,
 			"Client": "batch",
@@ -11268,7 +11316,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/NavigationLinks.replay",
-			"XXH64": "3803b2fa1806b699",
+			"XXH64": "c0d956ff1f04d2ea",
 			"Method": "input.record",
 			"RequestId": 8,
 			"Client": "batch",
@@ -12676,7 +12724,7 @@
 		},
 		{
 			"Path": "FeatureTest.eproj",
-			"XXH64": "c9ac3b7daa15d6e4",
+			"XXH64": "e3cd0c4dc81dd7b5",
 			"Method": "project.setSettings",
 			"RequestId": 1,
 			"Client": "batch",

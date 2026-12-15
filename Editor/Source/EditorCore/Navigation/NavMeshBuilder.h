@@ -28,16 +28,23 @@
 //      box's walkable spans in bands of NavHeightBandStep metres of world height, alternating the mesh's two band areas,
 //      so the regions and polygons follow the height contours; then each Cost box, in ascending order of cost (canonical
 //      order among equal costs), so the highest cost wins where boxes overlap, as area 1 + i of the mesh's AreaCosts, the
-//      distinct costs (the Cost boxes' and the links') sorted, the bands' two areas after them.
+//      distinct costs (the Cost boxes', the links' and M73's passages') sorted, the bands' two areas after them; then (M73,
+//      Docs/Decisions/0097-m73-doors-that-change-paths.md decision 3C) each NavPassage's box meeting the tile in its colour
+//      (Asset/NavMeshPassages.h's ColourNavPassages: touching passages apart, ids from 62 down; a tile that needs more ids
+//      than the costs and bands leave fails, naming the tile and its passages), marked first-party by the columns and spans
+//      rcMarkConvexPolyArea would mark, a HeightBands box's odd band in the passage's second colour, so NotWalkable wins over
+//      a passage and a passage over the Cost boxes and the bands.
 //   4. The mesh: the distance field and the watershed regions (the border's spans left out, MinRegionArea / CellSize^2 cells
 //      as the smallest region, NavBakeMergeRegionCells as the size below which regions merge), the contours (which remove
 //      the border; NavBakeMaxEdgeError cells of simplification, edges at most NavBakeMaxEdgeLength metres), the polygons
 //      (NavMeshMaxVerticesPerPolygon vertices each; an edge on the tile's border that continues into the next tile is a
 //      portal) and the detail mesh (samples NavBakeDetailSampleCells cells apart, NavBakeDetailMaxErrorCells cells of height
-//      error). A tile left without polygons is not stored.
+//      error). A tile left without polygons is not stored. M73: each polygon of a passage's colour goes to that passage
+//      (AssignNavPassagePolygons: the box that holds its centroid, else the nearest), its area its passage's cost's, and the
+//      tile's PolygonPassages holds them (empty when no polygon holds one).
 //   5. The links (M51 decision 3D): each NavLink in its start's tile for each agent type it serves, the tiles built into a
 //      NavigationWorld, and only the links Detour joined at both ends kept (the link table renumbered); the others are left
-//      out, so navigation.bake reports them.
+//      out, so navigation.bake reports them. A link whose entity holds a NavPassage carries that passage's index (M73).
 // Tiles are independent, so they are built as jobs (values in and out, one Recast context each), on the job system given
 // or inline without one, and assembled in grid order (Z, then X): equal inputs build byte-identical meshes whatever the
 // number of workers. The agent type's settings in voxels: walkable height ceil(Height / CellHeight), climb
@@ -89,12 +96,16 @@ namespace Engine {
 
 	// The navigation mesh of `input` (see the file comment): one NavMeshAgent per agent type of input.Settings, in its
 	// order, on the world grid (TileCells NavTileCells), the area costs of its Cost modifiers, and InputHash =
-	// HashNavigationBakeInput(input), its tiles built as jobs of `jobs` (inline without it). The result passes
+	// HashNavigationBakeInput(input), (M73) its passage table (the input's passages sorted by UUID), its tiles built as jobs of
+	// `jobs` (inline without it). The result passes
 	// ValidateNavMeshData. Errors: Validation when the input holds more than MaxNavBakeTriangles triangles, when a vertex or a
 	// modifier's box or cost is not finite, when its bounds grown by an agent type's border reach past MaxNavTileReach of the
 	// origin or span more than MaxNavBakeTiles tiles (the hint names a larger CellSize), or more than MaxNavBakeHeightCells
 	// from bottom to top (a larger CellHeight), when a modifier lies more than MaxNavBakeModifierReachCells cells from the
-	// bounds (naming its entity), when its modifiers have more than MaxNavMeshAreaCosts distinct costs, when a Recast step
+	// bounds (naming its entity), when its modifiers have more than MaxNavMeshAreaCosts distinct costs, (M73) when it holds more
+	// than MaxNavMeshPassages NavPassages, a passage's box or cost is not finite or its box lies beyond the bake's grid (naming
+	// its entity), or a tile's passages need more colours than the area ids its costs and bands leave (naming the tile, its
+	// agent type and its passages, with a hint), when a Recast step
 	// fails for a reason of the input's (naming the step and the agent type, with Recast's message; the first failing tile in
 	// grid order) and when the built mesh is outside the format's limits (ValidateNavMeshData's message: too many vertices or
 	// polygons in a tile, Detour's reference bits; the hint names a larger CellSize); OutOfMemory when Recast cannot allocate

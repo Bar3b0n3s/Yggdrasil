@@ -58,8 +58,9 @@ namespace Engine {
 			// (Docs/Decisions/0081-m60-photo-mode.md decision 3E) 88, then M59's Trail, Decal and DecalSet
 			// (Docs/Decisions/0080-m59-decals-and-trails.md decision 3A) 91, then M61's ParticleWorld and Weather
 			// (Docs/Decisions/0082-m61-weather.md decision 3A) 93; phase 12's: M64's VolumetricFog
-			// (Docs/Decisions/0086-m64-volumetric-light.md decision 3A) 94.
-			static_assert(BuiltinComponents::Size == 94);
+			// (Docs/Decisions/0086-m64-volumetric-light.md decision 3A) 94; phase 14's in train order: M73's NavPassage
+			// (Docs/Decisions/0097-m73-doors-that-change-paths.md decision 3A) 95.
+			static_assert(BuiltinComponents::Size == 95);
 			size_t count = 0;
 			ForEachType(BuiltinComponents{}, [&count]<typename T>()
 			{
@@ -972,6 +973,8 @@ namespace Engine {
 				// M62 (Docs/Decisions/0083-m62-wildlife-crowds.md decision 3A): ADR 0060's phase 11 ledger, after NavLink.
 				"NavAgent",
 				"NavObstacle",
+				// M73 (Docs/Decisions/0097-m73-doors-that-change-paths.md decision 3A): ADR 0091's phase 14 ledger, after NavObstacle.
+				"NavPassage",
 				// M37 (Docs/Decisions/0054-m37-joints.md decision 1): ADR 0052's phase-6 ledger's Joints category after Navigation.
 				"HingeJoint",
 				"SliderJoint",

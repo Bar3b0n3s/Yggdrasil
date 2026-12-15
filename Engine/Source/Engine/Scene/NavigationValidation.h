@@ -44,6 +44,14 @@ namespace Engine {
 	// NavigationAgents phase cannot move as it says (FindNavigationSceneIssues).
 	inline constexpr std::string_view NavAgentInvalidCode = "NAV_AGENT_INVALID";
 	inline constexpr std::array<std::string_view, 1> NavAgentDiagnosticCodes = { NavAgentInvalidCode };
+	// M73 (Docs/Decisions/0097-m73-doors-that-change-paths.md decision 3H; ADR 0091's phase 14 ledger: appended after M64's
+	// RENDER_VOLUMETRIC_FOG_EMPTY in both of ProjectValidator.cpp's tables, the first of phase 14's, an array of its own).
+	// Warning, not fixable: a NavPassage the scene's loaded mesh holds no polygon or link of for any agent type (a doorway
+	// narrower than twice an agent type's radius, a box off the floor, or one added since the bake, with NAV_MESH_STALE), so it
+	// switches nothing. A world scene's islands' NavPassages, which its bake gathers, are checked as it places them and reported
+	// on their anchors (NAV_LINK_INVALID's rule).
+	inline constexpr std::string_view NavPassageEmptyCode = "NAV_PASSAGE_EMPTY";
+	inline constexpr std::array<std::string_view, 1> NavPassageDiagnosticCodes = { NavPassageEmptyCode };
 
 	// M62: what an island's agents need of the worlds that name it (ADR 0079 decision 1 item 2): a Navigation component the
 	// bake reads, or one holding a named agent type.
@@ -61,10 +69,10 @@ namespace Engine {
 	// One navigation validation finding.
 	struct NavigationSceneIssue
 	{
-		std::string Code{}; // NavMeshNotBakedCode, NavMeshStaleCode, NavLinkInvalidCode or NavAgentInvalidCode
+		std::string Code{}; // NavMeshNotBakedCode, NavMeshStaleCode, NavLinkInvalidCode, NavAgentInvalidCode or (M73) NavPassageEmptyCode
 		DiagnosticSeverity Severity = DiagnosticSeverity::Warning;
 		// The Navigation component's entity (for NAV_LINK_INVALID the NavLink's, or an island's link's anchor; for
-		// NAV_AGENT_INVALID the NavAgent's)
+		// NAV_AGENT_INVALID the NavAgent's; for NAV_PASSAGE_EMPTY the NavPassage's, or an island's passage's anchor)
 		UUID Entity{};
 		std::string Component = "Navigation";
 		std::string Field = "NavMesh";
@@ -93,7 +101,10 @@ namespace Engine {
 	// canonical order of the anchors and then of each island, against the world's Navigation and mesh: each on its anchor
 	// (Component SubScene, Field Scene), the message naming the island's scene and the link's path in it. The islands are
 	// placed once for the staleness check and the links; a placement that fails leaves the islands' links unchecked
-	// (NAV_MESH_STALE names it when the mesh loads). Then (M62) NAV_AGENT_INVALID for each NavAgent of an effectively enabled
+	// (NAV_MESH_STALE names it when the mesh loads). Then (M73), when the mesh loaded, NAV_PASSAGE_EMPTY for each NavPassage the
+	// bake reads (as its links are read: the world's own, in canonical order, then each island's on its anchor) whose entity the
+	// mesh's passage table names for no polygon and no link of any agent type (Component NavPassage, Field HalfExtents; an
+	// island's on its anchor's SubScene Scene), whether or not the mesh is stale. Then (M62) NAV_AGENT_INVALID for each NavAgent of an effectively enabled
 	// entity, in canonical order, whether or not the scene holds a Navigation component, the first of: an Engine agent in a
 	// scene without that Navigation component (Field Move); an AgentType it lacks (Field AgentType, with the names close to
 	// it); a Character agent without a CharacterController (Field Move), which the phase leaves out; an Engine agent whose

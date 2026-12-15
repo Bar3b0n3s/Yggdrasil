@@ -31,6 +31,8 @@ namespace Engine {
 		// grid and the links they hold.
 		uint32_t Tiles = 0;
 		uint32_t Links = 0;
+		// M73 (Docs/Decisions/0097-m73-doors-that-change-paths.md decision 3C), appended: its polygons a NavPassage marked.
+		uint32_t Passages = 0;
 	};
 
 	struct NavigationBakeMethodResult
@@ -46,6 +48,8 @@ namespace Engine {
 		std::vector<EntitySummary> SkippedBodies{};
 		// M51, appended: the NavLinks the bake could not join for any of their agent types (NAV_LINK_INVALID), left out.
 		std::vector<EntitySummary> UnconnectedLinks{};
+		// M73, appended: the NavPassages that marked no polygon and no link for any agent type (NAV_PASSAGE_EMPTY).
+		std::vector<EntitySummary> EmptyPassages{};
 	};
 
 	namespace Automation {

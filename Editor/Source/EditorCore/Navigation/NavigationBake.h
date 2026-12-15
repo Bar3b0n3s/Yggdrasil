@@ -32,7 +32,8 @@ namespace Engine {
 
 	class EditorContext;
 
-	// One agent type's baked mesh, by its counts (M51: its tiles and the links its tiles hold).
+	// One agent type's baked mesh, by its counts (M51: its tiles and the links its tiles hold; M73: the polygons a NavPassage
+	// marked).
 	struct NavigationBakeAgentSummary
 	{
 		std::string Name{};
@@ -40,6 +41,7 @@ namespace Engine {
 		uint32_t Vertices = 0;
 		uint32_t Tiles = 0;
 		uint32_t Links = 0;
+		uint32_t Passages = 0;
 	};
 
 	struct NavigationBakeResult
@@ -54,6 +56,9 @@ namespace Engine {
 		// M51: the NavLinks the mesh holds for none of their agent types (an end that found no polygon within its radius, an
 		// end more than a tile away, or no agent type served), in canonical order; the bake leaves them out.
 		std::vector<UUID> UnconnectedLinks{};
+		// M73 (Docs/Decisions/0097-m73-doors-that-change-paths.md decision 3C): the NavPassages that marked no polygon and no link
+		// for any agent type (a doorway narrower than twice an agent's radius, a box off the floor), in canonical order.
+		std::vector<UUID> EmptyPassages{};
 	};
 
 	// Bakes the open edit scene `scene` (see the file comment). Errors: InvalidState without a project, for the play scene and

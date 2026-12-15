@@ -41,6 +41,7 @@
 #include "Engine/Scene/Components/NavLinkComponent.h"
 #include "Engine/Scene/Components/NavModifierComponent.h"
 #include "Engine/Scene/Components/NavObstacleComponent.h"
+#include "Engine/Scene/Components/NavPassageComponent.h"
 #include "Engine/Scene/Components/NavigationComponent.h"
 #include "Engine/Scene/Components/ParticleEmitterComponent.h"
 #include "Engine/Scene/Components/ParticleLookComponent.h"
@@ -174,8 +175,9 @@ namespace Engine {
 		// phase-5 ledger: phase 5's new categories go after Terrain in landing order (M30's Navigation, M31's
 		// MaterialParameters, M32's Fog); M30 lands last, after batch 1's MaterialParameters and Fog. M51's NavLink
 		// (Docs/Decisions/0070-m51-tiled-navigation.md decision 3D) after NavModifier (ADR 0060's phase 9 ledger). M62's NavAgent
-		// and NavObstacle (Docs/Decisions/0083-m62-wildlife-crowds.md decision 3A) after NavLink (ADR 0060's phase 11 ledger).
-		NavigationComponent, NavModifierComponent, NavLinkComponent, NavAgentComponent, NavObstacleComponent,
+		// and NavObstacle (Docs/Decisions/0083-m62-wildlife-crowds.md decision 3A) after NavLink (ADR 0060's phase 11 ledger). M73's
+		// NavPassage (Docs/Decisions/0097-m73-doors-that-change-paths.md decision 3A) after NavObstacle (ADR 0091's phase 14 ledger).
+		NavigationComponent, NavModifierComponent, NavLinkComponent, NavAgentComponent, NavObstacleComponent, NavPassageComponent,
 		// Joints (Registration/JointsRegistration.cpp; M37, Docs/Decisions/0054-m37-joints.md decision 1). ADR 0052's phase-6
 		// ledger: a sixteenth category after Navigation, in landing order.
 		HingeJointComponent, SliderJointComponent, DistanceJointComponent, FixedJointComponent,

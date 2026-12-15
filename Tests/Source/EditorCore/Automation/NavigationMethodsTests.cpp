@@ -126,7 +126,9 @@ namespace Engine {
 		}
 
 		// M51 (Docs/Decisions/0070-m51-tiled-navigation.md decision 3D): the result appends each agent type's tiles and links
-		// to M30's wire format, and the top-level unconnectedLinks names each NavLink the bake left out.
+		// to M30's wire format, and the top-level unconnectedLinks names each NavLink the bake left out. M73
+		// (Docs/Decisions/0097-m73-doors-that-change-paths.md decision 3C) appends each agent type's passages and the top-level
+		// emptyPassages after them.
 		TEST_CASE("NavigationMethods: navigation.bake reports each agent type's tiles and links, and the links it could not connect")
 		{
 			Test::AutomationFixture setup("NavigationBakeLinks");
@@ -154,16 +156,17 @@ namespace Engine {
 			std::vector<std::string> agentKeys;
 			for (const auto& [key, value] : goat.items())
 				agentKeys.push_back(key);
-			CHECK(agentKeys == std::vector<std::string>{ "name", "polygons", "vertices", "tiles", "links" });
+			CHECK(agentKeys == std::vector<std::string>{ "name", "polygons", "vertices", "tiles", "links", "passages" });
 			std::vector<std::string> keys;
 			for (const auto& [key, value] : baked->items())
 			{
 				if (key != "_meta")
 					keys.push_back(key);
 			}
-			REQUIRE(keys.size() >= 2);
-			CHECK(keys[keys.size() - 2] == "skippedBodies");
-			CHECK(keys.back() == "unconnectedLinks");
+			REQUIRE(keys.size() >= 3);
+			CHECK(keys[keys.size() - 3] == "skippedBodies");
+			CHECK(keys[keys.size() - 2] == "unconnectedLinks");
+			CHECK(keys.back() == "emptyPassages");
 		}
 	}
 

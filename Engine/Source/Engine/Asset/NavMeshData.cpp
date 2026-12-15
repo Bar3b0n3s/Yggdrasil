@@ -15,8 +15,8 @@
 #include <utility>
 
 // The navigation mesh's formats (NavMeshData.h; Docs/Decisions/0045-m30-navigation.md decision 4,
-// Docs/Decisions/0070-m51-tiled-navigation.md decision 3B): the payload, its validation and the `.navmesh` source file that
-// navigation.bake writes and NavMeshImporter reads.
+// Docs/Decisions/0070-m51-tiled-navigation.md decision 3B; M73, Docs/Decisions/0097-m73-doors-that-change-paths.md decision 3B):
+// the payload, its validation and the `.navmesh` source file that navigation.bake writes and NavMeshImporter reads.
 
 namespace Engine {
 
@@ -24,13 +24,19 @@ namespace Engine {
 
 		// The source header: the magic and the uint32 version.
 		constexpr size_t NavMeshSourceHeaderBytes = NavMeshSourceMagic.size() + sizeof(uint32_t);
-		// The version 1 payload of engine 0.9.0 (ADR 0045 decision 4), which sources may still hold.
+		// The version 1 payload of engine 0.9.0 (ADR 0045 decision 4) and the version 2 payload of M51 (without passages), which
+		// sources may still hold.
 		constexpr uint32_t NavMeshSourceVersion1 = 1;
+		constexpr uint32_t NavMeshSourceVersion2 = 2;
 		// The fewest bytes a tile, a link table entry and a tile link take in the payload (a tile's fixed fields and empty
 		// arrays; an entry's entity and an empty Kind), checked against the bytes left before a count is allocated.
 		constexpr uint64_t MinNavMeshTileBytes = 2 * sizeof(int32_t) + 6 * sizeof(float) + 6 * sizeof(uint32_t);
 		constexpr uint64_t MinNavMeshLinkBytes = sizeof(uint64_t) + sizeof(uint32_t);
 		constexpr uint64_t NavMeshTileLinkBytes = 7 * sizeof(float) + 2 * sizeof(uint8_t) + sizeof(uint32_t);
+		// M73's version 3 parts: a passage table entry, a tile's passage count and a tile link's passage.
+		constexpr uint64_t NavMeshPassageBytes = sizeof(uint64_t) + 10 * sizeof(float);
+		constexpr uint64_t NavMeshTilePassagesBytes = sizeof(uint32_t);
+		constexpr uint64_t NavMeshTileLinkPassageBytes = sizeof(uint16_t);
 		// The most tiles an agent type holds: one polygon bit at least is left of Detour's reference bits.
 		constexpr uint64_t MaxNavMeshAgentTiles = uint64_t{ 1 } << MaxNavReferenceBits;
 
@@ -325,6 +331,8 @@ namespace Engine {
 				}
 				if (link.Link >= mesh.Links.size())
 					return MakeError(ErrorCode::Validation, "link {} names entry {} of a link table of {}", index, link.Link, mesh.Links.size());
+				if (link.Passage > mesh.Passages.size())
+					return MakeError(ErrorCode::Validation, "link {}'s passage is {}; a passage is 0 or 1 + an entry of a passage table of {}", index, link.Passage, mesh.Passages.size());
 				if (named[link.Link] != 0)
 					return MakeError(ErrorCode::Validation, "link {} names entry {}, which another link of the agent type names", index, link.Link);
 				named[link.Link] = 1;
@@ -365,7 +373,46 @@ namespace Engine {
 				ENGINE_TRY(ValidatePolygon(agent, tile, polygon, mesh.AreaCosts.size()));
 				ENGINE_TRY(ValidateDetailMesh(tile, polygon, extraVertices));
 			}
+			// M73: none, or a passage (0 or 1 + an entry of the table) per polygon.
+			if (!tile.PolygonPassages.empty() && tile.PolygonPassages.size() != tile.GetPolygonCount())
+				return MakeError(ErrorCode::Validation, "it holds {} polygon passages for {} polygons; a tile holds none or one per polygon", tile.PolygonPassages.size(), tile.GetPolygonCount());
+			for (size_t polygon = 0; polygon < tile.PolygonPassages.size(); ++polygon)
+			{
+				if (tile.PolygonPassages[polygon] > mesh.Passages.size())
+				{
+					return MakeError(ErrorCode::Validation, "polygon {}'s passage is {}; a passage is 0 or 1 + an entry of a passage table of {}", polygon,
+						tile.PolygonPassages[polygon], mesh.Passages.size());
+				}
+			}
 			return ValidateTileLinks(mesh, agent, tile, named);
+		}
+
+		// M73: the passage table, sorted by UUID without duplicates, each box finite and within MaxNavMeshCoordinate of the origin.
+		[[nodiscard]] static Status ValidatePassages(const NavMeshData& mesh)
+		{
+			if (mesh.Passages.size() > MaxNavMeshPassages)
+				return MakeError(ErrorCode::Validation, "the mesh has {} passages; a mesh has at most {}", mesh.Passages.size(), MaxNavMeshPassages);
+			for (size_t index = 0; index < mesh.Passages.size(); ++index)
+			{
+				const NavMeshPassage& passage = mesh.Passages[index];
+				if (index > 0 && passage.Entity.GetValue() <= mesh.Passages[index - 1].Entity.GetValue())
+				{
+					return MakeError(ErrorCode::Validation, "passage {} ({}) follows {}; the passage table is sorted by UUID, each entity once", index,
+						passage.Entity.ToString(), mesh.Passages[index - 1].Entity.ToString());
+				}
+				bool inside = std::isfinite(passage.MinY) && std::isfinite(passage.MaxY) && std::abs(passage.MinY) <= MaxNavMeshCoordinate
+					&& std::abs(passage.MaxY) <= MaxNavMeshCoordinate;
+				for (const glm::vec2& corner : passage.Corners)
+				{
+					inside = inside && std::isfinite(corner.x) && std::isfinite(corner.y) && std::abs(corner.x) <= MaxNavMeshCoordinate
+						&& std::abs(corner.y) <= MaxNavMeshCoordinate;
+				}
+				if (!inside)
+					return MakeError(ErrorCode::Validation, "passage {}'s box is not finite or reaches beyond {} metres of the origin", index, MaxNavMeshCoordinate);
+				if (passage.MinY > passage.MaxY)
+					return MakeError(ErrorCode::Validation, "passage {}'s box spans {} to {} metres; its MinY is at most its MaxY", index, passage.MinY, passage.MaxY);
+			}
+			return {};
 		}
 
 		[[nodiscard]] static Status ValidateAgent(const NavMeshData& mesh, const NavMeshAgent& agent)
@@ -436,6 +483,18 @@ namespace Engine {
 				writer.WriteU64(link.Entity.GetValue());
 				writer.WriteString(link.Kind);
 			}
+			writer.WriteU32(static_cast<uint32_t>(mesh.Passages.size()));
+			for (const NavMeshPassage& passage : mesh.Passages)
+			{
+				writer.WriteU64(passage.Entity.GetValue());
+				for (const glm::vec2& corner : passage.Corners)
+				{
+					writer.WriteF32(corner.x);
+					writer.WriteF32(corner.y);
+				}
+				writer.WriteF32(passage.MinY);
+				writer.WriteF32(passage.MaxY);
+			}
 			writer.WriteU32(static_cast<uint32_t>(mesh.Agents.size()));
 			for (const NavMeshAgent& agent : mesh.Agents)
 			{
@@ -449,6 +508,9 @@ namespace Engine {
 					writer.WriteI32(tile.X);
 					writer.WriteI32(tile.Z);
 					WritePolygonMesh(writer, tile);
+					writer.WriteU32(static_cast<uint32_t>(tile.PolygonPassages.size()));
+					for (const uint16_t passage : tile.PolygonPassages)
+						writer.WriteU16(passage);
 					writer.WriteU32(static_cast<uint32_t>(tile.Links.size()));
 					for (const NavMeshTileLink& link : tile.Links)
 					{
@@ -461,6 +523,7 @@ namespace Engine {
 						writer.WriteU8(link.Bidirectional ? 1 : 0);
 						writer.WriteU8(link.Area);
 						writer.WriteU32(link.Link);
+						writer.WriteU16(link.Passage);
 					}
 				}
 			}
@@ -556,15 +619,27 @@ namespace Engine {
 			return {};
 		}
 
-		[[nodiscard]] static Result<NavMeshTile> ReadTile(BinaryReader& reader)
+		// A gridded tile of a version 2 or 3 payload (`passages`: version 3's, with its polygon and link passages).
+		[[nodiscard]] static Result<NavMeshTile> ReadTile(BinaryReader& reader, bool passages)
 		{
 			NavMeshTile tile;
 			ENGINE_TRY_ASSIGN(tile.X, reader.ReadI32());
 			ENGINE_TRY_ASSIGN(tile.Z, reader.ReadI32());
 			ENGINE_TRY(ReadPolygonMesh(reader, tile));
+			if (passages)
+			{
+				ENGINE_TRY_ASSIGN(const uint32_t polygonPassages, reader.ReadU32());
+				ENGINE_TRY(CheckCount(polygonPassages, MaxNavMeshPolygons, "polygon passages"));
+				ENGINE_TRY(CheckRemaining(reader, polygonPassages, sizeof(uint16_t), "polygon passages"));
+				tile.PolygonPassages.resize(polygonPassages);
+				for (uint16_t& passage : tile.PolygonPassages)
+				{
+					ENGINE_TRY_ASSIGN(passage, reader.ReadU16());
+				}
+			}
 			ENGINE_TRY_ASSIGN(const uint32_t links, reader.ReadU32());
 			ENGINE_TRY(CheckCount(links, MaxNavMeshTileLinks, "links of a tile"));
-			ENGINE_TRY(CheckRemaining(reader, links, NavMeshTileLinkBytes, "links of a tile"));
+			ENGINE_TRY(CheckRemaining(reader, links, NavMeshTileLinkBytes + (passages ? NavMeshTileLinkPassageBytes : 0), "links of a tile"));
 			tile.Links.resize(links);
 			for (NavMeshTileLink& link : tile.Links)
 			{
@@ -582,22 +657,26 @@ namespace Engine {
 				link.Bidirectional = bidirectional == 1;
 				ENGINE_TRY_ASSIGN(link.Area, reader.ReadU8());
 				ENGINE_TRY_ASSIGN(link.Link, reader.ReadU32());
+				if (passages)
+				{
+					ENGINE_TRY_ASSIGN(link.Passage, reader.ReadU16());
+				}
 			}
 			return tile;
 		}
 
-		[[nodiscard]] static Result<NavMeshAgent> ReadAgent(BinaryReader& reader)
+		[[nodiscard]] static Result<NavMeshAgent> ReadAgent(BinaryReader& reader, bool passages)
 		{
 			NavMeshAgent agent;
 			ENGINE_TRY(ReadAgentSettings(reader, agent));
 			ENGINE_TRY_ASSIGN(agent.TileCells, reader.ReadU32());
 			ENGINE_TRY_ASSIGN(const uint32_t tiles, reader.ReadU32());
 			ENGINE_TRY(CheckCount(tiles, MaxNavMeshAgentTiles, "tiles of an agent type"));
-			ENGINE_TRY(CheckRemaining(reader, tiles, MinNavMeshTileBytes, "tiles"));
+			ENGINE_TRY(CheckRemaining(reader, tiles, MinNavMeshTileBytes + (passages ? NavMeshTilePassagesBytes : 0), "tiles"));
 			agent.Tiles.reserve(tiles);
 			for (uint32_t index = 0; index < tiles; ++index)
 			{
-				ENGINE_TRY_ASSIGN(NavMeshTile tile, WithContext(ReadTile(reader), std::format("reading tile {}", index)));
+				ENGINE_TRY_ASSIGN(NavMeshTile tile, WithContext(ReadTile(reader, passages), std::format("reading tile {}", index)));
 				agent.Tiles.push_back(std::move(tile));
 			}
 			return agent;
@@ -619,7 +698,7 @@ namespace Engine {
 			return agent;
 		}
 
-		// The payload of `version` (1 or 2), then ValidateNavMeshData.
+		// The payload of `version` (1, 2 or 3), then ValidateNavMeshData.
 		[[nodiscard]] static Result<NavMeshData> ReadPayload(std::span<const std::byte> payload, uint32_t version)
 		{
 			BinaryReader reader(payload);
@@ -645,13 +724,34 @@ namespace Engine {
 					ENGINE_TRY_ASSIGN(link.Kind, reader.ReadString());
 				}
 			}
+			// M73: version 3's passage table.
+			const bool passages = version != NavMeshSourceVersion1 && version != NavMeshSourceVersion2;
+			if (passages)
+			{
+				ENGINE_TRY_ASSIGN(const uint32_t count, reader.ReadU32());
+				ENGINE_TRY(CheckCount(count, MaxNavMeshPassages, "passages"));
+				ENGINE_TRY(CheckRemaining(reader, count, NavMeshPassageBytes, "passages"));
+				mesh.Passages.resize(count);
+				for (NavMeshPassage& passage : mesh.Passages)
+				{
+					ENGINE_TRY_ASSIGN(const uint64_t entity, reader.ReadU64());
+					passage.Entity = UUID(entity);
+					for (glm::vec2& corner : passage.Corners)
+					{
+						ENGINE_TRY_ASSIGN(corner.x, reader.ReadF32());
+						ENGINE_TRY_ASSIGN(corner.y, reader.ReadF32());
+					}
+					ENGINE_TRY_ASSIGN(passage.MinY, reader.ReadF32());
+					ENGINE_TRY_ASSIGN(passage.MaxY, reader.ReadF32());
+				}
+			}
 			ENGINE_TRY_ASSIGN(const uint32_t agents, reader.ReadU32());
 			ENGINE_TRY(CheckCount(agents, MaxNavAgentTypes, "agent types"));
 			mesh.Agents.reserve(agents);
 			for (uint32_t index = 0; index < agents; ++index)
 			{
 				ENGINE_TRY_ASSIGN(NavMeshAgent agent,
-					WithContext(version == NavMeshSourceVersion1 ? ReadVersion1Agent(reader) : ReadAgent(reader), std::format("reading agent {}", index)));
+					WithContext(version == NavMeshSourceVersion1 ? ReadVersion1Agent(reader) : ReadAgent(reader, passages), std::format("reading agent {}", index)));
 				mesh.Agents.push_back(std::move(agent));
 			}
 			if (!reader.IsAtEnd())
@@ -708,6 +808,7 @@ namespace Engine {
 		}
 		if (mesh.Links.size() > MaxNavMeshLinks)
 			return MakeError(ErrorCode::Validation, "the mesh has {} links; a mesh has at most {}", mesh.Links.size(), MaxNavMeshLinks);
+		ENGINE_TRY(Utils::ValidatePassages(mesh));
 		for (size_t index = 0; index < mesh.Links.size(); ++index)
 		{
 			const std::string& kind = mesh.Links[index].Kind;
@@ -759,9 +860,9 @@ namespace Engine {
 				return MakeError(ErrorCode::Parse, "not a navigation mesh source: the file does not start with \"ENAV\"");
 		}
 		ENGINE_TRY_ASSIGN(const uint32_t version, reader.ReadU32());
-		if (version != Utils::NavMeshSourceVersion1 && version != NavMeshData::FormatVersion)
+		if (version < Utils::NavMeshSourceVersion1 || version > NavMeshData::FormatVersion)
 		{
-			return MakeError(ErrorCode::UnsupportedVersion, "navigation mesh source version {}; this build reads versions {} and {}", version, Utils::NavMeshSourceVersion1,
+			return MakeError(ErrorCode::UnsupportedVersion, "navigation mesh source version {}; this build reads versions {} to {}", version, Utils::NavMeshSourceVersion1,
 				NavMeshData::FormatVersion);
 		}
 		return Utils::ReadPayload(source.subspan(Utils::NavMeshSourceHeaderBytes), version);

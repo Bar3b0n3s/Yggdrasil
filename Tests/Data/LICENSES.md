@@ -208,6 +208,14 @@ from frame to frame (M33, Docs/Decisions/0048-m33-particle-look.md decision 8); 
 | Origin | First-party: FeatureTest's `Assets/Navigation/Scenes/Navigation.navmesh` copied verbatim from main `beffde51` (engine 0.9.0), the version 1 mesh `navigation.bake` wrote for `Navigation.scene` (its arena, agent types Small and Large, 0.25 m cells). Recorded data, frozen on purpose: no generator reproduces it, since the bake writes version 2 from M51 on. "NavigationWorld: a version 1 mesh answers every query as engine 0.9.0 does" reads it and compares the digest of its queries with the one recorded on that base (`Docs/Decisions/0070-m51-tiled-navigation.md` decision 3F) |
 | License | First-party: the same terms as the repository's code; no third-party rights |
 
+## Recorded navigation meshes of format 2 and their scenes (`Navigation/*V2.*`)
+
+| | |
+|---|---|
+| Files | `Tests/Data/Navigation/NavigationV2.scene` (8,699 bytes, SHA-256 `805b6089200f4ca7df453d62fbd17163d96fbfdc1690c0706b3f8937fc18cc26`), `Tests/Data/Navigation/NavigationV2.navmesh` (6,863 bytes, SHA-256 `519925a9a4e1849238bd9a1906ed8d077671c06ee5a9162005511317d3185610`), `Tests/Data/Navigation/NavigationLinksV2.scene` (6,631 bytes, SHA-256 `017961391386ddc15e8d37f4fb9615e608fc737151584eb050fe604b1ee0c1a2`), `Tests/Data/Navigation/NavigationLinksV2.navmesh` (11,099 bytes, SHA-256 `5990096f770f8faa5db04b5a3101340136306d1fa9ced122178a9416ddcad8e4`) |
+| Origin | First-party: FeatureTest's `Assets/Scenes/Navigation.scene` and `NavigationLinks.scene` and the version 2 meshes `navigation.bake` wrote for them (`Assets/Navigation/Scenes/*.navmesh`), copied verbatim from main `43942c65` (engine 0.14.0, the last tree before M73's format 3): the arena's NotWalkable and Cost boxes, and the ridge's HeightBands box and NavLinks. Recorded data, frozen on purpose: no generator reproduces them, since the bake writes version 3 from M73 on. "NavMeshBuilder: a scene without passages bakes the polygons, areas, detail and links it baked before" bakes each scene again and compares its mesh with the recorded one (`Docs/Decisions/0097-m73-doors-that-change-paths.md` decision 3C) |
+| License | First-party: the same terms as the repository's code; no third-party rights |
+
 ## OpenType font fixture (`Assets/Fonts/Inter-Regular.otf`)
 
 | | |

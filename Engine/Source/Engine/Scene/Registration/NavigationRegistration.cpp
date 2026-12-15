@@ -10,6 +10,7 @@
 #include "Engine/Scene/Components/NavAgentComponent.h"
 #include "Engine/Scene/Components/NavLinkComponent.h"
 #include "Engine/Scene/Components/NavObstacleComponent.h"
+#include "Engine/Scene/Components/NavPassageComponent.h"
 
 #include <format>
 #include <set>
@@ -23,7 +24,9 @@
 // links. These three are the editor's bake's input, so none is script-visible: scripts reach the baked mesh through the
 // Navigation namespace's queries, which name each link a path crosses. After them (M62,
 // Docs/Decisions/0083-m62-wildlife-crowds.md decision 3A), the run-time NavAgent and NavObstacle, never the bake's input, are
-// the category's script-visible components: the crowd the NavigationAgents phase moves and the shapes it avoids.
+// the category's script-visible components: the crowd the NavigationAgents phase moves and the shapes it avoids. After them
+// (M73, Docs/Decisions/0097-m73-doors-that-change-paths.md decision 3A), the NavPassage doorways a bake marks and scripts
+// switch at run time.
 
 namespace Engine {
 
@@ -94,6 +97,19 @@ namespace Engine {
 		{
 			if (agent.AgentType.size() > MaxNavAgentNameLength)
 				agent.AgentType.clear();
+		}
+
+		// M73: a Key of at most MaxNavPassageKeyLength bytes (empty: no key passes the passage closed).
+		static void ValidateNavPassage(const NavPassageComponent& passage, ValidationContext& context)
+		{
+			if (passage.Key.size() > MaxNavPassageKeyLength)
+				context.Error("Key", std::format("must have at most {} bytes, not {}", MaxNavPassageKeyLength, passage.Key.size()));
+		}
+
+		static void MakeNavPassageValid(NavPassageComponent& passage, Random& /*random*/)
+		{
+			if (passage.Key.size() > MaxNavPassageKeyLength)
+				passage.Key.clear();
 		}
 
 		static void MakeNavigationValid(NavigationComponent& navigation, Random& /*random*/)
@@ -242,6 +258,32 @@ namespace Engine {
 			.Field("HalfExtents", &NavObstacleComponent::HalfExtents,
 				"Half the box's size along the entity's axes, in metres; the entity's scale applies and its rotation's yaw turns it.",
 				{ .Min = 0.01, .Max = 1000.0, .Unit = "m" });
+
+		// M73 (Docs/Decisions/0097-m73-doors-that-change-paths.md decision 3A): the passages, after NavObstacle. HalfExtents and
+		// Cost are the bake's input, hidden from scripts (a write would change nothing until a rebake).
+		RegisterComponent<NavPassageComponent>(registry, "NavPassage",
+			"A doorway, gate or bridge the next bake marks in the navigation mesh, which scripts open and close at run time: a closed passage "
+			"is a wall to paths and the crowd, except for the queries and agents that hold its Key.")
+			.Category("Navigation")
+			.Version(1)
+			.Requires<TransformComponent>()
+			.Field("HalfExtents", &NavPassageComponent::HalfExtents,
+				"Half the passage's box along the entity's axes, in metres, which the next bake marks; the entity's scale applies and its "
+				"rotation's yaw turns it. Reach below the doorway's floor and across its threshold.",
+				{ .Min = 0.01, .Max = 10000.0, .Unit = "m", .Scriptable = false })
+			.Field("Cost", &NavPassageComponent::Cost, "How many times its length a path through the passage costs, from the next bake.",
+				{ .Min = 1.0, .Max = static_cast<double>(MaxNavAreaCost), .Scriptable = false })
+			.Field("Open", &NavPassageComponent::Open,
+				"Whether paths and Engine agents pass; a closed passage is a wall but to the queries and agents that hold its Key, from the "
+				"next NavigationAgents phase.")
+			.Field("Key", &NavPassageComponent::Key,
+				"The key that passes the passage while it is closed (NavAccess.Keys, a query's Keys), at most 32 bytes; empty: none passes it "
+				"closed (a jammed lock).")
+			.Field("ClosedByObstacles", &NavPassageComponent::ClosedByObstacles,
+				"Whether a Box NavObstacle covering the passage's baked box also closes it (a handcart in a lane); a Cylinder (a walker) never "
+				"does.")
+			.Validate(&Utils::ValidateNavPassage)
+			.Generate(&Utils::MakeNavPassageValid);
 	}
 
 }

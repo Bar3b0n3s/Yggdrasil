@@ -9,6 +9,7 @@
 #include "Engine/Scene/Components/NavAgentComponent.h"
 #include "Engine/Scene/Components/NavLinkComponent.h"
 #include "Engine/Scene/Components/NavObstacleComponent.h"
+#include "Engine/Scene/Components/NavPassageComponent.h"
 #include "Engine/Scene/Components/NavigationComponent.h"
 #include "Engine/Scene/Components/RigidBodyComponent.h"
 #include "Engine/Scene/Entity.h"
@@ -27,7 +28,7 @@
 #include <vector>
 
 // The navigation checks of a scene (NavigationValidation.h; Docs/Decisions/0045-m30-navigation.md decision 9,
-// Docs/Decisions/0070-m51-tiled-navigation.md decisions 3C and 3I).
+// Docs/Decisions/0070-m51-tiled-navigation.md decisions 3C and 3I, Docs/Decisions/0097-m73-doors-that-change-paths.md decision 3H).
 
 namespace Engine {
 
@@ -218,6 +219,85 @@ namespace Engine {
 			}
 		}
 
+		// M73 (Docs/Decisions/0097-m73-doors-that-change-paths.md decision 3H): NAV_PASSAGE_EMPTY for each NavPassage of `scene`
+		// that the bake reads (effectively enabled in `read`'s scene) whose entity `mesh` holds no polygon or link of, on its entity,
+		// then for those of each island `read` placed, on its anchor (see FindNavigationSceneIssues).
+		static void AppendNavPassageIssues(const Scene& scene, const NavigationBakeScene* read, const NavMeshData& mesh, std::vector<NavigationSceneIssue>& issues)
+		{
+			// The entities of the passage table's entries some polygon or link names, sorted once and searched per passage.
+			std::vector<uint8_t> marked(mesh.Passages.size(), 0);
+			for (const NavMeshAgent& agent : mesh.Agents)
+			{
+				for (const NavMeshTile& tile : agent.Tiles)
+				{
+					for (const uint16_t passage : tile.PolygonPassages)
+					{
+						if (passage != 0)
+							marked[passage - 1U] = 1;
+					}
+					for (const NavMeshTileLink& link : tile.Links)
+					{
+						if (link.Passage != 0)
+							marked[link.Passage - 1U] = 1;
+					}
+				}
+			}
+			std::vector<uint64_t> held;
+			for (size_t index = 0; index < mesh.Passages.size(); ++index)
+			{
+				if (marked[index] != 0)
+					held.push_back(mesh.Passages[index].Entity.GetValue());
+			}
+			std::sort(held.begin(), held.end());
+			const auto isHeld = [&held](UUID id)
+			{
+				return std::binary_search(held.begin(), held.end(), id.GetValue());
+			};
+			const auto makeIssue = [&scene](std::string subject) -> NavigationSceneIssue
+			{
+				NavigationSceneIssue issue;
+				issue.Code = std::string(NavPassageEmptyCode);
+				issue.Severity = DiagnosticSeverity::Warning;
+				issue.Component = "NavPassage";
+				issue.Field = "HalfExtents";
+				issue.Message = std::format("the navigation mesh of scene '{}' holds no polygon or link of {} for any agent type, so opening and closing it "
+											"changes nothing",
+					scene.GetName(), subject);
+				issue.Hint = "Make the passage's box reach below the doorway's floor and across its threshold, widen a doorway narrower than twice "
+							 "an agent type's Radius, then bake again (navigation.bake).";
+				return issue;
+			};
+			const Scene& checked = read != nullptr ? read->GetScene() : scene;
+			scene.ForEachCanonical([&scene, &checked, &isHeld, &makeIssue, &issues](ConstEntity entity)
+			{
+				const ConstEntity asBaked = &checked == &scene ? entity : checked.FindEntityByID(entity.GetUUID());
+				if (!asBaked.IsValid() || !asBaked.IsActive() || !asBaked.HasComponent<NavPassageComponent>() || isHeld(entity.GetUUID()))
+					return;
+				NavigationSceneIssue issue = makeIssue(std::format("the NavPassage of '{}'", scene.GetEntityPath(entity)));
+				issue.Entity = entity.GetUUID();
+				issues.push_back(std::move(issue));
+			});
+			if (read == nullptr)
+				return;
+			const Scene& copy = read->GetScene();
+			for (const NavBakeIsland& island : read->GetIslands())
+			{
+				const std::string anchorPath = scene.GetEntityPath(scene.FindEntityByID(island.Anchor));
+				for (const UUID id : island.Entities)
+				{
+					const ConstEntity entity = copy.FindEntityByID(id);
+					if (!entity.IsActive() || !entity.HasComponent<NavPassageComponent>() || isHeld(id))
+						continue;
+					NavigationSceneIssue issue = makeIssue(
+						std::format("the NavPassage of '{}' in the island '{}' of '{}'", GetIslandEntityPath(copy, island, entity), island.Path, anchorPath));
+					issue.Entity = island.Anchor;
+					issue.Component = "SubScene";
+					issue.Field = "Scene";
+					issues.push_back(std::move(issue));
+				}
+			}
+		}
+
 		// M62 (Docs/Decisions/0083-m62-wildlife-crowds.md decision 3G): NAV_AGENT_INVALID for each NavAgent of an effectively
 		// enabled entity, in canonical order (see FindNavigationSceneIssues), against `settings` (the Navigation component the
 		// bake reads; null without one) or, for an island, `islandWorlds`.
@@ -352,6 +432,7 @@ namespace Engine {
 			if (layers == nullptr)
 			{
 				Utils::AppendNavLinkIssues(scene, placed, settings, nullptr, issues);
+				Utils::AppendNavPassageIssues(scene, placed, *mesh, issues);
 				return;
 			}
 
@@ -370,6 +451,8 @@ namespace Engine {
 						scene.GetName())));
 			}
 			Utils::AppendNavLinkIssues(scene, placed, settings, issues.empty() ? mesh.get() : nullptr, issues);
+			// M73: the passages, whether or not the mesh is stale.
+			Utils::AppendNavPassageIssues(scene, placed, *mesh, issues);
 		}
 
 	}

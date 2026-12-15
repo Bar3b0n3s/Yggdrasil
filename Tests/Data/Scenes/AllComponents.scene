@@ -47,6 +47,7 @@
 		"VolumetricFog": 1,
 		"NavAgent": 1,
 		"NavObstacle": 1,
+		"NavPassage": 1,
 		"Water": 1,
 		"Buoyancy": 1,
 		"Decal": 1,
@@ -1103,6 +1104,27 @@
 					"Anisotropy": 0.5,
 					"SunIntensity": 2,
 					"LightIntensity": 3
+				}
+			}
+		},
+		{
+			"ID": "2b00000000000064",
+			"Name": "Doorway",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [4, 0, 2],
+					"Rotation": [0, 0.7071068, 0, 0.7071068],
+					"Scale": [1, 1, 1]
+				},
+				"NavPassage": {
+					"HalfExtents": [0.6, 1.5, 0.8],
+					"Cost": 2,
+					"Open": false,
+					"Key": "Inn",
+					"ClosedByObstacles": true
 				}
 			}
 		}

@@ -1,0 +1,10 @@
+{
+	"Format": "AssetMeta",
+	"Version": 1,
+	"Handle": "ac95368ba0922b0e",
+	"Type": "NavMesh",
+	"Importer": "NavMesh",
+	"ImporterVersion": 1,
+	"Settings": null,
+	"SubAssets": []
+}

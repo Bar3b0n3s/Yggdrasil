@@ -950,6 +950,11 @@
 			]
 		},
 		{
+			"File": "NavigationPassages.jsonl",
+			"IdSeed": 7001,
+			"Renderer": "none"
+		},
+		{
 			"File": "Suites.jsonl",
 			"IdSeed": 1515,
 			"Renderer": "none"
