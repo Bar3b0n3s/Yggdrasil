@@ -1559,6 +1559,12 @@ class PerfTests(unittest.TestCase):
         self.assertTrue(listener["AudioListener"]["Primary"])
         self.assertEqual(listener["Script"]["Scripts"][0]["Script"], Perf.AUDIO_TOWN_WALKER)
         self.assertIn("Audio.GetAudibility", Perf.AUDIO_TOWN_WALKER_SOURCE)
+        # The calls themselves are timed in the walker (the lead's approval, M71's precedent: decision 3M's method).
+        self.assertIn("local started = Time.GetRealTime()", Perf.AUDIO_TOWN_WALKER_SOURCE)
+        self.assertIn("self.CallSeconds += Time.GetRealTime() - started", Perf.AUDIO_TOWN_WALKER_SOURCE)
+        # Each chunk's read returns one table (script.eval's value an object): the code is sent as it is.
+        read_return = "return { Seconds = walker.CallSeconds, Calls = walker.Calls }"
+        self.assertTrue(Perf.AUDIO_TOWN_READ_CODE.endswith(read_return), Perf.AUDIO_TOWN_READ_CODE)
         for values in components.values():
             if "AudioSource" in values:
                 self.assertEqual(values["AudioSource"]["Clip"], Perf.AUDIO_CLIP)
@@ -1574,16 +1580,25 @@ class PerfTests(unittest.TestCase):
 
     def test_the_audio_town_metrics_are_the_frame_zones_and_the_queries_cost_with_the_switch_restored(self) -> None:
         class TownEditor:
-            def __init__(self, trace: Path) -> None:
+            def __init__(self, trace: Path, missed_tick: bool = False) -> None:
                 self.trace = trace
+                self.missed_tick = missed_tick
                 self.calls: list[tuple[str, dict[str, Any]]] = []
+                self.queries: list[int] = []
+                self.steps: list[int] = []
 
             def call(self, method: str, params: dict[str, Any], timeout: float) -> dict[str, Any]:
                 self.calls.append((method, params))
                 if method == "profiler.capture":
                     return {"path": str(self.trace)}
                 if method == "play.step":
+                    self.steps.append(params["ticks"])
                     return {"ticks": params["ticks"]}
+                if method == "script.eval" and params["code"] == Perf.AUDIO_TOWN_READ_CODE:
+                    calls = self.steps[-1] - int(self.missed_tick) if self.queries[-1] > 0 else 0
+                    return {"value": {"Seconds": 0.00008 * calls, "Calls": calls}}
+                if method == "script.eval":
+                    self.queries.append(int(params["code"].rsplit("= ", 1)[-1]))
                 return {}
 
         with tempfile.TemporaryDirectory() as directory:
@@ -1601,17 +1616,32 @@ class PerfTests(unittest.TestCase):
             updates, queries = capture.metrics
             self.assertEqual((updates.samples, updates.median, updates.budget), (2, 0.25, 0.5))
             self.assertEqual((queries.samples, queries.budget), (Perf.SCENE_CHUNKS, 0.25))
+            # The queries' metric is the walker's call time per tick, never a play.step difference.
+            self.assertAlmostEqual(queries.median, 0.08)
             methods = [method for method, _ in editor.calls]
             self.assertEqual(methods[:9], ["script.write", "project.refreshAssets", "project.setSettings", "scene.new",
                                            "edit.batch", "scene.save", "play.start", "profiler.capture", "play.stop"])
             self.assertEqual(editor.calls[2][1], {"patch": {"Audio": {"Occlusion": {"Enabled": True}}}})
-            # The queries' chunks alternate 25 and 0 in one lockstep session; then the stop and the switch off.
+            # The queries' chunks alternate 25 and 0 in one lockstep session, each read after its step; then the stop
+            # and the switch off.
+            self.assertEqual(editor.queries, [Perf.AUDIO_TOWN_QUERIES, 0] * Perf.SCENE_CHUNKS)
             evaluations = [params["code"] for method, params in editor.calls if method == "script.eval"]
-            self.assertEqual(len(evaluations), 2 * Perf.SCENE_CHUNKS)
-            self.assertTrue(evaluations[0].endswith(f"Queries = {Perf.AUDIO_TOWN_QUERIES}"))
-            self.assertTrue(evaluations[1].endswith("Queries = 0"))
+            self.assertEqual(len(evaluations), 4 * Perf.SCENE_CHUNKS)
+            self.assertEqual(evaluations[1::2], [Perf.AUDIO_TOWN_READ_CODE] * (2 * Perf.SCENE_CHUNKS))
+            self.assertEqual(editor.steps, [Perf.WARM_UP_TICKS] + [Perf.SCENE_CHUNK_TICKS] * (2 * Perf.SCENE_CHUNKS))
             self.assertEqual(methods[-2:], ["play.stop", "project.setSettings"])
             self.assertEqual(editor.calls[-1][1], {"patch": {"Audio": {"Occlusion": {"Enabled": False}}}})
+
+            # A chunk whose timed ticks are not its tick count makes both metrics a warning, the switch off again.
+            missed_editor = TownEditor(trace, missed_tick=True)
+            missed = Perf.Capture(Console(json_mode=True), engine_client, "none")
+            missed.audio_town(missed_editor)
+            self.assertEqual(missed.metrics, [])
+            self.assertEqual(len(missed.warnings), 1)
+            self.assertIn(Perf.AUDIO_AUDIBILITY_METRIC, missed.warnings[0])
+            self.assertIn("ticks", missed.warnings[0])
+            self.assertEqual(missed_editor.calls[-1],
+                             ("project.setSettings", {"patch": {"Audio": {"Occlusion": {"Enabled": False}}}}))
 
             # A trace without the frame pass's zone: no metric, one warning, the switch off again.
             trace.write_text(json.dumps({"traceEvents": []}), encoding="utf-8")

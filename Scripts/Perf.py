@@ -204,9 +204,11 @@ along the town's street in the fixed step, the copy's Audio.Occlusion.Enabled on
   - audio/Occlusion40/updateMs (budget 0.5 ms): the AudioSystem::UpdateOcclusion zones of an AUDIO_PROFILE_FRAMES-frame
     profiler.capture of the town played in real time, one per frame (the listener side once, then every occluded
     voice's two-way cast);
-  - audio/Audibility25/tickMs (budget 0.25 ms): the town's lockstep tick with the walker's 25 Audio.GetAudibility
-    calls (Queries 25) less the median of the tick without them (Queries 0), the two sets' SCENE_CHUNKS chunks
-    interleaved in one session (cost_samples).
+  - audio/Audibility25/tickMs (budget 0.25 ms): the time per tick of the walker's 25 Audio.GetAudibility calls
+    (Queries 25), timed around the calls by the walker with Time.GetRealTime (wall clock: Perf's copy records no
+    replay), its sum read with script.eval after each of SCENE_CHUNKS chunks of SCENE_CHUNK_TICKS lockstep ticks with
+    render "None", the metric's samples the chunks' means; chunks without the calls (Queries 0) interleaved chunk by
+    chunk in one session, so the play.step difference is printed beside it as a cross-check.
 
 Then (M54, Docs/Decisions/0074-m54-terrain-for-islands.md decision 3L, its W54.4 record and the Layers8 fix; the
 "terrain" part) another --headless-game-view editor at 1920 x 1080 imports a generated 1,025 x 1,025 ridged RAW
@@ -1009,7 +1011,8 @@ AUDIO_TOWN_WALKER = "Assets/Perf/AudioTownWalker.luau"
 AUDIO_TOWN_WALKER_SOURCE = """--!strict
 -- The perf town's listener (Scripts/Perf.py's audio/Occlusion40/updateMs and audio/Audibility25/tickMs): it walks
 -- along the town's street at Speed in the fixed step, turning at Range, and, with Queries above 0, asks
--- Audio.GetAudibility of that many of the town's voices every tick, as a game's subtitles do.
+-- Audio.GetAudibility of that many of the town's voices every tick, as a game's subtitles do, adding the calls' wall
+-- time (Time.GetRealTime, Perf's measurement only: this copy records no replay) to CallSeconds, counted in Calls.
 export type AudioTownWalker = ScriptInstance & {
 	Speed: number,
 	Range: number,
@@ -1017,6 +1020,8 @@ export type AudioTownWalker = ScriptInstance & {
 	Heading: number,
 	Voices: {Entity},
 	Heard: number,
+	CallSeconds: number,
+	Calls: number,
 }
 
 local AudioTownWalker = {}
@@ -1030,6 +1035,8 @@ AudioTownWalker.Fields = {
 function AudioTownWalker.OnStart(self: AudioTownWalker)
 	self.Heading = 1
 	self.Heard = 0
+	self.CallSeconds = 0
+	self.Calls = 0
 	self.Voices = Scene.FindAllWithComponent("AudioSource")
 end
 
@@ -1046,14 +1053,26 @@ function AudioTownWalker.OnFixedUpdate(self: AudioTownWalker, dt: number)
 	end
 	transform.Translation = vector.create(x, at.y, at.z)
 	local heard = 0
-	for index = 1, math.min(self.Queries, #self.Voices) do
-		heard += Audio.GetAudibility(self.Voices[index])
+	local queries = math.min(self.Queries, #self.Voices)
+	if queries > 0 then
+		local started = Time.GetRealTime()
+		for index = 1, queries do
+			heard += Audio.GetAudibility(self.Voices[index])
+		end
+		self.CallSeconds += Time.GetRealTime() - started
+		self.Calls += 1
 	end
 	self.Heard = heard
 end
 
 return Script.Define("AudioTownWalker", AudioTownWalker)
 """
+# A chunk's start (the walker's Queries set, the calls' time and count cleared; formatted with the queries) and its end
+# (the time and count read, one table; sent as it is).
+AUDIO_TOWN_QUERIES_CODE = ('local walker = Scene.FindByName("Listener"):GetScript()\n'
+                           'walker.CallSeconds = 0\nwalker.Calls = 0\nwalker.Queries = {queries}')
+AUDIO_TOWN_READ_CODE = ('local walker = Scene.FindByName("Listener"):GetScript()\n'
+                        'return { Seconds = walker.CallSeconds, Calls = walker.Calls }')
 AUDIO_OCCLUSION_ZONE = "AudioSystem::UpdateOcclusion"
 AUDIO_OCCLUSION_METRIC = "audio/Occlusion40/updateMs"
 AUDIO_AUDIBILITY_METRIC = "audio/Audibility25/tickMs"
@@ -2578,8 +2597,10 @@ class Capture:
     def audio_town(self, client: Any) -> None:
         """audio/Occlusion40/updateMs and audio/Audibility25/tickMs (module docstring): the town with the copy's
         occlusion on, its zones in real time, then its lockstep ticks with and without the walker's queries
-        interleaved; an engine error or a trace without the zone makes them warnings, and the switch goes off again
-        whatever happens."""
+        interleaved, the queries' metric the walker's in-script call time per tick, with the play.step time per tick
+        less the chunks without them printed as a cross-check; an engine error, a trace without the zone or a chunk
+        whose timed ticks are not its tick count makes them warnings, and the switch goes off again whatever
+        happens."""
         names = f"{AUDIO_OCCLUSION_METRIC}, {AUDIO_AUDIBILITY_METRIC}"
         playing = False
         try:
@@ -2603,19 +2624,30 @@ class Capture:
             self.call(client, "play.start", {"lockstep": True})
             playing = True
             self.call(client, "play.step", {"ticks": WARM_UP_TICKS, "render": "None"}, timeout=STEP_TIMEOUT_SECONDS)
+            timed: list[float] = []
             with_queries: list[float] = []
             without: list[float] = []
             for _ in range(SCENE_CHUNKS):
-                for queries, samples in ((AUDIO_TOWN_QUERIES, with_queries), (0, without)):
-                    code = f'Scene.FindByName("Listener"):GetScript().Queries = {queries}'
+                for queries, steps in ((AUDIO_TOWN_QUERIES, with_queries), (0, without)):
+                    code = AUDIO_TOWN_QUERIES_CODE.format(queries=queries)
                     self.call(client, "script.eval", {"context": "play", "code": code})
                     started = time.perf_counter()
                     result = self.call(client, "play.step", {"ticks": SCENE_CHUNK_TICKS, "render": "None"},
                                        timeout=STEP_TIMEOUT_SECONDS)
+                    elapsed = time.perf_counter() - started
                     ticks = int(result.get("ticks", 0))
                     if ticks <= 0:
                         raise ValueError("play.step ran no tick (the session stopped)")
-                    samples.append((time.perf_counter() - started) * 1000.0 / ticks)
+                    steps.append(elapsed * 1000.0 / ticks)
+                    read = self.call(client, "script.eval", {"context": "play", "code": AUDIO_TOWN_READ_CODE})
+                    read = read.get("value")
+                    if not isinstance(read, dict):
+                        raise ValueError("the town's walker reported no call time")
+                    calls = int(read.get("Calls", -1))
+                    if calls != (ticks if queries > 0 else 0):
+                        raise ValueError(f"the walker timed its {queries} queries in {calls} of {ticks} ticks")
+                    if queries > 0:
+                        timed.append(float(read.get("Seconds", 0.0)) * 1000.0 / ticks)
         except (self.engine_client.EngineError, ValueError, KeyError) as error:
             engine_error = isinstance(error, self.engine_client.EngineError)
             detail = f"{error.method}: {error.detail}" if engine_error else str(error)
@@ -2629,8 +2661,11 @@ class Capture:
             except self.engine_client.EngineError as error:
                 self.warnings.append(f"{names}: restoring the copy failed: {error.detail}")
         self.cpu_metric(AUDIO_OCCLUSION_METRIC, updates, f"per frame of {AUDIO_TOWN_VOICES} occluded voices")
-        self.cpu_metric(AUDIO_AUDIBILITY_METRIC, cost_samples(with_queries, without),
-                        f"per tick of {AUDIO_TOWN_QUERIES} Audio.GetAudibility calls over the town's tick")
+        baseline = statistics.median(without)
+        stepped = statistics.median(with_queries) - baseline
+        self.cpu_metric(AUDIO_AUDIBILITY_METRIC, timed,
+                        f"per tick in {AUDIO_TOWN_QUERIES} Audio.GetAudibility calls (play.step cross-check: "
+                        f"{stepped:.3f} ms over the town without them, {baseline:.3f} ms)")
 
     def animation(self, client: Any) -> None:
         """animation/IkCharacters100/tickMs and animation/Characters100/tickMs, with the difference and the solving
