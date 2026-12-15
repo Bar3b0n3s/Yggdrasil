@@ -764,7 +764,7 @@ namespace Engine {
 			const TypeOps& ops = type.GetOps();
 			const FieldType kind = type.GetKind();
 			if (IsHashScalarKind(kind))
-				return AppendHashScalar(kind, ops, object, bytes);
+				return AppendHashScalar(kind, type, object, bytes);
 			switch (kind)
 			{
 				case FieldType::String:

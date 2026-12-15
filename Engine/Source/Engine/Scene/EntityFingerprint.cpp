@@ -307,12 +307,18 @@ namespace Engine {
 	Result<std::vector<uint64_t>> ComputeEntityFingerprints(const EntityFingerprintSources& sources, std::span<const UUID> entities,
 		const EntityFingerprintFilter& filter)
 	{
-		ENGINE_CORE_ASSERT(sources.RuntimeScene != nullptr, "ComputeEntityFingerprints needs a scene");
 		if (entities.size() > MaxFingerprintEntities)
 		{
 			return std::unexpected(Error(ErrorCode::InvalidArgument,
 				std::format("{} entities requested; at most {} are fingerprinted in one call", entities.size(), MaxFingerprintEntities)));
 		}
+		return ComputeEntityFingerprintTable(sources, entities, filter);
+	}
+
+	Result<std::vector<uint64_t>> ComputeEntityFingerprintTable(const EntityFingerprintSources& sources, std::span<const UUID> entities,
+		const EntityFingerprintFilter& filter)
+	{
+		ENGINE_CORE_ASSERT(sources.RuntimeScene != nullptr, "ComputeEntityFingerprints needs a scene");
 		const Scene& scene = *sources.RuntimeScene;
 		const Utils::FingerprintPools pools = Utils::GetFingerprintPools(scene.GetRegistry());
 		std::vector<Utils::FingerprintComponentPool> components;

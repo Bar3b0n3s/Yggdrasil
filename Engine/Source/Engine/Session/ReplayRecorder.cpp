@@ -1,6 +1,7 @@
 #include "EnginePCH.h"
 #include "Engine/Session/ReplayRecorder.h"
 
+#include "Engine/Core/Log.h"
 #include "Engine/Session/PlayInputEventCodec.h"
 #include "Engine/Session/PlaySession.h"
 #include "Engine/Session/ReplayFingerprint.h"
@@ -19,6 +20,23 @@ namespace Engine {
 		uint64_t NextTick = 0;
 		ReplayDocument Document{};
 		std::string InvalidReason{};
+		// M71 (decision 3E): the exact chain's writer (Divergence Exact).
+		ReplayDivergenceDeltaWriter Chain{};
+
+		// The blob of `session`'s divergence table in the recording's form, continuing `chain` (Exact), or nullopt when the
+		// table cannot be taken.
+		std::optional<std::vector<std::byte>> TakeDivergence(const PlaySession& session, ReplayDivergenceDeltaWriter& chain) const
+		{
+			Result<ReplayDivergenceTable> table = session.ComputeDivergenceTable();
+			if (!table)
+			{
+				ENGINE_CORE_WARN("The recording's divergence table at tick {} cannot be taken, so it holds none there: {}", session.GetTick(), table.error());
+				return std::nullopt;
+			}
+			if (Document.Divergence == ReplayDivergenceMode::Exact)
+				return chain.Append(*table);
+			return EncodeReplayDivergenceSketch(*table);
+		}
 	};
 
 	ReplayRecorder::ReplayRecorder()
@@ -27,12 +45,16 @@ namespace Engine {
 	}
 	ReplayRecorder::~ReplayRecorder() = default;
 
-	Status ReplayRecorder::Begin(const ReplayHeader& header, const PlaySession& session)
+	Status ReplayRecorder::Begin(const ReplayHeader& header, const PlaySession& session, ReplayDivergenceMode divergence)
 	{
 		if (m_State->Recording || session.GetTick() != 0)
 			return MakeError(ErrorCode::InvalidState, "recording requires an idle recorder and a session at tick zero");
 		ReplayDocument document;
 		document.Header = header;
+		// M71 (decision 3G): what the session presents to its scripts, which every playback presents in turn; never Build.
+		const ScriptGameVersion game = session.GetGameVersion();
+		document.Header.Game = ReplayGameVersion{ .Version = game.Version, .Label = game.Label, .Development = game.Development, .EngineVersion = game.EngineVersion };
+		document.Divergence = divergence;
 		document.FinalStateHash = "0000000000000000";
 		ENGINE_TRY(ValidateReplayDocument(document));
 		const Json parameters = header.Parameters.IsNull() ? Json::object() : header.Parameters.Get();
@@ -78,7 +100,7 @@ namespace Engine {
 		const uint64_t tick = session.GetTick();
 		if (!m_State->Recording || !m_State->InvalidReason.empty() || tick != m_State->NextTick || tick == 0 || tick % ReplayCheckpointInterval != 0)
 			return;
-		m_State->Document.Checkpoints.push_back({ .Tick = tick, .StateHash = UUID(session.ComputeStateHash()).ToString() });
+		m_State->Document.Checkpoints.push_back({ .Tick = tick, .StateHash = UUID(session.ComputeStateHash()).ToString(), .Divergence = m_State->TakeDivergence(session, m_State->Chain) });
 	}
 
 	void ReplayRecorder::Invalidate(std::string_view reason)
@@ -104,6 +126,9 @@ namespace Engine {
 		candidate.Expect.assign(expectations.begin(), expectations.end());
 		candidate.FinalTick = session.GetTick();
 		candidate.FinalStateHash = UUID(session.ComputeStateHash()).ToString();
+		// A copy of the chain: a Finish refused for its expectations keeps the recording, and a corrected one takes it again.
+		ReplayDivergenceDeltaWriter chain = m_State->Chain;
+		candidate.FinalDivergence = m_State->TakeDivergence(session, chain);
 		const auto valid = ValidateReplayDocument(candidate);
 		if (!valid)
 			return std::unexpected(Error(ErrorCode::InvalidArgument, valid.error().GetMessageText()).WithLocation(valid.error().GetLocation()));

@@ -108,6 +108,11 @@ namespace Engine {
 	[[nodiscard]] Result<std::vector<uint64_t>> ComputeEntityFingerprints(const EntityFingerprintSources& sources, std::span<const UUID> entities,
 		const EntityFingerprintFilter& filter);
 
+	// M71 (decision 3E): ComputeEntityFingerprints without the MaxFingerprintEntities cap, for a replay's divergence table
+	// (PlaySession::ComputeDivergenceTable), which fingerprints every entity of the scene. Errors: as ComputeEntityFingerprints'
+	// but the cap.
+	[[nodiscard]] Result<std::vector<uint64_t>> ComputeEntityFingerprintTable(const EntityFingerprintSources& sources, std::span<const UUID> entities,
+		const EntityFingerprintFilter& filter);
 	// `fingerprint` as 16 lowercase hex digits (as Test.GetStateHash shows the world hash).
 	[[nodiscard]] std::string FormatEntityFingerprint(uint64_t fingerprint);
 

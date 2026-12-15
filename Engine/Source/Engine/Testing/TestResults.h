@@ -156,6 +156,9 @@ namespace Engine {
 		// ADR 0038 (friction F20): a serialized TestRecordingReplaced when the replay was written over an existing file, read
 		// before it was replaced; null for a new file.
 		VariantValue Replaced{};
+		// M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decision 3E): the written replay's divergence
+		// form, "Sketch" or "Exact" (test.run's recordDivergence).
+		std::string Divergence{};
 	};
 
 	struct TestRunResult

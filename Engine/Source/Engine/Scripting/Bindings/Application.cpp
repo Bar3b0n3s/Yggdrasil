@@ -339,12 +339,17 @@ namespace Engine {
 					"recording, replay and test sessions included, so never base gameplay on it.",
 					read)
 				.Function("GetPlatform", &Utils::ApplicationPlatform, "() -> string", "Returns the host platform name.", read)
-				.Function("GetVersion", &Utils::ApplicationVersion, "() -> string", "Returns the running engine version.", read)
+				.Function("GetVersion", &Utils::ApplicationVersion, "() -> string",
+					"Returns the running engine version; in a replay's playback (format 6) the engine version its recording presented, "
+					"which GetGameVersion().EngineVersion always equals.",
+					read)
 				.Function("GetGameVersion", &Utils::ApplicationGameVersion, "() -> GameVersion",
 					"Returns the game's version: the project's Export.Version in the editor (Development true, Label \"\"), what the export "
 					"stamped in an exported game (its label, Development false), with the engine version and the running binary's build "
 					"id. A pure read in every phase. It is never in the state hash; Build changes with every commit, so never keep it in "
-					"hashed state. Show the version through UiText:SetPresentationText (a UiText's Text is hashed).",
+					"hashed state. Show the version through UiText:SetPresentationText (a UiText's Text is hashed). A replay (format 6) "
+					"pins Version, Label, Development and EngineVersion to its recording's in every playback, never Build, so saving the "
+					"version is safe: the replay verifies after an Export.Version bump and in every export.",
 					read)
 				.Function("GetWindowSize", &Utils::ApplicationWindow, "() -> vector", "Returns the size of the session's view in view coordinates as vector(width, height, 0): the game view's image in ordinary play, the project's Window.Width x Window.Height in lockstep, recording, replay and test sessions.", read)
 				.Function("GetStats", &Utils::ApplicationStats, "() -> PerformanceStats",

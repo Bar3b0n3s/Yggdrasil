@@ -546,6 +546,9 @@ namespace Engine {
 			replay->Checkpoints = document.Checkpoints;
 			replay->FinalTick = document.FinalTick;
 			replay->FinalStateHash = document.FinalStateHash;
+			// M71 (decision 3E): the divergence record, so a failed playback names what diverged.
+			replay->Divergence = document.Divergence;
+			replay->FinalDivergence = document.FinalDivergence;
 			for (size_t i = 0; i < document.Expect.size(); ++i)
 			{
 				const auto& source = document.Expect[i];
@@ -638,6 +641,8 @@ namespace Engine {
 		spec.ScriptSchemas = Schemas;
 		spec.Native = Native;
 		spec.Project = std::move(project);
+		// M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decision 3G): a replay's recorded game version.
+		spec.GameVersion = options.GameVersion;
 		spec.Serial = NextSerial++;
 		spec.Seed = options.Seed.value_or(PlaySession::ComputeSessionSeed(spec.Project.Simulation.Seed, sceneSeed));
 		spec.Parameters = options.Parameters;
@@ -753,6 +758,8 @@ namespace Engine {
 		// M38 (Docs/Decisions/0055-m38-runtime-locale.md decision 5): the header's start locale, or the project's for a header
 		// without one; never --locale.
 		options.Locale = header.Locale.value_or(project.Localization.Locale);
+		// M71 (decision 3G): the header's game version, or the Runtime's for a header without one.
+		options.GameVersion = header.Game;
 		ResetTestCursor();
 		return PrepareSession(header.Scene.Handle, std::move(project), options, true, nullptr, nullptr, false, false, true);
 	}
@@ -1178,6 +1185,8 @@ namespace Engine {
 				options.Paused = true;
 				// M38 (decision 5): the header's start locale, or the project's for a header without one.
 				options.Locale = header.Locale.value_or(m_State->Project.Localization.Locale);
+				// M71 (decision 3G): the header's game version, or the Runtime's for a header without one.
+				options.GameVersion = header.Game;
 				return m_State->Restart(header, options, true);
 			};
 			server.ScenePath = m_Assets->GetReferencePath(manifest.StartScene);

@@ -1322,7 +1322,7 @@ Reads a replay back: its header, its input events a page at a time in play.step'
 |---|---|---|
 | `path` | `String` | Canonical project-relative path. |
 | `formatVersion` | `UInt32` | The file's own format version, before migration. |
-| `header` | `Variant` | The header as the file writes it: Scene {Handle, Path}, Parameters, Seed, FixedHz, EngineVersion, Config and (version 5) Locale, the locale the recording started in (null for a replay migrated from version 1 to 4, which plays in the project's). |
+| `header` | `Variant` | The header as the file writes it: Scene {Handle, Path}, Parameters, Seed, FixedHz, EngineVersion, Config, (version 5) Locale, the locale the recording started in (null for a replay migrated from version 1 to 4, which plays in the project's), and (version 6) Game {Version, Label, Development, EngineVersion}, the game's version every playback presents to its scripts (null for a replay migrated from version 1 to 5). |
 | `finalTick` | `UInt32` | Completed ticks the replay runs. |
 | `finalStateHash` | `String` | The recorded state hash at finalTick. |
 | `eventCount` | `UInt32` | Every input event of the replay. |
@@ -1331,6 +1331,7 @@ Reads a replay back: its header, its input events a page at a time in play.step'
 | `expect` | `Array<InputRecordExpectation>` | The replay's expectations, in the form input.record's and test.run's expect take. |
 | `checkpoints` | `Array<InputReadReplayCheckpoint>` | The replay's state-hash checkpoints. |
 | `hasFingerprint` | `Bool` | The replay carries a start fingerprint, so a failed replay names what changed since its recording. |
+| `divergence` | `Variant` | The form of the replay's divergence record, Sketch or Exact, which names what diverged when its state hash differs; null for a replay migrated from version 1 to 5. |
 
 Example: Read the first page of a replay.
 
@@ -1356,6 +1357,7 @@ Starts a tick-zero recording or saves its validated applied inputs, expectations
 | `path` | `String` |  | `""` | Stop only, required: confined replay destination (Runtime relative paths are below user://Replays). |
 | `expect` | `Array<InputRecordExpectation>` |  | `[]` | Stop only: ordered expectations, compiled before consuming the recording. |
 | `locale` | `String` |  | `""` | Start only: the locale the recording starts in, such as de or ar ("" the empty locale), which its header records and every replay of it starts in; absent: the project's Localization.Locale in the editor, the launch locale (--locale) in the Runtime. |
+| `divergence` | `ReplayDivergence` |  | `"Sketch"` | Start only: the form of the replay's divergence record, which names the entities that diverged when a replay's state hash differs: Sketch (the default, 1,217 bytes a checkpoint, about a dozen entities named) or Exact (delta tables, about 9 bytes a changed entity a checkpoint, every differing entity named). |
 
 | Result | Type | Description |
 |---|---|---|
@@ -1412,6 +1414,11 @@ Replays recorded inputs in a fresh session; verification failures retain every e
 | `checkpointsFailed` | `UInt32` | The checkpoints whose hash differed: with continuePastCheckpoint every one, without it 1 when the first that differed stopped playback; 0 when none differed. |
 | `firstFailedCheckpointTick` | `UInt32` | The tick of the first checkpoint whose hash differed (without continuePastCheckpoint the one where playback stopped, finalTick); 0 when none differed. |
 | `changes` | `Array<String>` | When a hash differed in a playback with the replay's input: what changed since the recording, by the replay's start fingerprint (an entity, a component of an entity, a script, a material or another referenced asset), one line each; empty for a replay recorded without a fingerprint. |
+| `diverged` | `Array<InputReplayDivergedEntity>` | When a hash differed in a playback with the replay's input of a replay with a divergence record (format 6): the entities whose state differs from the recording's at divergedTick, by its sketch or exact tables, in the playback's scene order (removed ones after, by id), at most 64; the first is the one the error names. |
+| `divergedCount` | `UInt32` | Every entity the divergence record names, listed or not. |
+| `divergedComplete` | `Bool` | diverged names every differing entity (always for a replay recorded with divergence Exact; a sketch names about a dozen); false when no divergence record was compared. |
+| `divergedWorld` | `Array<String>` | The world-level parts that differ at divergedTick (Random, Ids, Structure, Native, Ui, SaveData, WorldPause, Locale). |
+| `divergedTick` | `UInt32` | The tick the divergence was taken at: the failing checkpoint's, the first one continuePastCheckpoint went past, or the final tick; 0 when none was compared. |
 | `expect` | `Array<InputReplayExpectationResult>` | Every expectation outcome in authored order. |
 
 Example: Verify a replay.
@@ -3504,6 +3511,7 @@ Runs configured tests and returns every outcome (counts, failedCases and the cas
 | `coverage` | `Bool` |  | `false` | Return coverage.counters in the result; without it they are left out unless the project sets Testing.CoverageGates. The JSON report at jsonPath always holds them. |
 | `expect` | `Array<InputRecordExpectation>` |  | `[]` | With record only: expectations ({tick, luau}, as input.record's stop takes them) written into the recorded replay; each must hold when the recording is verified with its input, before anything is written. |
 | `locale` | `String` |  | `""` | The locale, such as de or ar, every selected suite whose Testing.Suites entry names no Locale starts in; absent: the project's Localization.Locale. Replays start in their headers' locales. |
+| `recordDivergence` | `ReplayDivergence` |  | `"Sketch"` | With record only: the form of the recorded replay's divergence record, which names the entities that diverged when a replay's state hash differs: Sketch (the default, 1,217 bytes a checkpoint, about a dozen entities named) or Exact (delta tables, every differing entity named). |
 
 | Result | Type | Description |
 |---|---|---|

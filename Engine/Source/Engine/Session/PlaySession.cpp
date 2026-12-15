@@ -175,6 +175,20 @@ namespace Engine {
 				return MakeSpecificationError("Project.Export.Version",
 					std::format("the game's version must be three decimal parts of at most 65535 without signs or leading zeros (got '{}')", version));
 			}
+			// M71 (decision 3G): a replay's pinned game version, as its header's reader checks it.
+			if (specification.GameVersion.has_value())
+			{
+				if (!ParseVersionTriple(specification.GameVersion->Version).has_value())
+				{
+					return MakeSpecificationError("GameVersion.Version",
+						std::format("the game's version must be three decimal parts of at most 65535 without signs or leading zeros (got '{}')", specification.GameVersion->Version));
+				}
+				if (!IsBuildLabel(specification.GameVersion->Label))
+				{
+					return MakeSpecificationError("GameVersion.Label",
+						std::format("a build label is empty or 1 to {} ASCII letters, digits, '-' and '.' (got '{}')", MaxBuildLabelBytes, specification.GameVersion->Label));
+				}
+			}
 			if (specification.ViewWidth < 1 || specification.ViewHeight < 1)
 			{
 				return MakeSpecificationError("ViewWidth, ViewHeight",
@@ -639,6 +653,8 @@ namespace Engine {
 		// the state hash carries the locale while it differs from the start locale.
 		std::string Locale{};
 		std::string StartLocale{};
+		// M71 (decision 3G): the game's version a replay's session presents (PlaySessionSpecification::GameVersion).
+		std::optional<ReplayGameVersion> PinnedGameVersion{};
 
 		[[nodiscard]] Scene& GetScene() override { return *RuntimeScene; }
 		[[nodiscard]] const TypeRegistry& GetTypes() const override { return *Registry; }
@@ -666,6 +682,16 @@ namespace Engine {
 			// version; the host's Label, Development and Build stay.
 			environment.Game.SetVersion(Project.Export.Version);
 			environment.Game.EngineVersion = environment.Version;
+			// A replay's session presents its recording's version, and Application.GetVersion its engine version (the lead's
+			// decision: the two never disagree); the host's Build stays, since it is never pinned.
+			if (PinnedGameVersion.has_value())
+			{
+				environment.Game.SetVersion(PinnedGameVersion->Version);
+				environment.Game.Label = PinnedGameVersion->Label;
+				environment.Game.Development = PinnedGameVersion->Development;
+				environment.Game.EngineVersion = PinnedGameVersion->EngineVersion;
+				environment.Version = PinnedGameVersion->EngineVersion;
+			}
 			return environment;
 		}
 		[[nodiscard]] uint64_t GetSceneGeneration() const override { return SceneGeneration; }
@@ -2224,6 +2250,7 @@ namespace Engine {
 		state.Parameters = specification.Parameters.IsNull() ? Json::object() : specification.Parameters.Get();
 		state.Locale = specification.Project.Localization.Locale;
 		state.StartLocale = state.Locale;
+		state.PinnedGameVersion = specification.GameVersion;
 		if (!specification.SaveData.IsNull())
 			ENGINE_TRY(WithContext(state.SaveData.Replace(specification.SaveData.Get()), "while seeding the session's save data"));
 		state.SaveDataLoadError = specification.SaveDataLoadError;
@@ -2900,6 +2927,79 @@ namespace Engine {
 			ResolveEntityFingerprintFilter(state.RuntimeScene->GetTypeRegistry(), state.NativeComponentNames, options));
 		const EntityFingerprintSources sources{ .RuntimeScene = state.RuntimeScene.get(), .Physics = state.Physics.get(), .Physics2D = state.Physics2D.get() };
 		return Engine::ComputeEntityFingerprints(sources, entities, filter);
+	}
+
+	Result<ReplayDivergenceTable> PlaySession::ComputeDivergenceTable() const
+	{
+		const State& state = *m_State;
+		const Scene& scene = *state.RuntimeScene;
+		ReplayDivergenceTable table;
+		table.WorldParts.reserve(ReplayDivergenceWorldParts.size());
+		// Random and Ids: the words and the count the state hash writes after the tick.
+		XXH64Hasher random(0);
+		for (const uint64_t word : state.Stream.GetState())
+			random.UpdateU64(word);
+		table.WorldParts.push_back(random.Digest());
+		XXH64Hasher ids(0);
+		ids.UpdateU64(state.IdGenerator.GetDrawCount());
+		table.WorldParts.push_back(ids.Digest());
+		// Structure: the scene document's header and its entity order, which no fingerprint holds (Members writes the parent's
+		// id, never a sibling index); the entities the serializer writes, in its order.
+		std::vector<UUID> entities;
+		entities.reserve(scene.GetCanonicalOrder().size());
+		for (const UUID id : scene.GetCanonicalOrder())
+		{
+			if (scene.FindEntityByID(id).IsValid())
+				entities.push_back(id);
+		}
+		XXH64Hasher structure(0);
+		const std::string_view name = scene.GetName();
+		const uint32_t nameLength = static_cast<uint32_t>(name.size());
+		structure.Update(std::as_bytes(std::span(&nameLength, 1)));
+		structure.Update(name);
+		structure.UpdateU64(scene.GetSeed());
+		for (const UUID id : entities)
+			structure.UpdateU64(id.GetValue());
+		table.WorldParts.push_back(structure.Digest());
+		// The world-level blocks of ComputeStateHash, each hashed alone, in its order.
+		XXH64Hasher native(0);
+		if (state.Native != nullptr)
+			state.Native->AppendStateHash(native);
+		table.WorldParts.push_back(native.Digest());
+		XXH64Hasher ui(0);
+		state.Ui.AppendStateHash(ui);
+		table.WorldParts.push_back(ui.Digest());
+		XXH64Hasher saveData(0);
+		state.SaveData.AppendStateHash(saveData);
+		table.WorldParts.push_back(saveData.Digest());
+		XXH64Hasher worldPause(0);
+		if (state.WorldPauseUsed)
+		{
+			worldPause.UpdateU64(state.WorldPaused ? 1U : 0U);
+			worldPause.UpdateU64(std::to_underlying(state.WorldPauseSoundsInForce));
+			worldPause.UpdateU64(!state.PendingWorldPause.has_value() ? 0U : state.PendingWorldPause->Paused ? 1U
+																											 : 2U);
+			worldPause.UpdateU64(state.PendingWorldPause.has_value() ? std::to_underlying(state.PendingWorldPause->Sounds) : 0U);
+			worldPause.UpdateU64(state.WorldTick);
+		}
+		table.WorldParts.push_back(worldPause.Digest());
+		XXH64Hasher locale(0);
+		if (state.Locale != state.StartLocale)
+		{
+			locale.UpdateU64(state.Locale.size());
+			locale.Update(state.Locale);
+		}
+		table.WorldParts.push_back(locale.Digest());
+		ENGINE_CORE_ASSERT(table.WorldParts.size() == ReplayDivergenceWorldParts.size(), "The divergence table's world parts and their names differ");
+
+		// Every entity's fingerprint: Members, every component, Body Full.
+		ENGINE_TRY_ASSIGN(const EntityFingerprintFilter filter, ResolveEntityFingerprintFilter(scene.GetTypeRegistry(), state.NativeComponentNames, EntityFingerprintOptions{}));
+		const EntityFingerprintSources sources{ .RuntimeScene = state.RuntimeScene.get(), .Physics = state.Physics.get(), .Physics2D = state.Physics2D.get() };
+		ENGINE_TRY_ASSIGN(const std::vector<uint64_t> fingerprints, ComputeEntityFingerprintTable(sources, entities, filter));
+		table.Entities.reserve(entities.size());
+		for (size_t index = 0; index < entities.size(); ++index)
+			table.Entities.push_back({ .Entity = entities[index], .Fingerprint = fingerprints[index] });
+		return table;
 	}
 
 	uint32_t PlaySession::GetMaxEntities() const

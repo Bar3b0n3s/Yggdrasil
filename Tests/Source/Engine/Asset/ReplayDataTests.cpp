@@ -63,6 +63,38 @@ namespace Engine {
 			return e;
 		}
 
+		// M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decision 3E): a divergence table of `count`
+		// entities whose fingerprints all depend on `step`.
+		ReplayDivergenceTable MakeDivergenceTable(uint64_t step, size_t count = 3)
+		{
+			ReplayDivergenceTable table;
+			for (size_t part = 0; part < ReplayDivergenceWorldParts.size(); ++part)
+				table.WorldParts.push_back(0xA0 + part);
+			for (size_t index = 0; index < count; ++index)
+				table.Entities.push_back({ .Entity = UUID(0x100 + index), .Fingerprint = step * 16 + index });
+			return table;
+		}
+
+		// `document` (Document(), FinalTick 2) with one checkpoint at tick 1, a Game header and a divergence record in `mode`.
+		ReplayDocument WithDivergence(ReplayDocument document, ReplayDivergenceMode mode)
+		{
+			document.Header.Game = ReplayGameVersion{ .Version = "0.3.0", .Label = "demo", .Development = true, .EngineVersion = "0.14.0" };
+			document.Divergence = mode;
+			document.Checkpoints = { { .Tick = 1, .StateHash = "00000000000000aa", .Divergence = std::nullopt } };
+			if (mode == ReplayDivergenceMode::Sketch)
+			{
+				document.Checkpoints[0].Divergence = EncodeReplayDivergenceSketch(MakeDivergenceTable(1));
+				document.FinalDivergence = EncodeReplayDivergenceSketch(MakeDivergenceTable(2));
+			}
+			else
+			{
+				ReplayDivergenceDeltaWriter chain;
+				document.Checkpoints[0].Divergence = chain.Append(MakeDivergenceTable(1));
+				document.FinalDivergence = chain.Append(MakeDivergenceTable(2, 4));
+			}
+			return document;
+		}
+
 	}
 
 	TEST_SUITE("Asset")
@@ -421,6 +453,10 @@ namespace Engine {
 			ReplayDocument localized = Document();
 			localized.Header.Locale = "pt-BR";
 			seeds.push_back(makeSeed(localized));
+			// M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decision 6): version 6's Game header and both
+			// forms of the divergence record, so the reader, the base64 and the sketch and chain checks meet mutated ones too.
+			for (const ReplayDivergenceMode mode : { ReplayDivergenceMode::Sketch, ReplayDivergenceMode::Exact })
+				seeds.push_back(makeSeed(WithDivergence(Document(), mode)));
 			const std::vector<std::string> featureTestReplays = Test::ReadFuzzSeedTexts(Test::GetRepositoryRoot() / "Projects/FeatureTest/Assets", ".replay");
 			REQUIRE(featureTestReplays.size() >= 2);
 			for (const std::string& replay : featureTestReplays)
@@ -512,27 +548,30 @@ namespace Engine {
 		// Locale after SaveData. A version 4 file (Formats/Replay/v4) migrates with a null one, which plays in the project's
 		// locale, and writes back as the bytes project.upgrade writes (Formats/Replay/v4.upgraded); in version 4 a Locale member
 		// is unknown, and version 5 requires it, a string (empty or a tag) or null.
-		TEST_CASE("ReplayData: a version 4 replay reads as version 5 with a null locale")
+		// M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decision 6): the current version is 6, so the
+		// upgraded fixtures are written again at 6 (a null Game and a null Divergence), and the case reads a version 4 file as
+		// the current version; renamed from "...reads as version 5 with a null locale", its checks kept.
+		TEST_CASE("ReplayData: a version 4 replay reads as the current version with a null locale")
 		{
 			const Result<std::string> v4 = Test::ReadTestDataText("Formats/Replay/v4.replay");
 			const Result<std::string> upgraded = Test::ReadTestDataText("Formats/Replay/v4.upgraded.replay");
 			REQUIRE(v4.has_value());
 			REQUIRE(upgraded.has_value());
-			CHECK(ReplayFormatVersion == 5);
+			CHECK(ReplayFormatVersion == 6);
 			CHECK(ReplayLocaleFormatVersion == 5);
 			ReplayLoadReport report;
 			const auto migrated = ReplayFromText(*v4, report, true);
 			REQUIRE_MESSAGE(migrated.has_value(), migrated.error().ToString());
 			CHECK(report.FileVersion == 4);
 			CHECK(report.Diagnostics.empty());
-			CHECK(migrated->Version == 5);
+			CHECK(migrated->Version == 6);
 			CHECK_FALSE(migrated->Header.Locale.has_value());
 			const auto text = ReplayToText(*migrated);
 			REQUIRE(text.has_value());
 			CHECK(*text == *upgraded);
 			const auto again = ReplayFromText(*upgraded, report, true);
 			REQUIRE_MESSAGE(again.has_value(), again.error().ToString());
-			CHECK(report.FileVersion == 5);
+			CHECK(report.FileVersion == 6);
 			CHECK_FALSE(again->Header.Locale.has_value());
 			CHECK(ReplayToText(*again).value_or("") == *upgraded);
 
@@ -541,7 +580,7 @@ namespace Engine {
 			REQUIRE(withLocale.has_value());
 			(*withLocale)["Locale"] = "de";
 			CHECK_FALSE(ReplayFromJson(*withLocale, report, true).has_value());
-			// Version 5 requires it: a string that is empty or a tag, or null.
+			// Version 5 and later require it: a string that is empty or a tag, or null.
 			auto document = JsonReader::Parse(*upgraded);
 			REQUIRE(document.has_value());
 			document->erase("Locale");
@@ -829,6 +868,206 @@ namespace Engine {
 			Json uppercase = *valid;
 			uppercase["Fingerprint"]["Entities"][0]["Components"]["Transform"] = "00000000000000B1";
 			refusedAt(uppercase, "/Fingerprint/Entities/0/Components/Transform");
+		}
+
+		// M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decisions 3E and 6): a version 5 file (the fixture
+		// Formats/Replay/v5) migrates with a null Game and a null Divergence, holding no blob, and writes back as the bytes
+		// project.upgrade writes (Formats/Replay/v5.upgraded); in version 5 the new members are unknown.
+		TEST_CASE("ReplayData: a version 5 replay reads as version 6 with no divergence tables and a null Game")
+		{
+			const Result<std::string> v5 = Test::ReadTestDataText("Formats/Replay/v5.replay");
+			const Result<std::string> upgraded = Test::ReadTestDataText("Formats/Replay/v5.upgraded.replay");
+			REQUIRE(v5.has_value());
+			REQUIRE(upgraded.has_value());
+			CHECK(ReplayGameFormatVersion == 6);
+			CHECK(ReplayDivergenceFormatVersion == 6);
+			ReplayLoadReport report;
+			const auto migrated = ReplayFromText(*v5, report, true);
+			REQUIRE_MESSAGE(migrated.has_value(), migrated.error().ToString());
+			CHECK(report.FileVersion == 5);
+			CHECK(report.Diagnostics.empty());
+			CHECK(migrated->Version == 6);
+			CHECK_FALSE(migrated->Header.Game.has_value());
+			CHECK_FALSE(migrated->Divergence.has_value());
+			CHECK_FALSE(migrated->FinalDivergence.has_value());
+			REQUIRE_FALSE(migrated->Checkpoints.empty());
+			for (const ReplayCheckpoint& checkpoint : migrated->Checkpoints)
+				CHECK_FALSE(checkpoint.Divergence.has_value());
+			// Its locale and hashes are kept.
+			CHECK(migrated->Header.Locale == std::optional<std::string>("de"));
+			const auto text = ReplayToText(*migrated);
+			REQUIRE(text.has_value());
+			CHECK(*text == *upgraded);
+			const auto again = ReplayFromText(*upgraded, report, true);
+			REQUIRE_MESSAGE(again.has_value(), again.error().ToString());
+			CHECK(report.FileVersion == 6);
+			CHECK(again->FinalStateHash == migrated->FinalStateHash);
+			// Version 5 knows none of version 6's members.
+			for (const std::string_view member : { "Game", "Divergence", "FinalSketch", "FinalChanges" })
+			{
+				CAPTURE(member);
+				auto document = JsonReader::Parse(*v5);
+				REQUIRE(document.has_value());
+				(*document)[std::string(member)] = nullptr;
+				CHECK_FALSE(ReplayFromJson(*document, report, true).has_value());
+			}
+			// Version 6 requires Game and Divergence.
+			for (const std::string_view member : { "Game", "Divergence" })
+			{
+				CAPTURE(member);
+				auto document = JsonReader::Parse(*upgraded);
+				REQUIRE(document.has_value());
+				document->erase(std::string(member));
+				CHECK_FALSE(ReplayFromJson(*document, report, true).has_value());
+			}
+		}
+
+		TEST_CASE("ReplayData: version 6 keeps the divergence tables and the Game header through text and cooking")
+		{
+			const std::vector<ReplayBytecodeExpectation> bytecode = { Predicate(1) };
+			for (const ReplayDivergenceMode mode : { ReplayDivergenceMode::Sketch, ReplayDivergenceMode::Exact })
+			{
+				CAPTURE(ReplayDivergenceModeToString(mode));
+				ReplayDocument document = WithDivergence(Document(), mode);
+				document.Expect = { { .Tick = 1, .Luau = "true" } };
+				const auto text = ReplayToText(document);
+				REQUIRE_MESSAGE(text.has_value(), text.error().ToString());
+				// The members in the format's order: Game after Locale, Divergence after Fingerprint, the final blob after
+				// FinalStateHash, each checkpoint's member named by the form.
+				const std::string_view checkpointMember = mode == ReplayDivergenceMode::Sketch ? "\"Sketch\"" : "\"Changes\"";
+				const std::string_view finalMember = mode == ReplayDivergenceMode::Sketch ? "\"FinalSketch\"" : "\"FinalChanges\"";
+				CHECK(text->find("\"Locale\"") < text->find("\"Game\""));
+				CHECK(text->find("\"Game\"") < text->find("\"Fingerprint\""));
+				CHECK(text->find("\"Fingerprint\"") < text->find("\"Divergence\""));
+				CHECK(text->find("\"Divergence\"") < text->find("\"Events\""));
+				CHECK(text->find(checkpointMember) != std::string::npos);
+				CHECK(text->find("\"FinalStateHash\"") < text->find(finalMember));
+				ReplayLoadReport report;
+				const auto read = ReplayFromText(*text, report, true);
+				REQUIRE_MESSAGE(read.has_value(), read.error().ToString());
+				CHECK(read->Header.Game == document.Header.Game);
+				CHECK(read->Divergence == mode);
+				CHECK(read->Checkpoints.front().Divergence == document.Checkpoints.front().Divergence);
+				CHECK(read->FinalDivergence == document.FinalDivergence);
+				CHECK(ReplayToText(*read).value_or("") == *text);
+
+				const auto cooked = CookReplay(*read, bytecode, 1);
+				REQUIRE_MESSAGE(cooked.has_value(), cooked.error().ToString());
+				const auto loaded = LoadCookedReplay(*cooked);
+				REQUIRE_MESSAGE(loaded.has_value(), loaded.error().ToString());
+				CHECK((*loaded)->Header.Game == document.Header.Game);
+				CHECK((*loaded)->Divergence == mode);
+				CHECK((*loaded)->Checkpoints.front().Divergence == document.Checkpoints.front().Divergence);
+				CHECK((*loaded)->FinalDivergence == document.FinalDivergence);
+			}
+			// A null blob (a table that could not be taken, which the chain skips) and a document without Game keep their nulls.
+			ReplayDocument nulls = WithDivergence(Document(), ReplayDivergenceMode::Exact);
+			nulls.Checkpoints.front().Divergence.reset();
+			nulls.FinalDivergence = ReplayDivergenceDeltaWriter().Append(MakeDivergenceTable(2, 4));
+			nulls.Header.Game.reset();
+			const auto text = ReplayToText(nulls);
+			REQUIRE_MESSAGE(text.has_value(), text.error().ToString());
+			CHECK(text->contains("\"Changes\": null"));
+			CHECK(text->contains("\"Game\": null"));
+			ReplayLoadReport report;
+			const auto read = ReplayFromText(*text, report, true);
+			REQUIRE_MESSAGE(read.has_value(), read.error().ToString());
+			CHECK_FALSE(read->Checkpoints.front().Divergence.has_value());
+			CHECK_FALSE(read->Header.Game.has_value());
+			const auto cooked = CookReplay(*read, {}, 1);
+			REQUIRE_MESSAGE(cooked.has_value(), cooked.error().ToString());
+			const auto loaded = LoadCookedReplay(*cooked);
+			REQUIRE_MESSAGE(loaded.has_value(), loaded.error().ToString());
+			CHECK_FALSE((*loaded)->Checkpoints.front().Divergence.has_value());
+			CHECK((*loaded)->FinalDivergence == nulls.FinalDivergence);
+		}
+
+		TEST_CASE("ReplayData: a malformed sketch, table or Game header is refused at its pointer")
+		{
+			ReplayLoadReport report;
+			const auto refusedAt = [&report](const Json& document, std::string_view pointer)
+			{
+				CAPTURE(pointer);
+				const auto read = ReplayFromJson(document, report, true);
+				REQUIRE_FALSE(read.has_value());
+				CHECK(read.error().GetCode() == ErrorCode::Validation);
+				CHECK(read.error().GetLocation().JsonPointer.value_or("") == pointer);
+			};
+			const auto valid = [](ReplayDivergenceMode mode)
+			{
+				const auto json = ReplayToJson(WithDivergence(Document(), mode));
+				REQUIRE_MESSAGE(json.has_value(), json.error().ToString());
+				return *json;
+			};
+			const Json sketch = valid(ReplayDivergenceMode::Sketch);
+			const Json exact = valid(ReplayDivergenceMode::Exact);
+			REQUIRE(ReplayFromJson(sketch, report, true).has_value());
+			REQUIRE(ReplayFromJson(exact, report, true).has_value());
+
+			// The sketch: base64 and its exact size.
+			Json shortSketch = sketch;
+			const std::vector<std::byte> bytes = EncodeReplayDivergenceSketch(MakeDivergenceTable(1));
+			shortSketch["Checkpoints"][0]["Sketch"] = EncodeReplayDivergenceText(std::span<const std::byte>(bytes).first(bytes.size() - 3));
+			refusedAt(shortSketch, "/Checkpoints/0/Sketch");
+			Json notBase64 = sketch;
+			notBase64["FinalSketch"] = "not base64!";
+			refusedAt(notBase64, "/FinalSketch");
+			// The members follow the form: a sketch document holds no FinalChanges, and needs its FinalSketch.
+			Json wrongMember = sketch;
+			wrongMember["FinalChanges"] = nullptr;
+			refusedAt(wrongMember, "/FinalChanges");
+			Json noFinal = sketch;
+			noFinal.erase("FinalSketch");
+			refusedAt(noFinal, "/FinalSketch");
+			Json unknownForm = sketch;
+			unknownForm["Divergence"] = "Full";
+			refusedAt(unknownForm, "/Divergence");
+			// A null Divergence holds no blob.
+			Json blobWithoutForm = sketch;
+			blobWithoutForm["Divergence"] = nullptr;
+			blobWithoutForm.erase("FinalSketch");
+			CHECK_FALSE(ReplayFromJson(blobWithoutForm, report, true).has_value());
+
+			// The exact chain must read: a second blob before its first, trailing bytes, a removed index never set.
+			ReplayDivergenceDeltaWriter chain;
+			const std::vector<std::byte> first = chain.Append(MakeDivergenceTable(1));
+			const std::vector<std::byte> second = chain.Append(MakeDivergenceTable(2, 4));
+			Json outOfOrder = exact;
+			outOfOrder["Checkpoints"][0]["Changes"] = EncodeReplayDivergenceText(second);
+			outOfOrder["FinalChanges"] = EncodeReplayDivergenceText(first);
+			refusedAt(outOfOrder, "/Checkpoints/0/Changes");
+			Json trailing = exact;
+			std::vector<std::byte> longer = second;
+			longer.push_back(std::byte{ 0 });
+			trailing["FinalChanges"] = EncodeReplayDivergenceText(longer);
+			refusedAt(trailing, "/FinalChanges");
+			std::vector<std::byte> removal(first.begin(), first.begin() + 1 + 8 * 8);
+			removal.push_back(std::byte{ 0 }); // no set entry
+			removal.push_back(std::byte{ 1 }); // one removed entry
+			removal.push_back(std::byte{ 0 }); // index 0, which no table set
+			Json removedAbsent = exact;
+			removedAbsent["Checkpoints"][0]["Changes"] = EncodeReplayDivergenceText(removal);
+			refusedAt(removedAbsent, "/Checkpoints/0/Changes");
+
+			// The Game header: its members and their rules.
+			Json badVersion = sketch;
+			badVersion["Game"]["Version"] = "1.0";
+			refusedAt(badVersion, "/Game/Version");
+			Json badLabel = sketch;
+			badLabel["Game"]["Label"] = "two words";
+			refusedAt(badLabel, "/Game/Label");
+			Json noDevelopment = sketch;
+			noDevelopment["Game"].erase("Development");
+			CHECK_FALSE(ReplayFromJson(noDevelopment, report, true).has_value());
+			Json extra = sketch;
+			extra["Game"]["Build"] = "abc";
+			refusedAt(extra, "/Game/Build");
+
+			// The cooked form is validated before it is written: a sketch blob of another size.
+			ReplayDocument cookable = WithDivergence(Document(), ReplayDivergenceMode::Sketch);
+			cookable.Checkpoints.front().Divergence->pop_back();
+			CHECK_FALSE(CookReplay(cookable, {}, 1).has_value());
+			CHECK_FALSE(ValidateReplayDocument(cookable).has_value());
 		}
 	}
 

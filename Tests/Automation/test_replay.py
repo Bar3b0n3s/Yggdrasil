@@ -32,6 +32,35 @@ return Script.Define("Booster", Booster)
 """
 
 
+# M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decision 3F): a Director that does nothing while
+# the replays below are recorded; DIRECTOR_EDITS rewrite it afterwards, so a replay names what diverged.
+DIRECTOR = """local Director = {}
+function Director.OnFixedUpdate(self: any, dt: number)
+\tif Time.GetTick() == 70 then
+\t\t-- EDIT
+\tend
+end
+return Script.Define("Director", Director)
+"""
+DIRECTOR_EDITS = {
+    "one": 'Scene.FindByName("Crate0").Transform:Translate(vector.create(0, 1, 0))',
+    "twenty": 'for index = 0, 19 do Scene.FindByName(`Crate{index}`).Transform:Translate(vector.create(0, 1, 0)) end',
+    "random": 'local _ = Random.Integer(1, 6)',
+}
+
+
+# M71 (decision 3G): a Saver that saves the game's version once Space is pressed, as a game records the version that
+# wrote a save; SaveData is hashed.
+VERSION_SAVER = """local Saver = {}
+function Saver.OnFixedUpdate(self: any, dt: number)
+\tif Input.IsKeyDown("Space") and SaveData.Get("Version") == nil then
+\t\tSaveData.Set("Version", Application.GetGameVersion().Version)
+\tend
+end
+return Script.Define("Saver", Saver)
+"""
+
+
 # What input.replay {withoutInput: true}'s failures say instead of the divergence hint (ReplayMethods.cpp).
 WITHOUT_INPUT_NOTE = ("the replay ran without its input events (withoutInput), which a replay that depends on its "
                       "input is expected to fail")
@@ -249,10 +278,13 @@ class ReplayTests(AutomationTestCase):
         saved = client.call("input.record", {"action": "stop", "path": path})
         self.assertEqual((saved["events"], saved["checkpoints"], saved["inputCheckTick"]), (2, 1, 60))
         document = json.loads((root / path).read_text(encoding="utf-8"))
-        # ReplayFormatVersion, 5 since M38 (Docs/Decisions/0055-m38-runtime-locale.md decision 5), whose header
-        # records the locale the recording started in.
-        self.assertEqual(document["Version"], 5)
+        # ReplayFormatVersion, 6 since M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decision 3E;
+        # 5 since M38, whose header records the locale the recording started in), whose header records the game's
+        # version and whose checkpoints carry the default divergence sketch.
+        self.assertEqual(document["Version"], 6)
         self.assertIsInstance(document["Locale"], str)
+        self.assertEqual(document["Divergence"], "Sketch")
+        self.assertIsInstance(document["Checkpoints"][0]["Sketch"], str)
         self.assertEqual([checkpoint["Tick"] for checkpoint in document["Checkpoints"]], [60])
 
     def test_replay_continue_past_checkpoint_counts_every_failed_checkpoint(self) -> None:
@@ -536,6 +568,116 @@ class ReplayTests(AutomationTestCase):
         self.assertIn("(at teardown)", teardown.exception.detail)
         self.assertTrue(teardown.exception.data["verification"]["passed"])
         self.assertFalse((root / teardown_path).exists())
+        client.call("play.stop")
+
+    def test_replay_names_the_entities_and_the_world_part_that_diverged(self) -> None:
+        # M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decisions 3E and 3F): a replay keeps a
+        # sketch at every checkpoint by default and delta tables with divergence "Exact"; when its script changes after
+        # the recording so one crate, then twenty, move at tick 70, the failed replay names them at the next checkpoint:
+        # the sketch the one, and part of the twenty, saying so; the exact tables all twenty; a Random draw added names
+        # the world-level Random.
+        client, root = self.open_editor_with_scene()
+        add_key_mover(client)
+        client.call("script.write", {"path": "Assets/Scripts/Director.luau", "source": DIRECTOR})
+        director = {"Script": {"Scripts": [{"Script": "Assets/Scripts/Director.luau"}]}}
+        client.call("entity.create", {"name": "Director", "components": director})
+        for index in range(20):
+            client.call("entity.create", {"name": f"Crate{index}",
+                                           "components": {"Transform": {"Translation": [index, 0, 0]}}})
+        client.call("scene.save")
+        held = [{"tick": 3, "type": "key", "key": "Space", "state": "down"}]
+        for form in ("Sketch", "Exact"):
+            start = {"action": "start"} if form == "Sketch" else {"action": "start", "divergence": "Exact"}
+            client.call("input.record", start)
+            client.call("play.step", {"ticks": 130, "render": "none", "input": held})
+            if form == "Exact":
+                # divergence belongs to Start.
+                with self.assertRaises(engine_client.EngineError) as refused:
+                    client.call("input.record", {"action": "stop", "path": "Assets/Tests/Exact.replay",
+                                                 "divergence": "Exact"})
+                self.assert_engine_error(refused.exception, engine_client.INVALID_PARAMS, "InvalidArgument")
+                self.assertEqual(refused.exception.data.get("location", {}).get("pointer"), "/divergence")
+            client.call("input.record", {"action": "stop", "path": f"Assets/Tests/{form}.replay"})
+            client.call("play.stop")
+            document = json.loads((root / f"Assets/Tests/{form}.replay").read_text(encoding="utf-8"))
+            self.assertEqual(document["Divergence"], form)
+            member = "Sketch" if form == "Sketch" else "Changes"
+            self.assertEqual([sorted(checkpoint) for checkpoint in document["Checkpoints"]],
+                             [sorted(["Tick", "StateHash", member])] * 2)
+            self.assertIn(f"Final{member}", document)
+
+        def failed(form: str) -> tuple[dict, str]:
+            with self.assertRaises(engine_client.EngineError) as caught:
+                client.call("input.replay", {"path": f"Assets/Tests/{form}.replay", "verify": True, "strictHash": True})
+            self.assert_engine_error(caught.exception, engine_client.VALIDATION_FAILED, "Validation")
+            client.call("play.stop")
+            return caught.exception.data["replay"], caught.exception.detail
+
+        def edit(name: str) -> None:
+            client.call("script.write", {"path": "Assets/Scripts/Director.luau",
+                                         "source": DIRECTOR.replace("-- EDIT", DIRECTOR_EDITS[name])})
+
+        edit("one")
+        for form in ("Sketch", "Exact"):
+            with self.subTest(form=form, edit="one"):
+                outcome, detail = failed(form)
+                self.assertEqual([(row["path"], row["kind"]) for row in outcome["diverged"]], [("/Crate0", "Changed")])
+                self.assertEqual((outcome["divergedCount"], outcome["divergedComplete"], outcome["divergedTick"]),
+                                 (1, True, 120))
+                self.assertEqual(outcome["divergedWorld"], [])
+                self.assertIn("the first entity whose state differs from the recording's is /Crate0 (", detail)
+        edit("twenty")
+        crates = {f"/Crate{index}" for index in range(20)}
+        exact, _ = failed("Exact")
+        self.assertEqual((exact["divergedCount"], exact["divergedComplete"]), (20, True))
+        self.assertEqual({row["path"] for row in exact["diverged"]}, crates)
+        sketch, sketch_detail = failed("Sketch")
+        self.assertFalse(sketch["divergedComplete"])
+        self.assertLess(sketch["divergedCount"], 20)
+        self.assertTrue({row["path"] for row in sketch["diverged"]} <= crates, sketch["diverged"])
+        self.assertIn("more entities differ than the sketch names", sketch_detail)
+        edit("random")
+        for form in ("Sketch", "Exact"):
+            with self.subTest(form=form, edit="random"):
+                outcome, detail = failed(form)
+                self.assertEqual(outcome["diverged"], [])
+                self.assertEqual(outcome["divergedWorld"], ["Random"])
+                self.assertIn("the world-level Random differs", detail)
+        # test.run's recordDivergence belongs to a recording.
+        with self.assertRaises(engine_client.EngineError) as unrecorded:
+            client.call("test.run", {"recordDivergence": "Exact"})
+        self.assert_engine_error(unrecorded.exception, engine_client.INVALID_PARAMS, "InvalidArgument")
+        self.assertEqual(unrecorded.exception.data.get("location", {}).get("pointer"), "/recordDivergence")
+
+    def test_a_replay_that_saves_the_game_version_verifies_after_a_version_bump(self) -> None:
+        # M71 (decision 3G; Ninth Bell's and Updraft's brief N06 item 5): the recording's header pins the game's
+        # version, engine version, label and development flag its scripts read, so a replay whose script saves the
+        # version verifies after Export.Version changes; Build is never pinned.
+        client, root = self.open_editor_with_scene()
+        add_key_mover(client)
+        client.call("script.write", {"path": "Assets/Scripts/Saver.luau", "source": VERSION_SAVER})
+        saver = {"Script": {"Scripts": [{"Script": "Assets/Scripts/Saver.luau"}]}}
+        client.call("entity.create", {"name": "Saver", "components": saver})
+        client.call("scene.save")
+        read = "local g = Application.GetGameVersion() return {Version = g.Version, EngineVersion = g.EngineVersion}"
+        version = client.call("script.eval", {"context": "edit", "code": read})["value"]
+        client.call("input.record", {"action": "start"})
+        client.call("play.step", {"ticks": 70, "render": "none", "input": [
+            {"tick": 3, "type": "key", "key": "Space", "state": "tap"}]})
+        path = "Assets/Tests/Version.replay"
+        client.call("input.record", {"action": "stop", "path": path, "expect": [
+            {"tick": 70, "luau": f"SaveData.Get(\"Version\") == \"{version['Version']}\""}]})
+        client.call("play.stop")
+        document = json.loads((root / path).read_text(encoding="utf-8"))
+        self.assertEqual(document["Game"], {"Version": version["Version"], "Label": "", "Development": True,
+                                            "EngineVersion": version["EngineVersion"]})
+        self.assertNotIn("Build", document["Game"])
+        client.call("project.setSettings", {"patch": {"Export": {"Version": "2.0.0"}}})
+        bumped = client.call("script.eval", {"context": "edit", "code": "return Application.GetGameVersion().Version"})
+        self.assertEqual(bumped["value"], "2.0.0")
+        result = client.call("input.replay", {"path": path, "verify": True, "strictHash": True})
+        self.assertTrue(result["passed"])
+        self.assertTrue(all(row["satisfied"] for row in result["expect"]))
         client.call("play.stop")
 
     def test_replay_faults_preserve_both_embedded_locations(self) -> None:

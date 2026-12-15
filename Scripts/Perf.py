@@ -42,6 +42,12 @@ then a --renderer none editor measures:
     read with script.eval after each chunk; chunks without the call interleaved chunk by chunk in one session (the
     script's Mode, set by script.eval), so the play.step difference is printed beside each metric as a cross-check;
     budgets 0.5 ms and 0.1 ms;
+  - replay/Town35MinExact/MiB (M71, decision 3J): input.record of that town (Mode None) with divergence "Exact" for
+    126,000 ticks, 35 minutes at Ninth Bell's 60 Hz (2,099 checkpoints and the final tick, whatever the copy's rate),
+    played in play.step calls of 6,000 ticks with render "None" and stopped into the copy as
+    Assets/Perf/Town35MinExact.replay; the written file's size in MiB, with the recording's and its verification's wall
+    time, the decoded divergence tables' bytes (about the cooked form's share) and the median entities set a checkpoint
+    printed beside it; budget 8.0 MiB;
 and (M32, Docs/Decisions/0047-m32-fog-ssr.md Acceptance 5 and 6; the "look" part) a --headless-game-view editor whose
 game view renders at 1920 x 1080 measures, over LOOK_SAMPLES samples each (a GPU sample: below), the GPU time fog adds
 to the passes it reaches in Assets/Scenes/Fog.scene, whose Fog sets every field (distance and height fog, the ambient
@@ -334,6 +340,7 @@ from __future__ import annotations
 
 import argparse
 import array
+import base64
 import bisect
 import dataclasses
 import json
@@ -459,6 +466,13 @@ FINGERPRINT_READ_CODE = ('local lens = Scene.FindByName("Lens"):GetScript()\n'
 FINGERPRINT_CLIP = "Assets/Models/Animation/Skinned.gltf#animation:0:Wave"
 # The modes the town's script reads (FINGERPRINT_SOURCE), in the order each round of chunks runs them.
 FINGERPRINT_MODES = ("None", "Town275", "Lens12")
+# M71 (decision 3J): the exact divergence record's size for a 35-minute loop of the fingerprint town (module docstring).
+TOWN_RECORDING_METRIC = "replay/Town35MinExact/MiB"
+TOWN_RECORDING_REPLAY = "Assets/Perf/Town35MinExact.replay"
+TOWN_RECORDING_TICKS = 126000
+TOWN_RECORDING_STEP_TICKS = 6000
+# A play.step of 6,000 town ticks, and input.record's Stop, which verifies the 126,000 ticks once more.
+TOWN_RECORDING_TIMEOUT_SECONDS = 3600.0
 FINGERPRINT_SOURCE = """--!strict
 -- Perf.py's fingerprint town (M71, Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decision 3J): every
 -- fixed step walks the citizens round a square, turns the gears, nudges five props every 2,250 ticks and, by Mode
@@ -3025,6 +3039,69 @@ class Capture:
             self.console.print(f"  {name}: median {metric.median:.3f} ms per tick in the call (play.step cross-check: "
                                f"{stepped:.3f} ms over the town without the call, {baseline:.3f} ms)")
 
+    def town_recording(self, client: Any, project: Path) -> None:
+        """replay/Town35MinExact/MiB (module docstring): the fingerprint town the fingerprint method saved, recorded
+        with divergence "Exact" for TOWN_RECORDING_TICKS ticks and stopped into the copy; the file's size. An engine
+        error, a step that ran short or a file that does not read makes it a warning."""
+        playing = False
+        try:
+            self.call(client, "input.record", {"action": "Start", "scene": FINGERPRINT_SCENE, "divergence": "Exact"},
+                      timeout=STEP_TIMEOUT_SECONDS)
+            playing = True
+            started = time.perf_counter()
+            remaining = TOWN_RECORDING_TICKS
+            while remaining > 0:
+                ticks = min(remaining, TOWN_RECORDING_STEP_TICKS)
+                result = self.call(client, "play.step", {"ticks": ticks, "render": "None"},
+                                   timeout=TOWN_RECORDING_TIMEOUT_SECONDS)
+                if int(result.get("ticks", 0)) != ticks:
+                    raise ValueError(f"play.step ran {result.get('ticks', 0)} of {ticks} ticks (the session stopped)")
+                remaining -= ticks
+            recorded = time.perf_counter() - started
+            started = time.perf_counter()
+            self.call(client, "input.record", {"action": "Stop", "path": TOWN_RECORDING_REPLAY},
+                      timeout=TOWN_RECORDING_TIMEOUT_SECONDS)
+            verified = time.perf_counter() - started
+            written = project / TOWN_RECORDING_REPLAY
+            size = written.stat().st_size
+            document = json.loads(written.read_bytes())
+            blobs = [base64.b64decode(item["Changes"]) for item in document["Checkpoints"] if item.get("Changes")]
+            if document.get("FinalChanges"):
+                blobs.append(base64.b64decode(document["FinalChanges"]))
+            if len(blobs) < 2:
+                raise ValueError(f"{TOWN_RECORDING_REPLAY} holds {len(blobs)} divergence table(s)")
+            changed = statistics.median(divergence_set_count(blob) for blob in blobs[1:])
+        except (self.engine_client.EngineError, ValueError, OSError, KeyError) as error:
+            engine_error = isinstance(error, self.engine_client.EngineError)
+            detail = f"{error.method}: {error.detail}" if engine_error else str(error)
+            self.warnings.append(f"{TOWN_RECORDING_METRIC}: {detail}; not captured")
+            return
+        finally:
+            if playing:
+                try:
+                    self.call(client, "play.stop", {})
+                except self.engine_client.EngineError as error:
+                    self.warnings.append(f"{TOWN_RECORDING_METRIC}: play.stop failed: {error.detail}")
+        metric = perf.summarize(TOWN_RECORDING_METRIC, "MiB", [size / (1024.0 * 1024.0)])
+        self.metrics.append(metric)
+        self.console.print(f"  {TOWN_RECORDING_METRIC}: {metric.median:.3f} MiB ({len(blobs)} tables, "
+                           f"{sum(len(blob) for blob in blobs) / (1024.0 * 1024.0):.3f} MiB decoded, a median "
+                           f"{changed:.0f} entities set a checkpoint; recorded in {recorded:.1f} s, verified in "
+                           f"{verified:.1f} s)")
+
+
+def divergence_set_count(blob: bytes) -> int:
+    """The set entries of an exact divergence blob (Asset/ReplayDivergence.h): its varint after the world parts."""
+    offset = 1 + 8 * blob[0]
+    value = 0
+    for shift in range(0, 35, 7):
+        byte = blob[offset]
+        offset += 1
+        value |= (byte & 0x7F) << shift
+        if byte < 0x80:
+            return value
+    raise ValueError("a divergence blob's set count is longer than 5 bytes")
+
 
 def game_view(stats: dict[str, Any]) -> dict[str, Any]:
     """The game view of a stats.get result, or an empty dict without one."""
@@ -4387,6 +4464,7 @@ def capture_perf(config: str, output: Path, gpu_optional: bool, console: Console
                 if "replay" in parts:
                     capture.replay(client)
                     capture.fingerprint(client)
+                    capture.town_recording(client, project_file.parent)
                 if "water" in parts:
                     capture.water(client)
                 if "audio" in parts:

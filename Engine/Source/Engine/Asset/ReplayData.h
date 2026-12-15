@@ -2,6 +2,7 @@
 
 #include "Engine/Asset/Asset.h"
 #include "Engine/Asset/AssetHandle.h"
+#include "Engine/Asset/ReplayDivergence.h"
 #include "Engine/Asset/ScriptData.h"
 #include "Engine/Core/Base.h"
 #include "Engine/Core/Buffer.h"
@@ -25,11 +26,14 @@ namespace Engine {
 	inline constexpr std::string_view ReplayFormatName = "Replay";
 	// Version 2 adds Checkpoints, version 3 the start fingerprint (Fingerprint, below), version 4 (M28,
 	// Docs/Decisions/0043-m28-game-services.md decision 7) the header's SaveData and the Signal event type, version 5 (M38,
-	// Docs/Decisions/0055-m38-runtime-locale.md decision 5) the header's Locale. A version 1 file migrates with no
-	// checkpoints (only its FinalStateHash is compared, as before), a version 1 or 2 file with a null Fingerprint, a version 1
-	// to 3 file with an empty SaveData (and holds no Signal event: one is refused there), and a version 1 to 4 file with a
-	// null Locale; project.upgrade rewrites them canonically.
-	inline constexpr uint32_t ReplayFormatVersion = 5;
+	// Docs/Decisions/0055-m38-runtime-locale.md decision 5) the header's Locale, version 6 (M71,
+	// Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decisions 3E and 3G) the header's Game and the divergence
+	// record (Divergence, each checkpoint's and the final tick's blob, Asset/ReplayDivergence.h). A version 1 file migrates
+	// with no checkpoints (only its FinalStateHash is compared, as before), a version 1 or 2 file with a null Fingerprint, a
+	// version 1 to 3 file with an empty SaveData (and holds no Signal event: one is refused there), a version 1 to 4 file with
+	// a null Locale, and a version 1 to 5 file with a null Game and a null Divergence (no blobs, verified as before);
+	// project.upgrade rewrites them canonically.
+	inline constexpr uint32_t ReplayFormatVersion = 6;
 	// The first version with the start fingerprint (Docs/Decisions/0030-m19-contract.md decision 2, A-FPRINT), reserved for
 	// M19 by the phase 1 ledger: ReplayFormatVersion, ReplayData::FormatVersion and ReplayImporter::Version are 3. A version 1
 	// or 2 file migrates to version 3 with a null Fingerprint (nothing recorded, so nothing can be named), which
@@ -42,6 +46,10 @@ namespace Engine {
 	inline constexpr size_t MaxReplaySignalNameBytes = 64;
 	// M38 (Docs/Decisions/0055-m38-runtime-locale.md decision 5; phase 6's ledger): the first version with the header's Locale.
 	inline constexpr uint32_t ReplayLocaleFormatVersion = 5;
+	// M71 (decision 3G): the first version with the header's Game, which is also the first with the divergence record
+	// (ReplayDivergenceFormatVersion).
+	inline constexpr uint32_t ReplayGameFormatVersion = 6;
+	static_assert(ReplayGameFormatVersion == ReplayDivergenceFormatVersion);
 	// A replay header's EngineVersion: every recorder (input.record, test.run's record, the Runtime's recordings) writes the
 	// running engine's version, EngineVersionString (Core/BuildId.h; session.hello's engineVersion), never the build id, so
 	// a commit rewrites no replay (Docs/Decisions/0030-m19-contract.md decision 13). Before ADR 0038 (friction F10) they
@@ -65,6 +73,23 @@ namespace Engine {
 		std::string Path{};
 	};
 
+	// Version 6 (M71, Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decision 3G): the game's version the
+	// recorded session presented to its scripts (PlaySession::GetGameVersion), which every playback presents in turn
+	// (PlayStartOptions::GameVersion), so a replay whose scripts save the version verifies after an Export.Version bump and in
+	// every configuration. Version: three decimal parts (Core/VersionText.h); Label: empty or a build label; Development: the
+	// editor's true, an export's false; EngineVersion: what Application.GetVersion returned (valid UTF-8, may be empty). Never
+	// the build id, which changes with every commit (ADR 0030 decision 13). File: {"Version", "Label", "Development",
+	// "EngineVersion"}.
+	struct ReplayGameVersion
+	{
+		std::string Version{};
+		std::string Label{};
+		bool Development = false;
+		std::string EngineVersion{};
+
+		[[nodiscard]] bool operator==(const ReplayGameVersion&) const = default;
+	};
+
 	struct ReplayHeader
 	{
 		ReplaySceneReference Scene{};
@@ -86,6 +111,10 @@ namespace Engine {
 		// every recorder writes it, and every playback starts in it, which ReplayPlayer::Begin enforces. nullopt (null in the
 		// file) only for a replay migrated from version 1 to 4, which plays in the project's Localization.Locale.
 		std::optional<std::string> Locale{};
+		// Version 6 (M71, decision 3G; ReplayGameVersion): written after Locale; every recorder writes the session's
+		// (ReplayRecorder::Begin), and ReplayPlayer::Begin refuses a session that presents another. nullopt (null in the file)
+		// only for a replay migrated from version 1 to 5, which plays with the host's values.
+		std::optional<ReplayGameVersion> Game{};
 	};
 
 	// Asset-owned wire vocabulary, not Session's PlayInputEvent (§3). Type/State/control names use canonical file
@@ -121,6 +150,10 @@ namespace Engine {
 	{
 		uint64_t Tick = 0;
 		std::string StateHash{}; // Exactly 16 lowercase hex digits.
+		// Version 6 (M71, decision 3E): the recorded session's divergence table there, in the document's Divergence form (a
+		// sketch, or an exact chain's blob; Asset/ReplayDivergence.h); nullopt (null in the file) when the table could not be
+		// taken, and always for a document without Divergence. File: the checkpoint's "Sketch" or "Changes" member, base64.
+		std::optional<std::vector<std::byte>> Divergence{};
 	};
 
 	// The start fingerprint (version 3; Docs/Decisions/0030-m19-contract.md decision 2, A-FPRINT): what the recorded
@@ -207,6 +240,14 @@ namespace Engine {
 		// valid handle with a type name, every hash canonical. The registry order of the registered component names (native
 		// and unknown ones follow them) needs the type registry, so ReplayImporter checks it.
 		std::optional<ReplayFingerprint> Fingerprint{};
+		// Version 6 (M71, decision 3E): the form of the divergence record, written after Fingerprint ("Sketch", "Exact" or
+		// null); nullopt for a replay migrated from version 1 to 5, which holds no blob. Validation: no blob without it; with it,
+		// every sketch blob exactly its size (ValidateReplayDivergenceSketch), every exact chain one that reads in order
+		// (ReplayDivergenceDeltaReader: the checkpoints' blobs, then the final's, null ones skipped).
+		std::optional<ReplayDivergenceMode> Divergence{};
+		// Version 6: the final tick's blob, the file's "FinalSketch" or "FinalChanges" after FinalStateHash (present exactly when
+		// Divergence is); nullopt as a checkpoint's.
+		std::optional<std::vector<std::byte>> FinalDivergence{};
 	};
 
 	// Engine-compiled, trusted bytecode from ReplayImporter; no Luau type or compiler dependency in Asset/Session.
@@ -220,7 +261,7 @@ namespace Engine {
 	struct ReplayData : Asset
 	{
 		static constexpr AssetType StaticType = AssetType::Replay;
-		static constexpr uint16_t FormatVersion = 5;
+		static constexpr uint16_t FormatVersion = 6;
 
 		ReplayData();
 
@@ -233,6 +274,10 @@ namespace Engine {
 		// Cooked FormatVersion 3 (decision 2): the source's Fingerprint, which ReplayPlayer compares with the playback's own
 		// (ComputeReplayFingerprint) when a hash differs, in the editor and in every exported configuration.
 		std::optional<ReplayFingerprint> Fingerprint{};
+		// Cooked FormatVersion 6 (M71, decision 3E): the source's divergence record, which ReplayPlayer compares with the
+		// playback's own table when a hash differs (ReplayPlaybackResult::Divergence).
+		std::optional<ReplayDivergenceMode> Divergence{};
+		std::optional<std::vector<std::byte>> FinalDivergence{};
 	};
 
 	struct ReplayLoadReport
@@ -244,18 +289,22 @@ namespace Engine {
 	// Pure structural validation: valid scene handle, object Parameters with finite JSON values, FixedHz in the
 	// FrameLoopConfig range, header strings, known event shapes, nondecreasing ticks (ties preserve array order),
 	// Events.Tick < FinalTick, Expect.Tick <= FinalTick and nonempty Luau, strictly increasing Checkpoints.Tick with
-	// 0 < Tick < FinalTick, canonical hashes, and the Fingerprint's structure (ReplayDocument::Fingerprint). A trailing Tap
+	// 0 < Tick < FinalTick, canonical hashes, the Fingerprint's structure (ReplayDocument::Fingerprint), the Game header
+	// (ReplayGameVersion) and the divergence record (ReplayDocument::Divergence), each located. A trailing Tap
 	// release at FinalTick is outside the run and is not recorded.
 	// Version must be ReplayFormatVersion (readers migrate older files first); newer is UnsupportedVersion. No compiler
 	// runs here.
 	[[nodiscard]] Status ValidateReplayDocument(const ReplayDocument& document);
-	// The readers accept versions 1 to 5. Version 1 has no Checkpoints member (one is an unknown member there) and
+	// The readers accept versions 1 to 6. Version 1 has no Checkpoints member (one is an unknown member there) and
 	// migrates with none; the document returned is always ReplayFormatVersion, and report.FileVersion keeps the file's own
 	// version. Versions 2 to 5 require Checkpoints. Versions 3 to 5 (decision 2) require Fingerprint (an object or null); in
 	// versions 1 and 2 a Fingerprint member is unknown, and both migrate with a null one. Versions 4 and 5 (M28) require
 	// SaveData (an object whose numbers are finite doubles); in versions 1 to 3 a SaveData member is unknown, and they
 	// migrate with an empty one. Version 5 (M38) requires Locale (a string, empty or a tag, or null); in versions 1 to 4 a
-	// Locale member is unknown, and they migrate with a null one.
+	// Locale member is unknown, and they migrate with a null one. Version 6 (M71) requires Game (an object or null) and
+	// Divergence ("Sketch", "Exact" or null), and with a Divergence each checkpoint's member of its form ("Sketch" or
+	// "Changes", base64 or null) and the final one ("FinalSketch" or "FinalChanges"); in versions 1 to 5 those members are
+	// unknown, and they migrate with a null Game and a null Divergence.
 	[[nodiscard]] Result<ReplayDocument> ReplayFromJson(const Json& document, ReplayLoadReport& report, bool strictUnknowns = false);
 	[[nodiscard]] Result<ReplayDocument> ReplayFromText(std::string_view text, ReplayLoadReport& report, bool strictUnknowns = false);
 	[[nodiscard]] Result<Json> ReplayToJson(const ReplayDocument& document);
@@ -267,15 +316,18 @@ namespace Engine {
 	// non-object, a float outside the float range, invalid UTF-8 or nesting deeper than MaxJsonDepth.
 	[[nodiscard]] Result<Json> CanonicalizeReplayParameters(const Json& parameters, std::string_view pointer = "/Parameters");
 
-	// Cooked FormatVersion 5 uses the standard ECKD header. Payload, little-endian: u32 source version; scene UUID
+	// Cooked FormatVersion 6 uses the standard ECKD header. Payload, little-endian: u32 source version; scene UUID
 	// u64; length-prefixed UTF-8 scene path and canonical Parameters JSON; seed u64; FixedHz u32; length-prefixed
 	// EngineVersion and Config; length-prefixed SaveData JSON (M28: minified, its numbers as doubles); the Locale (M38): u8
 	// present (0 or 1) and, when present, the length-prefixed locale; event count u32; events in array order; expectation count u32; expectations;
 	// checkpoint count u32; checkpoints (Tick u64, state hash u64); FinalTick u64; state hash u64; then the fingerprint
 	// (decision 2): u8 present (0 or 1); when present, entity count u32 and per entity its id u64, length-prefixed path,
 	// hash u64, component count u32 and per component its length-prefixed name and hash u64; then asset count u32 and per
-	// asset its handle u64, length-prefixed path and type name, and hash u64. Version 1 to 4 artifacts (no checkpoints, no
-	// fingerprint, no SaveData or no Locale) are UnsupportedVersion: the cache rebuilds them (ReplayImporter's version is part of the cache key) and
+	// asset its handle u64, length-prefixed path and type name, and hash u64; then (version 6, M71 decisions 3E and 3G) the
+	// Game header: u8 present (0 or 1) and, when present, the length-prefixed Version and Label, u8 Development (0 or 1) and the
+	// length-prefixed EngineVersion; then the divergence form u8 (0 none, 1 Sketch, 2 Exact) and, unless none, each
+	// checkpoint's blob in order and the final one, each a u32 length (0 for null) and its bytes. Version 1 to 5 artifacts (no
+	// checkpoints, no fingerprint, no SaveData, no Locale or no Game and divergence record) are UnsupportedVersion: the cache rebuilds them (ReplayImporter's version is part of the cache key) and
 	// exports are made again. A string/buffer length is u32. Event records: Tick u64, kind u8 (the ten kinds
 	// above in that order, Signal's tag 9), then type-specific fields: strings, state u8 (Down=0, Up=1, Tap=2), f32 value or vec2;
 	// Action has a u8 State/Value discriminant; MouseButton has a u8 HasPosition; gamepad index is u32. Expectations:

@@ -554,6 +554,8 @@ namespace Engine {
 		specification.Mode = options.Mode;
 		specification.Seed = options.Seed.value_or(PlaySession::ComputeSessionSeed(project.Simulation.Seed, Utils::ReadSceneSeed(document)));
 		specification.Project = project;
+		// M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decision 3G): a replay's recorded game version.
+		specification.GameVersion = options.GameVersion;
 		// A deterministic session (a test run's suites and replays, recording, replay, lockstep) keeps the project's window
 		// size for its whole life, as the Runtime's do and as test screenshots are taken, so its results and hashes never
 		// depend on the panel; ordinary live play starts with the Game view's image, which SyncGameView keeps it at.
@@ -1382,6 +1384,9 @@ namespace Engine {
 		// M38 (Docs/Decisions/0055-m38-runtime-locale.md decision 5): always the header's start locale; a header without one
 		// (versions 1 to 4) plays in the project's, given explicitly.
 		options.Locale = header.Locale.value_or(project.Localization.Locale);
+		// M71 (decision 3G): the header's game version, which the session presents; a header without one (versions 1 to 5)
+		// plays with the editor's.
+		options.GameVersion = header.Game;
 		ENGINE_TRY(ValidatePlayRequest(options));
 		ENGINE_TRY(CheckPlayScripts(project));
 		// Every RPC path into play cancels the active gestures and saves the recovery copy first (EditorApp::BeforePlay).

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Engine/Asset/AssetHandle.h"
+#include "Engine/Asset/ReplayData.h"
 #include "Engine/Automation/Protocol/JsonRpc.h"
 #include "Engine/Core/Base.h"
 #include "Engine/Core/Json/Json.h"
@@ -334,6 +335,10 @@ namespace Engine {
 		// Localization.Locale. Each host writes it into its copy of the project (PlaySessionSpecification::Project), as a
 		// replay's FixedHz, and records it in a recording's header.
 		std::optional<std::string> Locale{};
+		// M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decision 3G): the game's version a replay's
+		// session presents (its header's Game), which each host passes on as PlaySessionSpecification::GameVersion; absent: the
+		// host's own (every other session).
+		std::optional<ReplayGameVersion> GameVersion{};
 	};
 
 	// Everything a session needs to start. The project's settings are copied in whole, so a session never reads the project
@@ -426,6 +431,13 @@ namespace Engine {
 		// shares, so an island asset passes between overlapping sessions (SubSceneAssetOwners); null: the session keeps its
 		// own, for its current and pending scenes' systems. Outside the state hash.
 		SubSceneAssetOwners* SubSceneOwners = nullptr;
+		// M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decision 3G): the game's version the session
+		// presents instead of its host's and its project's (a replay's header Game, PlayStartOptions::GameVersion): its
+		// Version (with its parts), Label, Development and EngineVersion reach Application.GetGameVersion, and EngineVersion is
+		// what Application.GetVersion returns too; the host's Build stays. Checked at the start: Version by ParseVersionTriple,
+		// Label by IsBuildLabel (Core/VersionText.h). Absent: the host's Label, Development and Build, the project's
+		// Export.Version and the environment's Version (GetGameVersion).
+		std::optional<ReplayGameVersion> GameVersion{};
 	};
 
 	// M43 (Docs/Decisions/0061-m43-static-scenery.md decision 3): the work of the last tick, deterministic counters of what a
@@ -841,10 +853,23 @@ namespace Engine {
 		// module's components (ResolveEntityFingerprintFilter), then ComputeEntityFingerprints over the runtime scene and both
 		// physics systems, as ComputeStateHash reads them. Never part of the state hash. Errors: theirs. Pure.
 		[[nodiscard]] Result<std::vector<uint64_t>> ComputeEntityFingerprints(std::span<const UUID> entities, const EntityFingerprintOptions& options) const;
+		// M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decision 3E): the divergence table a replay
+		// records at each checkpoint and at its final tick (Asset/ReplayDivergence.h). The world parts in
+		// ReplayDivergenceWorldParts' order, each the XXH64 of its block's own bytes: Random (the stream's words, u64 each),
+		// Ids (the id generator's draw count, u64), Structure (the scene's Name, u32 length and bytes, and Seed, u64, then
+		// every entity's UUID, u64, in the order the serializer writes them), then the native, ui, save-data, world-pause and
+		// locale blocks of ComputeStateHash, each hashed alone (an empty block's part is XXH64 of nothing). Then the
+		// (id, fingerprint) of every entity the canonical serialization writes, disabled ones included and those pending
+		// destruction not, in that order, each with Members, every component and Body Full, no subtree. Every byte of the
+		// state hash but the tick's belongs to an entity's fingerprint or a world part, so a differing hash always shows in
+		// one. Errors: Validation for a non-finite value, located as ComputeEntityFingerprints locates it. Pure.
+		[[nodiscard]] Result<ReplayDivergenceTable> ComputeDivergenceTable() const;
 		// M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decision 3G): the game's version the session
 		// presents to Application.GetGameVersion: the host's script environment's Label, Development and Build, the
 		// session's own project's Export.Version (PlaySessionSpecification::Project, checked at the start) with its three
-		// parts, and the environment's Version as EngineVersion. Pure.
+		// parts, and the environment's Version as EngineVersion; or, when its specification pins one
+		// (PlaySessionSpecification::GameVersion, a replay's), that one's Version, Label, Development and EngineVersion with the
+		// host's Build. Pure.
 		[[nodiscard]] ScriptGameVersion GetGameVersion() const;
 
 		// The entity cap (see the class comment).

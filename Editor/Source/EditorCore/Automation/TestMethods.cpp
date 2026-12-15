@@ -85,7 +85,7 @@ namespace Engine {
 
 			[[nodiscard]] Status Begin(const TestRunParams& params, RecordExpectations expectations)
 			{
-				return m_Runner.Begin(*m_Host, { .Mode = TestSuiteSettings::Mode::Editor, .Filter = params.Filter, .TimeoutTicks = params.TimeoutTicks, .Record = !m_Record.empty(), .RecordExpect = std::move(expectations.Sources), .RecordExpectBytecode = std::move(expectations.Bytecode), .Locale = params.Locale });
+				return m_Runner.Begin(*m_Host, { .Mode = TestSuiteSettings::Mode::Editor, .Filter = params.Filter, .TimeoutTicks = params.TimeoutTicks, .Record = !m_Record.empty(), .RecordExpect = std::move(expectations.Sources), .RecordExpectBytecode = std::move(expectations.Bytecode), .Locale = params.Locale, .RecordDivergence = params.RecordDivergence });
 			}
 
 			// What the successful Begin selected (FeatureTestRunner::GetSelection).
@@ -241,6 +241,7 @@ namespace Engine {
 					.Expectations = ToAutomationCounter(recording.Expect.size()),
 					.Warnings = std::move(warnings),
 					.Replaced = std::move(replacedBlock),
+					.Divergence = recording.Divergence.has_value() ? std::string(ReplayDivergenceModeToString(*recording.Divergence)) : std::string(),
 				};
 				ENGINE_TRY_ASSIGN(Json serialized, context.SerializeResult(block));
 				return VariantValue(std::move(serialized));
@@ -357,6 +358,12 @@ namespace Engine {
 				if (!checked)
 					return std::unexpected(Error(checked.error().GetCode(), checked.error().GetMessageText()).WithLocation({ .File = {}, .JsonPointer = "/record", .Entity = {} }));
 			}
+			// M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decision 3E): the recording's form needs a recording.
+			if (context.HasParam("recordDivergence") && !context.HasParam("record"))
+			{
+				return std::unexpected(Utils::MakeParamError(ErrorCode::InvalidArgument, "/recordDivergence", "recordDivergence requires record",
+					"pass record with the replay destination whose divergence record it chooses"));
+			}
 			RecordExpectations expectations;
 			if (context.HasParam("expect"))
 			{
@@ -410,7 +417,10 @@ namespace Engine {
 			.Field("expect", &TestRunParams::Expect, "With record only: expectations ({tick, luau}, as input.record's stop takes them) written into the recorded replay; each must hold when the recording is verified with its input, before anything is written.")
 			.Field("locale", &TestRunParams::Locale,
 				"The locale, such as de or ar, every selected suite whose Testing.Suites entry names no Locale starts in; absent: the project's "
-				"Localization.Locale. Replays start in their headers' locales.");
+				"Localization.Locale. Replays start in their headers' locales.")
+			.Field("recordDivergence", &TestRunParams::RecordDivergence,
+				"With record only: the form of the recorded replay's divergence record, which names the entities that diverged when a replay's state hash "
+				"differs: Sketch (the default, 1,217 bytes a checkpoint, about a dozen entities named) or Exact (delta tables, every differing entity named).");
 	}
 
 	void RegisterTestMethods(MethodRegistry& methods)

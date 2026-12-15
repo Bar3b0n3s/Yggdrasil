@@ -85,7 +85,9 @@ namespace Engine {
 	// its parts; Label the export's build label ("" without one and in the editor); Development true in the editor (play,
 	// Simulate, test runs, edit evaluations), false in every exported Runtime; EngineVersion what Application.GetVersion
 	// returns; Build the running binary's build id (FormatBuildId(GetBuildId())). A play session takes Version from its own
-	// project and EngineVersion from the environment's Version (PlaySession::GetGameVersion).
+	// project and EngineVersion from the environment's Version (PlaySession::GetGameVersion); a replay's session presents its
+	// recording's Version, Label, Development and EngineVersion instead (PlaySessionSpecification::GameVersion, replay format
+	// 6, W71.4), its environment's Version too, and keeps the host's Build.
 	struct ScriptGameVersion
 	{
 		std::string Version{};

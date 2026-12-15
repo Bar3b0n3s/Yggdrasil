@@ -29,11 +29,17 @@ namespace Engine {
 		// version 3 (stream B; Docs/Decisions/0030-m19-contract.md decision 2) it also takes the start fingerprint,
 		// ComputeReplayFingerprint(session.GetScene(), session.GetScriptSchemas(), session.GetAssets()), whose errors fail
 		// Begin, and Finish writes it into the candidate's Fingerprint; the test runner's concatenated recording keeps its
-		// first segment's.
-		[[nodiscard]] Status Begin(const ReplayHeader& header, const PlaySession& session);
+		// first segment's. From version 6 (M71, Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decisions 3E
+		// and 3G) it writes the session's presented game version (PlaySession::GetGameVersion: Version, Label, Development and
+		// EngineVersion, never Build) as the header's Game, whatever `header` holds, and records the divergence record in
+		// `divergence`'s form (the sketch by default, delta tables for Exact): CaptureCheckpoint and Finish take the session's
+		// divergence table (PlaySession::ComputeDivergenceTable), a null blob when it cannot be taken (a non-finite value,
+		// which also zeroes the state hash with its error log).
+		[[nodiscard]] Status Begin(const ReplayHeader& header, const PlaySession& session, ReplayDivergenceMode divergence = ReplayDivergenceMode::Sketch);
 		[[nodiscard]] Status CaptureAppliedInput(uint64_t tick, std::span<const PlayInputEvent> events);
 		// The state-hash checkpoint of the completed-tick boundary `session` (this recorder's own session) is at: when its
-		// tick is a positive multiple of ReplayCheckpointInterval, the recording keeps {tick, ComputeStateHash()}. Session
+		// tick is a positive multiple of ReplayCheckpointInterval, the recording keeps {tick, ComputeStateHash()} and the
+		// divergence table's blob (Begin). Session
 		// calls it at the start of every fixed step of an active recording that starts from a completed-tick boundary, before
 		// the step applies input, so the hash describes the boundary the previous tick (its frame phase and pending
 		// Scene.Load included) left; ReplayPlayer compares at the same boundary. A step that follows the previous one in the

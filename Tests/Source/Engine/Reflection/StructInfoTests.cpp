@@ -483,6 +483,23 @@ namespace Engine {
 			CHECK(refused.error().GetCode() == ErrorCode::Validation);
 			CHECK(refused.error().GetLocation().JsonPointer == "/Plane/1");
 
+			// M71 (the W71.1 review's follow-up, W71.4): so is an Enum value that names no enumerator, read in place, as ToJson
+			// refuses it, with the same message.
+			object.Plane.y = 1.0f; // its value before the NaN
+			object.Shape = static_cast<Test::TestShape>(77);
+			bytes.clear();
+			const Status unnamed = type->AppendHashBytes(&object, bytes);
+			REQUIRE_FALSE(unnamed.has_value());
+			CHECK(unnamed.error().GetCode() == ErrorCode::Validation);
+			CHECK(unnamed.error().GetLocation().JsonPointer == "/Shape");
+			const Result<Json> serialized = type->ToJson(&object);
+			REQUIRE_FALSE(serialized.has_value());
+			CHECK(unnamed.error().GetMessageText() == serialized.error().GetMessageText());
+			object.Shape = Test::TestShape::Capsule;
+			bytes.clear();
+			CHECK(type->AppendHashBytes(&object, bytes).has_value());
+			CHECK(bytes == expected);
+
 			// In every struct and component of the engine's registry, the plan is exactly the fields ToJson writes, in order
 			// (virtual fields such as Transform's world values left out).
 			const Scope<TypeRegistry> builtin = Test::CreateBuiltinRegistry();

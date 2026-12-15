@@ -74,13 +74,13 @@ namespace Engine {
 			{
 				if (RunBytes - used < Utils::MaxHashScalarBytes)
 					Utils::AppendHashRaw(bytes, run.data(), std::exchange(used, size_t{ 0 }));
-				const size_t written = Utils::WriteHashScalar(step.Kind, step.Type->GetOps(), field, run.data() + used);
-				if (written != Utils::HashScalarNotFinite)
+				const size_t written = Utils::WriteHashScalar(step.Kind, *step.Type, field, run.data() + used);
+				if (written != Utils::HashScalarRefused)
 				{
 					used += written;
 					continue;
 				}
-				Status refused = Utils::AppendHashScalar(step.Kind, step.Type->GetOps(), field, bytes);
+				Status refused = Utils::AppendHashScalar(step.Kind, *step.Type, field, bytes);
 				return std::unexpected(Utils::PrependPointer(std::move(refused).error(), JsonReader::AppendPointer("", step.Field->GetName())));
 			}
 			if (used != 0)

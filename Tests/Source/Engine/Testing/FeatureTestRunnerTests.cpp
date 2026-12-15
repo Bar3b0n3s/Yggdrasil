@@ -2564,6 +2564,64 @@ end))");
 			CHECK(result.Cases[1].Message.ends_with(named));
 		}
 
+		// M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decision 3F): a replay with a divergence record
+		// names the first entity that diverged in its failed Checkpoint row, before its divergence hint.
+		TEST_CASE("FeatureTestRunner: a failed Checkpoint row names the first entity that diverged")
+		{
+			RunnerHost host;
+			static_cast<void>(host.Compiler.GetScene().CreateEntity("Lamp"));
+			static_cast<void>(host.Compiler.GetScene().CreateEntity("Desk"));
+			host.RefreshScene();
+			ReplayHeader header;
+			header.Scene = { UUID(401), "Assets/Scenes/Start.scene" };
+			header.Seed = host.Settings.Simulation.Seed;
+			header.EngineVersion = "1";
+			header.Config = "Debug";
+			auto reference = host.CreateReplaySession(header, TestSuiteSettings::Mode::Editor);
+			REQUIRE(reference);
+			std::string at60;
+			ReplayDivergenceTable table;
+			for (uint64_t tick = 1; tick <= 70; ++tick)
+			{
+				(*reference)->Tick();
+				if (tick != 60)
+					continue;
+				at60 = UUID((*reference)->ComputeStateHash()).ToString();
+				Result<ReplayDivergenceTable> taken = (*reference)->ComputeDivergenceTable();
+				REQUIRE(taken.has_value());
+				table = std::move(*taken);
+			}
+			const std::string at70 = UUID((*reference)->ComputeStateHash()).ToString();
+			const Scene& scene = (*reference)->GetScene();
+			const ConstEntity desk = scene.FindEntityByPath("/Desk");
+			REQUIRE(desk.IsValid());
+			const UUID deskId = desk.GetUUID();
+			const std::string named = std::format("the first entity whose state differs from the recording's is /Desk ({})", deskId.ToString());
+			reference->reset();
+			// The recording saw /Desk otherwise at tick 60.
+			ReplayDivergenceTable recorded = table;
+			for (ReplayDivergenceEntry& entry : recorded.Entities)
+			{
+				if (entry.Entity == deskId)
+					entry.Fingerprint ^= 1;
+			}
+			auto replay = CreateRef<ReplayData>();
+			replay->Header = header;
+			replay->FinalTick = 70;
+			replay->Divergence = ReplayDivergenceMode::Sketch;
+			replay->Checkpoints = { { .Tick = 60, .StateHash = at60 == "0000000000000000" ? "0000000000000001" : "0000000000000000", .Divergence = EncodeReplayDivergenceSketch(recorded) } };
+			replay->FinalStateHash = at70;
+			replay->FinalDivergence = std::nullopt;
+			host.ReplayAssets["Assets/Diverged.replay"] = replay;
+			host.ReplayGlobs = { "Assets/Diverged.replay" };
+			const auto result = host.Run();
+			CHECK_FALSE(result.Passed);
+			REQUIRE(result.Cases.size() == 1);
+			CHECK(result.Cases[0].Case == "Checkpoint@60");
+			CHECK(result.Cases[0].Message.contains(std::format("; {}; ", named)));
+			CHECK(result.Cases[0].Message.ends_with(GetReplayDivergenceHint()));
+		}
+
 		// Docs/Decisions/0027-m17-contract.md decision 3, A3 (M17 map GTF-07): a recording refused because a selected row did
 		// not pass said only "recording requires passing selected cases and a valid starting scene", so a recording filter
 		// that also selected a stale replay's path left the builder guessing. The refusal names each selected row that did

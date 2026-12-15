@@ -5,6 +5,7 @@
 #include "Engine/Core/Error.h"
 #include "Engine/Core/Json/Json.h"
 #include "Engine/Core/Json/JsonReader.h"
+#include "Engine/Reflection/EnumInfo.h"
 #include "Engine/Core/Result.h"
 #include "Engine/Reflection/FieldInfo.h"
 #include "Engine/Reflection/StructInfo.h"
@@ -18,6 +19,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <format>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -175,8 +177,9 @@ namespace Engine {
 
 		// The most bytes one scalar of the hash stream takes (a Vec4, Color4 or Quat: four floats).
 		inline constexpr size_t MaxHashScalarBytes = 16;
-		// What WriteHashScalar returns for a non-finite float.
-		inline constexpr size_t HashScalarNotFinite = SIZE_MAX;
+		// What WriteHashScalar returns for a value the serializer refuses too: a non-finite float, or (M71, the W71.1 review's
+		// follow-up) an Enum value that names no enumerator, which ObjectToJson cannot write by name.
+		inline constexpr size_t HashScalarRefused = SIZE_MAX;
 
 		// The floats of a float kind (Float, Vec2 to Vec4, Quat, Color3, Color4) at `object` in the stream's order (a
 		// quaternion as x, y, z, w) in `values`, and their count; 0 for another kind.
@@ -227,19 +230,21 @@ namespace Engine {
 			for (size_t i = 0; i < count; ++i)
 			{
 				if (!std::isfinite(values[i]))
-					return HashScalarNotFinite;
+					return HashScalarRefused;
 			}
 			std::memcpy(out, values.data(), count * sizeof(float));
 			return count * sizeof(float);
 		}
 
-		// Writes the hash bytes of the scalar of kind `kind` (IsHashScalarKind) at `object`, whose type's operations are `ops`,
-		// to `out` (room for MaxHashScalarBytes) as AppendHashBytes writes them, and returns their count, or
-		// HashScalarNotFinite for a non-finite float (AppendHashScalar locates it): read in place, an Enum and an AssetRef
-		// through ReadEnumValue and ReadAssetHandle (no Value), no Status and no allocation. Inline, so StructInfo::
-		// AppendHashBytes switches on a plan step's kind in its own loop and gathers a run of scalars before one append.
-		[[nodiscard]] inline size_t WriteHashScalar(FieldType kind, const TypeOps& ops, const void* object, std::byte* out)
+		// Writes the hash bytes of the scalar of kind `kind` (IsHashScalarKind) at `object`, of `type`, to `out` (room for
+		// MaxHashScalarBytes) as AppendHashBytes writes them, and returns their count, or HashScalarRefused for a non-finite
+		// float or an Enum value that names no enumerator of `type`'s (AppendHashScalar locates either): read in place, an
+		// Enum and an AssetRef through ReadEnumValue and ReadAssetHandle (no Value), the Enum's value looked up in its
+		// EnumInfo's entries, no Status and no allocation. Inline, so StructInfo::AppendHashBytes switches on a plan step's
+		// kind in its own loop and gathers a run of scalars before one append.
+		[[nodiscard]] inline size_t WriteHashScalar(FieldType kind, const TypeInfo& type, const void* object, std::byte* out)
 		{
+			const TypeOps& ops = type.GetOps();
 			switch (kind)
 			{
 				case FieldType::Bool:
@@ -279,7 +284,9 @@ namespace Engine {
 				}
 				case FieldType::Enum:
 				{
-					const uint64_t value = static_cast<uint64_t>(ops.ReadEnumValue != nullptr ? ops.ReadEnumValue(object) : ops.Read(object).AsEnum());
+					const int64_t value = ops.ReadEnumValue != nullptr ? ops.ReadEnumValue(object) : ops.Read(object).AsEnum();
+					if (const EnumInfo* names = type.GetEnum(); names != nullptr && names->FindByValue(value) == nullptr)
+						return HashScalarRefused;
 					std::memcpy(out, &value, sizeof(value));
 					return sizeof(value);
 				}
@@ -294,17 +301,24 @@ namespace Engine {
 			return 0;
 		}
 
-		// Appends the hash bytes of the scalar of kind `kind` (IsHashScalarKind) at `object` (WriteHashScalar's). Errors:
-		// Validation "must be finite" for a non-finite float, located at its index ("/1"), or at the value itself for a
-		// single float, as AppendHashBytes'.
-		[[nodiscard]] inline Status AppendHashScalar(FieldType kind, const TypeOps& ops, const void* object, std::vector<std::byte>& bytes)
+		// Appends the hash bytes of the scalar of kind `kind` (IsHashScalarKind) at `object` of `type` (WriteHashScalar's).
+		// Errors: Validation "must be finite" for a non-finite float, located at its index ("/1"), or at the value itself for
+		// a single float, as AppendHashBytes'; Validation "<Enum> has no enumerator with value <v>" at the value for an Enum
+		// value that names none, as ObjectToJson refuses it.
+		[[nodiscard]] inline Status AppendHashScalar(FieldType kind, const TypeInfo& type, const void* object, std::vector<std::byte>& bytes)
 		{
 			std::array<std::byte, MaxHashScalarBytes> scalar{};
-			const size_t written = WriteHashScalar(kind, ops, object, scalar.data());
-			if (written != HashScalarNotFinite)
+			const size_t written = WriteHashScalar(kind, type, object, scalar.data());
+			if (written != HashScalarRefused)
 			{
 				AppendHashRaw(bytes, scalar.data(), written);
 				return {};
+			}
+			if (kind == FieldType::Enum)
+			{
+				const TypeOps& ops = type.GetOps();
+				const int64_t value = ops.ReadEnumValue != nullptr ? ops.ReadEnumValue(object) : ops.Read(object).AsEnum();
+				return std::unexpected(MakeLocatedValidationError({}, std::format("{} has no enumerator with value {}", type.GetName(), value)));
 			}
 			std::array<float, 4> values{};
 			const size_t count = ReadHashFloats(kind, object, values);

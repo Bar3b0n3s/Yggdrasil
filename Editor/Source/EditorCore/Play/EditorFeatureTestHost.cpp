@@ -187,6 +187,9 @@ namespace Engine {
 		// M38 (Docs/Decisions/0055-m38-runtime-locale.md decision 5): the header's start locale, or the project's for a header
 		// without one.
 		options.Locale = header.Locale.value_or(project.Localization.Locale);
+		// M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decision 3G): the header's game version, or the
+		// editor's for a header without one.
+		options.GameVersion = header.Game;
 		ResetTestCursor();
 		ENGINE_TRY_ASSIGN(auto prepared, m_Editor.GetPlay().PrepareSession(options, std::move(project), false, nullptr, nullptr, true, !m_Acquired, &m_Api));
 		m_Headers[prepared.Session->GetSerial()] = std::move(prepared.Header);

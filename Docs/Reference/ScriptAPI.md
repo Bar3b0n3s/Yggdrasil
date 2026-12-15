@@ -26,7 +26,7 @@ All modes; Runtime|Test; pure/read.
 
 `() -> GameVersion`
 
-Returns the game's version: the project's Export.Version in the editor (Development true, Label ""), what the export stamped in an exported game (its label, Development false), with the engine version and the running binary's build id. A pure read in every phase. It is never in the state hash; Build changes with every commit, so never keep it in hashed state. Show the version through UiText:SetPresentationText (a UiText's Text is hashed).
+Returns the game's version: the project's Export.Version in the editor (Development true, Label ""), what the export stamped in an exported game (its label, Development false), with the engine version and the running binary's build id. A pure read in every phase. It is never in the state hash; Build changes with every commit, so never keep it in hashed state. Show the version through UiText:SetPresentationText (a UiText's Text is hashed). A replay (format 6) pins Version, Label, Development and EngineVersion to its recording's in every playback, never Build, so saving the version is safe: the replay verifies after an Export.Version bump and in every export.
 
 All modes; Runtime|Test; pure/read.
 
@@ -50,7 +50,7 @@ All modes; Runtime|Test; pure/read.
 
 `() -> string`
 
-Returns the running engine version.
+Returns the running engine version; in a replay's playback (format 6) the engine version its recording presented, which GetGameVersion().EngineVersion always equals.
 
 All modes; Runtime|Test; pure/read.
 
@@ -10991,6 +10991,24 @@ What a view renders instead of the lit image (a debug view).
 - `Overdraw`: The fragments each pixel accepted before depth rejection: 1 blue, 2 cyan, 3 green, 4 yellow, 5 or more red; black where none.
 
 - `LightCount`: The number of lights each pixel's light cluster holds, as a heat map.
+
+## ReplayDivergence
+
+The form of a recording's divergence record, which names what diverged when a replay's state hash differs.
+
+- `Sketch`: A sketch of 1,217 bytes at every checkpoint, which names about a dozen differing entities.
+
+- `Exact`: Delta tables of the entities whose fingerprints changed since the previous checkpoint, about 9 bytes each, which name every differing entity.
+
+## ReplayDivergenceKind
+
+How an entity a failed replay names differs from its recording.
+
+- `Changed`: Its fingerprint differs.
+
+- `Added`: Only the playback holds it.
+
+- `Removed`: Only the recording held it.
 
 ## SaveDataTarget
 

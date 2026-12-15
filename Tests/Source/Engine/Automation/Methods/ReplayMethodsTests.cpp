@@ -934,7 +934,10 @@ namespace Engine {
 			const Json finalHash = replay("Assets/Tests/Short.replay");
 			REQUIRE_MESSAGE(finalHash.contains("error"), finalHash.dump());
 			const std::string finalDetail = JsonReader(finalHash["error"]["data"]).ReadMember<std::string>("detail").value_or("");
-			CHECK(finalDetail.starts_with("replay verification failed at tick 30; changed since the recording: component PostProcess of /Look ("));
+			// M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decision 3F): the first entity that diverged
+			// comes before the first change since the recording.
+			CHECK(finalDetail.starts_with("replay verification failed at tick 30; the first entity whose state differs from the recording's is /Look ("));
+			CHECK(finalDetail.find("; changed since the recording: component PostProcess of /Look (") != std::string::npos);
 			CHECK(JsonReader(finalHash["error"]["data"]).ReadMember<std::string>("hint").value_or("") == hint);
 			CHECK(finalHash["error"]["data"]["replay"]["hashMatched"] == Json(false));
 			CHECK(finalHash["error"]["data"]["replay"]["checkpointFailed"] == Json(false));
@@ -1493,6 +1496,62 @@ namespace Engine {
 			REQUIRE_MESSAGE(withoutInput.contains("error"), withoutInput.dump());
 			REQUIRE(withoutInput["error"]["data"].contains("replay"));
 			CHECK(withoutInput["error"]["data"]["replay"]["changes"].empty());
+		}
+
+		// M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decisions 3E and 3F): a recording keeps a sketch by
+		// default and delta tables with divergence Exact; a failed input.replay names the entities that diverged in its result
+		// and its message; divergence is a Start member, refused on Stop.
+		TEST_CASE("ReplayMethods: input.replay reports the diverged entities, and input.record refuses divergence on Stop")
+		{
+			Test::AutomationFixture fixture("ReplayDiverged");
+			SaveInputScene(fixture);
+			CallReplayMethod(fixture, "entity.create", Json{ { "name", "Box" }, { "components", Json{ { "Transform", Json{ { "Translation", Json::array({ 0, 1, 0 }) } } } } } });
+			CallReplayMethod(fixture, "scene.save");
+			const Json tap = Json::array({ Json{ { "tick", 3 }, { "type", "key" }, { "key", "A" }, { "state", "down" } } });
+			for (const std::string_view form : { "Sketch", "Exact" })
+			{
+				CAPTURE(form);
+				const std::string path = std::format("Assets/Tests/{}.replay", form);
+				Json start = Json{ { "action", "start" } };
+				if (form == "Exact")
+					start["divergence"] = "Exact";
+				CallReplayMethod(fixture, "input.record", start);
+				CallReplayMethod(fixture, "play.step", Json{ { "ticks", 70 }, { "render", "none" }, { "input", tap } });
+				// divergence belongs to Start.
+				const Json refused = fixture.Request("input.record", Json{ { "action", "stop" }, { "path", path }, { "divergence", "Exact" } });
+				REQUIRE_MESSAGE(refused.contains("error"), refused.dump());
+				CHECK(refused["error"]["data"]["location"]["pointer"] == Json("/divergence"));
+				CallReplayMethod(fixture, "input.record", Json{ { "action", "stop" }, { "path", path } });
+				CallReplayMethod(fixture, "play.stop");
+				const ReplayDocument recorded = ReadRecordedReplay(fixture.GetEditor(), path);
+				CHECK(recorded.Divergence == ReplayDivergenceModeFromString(form));
+				REQUIRE(recorded.Header.Game.has_value());
+				CHECK(recorded.Header.Game->Development);
+				const Json read = CallReplayMethod(fixture, "input.readReplay", Json{ { "path", path } });
+				CHECK(read["divergence"] == Json(std::string(form)));
+				CHECK(read["header"]["Game"]["Development"] == Json(true));
+			}
+
+			// The box moves after the recordings: both name it, first and alone, at the first checkpoint.
+			CallReplayMethod(fixture, "entity.update", Json{ { "entity", "/Box" }, { "components", Json{ { "Transform", Json{ { "Translation", Json::array({ 0, 2, 0 }) } } } } } });
+			CallReplayMethod(fixture, "scene.save");
+			for (const std::string_view form : { "Sketch", "Exact" })
+			{
+				CAPTURE(form);
+				const Json failed = fixture.Request("input.replay", Json{ { "path", std::format("Assets/Tests/{}.replay", form) }, { "verify", true }, { "strictHash", true } });
+				REQUIRE_MESSAGE(failed.contains("error"), failed.dump());
+				const Json& replay = failed["error"]["data"]["replay"];
+				REQUIRE(replay["diverged"].size() == 1);
+				CHECK(replay["diverged"][0]["path"] == Json("/Box"));
+				CHECK(replay["diverged"][0]["kind"] == Json("Changed"));
+				CHECK(replay["divergedCount"] == Json(1));
+				CHECK(replay["divergedComplete"] == Json(true));
+				CHECK(replay["divergedWorld"] == Json::array());
+				CHECK(replay["divergedTick"] == Json(60));
+				const std::string detail = JsonReader(failed["error"]["data"]).ReadMember<std::string>("detail").value_or("");
+				CHECK(detail.contains("the first entity whose state differs from the recording's is /Box ("));
+				CallReplayMethod(fixture, "play.stop");
+			}
 		}
 
 		// Decision 3 (A-F29): continuePastCheckpoint plays on past every checkpoint whose hash differs to the final tick and

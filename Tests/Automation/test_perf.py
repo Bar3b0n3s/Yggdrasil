@@ -5,6 +5,7 @@ editor build; the capture itself runs in CI.py's hardening stage.
 
 from __future__ import annotations
 
+import base64
 import json
 import math
 import statistics
@@ -558,6 +559,68 @@ class PerfTests(unittest.TestCase):
         self.assertEqual(len(missed.warnings), 2)
         self.assertTrue(all("times in" in warning for warning in missed.warnings))
         self.assertEqual(missed_editor.calls[-1], "play.stop")
+
+    def test_the_replay_part_records_the_town_for_35_minutes_with_exact_tables(self) -> None:
+        """M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decision 3J): replay/Town35MinExact/MiB,
+        its budget after the fingerprint metrics, the recording's 126,000 ticks in 6,000-tick steps with divergence
+        Exact, and the written file's size."""
+        self.assertEqual(perf.BUDGETS[Perf.TOWN_RECORDING_METRIC], 8.0)
+        budgets = list(perf.BUDGETS)
+        self.assertEqual(budgets[budgets.index(Perf.FINGERPRINT_LENS_METRIC) + 1], Perf.TOWN_RECORDING_METRIC)
+        self.assertEqual(Perf.TOWN_RECORDING_TICKS, 35 * 60 * 60)
+        # A blob of eight world parts, three set entries and no removal.
+        blob = bytes([8]) + bytes(64) + bytes([3]) + bytes(27) + bytes([0])
+        self.assertEqual(Perf.divergence_set_count(blob), 3)
+        self.assertEqual(Perf.divergence_set_count(bytes([0, 0x81, 0x01])), 129)
+
+        class FakeEditor:
+            def __init__(self, project: Path) -> None:
+                self.project = project
+                self.calls: list[tuple[str, dict[str, Any]]] = []
+
+            def call(self, method: str, params: dict[str, Any], timeout: float) -> dict[str, Any]:
+                self.calls.append((method, params))
+                if method == "play.step":
+                    return {"ticks": params["ticks"]}
+                if method == "input.record" and params["action"] == "Stop":
+                    written = self.project / params["path"]
+                    written.parent.mkdir(parents=True, exist_ok=True)
+                    tables = [base64.b64encode(blob).decode() for _ in range(3)]
+                    checkpoints = [{"Tick": 60, "Changes": tables[0]}, {"Tick": 120, "Changes": tables[1]}]
+                    document = {"Checkpoints": checkpoints, "FinalChanges": tables[2], "Padding": "x" * (1024 * 1024)}
+                    written.write_bytes(json.dumps(document).encode())
+                return {}
+
+        with tempfile.TemporaryDirectory(prefix="Perf-") as directory:
+            project = Path(directory)
+            capture = Perf.Capture(Console(json_mode=True), engine_client, "none")
+            editor = FakeEditor(project)
+            capture.town_recording(editor, project)
+            self.assertEqual(capture.warnings, [])
+            start = {"action": "Start", "scene": Perf.FINGERPRINT_SCENE, "divergence": "Exact"}
+            self.assertEqual(editor.calls[0], ("input.record", start))
+            steps = [params["ticks"] for method, params in editor.calls if method == "play.step"]
+            calls = Perf.TOWN_RECORDING_TICKS // Perf.TOWN_RECORDING_STEP_TICKS
+            self.assertEqual(steps, [Perf.TOWN_RECORDING_STEP_TICKS] * calls)
+            self.assertEqual(editor.calls[-2], ("input.record", {"action": "Stop", "path": Perf.TOWN_RECORDING_REPLAY}))
+            self.assertEqual(editor.calls[-1][0], "play.stop")
+            self.assertEqual([metric.name for metric in capture.metrics], [Perf.TOWN_RECORDING_METRIC])
+            size = (project / Perf.TOWN_RECORDING_REPLAY).stat().st_size
+            self.assertAlmostEqual(capture.metrics[0].median, size / (1024.0 * 1024.0))
+
+            # A file without its tables is a warning, never a metric.
+            class Empty(FakeEditor):
+                def call(self, method: str, params: dict[str, Any], timeout: float) -> dict[str, Any]:
+                    result = super().call(method, params, timeout)
+                    if method == "input.record" and params["action"] == "Stop":
+                        (self.project / params["path"]).write_bytes(b'{"Checkpoints": []}')
+                    return result
+
+            empty = Perf.Capture(Console(json_mode=True), engine_client, "none")
+            empty.town_recording(Empty(project), project)
+            self.assertEqual(empty.metrics, [])
+            self.assertEqual(len(empty.warnings), 1)
+            self.assertIn(Perf.TOWN_RECORDING_METRIC, empty.warnings[0])
 
     def test_the_water_part_floats_64_four_pontoon_boats_against_its_budget(self) -> None:
         """M47 (Docs/Decisions/0065-m47-water.md decision 3): water/Buoyancy64/tickMs's scene and budget."""

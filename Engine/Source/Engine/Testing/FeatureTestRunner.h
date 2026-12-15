@@ -91,6 +91,11 @@ namespace Engine {
 		// the suite. Replays never take it: each starts in its header's locale. Begin: InvalidArgument for a value that is not
 		// empty and not a tag.
 		std::string Locale{};
+		// M71 (test.run {recordDivergence}; Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decision 3E), with
+		// Record only: the form of the recording's divergence record (ReplayRecorder::Begin), the sketch by default. A
+		// recording concatenated from several sessions keeps an exact chain unbroken: each later segment's tables are written
+		// again against the chain before it.
+		ReplayDivergenceMode RecordDivergence = ReplayDivergenceMode::Sketch;
 	};
 
 	// Services of the owning Editor/Runtime/test harness. This host is a documented borrowed back-reference that

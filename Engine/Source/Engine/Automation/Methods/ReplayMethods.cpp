@@ -296,6 +296,9 @@ namespace Engine {
 				}
 				if (m_WithoutInput)
 					return Error(ErrorCode::Validation, std::format("{}; {}", message, ReplayWithoutInputNote));
+				// M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decision 3F): what diverged first.
+				if (playback.Divergence.has_value())
+					message = std::format("{}; {}", message, DescribeReplayDivergence(*playback.Divergence));
 				if (!playback.Changes.empty())
 					message = std::format("{}; changed since the recording: {}", message, playback.Changes.front());
 				// An empty hint is none.
@@ -411,7 +414,16 @@ namespace Engine {
 				uint64_t firstFailedTick = stoppedAtCheckpoint ? playback.FinalTick : 0;
 				if (playback.FirstCheckpointFailure.has_value())
 					firstFailedTick = playback.FirstCheckpointFailure->Tick;
-				InputReplayResult result{ .Passed = playback.Passed, .Verified = playback.Verified, .HashChecked = playback.HashChecked, .HashMatched = playback.HashMatched, .FinalTick = ToAutomationCounter(playback.FinalTick), .StateHash = playback.StateHash, .ExpectedStateHash = playback.ExpectedStateHash, .StopReason = playback.StopReason, .CheckpointsChecked = ToAutomationCounter(playback.CheckpointsChecked), .CheckpointFailed = playback.CheckpointFailed, .WithoutInput = m_WithoutInput, .CheckpointsFailed = ToAutomationCounter(checkpointsFailed), .FirstFailedCheckpointTick = ToAutomationCounter(firstFailedTick), .Changes = playback.Changes, .Expect = {} };
+				InputReplayResult result{ .Passed = playback.Passed, .Verified = playback.Verified, .HashChecked = playback.HashChecked, .HashMatched = playback.HashMatched, .FinalTick = ToAutomationCounter(playback.FinalTick), .StateHash = playback.StateHash, .ExpectedStateHash = playback.ExpectedStateHash, .StopReason = playback.StopReason, .CheckpointsChecked = ToAutomationCounter(playback.CheckpointsChecked), .CheckpointFailed = playback.CheckpointFailed, .WithoutInput = m_WithoutInput, .CheckpointsFailed = ToAutomationCounter(checkpointsFailed), .FirstFailedCheckpointTick = ToAutomationCounter(firstFailedTick), .Changes = playback.Changes, .Diverged = {}, .DivergedCount = 0, .DivergedComplete = false, .DivergedWorld = {}, .DivergedTick = 0, .Expect = {} };
+				if (playback.Divergence.has_value())
+				{
+					for (const ReplayPlaybackDivergedEntity& entity : playback.Divergence->Entities)
+						result.Diverged.push_back({ .Entity = entity.Entity.ToString(), .Path = entity.Path, .Kind = entity.Kind });
+					result.DivergedCount = ToAutomationCounter(playback.Divergence->Count);
+					result.DivergedComplete = playback.Divergence->Complete && playback.Divergence->Failure.empty();
+					result.DivergedWorld = playback.Divergence->WorldParts;
+					result.DivergedTick = ToAutomationCounter(playback.Divergence->Tick);
+				}
 				for (size_t index = 0; index < playback.Expect.size(); ++index)
 				{
 					const ReplayExpectationOutcome& outcome = playback.Expect[index];
@@ -545,12 +557,12 @@ namespace Engine {
 				ReplayRecorder* recorder = session->GetRecorder();
 				if (recorder == nullptr)
 					return MakeError(ErrorCode::InvalidState, "the session has no input recorder");
-				ENGINE_TRY(recorder->Begin(header, *session));
+				ENGINE_TRY(recorder->Begin(header, *session, params.Divergence));
 				return Resolve(context, InputRecordResult{ .Recording = true, .Tick = 0 });
 			}
 			if (params.Action != InputRecordAction::Stop)
 				return MakeError(ErrorCode::InvalidArgument, "unknown recording action");
-			for (const std::string_view field : std::array{ "restart", "scene", "parameters", "seed", "locale" })
+			for (const std::string_view field : std::array{ "restart", "scene", "parameters", "seed", "locale", "divergence" })
 				if (context.HasParam(field))
 					return std::unexpected(Utils::MakeParamError(ErrorCode::InvalidArgument, std::format("/{}", field), "member is only valid for Start", {}));
 			if (!context.HasParam("path") || params.Path.empty())
@@ -589,6 +601,10 @@ namespace Engine {
 			replay->Checkpoints = document.Checkpoints;
 			replay->FinalTick = document.FinalTick;
 			replay->FinalStateHash = document.FinalStateHash;
+			// M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decision 3F): its divergence record, so a
+			// verification that fails names what diverged.
+			replay->Divergence = document.Divergence;
+			replay->FinalDivergence = document.FinalDivergence;
 			auto operation = CreateScope<ReplayMethodOperation>(AssetRef<ReplayData>(std::move(replay)), params.Path, RecordingCandidate{ .Document = std::move(document), .Path = params.Path });
 			ENGINE_TRY(operation->StartVerification(context));
 			return Scope<PendingOperation>(std::move(operation));
@@ -630,6 +646,14 @@ namespace Engine {
 		registry.Enum<InputRecordAction>("InputRecordAction", "Start a fresh recording or stop and save it.")
 			.Entry(InputRecordAction::Start, "Start", "Start at tick zero.")
 			.Entry(InputRecordAction::Stop, "Stop", "Validate and save the completed recording.");
+		// M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decisions 3E and 3F; phase 14's ledger).
+		registry.Enum<ReplayDivergenceMode>("ReplayDivergence", "The form of a recording's divergence record, which names what diverged when a replay's state hash differs.")
+			.Entry(ReplayDivergenceMode::Sketch, "Sketch", "A sketch of 1,217 bytes at every checkpoint, which names about a dozen differing entities.")
+			.Entry(ReplayDivergenceMode::Exact, "Exact", "Delta tables of the entities whose fingerprints changed since the previous checkpoint, about 9 bytes each, which name every differing entity.");
+		registry.Enum<ReplayDivergenceKind>("ReplayDivergenceKind", "How an entity a failed replay names differs from its recording.")
+			.Entry(ReplayDivergenceKind::Changed, "Changed", "Its fingerprint differs.")
+			.Entry(ReplayDivergenceKind::Added, "Added", "Only the playback holds it.")
+			.Entry(ReplayDivergenceKind::Removed, "Removed", "Only the recording held it.");
 		registry.Struct<InputRecordExpectation>("InputRecordExpectation", "An authored replay assertion at a completed-tick boundary.")
 			.Field("tick", &InputRecordExpectation::Tick, "Completed ticks, including zero.")
 			.Field("luau", &InputRecordExpectation::Luau, "Luau expression or chunk returning a truthy JSON value. A value that is not JSON fails the expectation with its Script error, a vector, Color or Quat included: only script.eval returns those as arrays.");
@@ -643,7 +667,11 @@ namespace Engine {
 			.Field("expect", &InputRecordParams::Expect, "Stop only: ordered expectations, compiled before consuming the recording.")
 			.Field("locale", &InputRecordParams::Locale,
 				"Start only: the locale the recording starts in, such as de or ar (\"\" the empty locale), which its header records and every replay "
-				"of it starts in; absent: the project's Localization.Locale in the editor, the launch locale (--locale) in the Runtime.");
+				"of it starts in; absent: the project's Localization.Locale in the editor, the launch locale (--locale) in the Runtime.")
+			.Field("divergence", &InputRecordParams::Divergence,
+				"Start only: the form of the replay's divergence record, which names the entities that diverged when a replay's state hash differs: Sketch "
+				"(the default, 1,217 bytes a checkpoint, about a dozen entities named) or Exact (delta tables, about 9 bytes a changed entity a "
+				"checkpoint, every differing entity named).");
 		registry.Struct<InputRecordResult>("InputRecordResult", "Recording state or saved replay.")
 			.Field("recording", &InputRecordResult::Recording, "Recording remains active.")
 			.Field("tick", &InputRecordResult::Tick, "Completed ticks.")
@@ -659,6 +687,10 @@ namespace Engine {
 			.Field("strictHash", &InputReplayParams::StrictHash, "Compare the recorded state hash at every checkpoint and at the final tick; requires verify. The first checkpoint that differs ends the playback there, unless continuePastCheckpoint.")
 			.Field("withoutInput", &InputReplayParams::WithoutInput, "Apply none of the replay's input events: the check that its outcome depends on its input; requires verify. A replay whose verification still passes this way proves nothing about its input.")
 			.Field("continuePastCheckpoint", &InputReplayParams::ContinuePastCheckpoint, "Play on past every checkpoint whose hash differs, to the final tick, and compare the final hash too; requires strictHash. The replay still fails when any checkpoint differed (checkpointsFailed, firstFailedCheckpointTick). With withoutInput it tells a replay whose final hash alone does not depend on its input.");
+		registry.Struct<InputReplayResult::DivergedEntity>("InputReplayDivergedEntity", "An entity a failed replay names as diverged from its recording.")
+			.Field("entity", &InputReplayResult::DivergedEntity::Entity, "Its id, 16 lowercase hex digits.")
+			.Field("path", &InputReplayResult::DivergedEntity::Path, "Its path in the playback's scene, or the recording's start path for a removed entity; empty when neither holds it.")
+			.Field("kind", &InputReplayResult::DivergedEntity::Kind, "Changed, Added (only the playback holds it) or Removed (only the recording held it).");
 		registry.Struct<InputReplayResult::Expectation>("InputReplayExpectationResult", "One replay expectation and its authored location.")
 			.Field("tick", &InputReplayResult::Expectation::Tick, "Completed-tick boundary.")
 			.Field("evaluated", &InputReplayResult::Expectation::Evaluated, "The expectation executed.")
@@ -683,6 +715,11 @@ namespace Engine {
 			.Field("checkpointsFailed", &InputReplayResult::CheckpointsFailed, "The checkpoints whose hash differed: with continuePastCheckpoint every one, without it 1 when the first that differed stopped playback; 0 when none differed.")
 			.Field("firstFailedCheckpointTick", &InputReplayResult::FirstFailedCheckpointTick, "The tick of the first checkpoint whose hash differed (without continuePastCheckpoint the one where playback stopped, finalTick); 0 when none differed.")
 			.Field("changes", &InputReplayResult::Changes, "When a hash differed in a playback with the replay's input: what changed since the recording, by the replay's start fingerprint (an entity, a component of an entity, a script, a material or another referenced asset), one line each; empty for a replay recorded without a fingerprint.")
+			.Field("diverged", &InputReplayResult::Diverged, "When a hash differed in a playback with the replay's input of a replay with a divergence record (format 6): the entities whose state differs from the recording's at divergedTick, by its sketch or exact tables, in the playback's scene order (removed ones after, by id), at most 64; the first is the one the error names.")
+			.Field("divergedCount", &InputReplayResult::DivergedCount, "Every entity the divergence record names, listed or not.")
+			.Field("divergedComplete", &InputReplayResult::DivergedComplete, "diverged names every differing entity (always for a replay recorded with divergence Exact; a sketch names about a dozen); false when no divergence record was compared.")
+			.Field("divergedWorld", &InputReplayResult::DivergedWorld, "The world-level parts that differ at divergedTick (Random, Ids, Structure, Native, Ui, SaveData, WorldPause, Locale).")
+			.Field("divergedTick", &InputReplayResult::DivergedTick, "The tick the divergence was taken at: the failing checkpoint's, the first one continuePastCheckpoint went past, or the final tick; 0 when none was compared.")
 			.Field("expect", &InputReplayResult::Expect, "Every expectation outcome in authored order.");
 		registry.Struct<InputReadReplayParams>("InputReadReplayParams", "Read a replay back, its input events a page at a time.")
 			.Field("path", &InputReadReplayParams::Path, "Required: the project's .replay source, project-relative or project://.")
@@ -694,7 +731,7 @@ namespace Engine {
 		registry.Struct<InputReadReplayResult>("InputReadReplayResult", "A replay read back: its header, a page of its input events in play.step's input form, its expectations and checkpoints.")
 			.Field("path", &InputReadReplayResult::Path, "Canonical project-relative path.")
 			.Field("formatVersion", &InputReadReplayResult::FormatVersion, "The file's own format version, before migration.")
-			.Field("header", &InputReadReplayResult::Header, "The header as the file writes it: Scene {Handle, Path}, Parameters, Seed, FixedHz, EngineVersion, Config and (version 5) Locale, the locale the recording started in (null for a replay migrated from version 1 to 4, which plays in the project's).")
+			.Field("header", &InputReadReplayResult::Header, "The header as the file writes it: Scene {Handle, Path}, Parameters, Seed, FixedHz, EngineVersion, Config, (version 5) Locale, the locale the recording started in (null for a replay migrated from version 1 to 4, which plays in the project's), and (version 6) Game {Version, Label, Development, EngineVersion}, the game's version every playback presents to its scripts (null for a replay migrated from version 1 to 5).")
 			.Field("finalTick", &InputReadReplayResult::FinalTick, "Completed ticks the replay runs.")
 			.Field("finalStateHash", &InputReadReplayResult::FinalStateHash, "The recorded state hash at finalTick.")
 			.Field("eventCount", &InputReadReplayResult::EventCount, "Every input event of the replay.")
@@ -702,7 +739,8 @@ namespace Engine {
 			.Field("nextCursor", &InputReadReplayResult::NextCursor, "Cursor of the next page; empty after the last event.")
 			.Field("expect", &InputReadReplayResult::Expect, "The replay's expectations, in the form input.record's and test.run's expect take.")
 			.Field("checkpoints", &InputReadReplayResult::Checkpoints, "The replay's state-hash checkpoints.")
-			.Field("hasFingerprint", &InputReadReplayResult::HasFingerprint, "The replay carries a start fingerprint, so a failed replay names what changed since its recording.");
+			.Field("hasFingerprint", &InputReadReplayResult::HasFingerprint, "The replay carries a start fingerprint, so a failed replay names what changed since its recording.")
+			.Field("divergence", &InputReadReplayResult::Divergence, "The form of the replay's divergence record, Sketch or Exact, which names what diverged when its state hash differs; null for a replay migrated from version 1 to 5.");
 	}
 
 	void RegisterReplayMethods(MethodRegistry& methods)
