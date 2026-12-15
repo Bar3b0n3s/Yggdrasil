@@ -43,9 +43,11 @@ namespace Engine {
 			SkyResources = std::move(*created);
 		}
 		frame.Sky = true;
-		frame.SkyView = MakeSkyConstants(snapshot.Sky, snapshot.Lights, camera);
+		// M68 (decision 3H): the altitude, the clouds and the image-based light's clouds from the camera's world position, its
+		// render-space one plus the snapshot's AnchorOrigin.
+		frame.SkyView = MakeSkyConstants(snapshot.Sky, snapshot.Lights, camera, snapshot.AnchorOrigin);
 		frame.SkyLuts = SkyLutKey{ .Haze = snapshot.Sky.Haze, .Overcast = snapshot.Sky.Overcast, .GroundAlbedo = snapshot.Sky.GroundAlbedo };
-		frame.SkyLighting = MakeSkyLightingKey(frame.SkyView, snapshot.Sky);
+		frame.SkyLighting = MakeSkyLightingKey(frame.SkyView, snapshot.Sky, snapshot.AnchorOrigin + glm::dvec3(camera.Position));
 		frame.SkyLutUpdate = SkyResources->LutKey != frame.SkyLuts;
 		frame.SkyUpdate = frame.SkyLutUpdate || SkyResources->LightingKey != frame.SkyLighting;
 	}

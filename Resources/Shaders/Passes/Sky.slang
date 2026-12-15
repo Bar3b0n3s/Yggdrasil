@@ -630,7 +630,8 @@ float4 PSMain(SkyVaryings input) : SV_Target0
 	}
 	else
 		radiance += EvaluateSkyGround(r);
-	const float4 clouds = EvaluateClouds(direction, Fog.CameraPosition, Sky.CloudOffset, r);
+	// M68: the eye's world height is its render-space height plus the anchor's (x + 0 at an anchor of 0).
+	const float4 clouds = EvaluateClouds(direction, float3(Fog.CameraPosition.x, Fog.CameraPosition.y + Sky.AnchorHeight, Fog.CameraPosition.z), Sky.CloudOffset, r);
 	radiance = (radiance * (1.0 - clouds.a) + clouds.rgb) * Sky.Intensity;
 	radiance = min(radiance, float3(SkyMaxHalf, SkyMaxHalf, SkyMaxHalf));
 	if (Fog.Enabled != 0 && Fog.FogSkybox != 0)

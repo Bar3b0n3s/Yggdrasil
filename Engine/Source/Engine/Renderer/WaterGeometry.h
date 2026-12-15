@@ -62,6 +62,16 @@ namespace Engine {
 	// WaterConstants.h's fade). Pure; exact in double.
 	[[nodiscard]] std::array<WaterLevelPlacement, WaterLevelCount> PlaceWaterLevels(const glm::dvec2& camera);
 
+	// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3H, rule 4): the levels of a render-space `camera`
+	// (x, z) whose zero stands for the world (x, z) `anchor` (the snapshot's AnchorOrigin): PlaceWaterLevels of the camera's
+	// world position, in double, with every corner less the anchor, so the levels lie on the world's grid at any origin (a
+	// coarse level never swims on an origin move). PlaceWaterLevels(camera) itself at an anchor of 0. Pure; exact in double.
+	[[nodiscard]] std::array<WaterLevelPlacement, WaterLevelCount> PlaceAnchoredWaterLevels(const glm::dvec2& camera, const glm::dvec2& anchor);
+
+	// M68 (decision 3H): the reach of the detail layers' lattice: its step is the smallest multiple of the layers' common period
+	// (WaterDetailCommonPeriod DetailScale) of at least this many metres (MakeWaterRecord's DetailFrameOrigin).
+	inline constexpr double WaterDetailLatticeReach = 1024.0;
+
 	// The mesh level `level` of `levels` draws with: 0 for level 0, a ring's by its hole.
 	[[nodiscard]] uint32_t GetWaterLevelMesh(const WaterLevelPlacement& level, uint32_t index);
 
@@ -93,6 +103,10 @@ namespace Engine {
 
 	// The record of `water` (Shared/WaterConstants.h) in a view whose level 0 corner is `origin` and whose camera is at world
 	// (x, z) `camera`, among `waterCount` waters, sampling planar reflection slot `planarSlot` (WaterNoPlanarSlot for none).
+	// M68: `origin`, `camera` and the water's World are in render space (their differences are the world's), and
+	// DetailFrameOrigin is FrameOrigin moved, in double, by the lattice vector nearest the camera of the water's local frame
+	// whose components are multiples of the step P = 34 DetailScale x ceil(WaterDetailLatticeReach / (34 DetailScale)) (0
+	// within P / 2 of the frame on each local axis).
 	[[nodiscard]] WaterRecord MakeWaterRecord(const WaterItem& water, const glm::dvec2& origin, const glm::dvec2& camera, uint32_t waterCount,
 		uint32_t planarSlot = WaterNoPlanarSlot);
 

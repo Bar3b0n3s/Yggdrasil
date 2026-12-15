@@ -1155,7 +1155,7 @@ namespace Engine {
 		float DetailNormalStrength = 0.5f;
 		float DetailScale = 4.0f; // metres
 		// The detail normals' offset at the view's time: DetailDrift * time in the water's local X and Z, each wrapped into
-		// [0, DetailScale) in double precision.
+		// [0, WaterDetailCommonPeriod x DetailScale) in double precision (WrapWaterDetailDrift; M68).
 		glm::vec2 DetailOffset = glm::vec2(0.0f);
 		glm::vec3 UnderwaterColor = glm::vec3(0.07f, 0.30f, 0.33f);
 		float UnderwaterVisibility = 15.0f; // metres
@@ -1171,6 +1171,19 @@ namespace Engine {
 		// M52 (decision 3D): the entity's render layer; a water the view's camera leaves out is no planar candidate either.
 		uint32_t LayerMask = DefaultRenderLayerMask;
 	};
+
+	// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3H): the water's three detail layers' common period, in
+	// DetailScale (Passes/Water.slang): the first layer's tile is DetailScale, the foam's twice it (WaterFoamTiling), and the
+	// second layer, scaled by 1.7 and drifting at 0.75 of the first's, turns by (0.8, 0.6), so a shift of 34 DetailScale moves
+	// the first by 34 tiles, the foam by 17, the second's drift by 15 and its turned frame by (16p - 12q, 12p + 16q) tiles for
+	// a shift of (34p, 34q) DetailScale: whole tiles of every layer, which a wrap or a lattice step therefore never shows.
+	inline constexpr double WaterDetailCommonPeriod = 34.0;
+
+	// M68 (decision 3H, the drift's wrap fix): the detail drift of `speed` (m/s) at `time` (s) for a water of `detailScale`
+	// (m): speed x time wrapped into [0, WaterDetailCommonPeriod x detailScale) in double, rounded once (0 where it rounds up to
+	// the period, or for a non-finite or non-positive input). Before M68 it wrapped at detailScale, where the foam and the
+	// second layer jumped by 0.5 and 0.44 of their tiles. Pure.
+	[[nodiscard]] float WrapWaterDetailDrift(float speed, float detailScale, double time);
 
 	// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decisions 3A and 3D; ADR 0060's phase-9 ledger: after
 	// M49's foliage types): the bounds of a CameraTarget, shared by its registration and the renderer: a texture view's width

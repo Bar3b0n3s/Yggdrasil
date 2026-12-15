@@ -33,7 +33,11 @@ namespace Engine {
 	//     orthographic world-to-clip matrix, in the fall direction's frame (its right, up and back axes), of a box of half side
 	//     and half depth WeatherOcclusionHalfExtent x Area about the drops' box's centre looking along FallDirection, depth 1
 	//     at its top (toward the sky) and 0 at its bottom, as the shadow cascades' reverse depth, so every drop of the box
-	//     lies inside it; OcclusionTexelDepth is one texel's world size as depth.
+	//     lies inside it; OcclusionTexelDepth is one texel's world size as depth;
+	//   - M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3H): Anchor, the world point render space's zero
+	//     stands for (the snapshot's AnchorOrigin). The cells lie on the world's grid; BoxMin and OcclusionViewProjection are in
+	//     render space (the world's less Anchor, the matrix the world's times T(Anchor), in double), so they are the world's at
+	//     an anchor of 0.
 	struct WeatherFrame
 	{
 		glm::dvec3 FallDirection = glm::dvec3(0.0, -1.0, 0.0);
@@ -42,6 +46,7 @@ namespace Engine {
 		glm::i64vec3 OcclusionCell = glm::i64vec3(0);
 		glm::dmat4 OcclusionViewProjection = glm::dmat4(1.0);
 		double OcclusionTexelDepth = 0.0;
+		glm::dvec3 Anchor = glm::dvec3(0.0); // M68
 
 		bool operator==(const WeatherFrame&) const = default;
 	};
@@ -51,8 +56,11 @@ namespace Engine {
 	// down without an enabled wind. Pure, double precision.
 	[[nodiscard]] glm::dvec3 ComputeWeatherFallDirection(const RenderWeather& weather, const RenderWind& wind);
 
-	// The frame of `weather` seen from `camera` (a world position) in `wind`. Pure.
-	[[nodiscard]] WeatherFrame MakeWeatherFrame(const RenderWeather& weather, const RenderWind& wind, const glm::dvec3& camera);
+	// The frame of `weather` seen from `camera` in `wind`. M68: `camera` is in the render space whose zero stands for the world
+	// point `anchor` (a world position at an anchor of 0): the frame is the one of the camera's world position, anchor + camera
+	// in double, with BoxMin and the occlusion matrix in render space. Pure.
+	[[nodiscard]] WeatherFrame MakeWeatherFrame(const RenderWeather& weather, const RenderWind& wind, const glm::dvec3& camera,
+		const glm::dvec3& anchor = glm::dvec3(0.0));
 
 	// The view's WeatherConstants for `weather` at its Time in `frame`: the counts, sizes, colour and phases of the file
 	// comment, PreviousFallDelta and PreviousSwayPhase from `previousTime` (the view's previous render's Time; none after a

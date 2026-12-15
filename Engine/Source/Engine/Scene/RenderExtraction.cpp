@@ -785,7 +785,7 @@ namespace Engine {
 
 		// M47 (Docs/Decisions/0065-m47-water.md decision 3): the drawing of `water` at the rendered world matrix `world` and the
 		// view's `time`: its waves resolved at its WaveScale (Physics/WaterWaves.h: ResolveWaterSurface, so the drawn surface
-		// is the one the queries sample) with their phases at `time`, its detail drift at `time` wrapped by DetailScale, and its
+		// is the one the queries sample) with their phases at `time`, its detail drift at `time` wrapped (WrapWaterDetailDrift), and its
 		// look; its PickId is assigned after the canonical loop (AssignWaterPickIds).
 		// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3C): its waves resolved at its absolute rendered matrix
 		// `world` as before M68, the item at `relativeWorld`, the same matrix in render space.
@@ -820,15 +820,8 @@ namespace Engine {
 			item.ShoreFoamDepth = water.ShoreFoamDepth;
 			item.DetailNormalStrength = water.DetailNormalStrength;
 			item.DetailScale = water.DetailScale;
-			// The drift wrapped into [0, DetailScale) in double, so the offset keeps its precision at any time.
-			const auto drift = [&water, time](float speed)
-			{
-				const double scale = static_cast<double>(water.DetailScale);
-				const double value = static_cast<double>(speed) * time;
-				const auto wrapped = static_cast<float>(value - scale * std::floor(value / scale));
-				return wrapped < water.DetailScale ? wrapped : 0.0f;
-			};
-			item.DetailOffset = glm::vec2(drift(water.DetailDrift.x), drift(water.DetailDrift.y));
+			// The drift wrapped in double, so the offset keeps its precision at any time; M68: on the detail layers' common period.
+			item.DetailOffset = glm::vec2(WrapWaterDetailDrift(water.DetailDrift.x, water.DetailScale, time), WrapWaterDetailDrift(water.DetailDrift.y, water.DetailScale, time));
 			item.UnderwaterColor = water.UnderwaterColor;
 			item.UnderwaterVisibility = water.UnderwaterVisibility;
 			item.NormalMap = water.NormalMap.GetHandle();

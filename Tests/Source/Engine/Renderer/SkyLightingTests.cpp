@@ -37,8 +37,10 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <limits>
 #include <numbers>
 #include <span>
 #include <string>
@@ -1448,6 +1450,56 @@ namespace Engine {
 				CHECK(most - least < 0.02);
 			}
 			gpu.GetDevice().RunGarbageCollection();
+		}
+
+		// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3H; closes Docs/Backlog.md's image-based light's clouds
+		// at the world origin): the light's key takes the clouds over the camera's world X and Z, each rounded to the nearest
+		// multiple of SkyCloudLightingDistanceStep, so the ambient and reflections show the clouds overhead far out, the key (and
+		// so the light) changes once per step the camera crosses, and within 1,024 m of the world origin it is the key of
+		// before M68, the drift's alone.
+		TEST_CASE("SkyLighting: the image-based light takes its clouds under the camera, stepped")
+		{
+			RenderSky sky;
+			sky.Enabled = true;
+			sky.Clouds = 0.5f;
+			sky.CloudSpeed = glm::vec2(4.0f, -2.5f);
+			sky.SimulationTime = 321.75;
+			const SkyConstants constants = MakeSkyConstants(sky, {}, CameraData{});
+			const glm::vec2 drift = ComputeSkyCloudOffset(sky.CloudSpeed, sky.SimulationTime, SkyCloudLightingStep);
+
+			// At home: the drift's offset alone, whatever the camera within the first step.
+			for (const glm::dvec3& camera : { glm::dvec3(0.0), glm::dvec3(1023.0, 50.0, -1023.0), glm::dvec3(-600.5, 2.0, 900.25) })
+				CHECK(MakeSkyLightingKey(constants, sky, camera).CloudOffset == drift);
+			CHECK(MakeSkyLightingKey(constants, sky, glm::dvec3(0.0)) == MakeSkyLightingKey(constants, sky));
+
+			// Far out: the clouds over the stepped camera.
+			const glm::dvec3 distant(24700.0, 300.0, -15000.0);
+			CHECK(StepSkyCloudLightingPosition(distant) == glm::dvec2(24576.0, -14336.0));
+			const SkyLightingKey distantKey = MakeSkyLightingKey(constants, sky, distant);
+			CHECK(distantKey.CloudOffset == ComputeSkyCloudOffset(sky.CloudSpeed, sky.SimulationTime, SkyCloudLightingStep, glm::dvec2(24576.0, -14336.0)));
+			CHECK(distantKey.CloudOffset != drift);
+			CHECK(distantKey.Constants.AnchorHeight == 0.0f);
+
+			// One key while the camera stays within a step, a new one as it crosses into the next.
+			const glm::dvec3 direction = glm::normalize(glm::dvec3(1.0, 0.0, 0.4));
+			size_t changes = 0;
+			SkyLightingKey previous = MakeSkyLightingKey(constants, sky, glm::dvec3(0.0));
+			for (int metre = 1; metre <= 10000; ++metre)
+			{
+				const SkyLightingKey key = MakeSkyLightingKey(constants, sky, direction * static_cast<double>(metre));
+				changes += key == previous ? 0 : 1;
+				previous = key;
+			}
+			const glm::dvec2 end = StepSkyCloudLightingPosition(direction * 10000.0);
+			CHECK(changes == static_cast<size_t>(std::abs(end.x) / SkyCloudLightingDistanceStep + std::abs(end.y) / SkyCloudLightingDistanceStep));
+			CHECK(changes >= 4);
+
+			// Without clouds the camera changes nothing.
+			RenderSky clear = sky;
+			clear.Clouds = 0.0f;
+			const SkyConstants clearConstants = MakeSkyConstants(clear, {}, CameraData{});
+			CHECK(MakeSkyLightingKey(clearConstants, clear, distant) == MakeSkyLightingKey(clearConstants, clear));
+			CHECK(StepSkyCloudLightingPosition(glm::dvec3(std::numeric_limits<double>::quiet_NaN(), 0.0, 3000.0)) == glm::dvec2(0.0, 2048.0));
 		}
 	}
 

@@ -23,7 +23,13 @@ namespace Engine {
 	//   - Strength, GustStrength (m/s) and Turbulence: the Wind's;
 	//   - InverseGustWavelength: GustFrequency / Strength per metre (the gusts travel with the wind), 0 when either is 0;
 	//   - GustPhase: frac(GustFrequency x Time); HalfGustPhase: frac(GustFrequency x Time / 2), the turbulence's slower wave;
-	//   - BranchPhase: frac(WindBranchFrequency x Time); FlutterPhase: frac(WindFlutterFrequency x Time).
+	//   - BranchPhase: frac(WindBranchFrequency x Time); FlutterPhase: frac(WindFlutterFrequency x Time);
+	//   - OriginAlong, OriginAcross (M68, Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3H): the coordinates
+	//     along and across the wind, in gust wavelengths, of the world point render space's zero stands for (the snapshot's
+	//     AnchorOrigin), computed in double and wrapped into [0, 2), which every wave of the gusts repeats over; ApplyWind adds
+	//     them to a render-space point's own, so the gusts stay where they are in the world whatever the render origin. Both
+	//     halves take them at the current render's anchor, since the prepass's previous positions are in its render space. 0
+	//     at an anchor of 0.
 	// Without a Wind every member is 0 and Direction (1, 0), so nothing moves; no draw sets DrawFlagWind then anyway.
 	struct WindConstants
 	{
@@ -36,8 +42,8 @@ namespace Engine {
 		float HalfGustPhase = 0.0f;
 		float BranchPhase = 0.0f;
 		float FlutterPhase = 0.0f;
-		uint32_t Padding0 = 0;
-		uint32_t Padding1 = 0;
+		float OriginAlong = 0.0f;  // M68
+		float OriginAcross = 0.0f; // M68
 		Float2 PreviousDirection = Float2(1.0f, 0.0f);
 		float PreviousStrength = 0.0f;
 		float PreviousGustStrength = 0.0f;
@@ -47,8 +53,8 @@ namespace Engine {
 		float PreviousHalfGustPhase = 0.0f;
 		float PreviousBranchPhase = 0.0f;
 		float PreviousFlutterPhase = 0.0f;
-		uint32_t Padding2 = 0;
-		uint32_t Padding3 = 0;
+		float PreviousOriginAlong = 0.0f;  // M68
+		float PreviousOriginAcross = 0.0f; // M68
 	};
 
 	// The fixed frequencies of the branches' sway and the leaves' flutter, in Hz (decision 3G).

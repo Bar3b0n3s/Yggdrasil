@@ -52,6 +52,8 @@ struct WindFrame
 	float HalfGustPhase;
 	float BranchPhase;
 	float FlutterPhase;
+	float OriginAlong;  // M68: the anchor's coordinates along and across the wind, in gust wavelengths (WindConstants)
+	float OriginAcross;
 };
 
 // The current render's wind, or with `previous` the previous render's (the motion vectors').
@@ -67,6 +69,8 @@ WindFrame GetWindFrame(bool previous)
 	frame.HalfGustPhase = previous ? Wind.PreviousHalfGustPhase : Wind.HalfGustPhase;
 	frame.BranchPhase = previous ? Wind.PreviousBranchPhase : Wind.BranchPhase;
 	frame.FlutterPhase = previous ? Wind.PreviousFlutterPhase : Wind.FlutterPhase;
+	frame.OriginAlong = previous ? Wind.PreviousOriginAlong : Wind.OriginAlong;
+	frame.OriginAcross = previous ? Wind.PreviousOriginAcross : Wind.OriginAcross;
 	return frame;
 }
 
@@ -151,11 +155,12 @@ float3 ApplyWind(WindFrame wind, float3 position, float3 origin, float3 normal, 
 	const float flutter = WindMul(float((response >> 16) & 0xFFu), WindFlutterRange / 255.0);
 	const float stiffness = WindMul(float(response >> 24), 1.0 / 255.0);
 
-	// The point's coordinates along and across the wind, in gust wavelengths, and the gusted speeds there.
+	// The point's coordinates along and across the wind, in gust wavelengths, and the gusted speeds there. M68: `position` is
+	// in render space, so the anchor's coordinates are added (x + 0, the point's own, at an anchor of 0).
 	const float2 along = wind.Direction;
 	const float2 across = float2(-along.y, along.x);
-	const float a = WindMul(WindAdd(WindMul(position.x, along.x), WindMul(position.z, along.y)), wind.InverseGustWavelength);
-	const float c = WindMul(WindAdd(WindMul(position.x, across.x), WindMul(position.z, across.y)), wind.InverseGustWavelength);
+	const float a = WindAdd(wind.OriginAlong, WindMul(WindAdd(WindMul(position.x, along.x), WindMul(position.z, along.y)), wind.InverseGustWavelength));
+	const float c = WindAdd(wind.OriginAcross, WindMul(WindAdd(WindMul(position.x, across.x), WindMul(position.z, across.y)), wind.InverseGustWavelength));
 	const float gust = WindGust(WindAdd(WindSub(wind.GustPhase, a), WindMul(wind.Turbulence, WindGust(WindMul(c, 0.5)))));
 	const float alongSpeed = WindAdd(wind.Strength, WindMul(wind.GustStrength, gust));
 	const float sideways = WindWave(WindAdd(WindAdd(WindSub(wind.HalfGustPhase, WindMul(a, 0.5)), c), 0.25));

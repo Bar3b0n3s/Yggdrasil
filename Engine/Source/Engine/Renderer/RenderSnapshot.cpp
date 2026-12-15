@@ -118,6 +118,16 @@ namespace Engine {
 		return SnapWithinReach(camera, previous, RenderOriginGrid, RenderOriginReach);
 	}
 
+	float WrapWaterDetailDrift(float speed, float detailScale, double time)
+	{
+		const double period = WaterDetailCommonPeriod * static_cast<double>(detailScale);
+		const double value = static_cast<double>(speed) * time;
+		if (!(period > 0.0) || !std::isfinite(period) || !std::isfinite(value))
+			return 0.0f;
+		const auto wrapped = static_cast<float>(value - period * std::floor(value / period));
+		return wrapped < static_cast<float>(period) ? wrapped : 0.0f;
+	}
+
 	glm::vec3 ToRenderSpace(const glm::vec3& position, const glm::dvec3& origin)
 	{
 		return glm::vec3(glm::dvec3(position) - origin);

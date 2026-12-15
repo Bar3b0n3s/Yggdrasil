@@ -17,13 +17,14 @@ namespace Engine {
 	// Precipitation program draws the drops and splashes from it; the surface functions wet with it (Common/Wetness.slang);
 	// the Water program declares it unread. Every time the shader reads is a phase the CPU folds in double precision, so a
 	// long session keeps float precision:
-	//   - OcclusionViewProjection: world to the occlusion map's clip space (orthographic, looking along FallDirection over a
+	//   - OcclusionViewProjection: render space (M68, Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3H: the
+	//     world less the snapshot's AnchorOrigin, as every position here) to the occlusion map's clip space (orthographic, looking along FallDirection over a
 	//     box of half side 1.75 x Area about the drops' box's centre in the fall direction's frame, holding the whole box);
 	//     OcclusionInverseViewProjection: its inverse, which places a splash on the map's top;
 	//   - FallDirection: the unit fall direction (-Y slanted by the steady wind, at most 45 degrees); FallSpeed in m/s;
-	//   - BoxMin: the camera's position less Area on every axis (the drops' box, world metres); Area its half side;
-	//   - FallOffset: each axis of FallDirection x FallSpeed x Time modulo 2 Area, in [0, 2 Area); CameraFold: BoxMin modulo
-	//     2 Area, in [0, 2 Area). A drop of hashed base b (in [0, 2 Area)) is at BoxMin + mod(b + FallOffset - CameraFold,
+	//   - BoxMin: the camera's position less Area on every axis (the drops' box, metres in render space); Area its half side;
+	//   - FallOffset: each axis of FallDirection x FallSpeed x Time modulo 2 Area, in [0, 2 Area); CameraFold: the box's world
+	//     corner (BoxMin plus the anchor, in double) modulo 2 Area, in [0, 2 Area). A drop of hashed base b (in [0, 2 Area)) is at BoxMin + mod(b + FallOffset - CameraFold,
 	//     2 Area): world-anchored, so a camera's move never moves a drop;
 	//   - PreviousFallDelta: FallDirection x FallSpeed x (Time - the previous render's Time), the drops' motion since that
 	//     render (0 after a history reset), for their motion vectors; PreviousSwayPhase the same for the snow's sway;

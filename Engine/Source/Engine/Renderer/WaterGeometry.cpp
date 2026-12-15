@@ -196,6 +196,16 @@ namespace Engine {
 		return levels;
 	}
 
+	std::array<WaterLevelPlacement, WaterLevelCount> PlaceAnchoredWaterLevels(const glm::dvec2& camera, const glm::dvec2& anchor)
+	{
+		if (anchor == glm::dvec2(0.0))
+			return PlaceWaterLevels(camera);
+		std::array<WaterLevelPlacement, WaterLevelCount> levels = PlaceWaterLevels(anchor + camera);
+		for (WaterLevelPlacement& level : levels)
+			level.Corner -= anchor;
+		return levels;
+	}
+
 	uint32_t GetWaterLevelMesh(const WaterLevelPlacement& level, uint32_t index)
 	{
 		if (index == 0)
@@ -362,7 +372,17 @@ namespace Engine {
 		record.Look = glm::vec4(Utils::ClampFinite(water.RefractionStrength, 0.0f, 1.0f, defaults.RefractionStrength),
 			Utils::ClampFinite(water.FoamAmount, 0.0f, 1.0f, defaults.FoamAmount), Utils::ClampFinite(water.ShoreFoamDepth, 0.0f, 10.0f, defaults.ShoreFoamDepth),
 			Utils::ClampFinite(water.DetailNormalStrength, 0.0f, 1.0f, defaults.DetailNormalStrength));
-		record.Detail = glm::vec4(Utils::ClampFinite(water.DetailScale, 0.1f, 1000.0f, defaults.DetailScale), water.DetailOffset, 0.0f);
+		const float detailScale = Utils::ClampFinite(water.DetailScale, 0.1f, 1000.0f, defaults.DetailScale);
+		record.Detail = glm::vec4(detailScale, water.DetailOffset, 0.0f);
+		// M68 (decision 3H): the detail layers' frame, moved by the lattice vector nearest the camera.
+		const double period = WaterDetailCommonPeriod * static_cast<double>(detailScale);
+		const double step = period * std::ceil(WaterDetailLatticeReach / period);
+		const glm::dvec2 axisZ(-axisX.y, axisX.x);
+		const glm::dvec2 toCamera = camera - waterOrigin;
+		glm::dvec2 lattice(step * std::round(glm::dot(toCamera, axisX) / step), step * std::round(glm::dot(toCamera, axisZ) / step));
+		if (!std::isfinite(lattice.x) || !std::isfinite(lattice.y))
+			lattice = glm::dvec2(0.0);
+		record.DetailFrameOrigin = glm::vec2(waterOrigin - origin + axisX * lattice.x + axisZ * lattice.y);
 		record.Underwater = glm::vec4(water.UnderwaterColor, Utils::ClampFinite(water.UnderwaterVisibility, 0.1f, 10000.0f, defaults.UnderwaterVisibility));
 		record.PickId = water.PickId;
 		record.PlanarSlot = planarSlot;

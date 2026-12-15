@@ -69,6 +69,10 @@ namespace Engine {
 	// SkyCloudLightingStep seconds of simulation time, so a drifting layer does not regenerate it every frame (decision 4).
 	inline constexpr float SkyCloudHeight = 2000.0f;
 	inline constexpr double SkyCloudLightingStep = 1.0;
+	// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3H): the image-based light takes the clouds over the
+	// camera, its world X and Z rounded to the nearest multiple of SkyCloudLightingDistanceStep metres, so it is regenerated
+	// once per step the camera crosses (none within 1,024 m of the world origin).
+	inline constexpr double SkyCloudLightingDistanceStep = 2048.0;
 
 	// The atmosphere of one Sky's Haze, Overcast and GroundAlbedo (MakeSkyAtmosphere): the coefficients per km at density 1.
 	struct SkyAtmosphere

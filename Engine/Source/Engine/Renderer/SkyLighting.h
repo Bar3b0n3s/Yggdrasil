@@ -71,10 +71,11 @@ namespace Engine {
 	};
 
 	// The image-based light's key (decision 3): the view's SkyConstants with what the update does not read cleared (the
-	// camera's altitude and the live cloud offset, since the light is taken at sea level with the clouds at their stepped
-	// offset; Intensity, which the finalize applies every frame; the discs, the stars and Overcast, whose Mie
+	// camera's altitude, the anchor's height and the live cloud offset, since the light is taken at sea level with the clouds
+	// at their stepped offset; Intensity, which the finalize applies every frame; the discs, the stars and Overcast, whose Mie
 	// terms stay; and the moon's direction, fraction and flag while no Moon light lights it), and the clouds' offset at
-	// SkyCloudLightingStep while they cover anything. Equal keys give the same light.
+	// SkyCloudLightingStep while they cover anything, over the camera's world X and Z stepped by SkyCloudLightingDistanceStep
+	// (M68, Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3H). Equal keys give the same light.
 	struct SkyLightingKey
 	{
 		SkyConstants Constants{};
@@ -109,16 +110,26 @@ namespace Engine {
 	// and SunDisc over the disc's solid angle, 0 for a LightAngle of 0), the Moon (MoonDirection; half MoonSize; MoonLightColor
 	// times its light's Intensity, zero without a Moon light; ComputeMoonIlluminatedFraction), ComputeSkyStarFrame's rows, the
 	// clouds (the live offset ComputeSkyCloudOffset with no step). Non-finite or out-of-range values take the component's range
-	// or default. Pure; DetMath.
-	[[nodiscard]] SkyConstants MakeSkyConstants(const RenderSky& sky, std::span<const LightData> lights, const CameraData& camera);
+	// or default. M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3H): `camera` is in the render space whose
+	// zero stands for `anchor` (the snapshot's AnchorOrigin): the altitude is taken from the camera's world height (anchor.y plus
+	// its render-space height, in double), the clouds' offset holds the anchor's X and Z (ComputeSkyCloudOffset's `position`)
+	// and AnchorHeight its Y; at an anchor of 0 every member is as before M68. Pure; DetMath.
+	[[nodiscard]] SkyConstants MakeSkyConstants(const RenderSky& sky, std::span<const LightData> lights, const CameraData& camera,
+		const glm::dvec3& anchor = glm::dvec3(0.0));
 
 	// CloudSpeed (each component clamped to [-100, 100], a non-finite one 0) times `simulationTime` (0 when negative or not
-	// finite), floored to a multiple of `step` seconds when `step` is positive, in double, wrapped to the cloud noise's period
-	// (1,024 km, Passes/Sky.slang). Pure.
-	[[nodiscard]] glm::vec2 ComputeSkyCloudOffset(const glm::vec2& cloudSpeed, double simulationTime, double step);
+	// finite), floored to a multiple of `step` seconds when `step` is positive, plus `position` (M68: world metres; a
+	// non-finite component 0), in double, wrapped to the cloud noise's period (1,024 km, Passes/Sky.slang). Pure.
+	[[nodiscard]] glm::vec2 ComputeSkyCloudOffset(const glm::vec2& cloudSpeed, double simulationTime, double step, const glm::dvec2& position = glm::dvec2(0.0));
 
-	// The image-based light's key of a view whose SkyConstants are `constants` (see SkyLightingKey). Pure.
-	[[nodiscard]] SkyLightingKey MakeSkyLightingKey(const SkyConstants& constants, const RenderSky& sky);
+	// M68 (decision 3H): the world X and Z `camera` (a world position) is stepped to for the image-based light's clouds: each
+	// rounded to the nearest multiple of SkyCloudLightingDistanceStep (0 within 1,024 m of the world origin, or when it is not
+	// finite). Pure.
+	[[nodiscard]] glm::dvec2 StepSkyCloudLightingPosition(const glm::dvec3& camera);
+
+	// The image-based light's key of a view whose SkyConstants are `constants` (see SkyLightingKey), its camera at the world
+	// position `camera` (M68: the clouds taken over StepSkyCloudLightingPosition of it). Pure.
+	[[nodiscard]] SkyLightingKey MakeSkyLightingKey(const SkyConstants& constants, const RenderSky& sky, const glm::dvec3& camera = glm::dvec3(0.0));
 
 	// Creates the view's sky resources. Errors: those of GraphicsDevice::CreateBuffer and CreateTexture (Gpu, OutOfMemory),
 	// with nothing kept.

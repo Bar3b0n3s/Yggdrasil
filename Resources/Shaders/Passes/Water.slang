@@ -118,7 +118,8 @@ static const float WaterCrestFoamStart = 0.75;
 static const float WaterCrestFoamFull = 0.35;
 // The foam's diffuse albedo.
 static const float WaterFoamAlbedo = 0.85;
-// The second detail layer's scale and drift against the first's, and its turn (cos, sin of about 37 degrees).
+// The second detail layer's scale and drift against the first's, and its turn (cos, sin of about 37 degrees). M68: with the
+// foam's tiling they give the layers' common period, 34 DetailScale (Renderer/RenderSnapshot.h's WaterDetailCommonPeriod).
 static const float WaterDetailSecondScale = 1.7;
 static const float WaterDetailSecondDrift = 0.75;
 static const float2 WaterDetailSecondTurn = float2(0.8, 0.6);
@@ -253,7 +254,8 @@ WaterShading ShadeWater(WaterVertexOutput input, bool isFrontFace)
 	// WaterDetailFadeStart to WaterDetailFadeEnd. A pixel whose layers are both whole shades exactly as before.
 	const WaterWaveSample waves = EvaluateWaterWaves(record, input.Rest, false);
 	const float2 axisX = record.AxisX;
-	const float2 frame = input.Rest - record.FrameOrigin;
+	// M68: the detail layers' frame is the lattice point nearest the camera (WaterRecord::DetailFrameOrigin).
+	const float2 frame = input.Rest - record.DetailFrameOrigin;
 	const float2 local = float2(dot(frame, axisX), dot(frame, float2(-axisX.y, axisX.x)));
 	const float detailScale = record.Detail.x;
 	const float2 detailOffset = record.Detail.yz;

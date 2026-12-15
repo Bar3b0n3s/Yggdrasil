@@ -16,6 +16,15 @@ namespace Engine {
 			return phase < 1.0f ? phase : 0.0f;
 		}
 
+		// `coordinate` wrapped into [0, 2) as a float: computed in double precision, and 0 where the float rounds up to 2.
+		[[nodiscard]] static float WrapAnchorCoordinate(double coordinate)
+		{
+			if (!std::isfinite(coordinate))
+				return 0.0f;
+			const auto wrapped = static_cast<float>(coordinate - 2.0 * std::floor(coordinate * 0.5));
+			return wrapped < 2.0f ? wrapped : 0.0f;
+		}
+
 		// `value` clamped to [0, range] and rounded to unorm8 over the range.
 		[[nodiscard]] static uint32_t ToUnorm8(float value, float range)
 		{
@@ -49,6 +58,16 @@ namespace Engine {
 		return frame;
 	}
 
+	WindFrame AnchorWindFrame(WindFrame frame, const glm::dvec3& anchor)
+	{
+		const glm::dvec2 along(frame.Direction);
+		const glm::dvec2 across(-along.y, along.x);
+		const auto inverseWavelength = static_cast<double>(frame.InverseGustWavelength);
+		frame.OriginAlong = Utils::WrapAnchorCoordinate((anchor.x * along.x + anchor.z * along.y) * inverseWavelength);
+		frame.OriginAcross = Utils::WrapAnchorCoordinate((anchor.x * across.x + anchor.z * across.y) * inverseWavelength);
+		return frame;
+	}
+
 	WindConstants MakeWindConstants(const WindFrame& current, const WindFrame& previous)
 	{
 		WindConstants constants;
@@ -61,6 +80,8 @@ namespace Engine {
 		constants.HalfGustPhase = current.HalfGustPhase;
 		constants.BranchPhase = current.BranchPhase;
 		constants.FlutterPhase = current.FlutterPhase;
+		constants.OriginAlong = current.OriginAlong;
+		constants.OriginAcross = current.OriginAcross;
 		constants.PreviousDirection = previous.Direction;
 		constants.PreviousStrength = previous.Strength;
 		constants.PreviousGustStrength = previous.GustStrength;
@@ -70,6 +91,8 @@ namespace Engine {
 		constants.PreviousHalfGustPhase = previous.HalfGustPhase;
 		constants.PreviousBranchPhase = previous.BranchPhase;
 		constants.PreviousFlutterPhase = previous.FlutterPhase;
+		constants.PreviousOriginAlong = previous.OriginAlong;
+		constants.PreviousOriginAcross = previous.OriginAcross;
 		return constants;
 	}
 

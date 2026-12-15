@@ -18,7 +18,10 @@ namespace Engine {
 	// most 100 cells from the view axis's crossing of the plane, fading with distance in the view plane (ignoring depth
 	// along the view axis) to zero at twice the view's half diagonal, or sooner when the footprint is wider than those
 	// 100 cells (a very shallow pitch), so the grid always fades out before its region ends and never shows an edge. Uses
-	// the snapshot camera/frustum in both projections (no wall clock).
+	// the snapshot camera/frustum in both projections (no wall clock). M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md
+	// decision 3H): the grid is the world's (the plane y = 0, lines at world multiples of the spacing, the world's axes), found
+	// from the camera's world position (its render-space one plus the snapshot's AnchorOrigin, in double) and emitted in the
+	// snapshot's render space.
 	// EditorOverlays gates Grid/Icons; no camera -> no glyph/grid output. Icons at/behind camera are skipped.
 	// InvalidArgument for invalid camera/icon values; builds before append so failure leaves output unchanged.
 	// Reuses DebugDrawList's command budget; no geometry is written to the scene or a persistent debug list.

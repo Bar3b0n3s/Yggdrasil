@@ -38,7 +38,10 @@ namespace Engine {
 	// (RenderSnapshot.h's WaterItem): ShallowColor (rgb) and Clarity (a), DeepColor (rgb) and Roughness (a), Look
 	// (RefractionStrength, FoamAmount, ShoreFoamDepth, DetailNormalStrength), Detail (DetailScale, DetailOffset, 0) and
 	// Underwater (UnderwaterColor, UnderwaterVisibility). PickId is the picking pipeline's EntityId; PlanarSlot the view's
-	// planar reflection slot the water samples, or WaterNoPlanarSlot.
+	// planar reflection slot the water samples, or WaterNoPlanarSlot. M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md
+	// decision 3H): DetailFrameOrigin is FrameOrigin moved by the point of the water's lattice nearest the camera, whose local
+	// X and Z are multiples of the lattice step (MakeWaterRecord), from which the detail and foam layers take their
+	// coordinates, so they stay small at any distance from the water's frame (the step moves every layer by whole tiles).
 #if defined(ENGINE_SHADER)
 	static const uint MaxWaterRecordWaves = 8;
 	static const uint WaterGridCells = 64;
@@ -98,8 +101,7 @@ inline constexpr uint32_t WaterNoPlanarSlot = 0xFFFFFFFFU;
 		Float4 Underwater;
 		uint32_t PickId = 0;
 		uint32_t PlanarSlot = 0xFFFFFFFFU;
-		uint32_t Padding0 = 0;
-		uint32_t Padding1 = 0;
+		Float2 DetailFrameOrigin; // M68
 	};
 
 	// The per-draw push constants: the level's corner (its cell (0, 0)) minus the record's Origin, its cell size, and the
@@ -114,7 +116,8 @@ inline constexpr uint32_t WaterNoPlanarSlot = 0xFFFFFFFFU;
 #if !defined(ENGINE_SHADER)
 	static_assert(sizeof(WaterRecord) == 480, "WaterRecord must match its 480-byte structured-buffer layout");
 	static_assert(offsetof(WaterRecord, Waves) == 64 && offsetof(WaterRecord, WavePhases) == 192 && offsetof(WaterRecord, Origin) == 320
-			&& offsetof(WaterRecord, Depth) == 360 && offsetof(WaterRecord, ShallowColor) == 384 && offsetof(WaterRecord, PickId) == 464,
+			&& offsetof(WaterRecord, Depth) == 360 && offsetof(WaterRecord, ShallowColor) == 384 && offsetof(WaterRecord, PickId) == 464
+			&& offsetof(WaterRecord, DetailFrameOrigin) == 472,
 		"WaterRecord members must sit where the structured-buffer layout puts them");
 	static_assert(sizeof(WaterDrawConstants) == 16, "WaterDrawConstants must match the 16-byte push-constant range of DrawConstants");
 

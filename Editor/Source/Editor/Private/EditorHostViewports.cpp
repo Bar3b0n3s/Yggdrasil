@@ -324,7 +324,7 @@ namespace Engine {
 			// M21 (decision 14): the 2D mode's grid, in the plane z = 0 (ConfigureSceneSnapshot leaves the ground grid off).
 			const EditorViewportOptions& sceneOptions = m_Editor.GetViewportState().GetOptions();
 			if (sceneOptions.Mode2D && sceneOptions.Grid && snapshot.HasCamera)
-				ENGINE_TRY(AppendEditorGrid2D(snapshot.Camera, snapshot.DebugDraw, snapshot.Origin)); // M68: in its render space
+				ENGINE_TRY(AppendEditorGrid2D(snapshot.Camera, snapshot.DebugDraw, snapshot.AnchorOrigin)); // M68: the world's grid, in render space
 		}
 		if (m_Editor.HasProject())
 		{

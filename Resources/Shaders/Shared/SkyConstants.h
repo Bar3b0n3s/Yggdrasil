@@ -105,10 +105,14 @@ inline constexpr uint32_t SkyRelightGroupSize = 64;
 		float CloudCoverage = 0.0f;
 		float CloudHeight = 0.0f;
 		// The cloud layer's offset in world XZ (m): CloudSpeed times SimulationTime, in double, wrapped to the cloud noise's
-		// period; 1 when the view has a moon (RenderSky::HasMoon), else 0.
+		// period; 1 when the view has a moon (RenderSky::HasMoon), else 0. M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md
+		// decision 3H): the offset also holds the snapshot's AnchorOrigin's X and Z, folded with the drift, so a render-space
+		// eye plus it is the world's; AnchorHeight is AnchorOrigin's Y (a multiple of RenderOriginGrid, exact), which the Sky
+		// pass adds to its view's render-space eye height for the cloud layer's test and distance (each view keeps its own eye:
+		// a mirror's is below its glass).
 		Float2 CloudOffset;
 		uint32_t HasMoon = 0;
-		uint32_t Padding0 = 0;
+		float AnchorHeight = 0.0f;
 	};
 
 	// The per-dispatch constants of the sky's computes, their push constants: each entry reads the members its comment names.

@@ -2165,8 +2165,9 @@ namespace Engine {
 		ItemDeforms.assign(snapshot.Meshes.size(), Detail::SceneRendererItemDeform{});
 		// M46 (Docs/Decisions/0064-m46-mesh-lods-draw-distance-and-wind.md decision 3G): the renderer's wind, this render's and
 		// the previous render's for the motion vectors (this render's when the camera starts a new history).
-		const WindFrame wind = MakeWindFrame(snapshot.Wind);
-		const WindFrame previousWind = HasPreviousWind && camera.PreviousViewProjection.has_value() ? PreviousWind : wind;
+		// M68 (decision 3H): both halves anchored at this render's AnchorOrigin (the previous positions are in its render space).
+		const WindFrame wind = AnchorWindFrame(MakeWindFrame(snapshot.Wind), snapshot.AnchorOrigin);
+		const WindFrame previousWind = HasPreviousWind && camera.PreviousViewProjection.has_value() ? AnchorWindFrame(PreviousWind, snapshot.AnchorOrigin) : wind;
 		frame.Wind = MakeWindConstants(wind, previousWind);
 		frame.HasWind = snapshot.Wind.Enabled;
 		PreviousWind = wind;
