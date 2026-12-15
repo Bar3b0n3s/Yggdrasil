@@ -28,7 +28,7 @@ namespace Engine {
 		// change keeps each span's strain, and the material excess that leaves is hashed) and verified equal in Debug and Release.
 		// A change of physics or of the scene that legitimately changes the simulation updates it with the reason in the change's
 		// review (§13.6 "Re-recording").
-		constexpr uint64_t CommittedRopesHash = 0x41e62b74b7d5a7bc;
+		constexpr uint64_t CommittedRopesHash = 0x0b3209ecb7a50e1f;
 
 		constexpr uint32_t RopeTicks = 600;
 

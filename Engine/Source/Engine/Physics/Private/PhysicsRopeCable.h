@@ -233,6 +233,10 @@ namespace Engine::Detail {
 		glm::vec3 m_DragMomentum = glm::vec3(0.0f);
 		glm::vec3 m_StartImpulse = glm::vec3(0.0f);
 		glm::vec3 m_EndImpulse = glm::vec3(0.0f);
+		// What the ring's decay took from the points over the step, given to each pinned end of a slack cable by its share of the
+		// line between them.
+		glm::vec3 m_StartDecay = glm::vec3(0.0f);
+		glm::vec3 m_EndDecay = glm::vec3(0.0f);
 	};
 
 	// Appends `value`'s bytes to `bytes` least significant first, the state hash's byte order on every host.

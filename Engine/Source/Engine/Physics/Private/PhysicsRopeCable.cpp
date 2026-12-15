@@ -429,6 +429,8 @@ namespace Engine::Detail {
 		m_Friction = settings.Friction;
 		m_StartImpulse = glm::vec3(0.0f);
 		m_EndImpulse = glm::vec3(0.0f);
+		m_StartDecay = glm::vec3(0.0f);
+		m_EndDecay = glm::vec3(0.0f);
 		m_DragImpulse = 0.0f;
 		m_DragMomentum = glm::vec3(0.0f);
 		m_Substep = input.DeltaTime / static_cast<float>(RopeSubsteps);
@@ -451,6 +453,10 @@ namespace Engine::Detail {
 		{
 			strain = std::max(input.Tension, 0.0f) / settings.Stiffness;
 			rest = std::max(m_Length * (1.0f + strain), input.PathLength);
+			// Never shorter than the ends' distance over the step either: two pinned ends farther apart than the cable's reaches
+			// leave no point a place both allow, and the attachments' projections would throw the points between them.
+			rest = std::max({ rest, static_cast<float>(glm::length(input.End.From - input.Start.From)),
+				static_cast<float>(glm::length(input.End.To - input.Start.To)) });
 		}
 		const float scale = rest / m_Length;
 		m_Strain = strain;
@@ -639,7 +645,12 @@ namespace Engine::Detail {
 				return;
 			const glm::vec3 move = -(length - reach) * (delta / length);
 			m_Points[point] += move;
-			React(pinned, point, move);
+			// The part of the correction that only undoes how far beyond its reach the point already was when the substep began
+			// moves its start too, so it becomes no velocity: a projection restores the cable's length, it never throws it.
+			const float before = glm::length(m_Before[point] - m_Before[pinned]) - reach;
+			const glm::vec3 restore = before > 0.0f ? move * (std::min(before, length - reach) / (length - reach)) : glm::vec3(0.0f);
+			m_Before[point] += restore;
+			React(pinned, point, move - restore);
 		};
 		if (m_Input.Start.Pinned)
 		{
@@ -681,6 +692,11 @@ namespace Engine::Detail {
 			// The push out, then the slide: the tangential motion over the substep against the surface's, held while it is under
 			// friction times the push, else slowed by it.
 			glm::vec3 correction = -depth * contact.Normal;
+			// The depth the held point already had when the substep began (its surface then) is pushed out without velocity, so a
+			// contact only stops the point's motion into the surface and never throws it off.
+			const glm::vec3 surfaceBefore = surface - contact.SurfaceVelocity * step;
+			const float depthBefore = glm::dot(m_Before[a] * (1.0f - t) + m_Before[b] * t - surfaceBefore, contact.Normal) - m_Radius;
+			const glm::vec3 restore = depthBefore < 0.0f ? std::min(-depthBefore, -depth) * contact.Normal : glm::vec3(0.0f);
 			const glm::vec3 moved = (m_Points[a] - m_Before[a]) * (1.0f - t) + (m_Points[b] - m_Before[b]) * t + correction;
 			const glm::vec3 relative = moved - contact.SurfaceVelocity * step;
 			const glm::vec3 slide = relative - glm::dot(relative, contact.Normal) * contact.Normal;
@@ -692,8 +708,12 @@ namespace Engine::Detail {
 			const glm::vec3 moveB = t * m_InverseMasses[b] / weight * correction;
 			m_Points[a] += moveA;
 			m_Points[b] += moveB;
+			const glm::vec3 restoreA = (1.0f - t) * m_InverseMasses[a] / weight * restore;
+			const glm::vec3 restoreB = t * m_InverseMasses[b] / weight * restore;
+			m_Before[a] += restoreA;
+			m_Before[b] += restoreB;
 			// The surface holds the point, so a pinned neighbour takes none of it (the W70.2 review's finding 7).
-			contact.Impulse -= (m_Masses[a] * moveA + m_Masses[b] * moveB) * inverseStep;
+			contact.Impulse -= (m_Masses[a] * (moveA - restoreA) + m_Masses[b] * (moveB - restoreB)) * inverseStep;
 		}
 	}
 
@@ -779,8 +799,15 @@ namespace Engine::Detail {
 			m_Velocities[point] = (m_Points[point] - m_Before[point]) * inverseStep;
 			if (m_RingDecay > 0.0f && m_InverseMasses[point] != 0.0f)
 			{
-				const glm::vec3 line = m_StartVelocity + (m_EndVelocity - m_StartVelocity) * (m_FromStart[point] / total);
-				m_Velocities[point] -= (m_Velocities[point] - line) * m_RingDecay;
+				// A damper between the point and the line between the ends' motions: what it takes from the point a slack cable's ends
+				// take, each by its share of the line at the point, so it neither makes momentum nor adds energy (a taut cable gives its
+				// ends its weight and drag only, decision 3D, so its ends take none of it).
+				const float along = m_FromStart[point] / total;
+				const glm::vec3 line = m_StartVelocity + (m_EndVelocity - m_StartVelocity) * along;
+				const glm::vec3 change = (m_Velocities[point] - line) * m_RingDecay;
+				m_Velocities[point] -= change;
+				m_StartDecay += (1.0f - along) * m_Masses[point] * change;
+				m_EndDecay += along * m_Masses[point] * change;
 			}
 		}
 	}
@@ -823,8 +850,11 @@ namespace Engine::Detail {
 				impulse *= bound / length;
 			return impulse;
 		};
-		result.StartImpulse = m_Input.Start.Pinned ? limit(m_StartImpulse) : glm::vec3(0.0f);
-		result.EndImpulse = m_Input.End.Pinned ? limit(m_EndImpulse) : glm::vec3(0.0f);
+		// A slack cable's ends also take what its ring's decay took from its points (a taut cable's inertia is never its ends').
+		const glm::vec3 startDecay = result.Taut ? glm::vec3(0.0f) : m_StartDecay;
+		const glm::vec3 endDecay = result.Taut ? glm::vec3(0.0f) : m_EndDecay;
+		result.StartImpulse = m_Input.Start.Pinned ? limit(m_StartImpulse) + startDecay : glm::vec3(0.0f);
+		result.EndImpulse = m_Input.End.Pinned ? limit(m_EndImpulse) + endDecay : glm::vec3(0.0f);
 		// Where each contact's held point ended, from its plane at the step's end.
 		for (RopeBodyContact& contact : m_Contacts)
 			MeasureContact(contact, m_Input.DeltaTime);
