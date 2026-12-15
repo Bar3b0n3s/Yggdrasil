@@ -42,6 +42,12 @@ ConstantBuffer<MaterialConstants> Material : register(b0, space1);
 Texture2D<float4> BaseColorMap : register(t0, space1);
 #endif
 
+// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3E): the view's origin cell, which LoadInstanceRecord
+// rebases every record by (Common/RenderSpace.slang).
+int3 GetRenderOriginCell()
+{
+	return Caster.OriginCell;
+}
 // The instance records over the declarations above (M43, Docs/Decisions/0061-m43-static-scenery.md decision 3).
 #include "Common/Instances.slang"
 

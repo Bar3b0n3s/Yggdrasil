@@ -395,8 +395,11 @@ namespace Engine {
 			board.AddComponent<UiCanvasComponent>(UiCanvasComponent{ .RenderMode = UiCanvasRenderMode::World });
 			TransformSystem::Update(scene);
 
-			// At an origin of 0: the roots' float values bit for bit, the child within one rounding of its float matrix.
-			const Result<RenderSnapshot> home = ExtractRenderSnapshot(scene, { .Width = 64, .Height = 64 });
+			// At an origin of 0 (requested: the camera's own origin would be 21.2 km out since W68.2 switched the selection on):
+			// the roots' float values bit for bit, the child within one rounding of its float matrix.
+			RenderExtractionRequest atZero{ .Width = 64, .Height = 64 };
+			atZero.Origin = glm::dvec3(0.0);
+			const Result<RenderSnapshot> home = ExtractRenderSnapshot(scene, atZero);
 			REQUIRE_MESSAGE(home.has_value(), home.error().ToString());
 			CHECK(home->Origin == glm::dvec3(0.0));
 			CHECK(home->AnchorOrigin == glm::dvec3(0.0));
@@ -474,6 +477,58 @@ namespace Engine {
 			CHECK(ExtractRenderSnapshot(fixture.GetScene(), request).error().GetCode() == ErrorCode::InvalidArgument);
 			request.PreviousOrigin = glm::dvec3(0.5, 0.0, 0.0);
 			CHECK(ExtractRenderSnapshot(fixture.GetScene(), request).error().GetCode() == ErrorCode::InvalidArgument);
+		}
+
+		// Decision 3B: without an override, extraction chooses the view's render origin from its camera's rendered absolute
+		// translation (SelectRenderOrigin): an explicit camera's Position, the primary camera's translation; it keeps the view's
+		// last origin (PreviousOrigin) while the camera stays within reach of it, and a view without a camera keeps it, or takes 0.
+		// The anchor is the origin, and the camera's render-space position is its absolute one less the origin.
+		TEST_CASE("RenderExtraction: a view's render origin follows its camera and keeps its last origin within reach")
+		{
+			Test::SceneTestFixture fixture;
+			Scene& scene = fixture.GetScene();
+			RenderExtractionRequest request{ .Camera = RenderCameraSource::Explicit, .Width = 8, .Height = 8 };
+			request.ExplicitCamera.Position = glm::dvec3(15000.0, 40.0, 15000.0);
+			request.ExplicitCamera.Target = glm::dvec3(15000.0, 40.0, 14990.0);
+			Result<RenderSnapshot> snapshot = ExtractRenderSnapshot(scene, request);
+			REQUIRE_MESSAGE(snapshot.has_value(), snapshot.error().ToString());
+			CHECK(snapshot->Origin == glm::dvec3(15104.0, 0.0, 15104.0));
+			CHECK(snapshot->AnchorOrigin == snapshot->Origin);
+			CHECK(snapshot->Camera.Position == glm::vec3(-104.0f, 40.0f, -104.0f));
+			// Within reach of the view's last origin (152 m on x): kept.
+			request.PreviousOrigin = glm::dvec3(14848.0, 0.0, 15104.0);
+			snapshot = ExtractRenderSnapshot(scene, request);
+			REQUIRE(snapshot.has_value());
+			CHECK(snapshot->Origin == glm::dvec3(14848.0, 0.0, 15104.0));
+			CHECK(snapshot->Camera.Position == glm::vec3(152.0f, 40.0f, -104.0f));
+			// Beyond it (408 m): snapped to the grid point nearest the camera.
+			request.PreviousOrigin = glm::dvec3(14592.0, 0.0, 15104.0);
+			snapshot = ExtractRenderSnapshot(scene, request);
+			REQUIRE(snapshot.has_value());
+			CHECK(snapshot->Origin == glm::dvec3(15104.0, 0.0, 15104.0));
+
+			// The primary camera's rendered translation.
+			RenderExtractionRequest primary{ .Width = 8, .Height = 8 };
+			{
+				const Result<RenderSnapshot> none = ExtractRenderSnapshot(scene, primary);
+				REQUIRE(none.has_value());
+				CHECK_FALSE(none->HasCamera);
+				CHECK(none->Origin == glm::dvec3(0.0)); // no camera, no last origin: 0
+				primary.PreviousOrigin = glm::dvec3(512.0, 0.0, -256.0);
+				const Result<RenderSnapshot> kept = ExtractRenderSnapshot(scene, primary);
+				REQUIRE(kept.has_value());
+				CHECK(kept->Origin == glm::dvec3(512.0, 0.0, -256.0)); // no camera: the last origin
+				primary.PreviousOrigin.reset();
+			}
+			Entity eye = scene.CreateEntity("Eye");
+			SetLocal(eye, glm::vec3(-7900.0f, 10.0f, 7900.0f));
+			eye.AddComponent<CameraComponent>(CameraComponent{ .Primary = true });
+			TransformSystem::Update(scene);
+			snapshot = ExtractRenderSnapshot(scene, primary);
+			REQUIRE(snapshot.has_value());
+			REQUIRE(snapshot->HasCamera);
+			CHECK(snapshot->Origin == glm::dvec3(-7936.0, 0.0, 7936.0));
+			CHECK(snapshot->Camera.Position == glm::vec3(36.0f, 10.0f, -36.0f));
 		}
 	}
 

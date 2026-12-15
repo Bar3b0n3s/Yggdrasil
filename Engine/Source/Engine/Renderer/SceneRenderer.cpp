@@ -333,7 +333,10 @@ namespace Engine {
 		// J * Projection and ViewProjection J * (Projection * View), no product with J at all without a jitter; Jitter itself;
 		// and PreviousViewProjection, J times the camera's previous one when it has a finite one, else ViewProjection itself,
 		// so the motion vectors of what did not move are exactly zero (Common/Motion.slang).
-		static ViewConstants MakeViewConstants(const CameraData& camera, uint32_t width, uint32_t height, float exposure, glm::vec2 jitter = glm::vec2(0.0f))
+		// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3E): the camera in render space, and `origin`'s cell
+		// (the snapshot's Origin), by which the programs rebase their instance records.
+		static ViewConstants MakeViewConstants(const CameraData& camera, uint32_t width, uint32_t height, float exposure, glm::vec2 jitter = glm::vec2(0.0f),
+			const glm::dvec3& origin = glm::dvec3(0.0))
 		{
 			const glm::vec2 viewportSize(static_cast<float>(width), static_cast<float>(height));
 			const bool jittered = jitter != glm::vec2(0.0f);
@@ -358,6 +361,10 @@ namespace Engine {
 			view.InverseViewportSize = 1.0f / viewportSize;
 			view.AspectRatio = viewportSize.x / viewportSize.y;
 			view.Exposure = exposure;
+			const glm::ivec3 originCell = GetRenderOriginCell(origin);
+			view.OriginCellX = originCell.x;
+			view.OriginCellY = originCell.y;
+			view.OriginCellZ = originCell.z;
 			if (camera.ProjectionKind == RenderProjection::Orthographic)
 			{
 				view.ProjectionKind = ProjectionKindOrthographic;
@@ -526,9 +533,9 @@ namespace Engine {
 			return Utils::CreateTarget(pool, width, height, format, Utils::TargetUsage::Attachment, name);
 		}
 
-		ViewConstants MakeSceneViewConstants(const CameraData& camera, uint32_t width, uint32_t height, float exposure)
+		ViewConstants MakeSceneViewConstants(const CameraData& camera, uint32_t width, uint32_t height, float exposure, const glm::dvec3& origin)
 		{
-			return Utils::MakeViewConstants(camera, width, height, exposure);
+			return Utils::MakeViewConstants(camera, width, height, exposure, glm::vec2(0.0f), origin);
 		}
 
 	}
@@ -1247,6 +1254,7 @@ namespace Engine {
 				// M46 (decisions 3E and 3G): the draw's level fade and its material's wind response.
 				record.LodFade = draw.LodFade;
 				record.WindResponse = draw.WindResponse;
+				record.Cell = GetRenderOriginCell(snapshot.Origin); // M68 (decision 3E): a per-view record is relative to the origin
 				Instances.push_back(record);
 				keys.push_back({ .Pipeline = draw.ForwardVariant,
 					.Material = draw.MaterialHandle,
@@ -1949,7 +1957,7 @@ namespace Engine {
 		frame.Taa = hasCamera && frame.IsLit && !frame.Wireframe && !frame.PixelArt && post.AntiAliasing == RenderAntiAliasing::Taa;
 		const glm::vec2 jitter = frame.Taa && std::isfinite(camera.Jitter.x) && std::isfinite(camera.Jitter.y) ? camera.Jitter : glm::vec2(0.0f);
 		const float viewExposure = tonemapped ? Utils::GetExposure(post) : 1.0f;
-		frame.View = Utils::MakeViewConstants(camera, Targets.Width, Targets.Height, viewExposure, jitter);
+		frame.View = Utils::MakeViewConstants(camera, Targets.Width, Targets.Height, viewExposure, jitter, snapshot.Origin);
 		frame.OverlayView = ViewConstantsBuffer.Get();
 		if (jitter != glm::vec2(0.0f))
 		{
@@ -1969,11 +1977,11 @@ namespace Engine {
 			}
 			if (UnjitteredViewConstantsBuffer != nullptr)
 			{
-				frame.OverlayConstants = Utils::MakeViewConstants(camera, Targets.Width, Targets.Height, viewExposure);
+				frame.OverlayConstants = Utils::MakeViewConstants(camera, Targets.Width, Targets.Height, viewExposure, glm::vec2(0.0f), snapshot.Origin);
 				frame.OverlayView = UnjitteredViewConstantsBuffer.Get();
 			}
 			else
-				frame.View = Utils::MakeViewConstants(camera, Targets.Width, Targets.Height, viewExposure); // no jitter without them
+				frame.View = Utils::MakeViewConstants(camera, Targets.Width, Targets.Height, viewExposure, glm::vec2(0.0f), snapshot.Origin); // no jitter without them
 		}
 		LightCullResult culled;
 		Lights.clear();
@@ -2023,7 +2031,7 @@ namespace Engine {
 				const auto visible = std::find(culled.Visible.begin(), culled.Visible.end(), index);
 				if (visible == culled.Visible.end())
 					continue;
-				auto planned = BuildShadowCascades(camera, light, index, snapshot.Quality.ShadowMapSize);
+				auto planned = BuildShadowCascades(camera, light, index, snapshot.Quality.ShadowMapSize, snapshot.AnchorOrigin);
 				if (!planned)
 				{
 					if (rejection.empty())
@@ -2203,7 +2211,9 @@ namespace Engine {
 			}
 			ENGINE_PROFILE_SCOPE("SceneRenderer::PrepareCasters");
 			// M46 (decisions 3E and 3G): each caster draws its level for this view's camera, and a wind caster sways.
-			const ShadowCasterView casterView{ .Camera = hasCamera ? &camera : nullptr, .Wind = frame.HasWind ? &wind : nullptr };
+			const ShadowCasterView casterView{ .Camera = hasCamera ? &camera : nullptr,
+				.Wind = frame.HasWind ? &wind : nullptr,
+				.Origin = snapshot.Origin }; // M68
 			Result<ShadowCasterSet> casters = ShadowPass::PrepareCasters(*Cache, finiteCasters, snapshot.Quality.Instancing, Instances, sources, casterView);
 			if (casters.has_value())
 				frame.ShadowCasters = std::move(*casters);
@@ -2231,8 +2241,10 @@ namespace Engine {
 			for (size_t position = 0; position < selected.size(); ++position)
 				sources[selected[position]] = selectedSources[position];
 			// M43: a selected static item's record is copied into Instances, so Selection.slang reads it there.
-			const std::vector<MeshDrawItem> staticSelected = CollectSelectedStaticItems(frame);
-			frame.SelectionDraws = SelectionPass::PrepareDraws(*Cache, snapshot, snapshot.Quality.Instancing, Instances, sources, staticSelected, frame.HasWind);
+			std::vector<StaticRecordAnchor> staticAnchors;
+			const std::vector<MeshDrawItem> staticSelected = CollectSelectedStaticItems(frame, staticAnchors);
+			frame.SelectionDraws =
+				SelectionPass::PrepareDraws(*Cache, snapshot, snapshot.Quality.Instancing, Instances, sources, staticSelected, frame.HasWind, staticAnchors);
 		}
 		const bool environmentLit = hasCamera && frame.IsLit && !frame.Wireframe;
 		// M45 (Docs/Decisions/0063-m45-sky-and-time-of-day.md decision 3; SceneRendererSky.cpp): an enabled Sky lights the view in
@@ -2653,6 +2665,7 @@ namespace Engine {
 			.PrecipitationViewProjection = frame.PrecipitationOcclusion ? &frame.PrecipitationViewProjection : nullptr,
 			.PrecipitationTarget = frame.PrecipitationOcclusion ? PrecipitationOcclusionTarget.Get() : nullptr,
 			.PrecipitationFramebuffer = frame.PrecipitationOcclusion ? PrecipitationOcclusionFramebuffer.Get() : nullptr,
+			.OriginCell = GetRenderOriginCell(snapshot.Origin), // M68 (decision 3E)
 		};
 		auto result = Pipelines->Shadows->Record(*frame.CommandList, *frame.Recording, ShadowBindings, inputs);
 		if (!result)

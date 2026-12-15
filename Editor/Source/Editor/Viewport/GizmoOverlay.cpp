@@ -55,7 +55,7 @@ namespace Engine {
 	}
 
 	Status DrawGizmoOverlay(EditorContext& context, GizmoController& controller, const CameraData& camera,
-		const EditorViewportRect& rectangle, GizmoSettings& settings, bool& ownsPointer)
+		const EditorViewportRect& rectangle, GizmoSettings& settings, bool& ownsPointer, const glm::dvec3& origin)
 	{
 		ownsPointer = false;
 		const ViewportGizmoIdScope idScope;
@@ -121,6 +121,13 @@ namespace Engine {
 		}
 		pivot[3] = glm::vec4(glm::vec3(center / static_cast<double>(count)), 1.0f);
 		const glm::mat4 initial = pivot;
+		// M68 (decision 3K): ImGuizmo works in the camera's render space; the controller takes world matrices.
+		pivot[3] = glm::vec4(glm::vec3(center / static_cast<double>(count) - origin), 1.0f);
+		const auto toWorld = [&origin](glm::mat4 matrix)
+		{
+			matrix[3] = glm::vec4(glm::vec3(glm::dvec3(glm::vec3(matrix[3])) + origin), 1.0f);
+			return matrix;
+		};
 		if (!std::isfinite(camera.NearClip) || !std::isfinite(camera.FarClip) || camera.NearClip <= 0.0f || camera.FarClip <= camera.NearClip
 			|| camera.ViewportWidth == 0 || camera.ViewportHeight == 0)
 			return MakeError(ErrorCode::InvalidArgument, "The displayed gizmo camera is invalid");
@@ -168,7 +175,7 @@ namespace Engine {
 		}
 		if (changed && controller.IsDragging())
 		{
-			const Status updated = controller.Update(pivot);
+			const Status updated = controller.Update(toWorld(pivot));
 			if (!updated)
 			{
 				if (updated.error().GetCode() == ErrorCode::Conflict)

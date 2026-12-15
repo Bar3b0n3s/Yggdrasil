@@ -128,6 +128,7 @@ namespace Engine {
 				const auto snapshot = ExtractRenderSnapshot(*scene, { .Camera = RenderCameraSource::Explicit, .ExplicitCamera = editor.GetSceneViewCamera(), .Width = Viewport.Image.Width, .Height = Viewport.Image.Height });
 				REQUIRE(snapshot.has_value());
 				Viewport.Image.Camera = snapshot->Camera;
+				Viewport.Image.Origin = snapshot->Origin; // M68: the render space of Camera, as the host keeps it
 			}
 
 			[[nodiscard]] Status Frame(const std::function<void()>& before = {})
@@ -822,7 +823,8 @@ namespace Engine {
 				const auto ray = ComputeOutputPixelRayInterval(image.Camera, mapping, pixel.x, pixel.y);
 				REQUIRE(ray.has_value());
 				REQUIRE(ray->has_value());
-				const std::optional<glm::ivec2> cell = IntersectTilemapCell((*ray)->Ray, glm::mat4(1.0f), glm::vec2(1.0f));
+				// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3K): the ray in world space, as the brush takes it.
+				const std::optional<glm::ivec2> cell = IntersectTilemapCell(ToWorldRay((*ray)->Ray, image.Origin), glm::mat4(1.0f), glm::vec2(1.0f));
 				REQUIRE(cell.has_value());
 				return *cell;
 			};
@@ -987,8 +989,10 @@ namespace Engine {
 			const auto ray = ComputeOutputPixelRayInterval(image.Camera, mapping, pixel->X, pixel->Y);
 			REQUIRE(ray.has_value());
 			REQUIRE(ray->has_value());
-			const std::optional<glm::ivec2> shown = IntersectTilemapCell((*ray)->Ray, ComputeRenderedWorldMatrix(entity, image.Alpha), glm::vec2(1.0f));
-			const std::optional<glm::ivec2> current = IntersectTilemapCell((*ray)->Ray, ComputeRenderedWorldMatrix(entity, 1.0f), glm::vec2(1.0f));
+			// M68 (decision 3K): the ray in world space, as the brush takes it.
+			const RenderRay world = ToWorldRay((*ray)->Ray, image.Origin);
+			const std::optional<glm::ivec2> shown = IntersectTilemapCell(world, ComputeRenderedWorldMatrix(entity, image.Alpha), glm::vec2(1.0f));
+			const std::optional<glm::ivec2> current = IntersectTilemapCell(world, ComputeRenderedWorldMatrix(entity, 1.0f), glm::vec2(1.0f));
 			REQUIRE(shown.has_value());
 			REQUIRE(current.has_value());
 			REQUIRE(*shown != *current);

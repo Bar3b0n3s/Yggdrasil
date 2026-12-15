@@ -347,16 +347,37 @@ namespace Engine {
 			if ((item.LayerMask & layerMask) != 0)
 				items.push_back(&item);
 		}
+		// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3E): the static set is absolute, the camera in render
+		// space, so at a non-zero origin each static item is drawn from a copy at its render-space matrix (its precise
+		// translation less the Origin), reserved whole first so no pointer into the copies moves.
+		std::vector<MeshDrawItem> staticCopies;
+		const bool rebased = snapshot.Origin != glm::dvec3(0.0);
 		if (snapshot.StaticSet != nullptr)
 		{
+			if (rebased)
+			{
+				size_t count = 0;
+				for (const Ref<const RenderStaticCell>& cell : snapshot.StaticSet->Cells)
+					count += cell->Items.size();
+				staticCopies.reserve(count);
+			}
 			for (const Ref<const RenderStaticCell>& cell : snapshot.StaticSet->Cells)
 			{
 				if ((cell->LayerMask & layerMask) == 0)
 					continue;
-				for (const MeshDrawItem& item : cell->Items)
+				for (size_t index = 0; index < cell->Items.size(); ++index)
 				{
-					if ((item.LayerMask & layerMask) != 0)
+					const MeshDrawItem& item = cell->Items[index];
+					if ((item.LayerMask & layerMask) == 0)
+						continue;
+					if (!rebased)
+					{
 						items.push_back(&item);
+						continue;
+					}
+					MeshDrawItem& copy = staticCopies.emplace_back(item);
+					copy.World = ToRenderSpaceWorld(item.World, GetStaticItemTranslation(*cell, index), snapshot.Origin);
+					items.push_back(&copy);
 				}
 			}
 		}

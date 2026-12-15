@@ -52,8 +52,13 @@ namespace Engine {
 	// A movement staying inside one snap cell leaves the stabilized XY transform unchanged. Z fitting uses the same
 	// stable sphere, not an unstable scene AABB. No temporal jitter. First-party math, no external shadow implementation.
 	// InvalidArgument for a non-directional light, zero/nonfinite direction, invalid light/settings/camera data.
+	// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3F): `camera` is in a render space whose zero stands
+	// for the world position `anchor` (the snapshot's AnchorOrigin, a multiple of RenderOriginGrid): each slice is fitted in
+	// render space, its centre snapped in absolute light space (the light-space coordinates of anchor + centre, in double), so
+	// the texel grid stays the world's across camera motion and origin moves, and the view-projection is emitted for render
+	// space (the absolute one times T(anchor), its translation terms small, rounded once). An anchor of 0 is the rule before M68.
 	[[nodiscard]] Result<ShadowCascadeSet> BuildShadowCascades(const CameraData& camera, const LightData& light,
-		uint32_t lightIndex, uint32_t shadowMapSize);
+		uint32_t lightIndex, uint32_t shadowMapSize, const glm::dvec3& anchor = glm::dvec3(0.0));
 
 	// For unsnapped sphere radius r and resolution N, R = ceil(16*r/(1-1/N))/16 (compute in double). Texel = 2*R/N.
 	// Round each light-space centre coordinate to the nearest texel (ties toward +infinity). Each coordinate moves by

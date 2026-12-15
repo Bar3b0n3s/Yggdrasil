@@ -169,7 +169,8 @@ namespace Engine {
 		ENGINE_TRY_ASSIGN(const std::optional<RenderRayInterval> ray, ComputeOutputPixelRayInterval(image.Camera, mapping, pixel->X, pixel->Y));
 		if (!ray)
 			return {};
-		const std::optional<glm::ivec2> cell = IntersectTilemapCell(ray->Ray, m_Target->World, m_Target->CellSize);
+		// M68 (decision 3K): the tilemap's matrix is the world's, so the ray leaves the image's render space first.
+		const std::optional<glm::ivec2> cell = IntersectTilemapCell(ToWorldRay(ray->Ray, image.Origin), m_Target->World, m_Target->CellSize);
 		if (!cell)
 			return {};
 		Stroke& stroke = *m_Stroke;

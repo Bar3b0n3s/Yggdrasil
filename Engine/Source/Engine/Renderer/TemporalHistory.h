@@ -37,7 +37,14 @@
 //     finite), and DeltaTime is `deltaTime` (0 when it is negative or not finite);
 //   - Jitter is GetTaaJitter(frame) when the snapshot's Post.AntiAliasing is Taa and its Output is not PixelArt, else (0, 0),
 //     where frame counts the Applies since the last reset (0 at the reset);
-//   - then it records the snapshot's camera, items, particles and waters as the next Apply's previous frame.
+//   - M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3G, render space's rule 5): the previous frame's
+//     data lives in the current origin. When the snapshot's Origin is not the previous Apply's (an origin move), every
+//     previous value is taken into the snapshot's render space in double, rounded once: PreviousViewProjection is the
+//     previous Projection * View times T(Origin - previous Origin), and the previous worlds', particles' and waters'
+//     positions move by previous Origin - Origin (an exact multiple of RenderOriginGrid); while the origin stays, nothing is
+//     rebased, so a still item's motion is exactly zero;
+//   - then it records the snapshot's camera, items, particles and waters as the next Apply's previous frame, and its Origin
+//     (GetOrigin, which a host passes as its next extraction's RenderExtractionRequest::PreviousOrigin).
 // Deterministic: it reads only the snapshot and its own state, never the wall clock; its matching is by Entity through a
 // sorted vector (never an unordered container's iteration).
 //
@@ -87,6 +94,12 @@ namespace Engine {
 
 		// The Applies since the last reset (the jitter's frame), 0 before the first.
 		[[nodiscard]] uint32_t GetFrame() const { return m_Frame; }
+
+		// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3B): the Origin of the snapshot the last Apply
+		// recorded, the view's last render origin, which its host passes as the next extraction's PreviousOrigin; empty before
+		// the first Apply and while a Reset is pending, so the extraction after a reset (a capture, a scene swapped) chooses its
+		// origin afresh.
+		[[nodiscard]] std::optional<glm::dvec3> GetOrigin() const { return m_ResetPending ? std::nullopt : m_Origin; }
 	private:
 		std::optional<CameraData> m_Camera{};
 		std::vector<std::pair<UUID, glm::mat4>> m_Worlds{}; // the previous Apply's mesh items, sorted by Entity (stable)
@@ -110,6 +123,7 @@ namespace Engine {
 		std::vector<WaterHistoryRecord> m_Waters{};
 		uint32_t m_Frame = 0;
 		bool m_ResetPending = true;
+		std::optional<glm::dvec3> m_Origin{}; // M68: the last Apply's snapshot Origin
 	};
 
 }

@@ -22,7 +22,7 @@ namespace Engine {
 
 	}
 
-	Status AppendEditorGrid2D(const CameraData& camera, DebugDrawList& output)
+	Status AppendEditorGrid2D(const CameraData& camera, DebugDrawList& output, const glm::dvec3& origin)
 	{
 		const glm::dmat4 inverse = glm::inverse(glm::dmat4(camera.Projection) * glm::dmat4(camera.View));
 		const bool perspective = camera.ProjectionKind == RenderProjection::Perspective;
@@ -35,7 +35,7 @@ namespace Engine {
 			const glm::dvec4 world = inverse * glm::dvec4((index & 1) ? 1.0 : -1.0, (index & 2) ? 1.0 : -1.0, depth, 1.0);
 			if (world.w == 0.0 || !Utils::IsFiniteGrid2DPoint(glm::dvec3(world) / world.w))
 				return MakeError(ErrorCode::InvalidArgument, "The 2D grid's camera frustum overflows world coordinates");
-			corners[static_cast<size_t>(index)] = glm::dvec3(world) / world.w;
+			corners[static_cast<size_t>(index)] = glm::dvec3(world) / world.w + origin; // M68: in the world, in double
 		}
 		// The part of the plane z = 0 the frustum sees: the bounds of its edges' intersections with the plane.
 		glm::dvec2 minimum(std::numeric_limits<double>::max());
@@ -63,7 +63,7 @@ namespace Engine {
 
 		// The view's scale: the orthographic half height, or the perspective camera's distance from the plane (at least its
 		// near distance), as the renderer's ground grid measures it.
-		const glm::dvec3 position(camera.Position);
+		const glm::dvec3 position = glm::dvec3(camera.Position) + origin; // M68
 		const double halfHeight = 1.0 / std::abs(static_cast<double>(camera.Projection[1][1]));
 		const double halfWidth = 1.0 / std::abs(static_cast<double>(camera.Projection[0][0]));
 		const double scale = perspective ? std::max(std::abs(position.z), static_cast<double>(camera.NearClip)) : halfHeight;
@@ -109,7 +109,8 @@ namespace Engine {
 					from[along] = minimum[along] + (maximum[along] - minimum[along]) * segment / Utils::Grid2DSegmentsPerLine;
 					to[along] = minimum[along] + (maximum[along] - minimum[along]) * (segment + 1) / Utils::Grid2DSegmentsPerLine;
 					const double fade = std::clamp(1.0 - fadeDistance((from + to) * 0.5) / fadeRange, 0.0, 1.0);
-					output.AddLine(glm::vec3(from), glm::vec3(to), glm::vec4(rgb, static_cast<float>(fade * fade) * (worldAxis ? 0.8f : 0.4f)));
+					// M68: emitted in the camera's render space.
+					output.AddLine(glm::vec3(from - origin), glm::vec3(to - origin), glm::vec4(rgb, static_cast<float>(fade * fade) * (worldAxis ? 0.8f : 0.4f)));
 				}
 			}
 		}

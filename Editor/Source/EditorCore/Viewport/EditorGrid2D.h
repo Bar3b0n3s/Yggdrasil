@@ -18,7 +18,10 @@ namespace Engine {
 	// plane; each line in segments that fade with their distance from that point. The X axis (y = 0) is red, the Y axis
 	// (x = 0) green, every other line grey. Appends nothing when the camera sees no part of the plane (a view along it).
 	// Errors: InvalidArgument for a camera whose frustum overflows world coordinates (output unchanged). Pure, main thread.
-	[[nodiscard]] Status AppendEditorGrid2D(const CameraData& camera, DebugDrawList& output);
+	// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3H): `camera` is in the render space of `origin` (its
+	// snapshot's Origin): the plane and the lines are the world's, found in double, and the lines are appended in that render
+	// space (each point less the origin, rounded once), as the snapshot's DebugDraw holds them.
+	[[nodiscard]] Status AppendEditorGrid2D(const CameraData& camera, DebugDrawList& output, const glm::dvec3& origin = glm::dvec3(0.0));
 
 	// The most cells the 2D grid covers on each side of its centre.
 	inline constexpr double GridHalfLines2D = 100.0;

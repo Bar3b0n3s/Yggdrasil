@@ -63,6 +63,7 @@ namespace Engine {
 					{ .Camera = RenderCameraSource::Explicit, .ExplicitCamera = camera, .Width = Image.Width, .Height = Image.Height });
 				REQUIRE(snapshot.has_value());
 				Image.Camera = snapshot->Camera;
+				Image.Origin = snapshot->Origin; // M68: the render space of Camera, as the host keeps it
 			}
 
 			[[nodiscard]] Status Frame(bool leftPressed = false, const std::function<void()>& before = {})

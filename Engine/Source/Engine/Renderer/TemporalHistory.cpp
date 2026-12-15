@@ -1,6 +1,8 @@
 #include "EnginePCH.h"
 #include "Engine/Renderer/TemporalHistory.h"
 
+#include <glm/gtc/matrix_transform.hpp>
+
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
@@ -57,6 +59,15 @@ namespace Engine {
 			});
 		}
 
+		// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3G): `matrix` with its translation moved by `shift`
+		// (an exact multiple of RenderOriginGrid) in double, rounded once.
+		static glm::mat4 ShiftTranslation(const glm::mat4& matrix, const glm::dvec3& shift)
+		{
+			glm::mat4 shifted = matrix;
+			shifted[3] = glm::vec4(glm::vec3(glm::dvec3(glm::vec3(matrix[3])) + shift), matrix[3].w);
+			return shifted;
+		}
+
 		// Whether `camera` is another camera than `previous` for the history: another entity, projection kind or viewport.
 		static bool IsCut(const CameraData& camera, const CameraData& previous)
 		{
@@ -91,6 +102,19 @@ namespace Engine {
 	{
 		CameraData& camera = snapshot.Camera;
 		const bool reset = m_ResetPending || !snapshot.HasCamera || !m_Camera.has_value() || Utils::IsCut(camera, *m_Camera);
+		// M68 (decision 3G): an origin move since the previous Apply takes the previous frame into this snapshot's render space:
+		// each previous position moves by the previous Origin less this one, in double.
+		const glm::dvec3 shift = !reset && m_Origin.has_value() ? *m_Origin - snapshot.Origin : glm::dvec3(0.0);
+		const bool moved = shift != glm::dvec3(0.0);
+		if (moved)
+		{
+			for (std::pair<UUID, glm::mat4>& entry : m_Worlds)
+				entry.second = Utils::ShiftTranslation(entry.second, shift);
+			for (ParticleRecord& record : m_Particles)
+				record.Draw.Position = glm::vec3(glm::dvec3(record.Draw.Position) + shift);
+			for (WaterHistoryRecord& record : m_Waters)
+				record.World = Utils::ShiftTranslation(record.World, shift);
+		}
 		if (reset)
 		{
 			m_Frame = 0;
@@ -103,7 +127,10 @@ namespace Engine {
 		else
 		{
 			++m_Frame;
-			camera.PreviousViewProjection = m_Camera->Projection * m_Camera->View;
+			// M68: across an origin move, the previous camera sees this render space through T(Origin - previous Origin).
+			camera.PreviousViewProjection = moved
+				? glm::mat4(glm::dmat4(m_Camera->Projection) * glm::dmat4(m_Camera->View) * glm::translate(glm::dmat4(1.0), -shift))
+				: m_Camera->Projection * m_Camera->View;
 			camera.DeltaTime = std::isfinite(deltaTime) && deltaTime > 0.0f ? deltaTime : 0.0f;
 		}
 		camera.Jitter = snapshot.Post.AntiAliasing == RenderAntiAliasing::Taa && !snapshot.Output.PixelArt ? GetTaaJitter(m_Frame) : glm::vec2(0.0f);
@@ -247,6 +274,7 @@ namespace Engine {
 		{
 			return left.Entity < right.Entity;
 		});
+		m_Origin = snapshot.Origin; // M68
 		m_ResetPending = false;
 	}
 

@@ -84,6 +84,10 @@ namespace Engine {
 	{
 		const CameraData* Camera = nullptr; // borrowed for PrepareCasters only
 		const WindFrame* Wind = nullptr;    // borrowed for PrepareCasters only
+		// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3E): the view's render origin (its snapshot's
+		// Origin): its cell is every caster record's Cell (the casters' World is in the view's render space), and the static faces
+		// rebase the shared, absolute static cells by it (PrepareStaticFaces).
+		glm::dvec3 Origin = glm::dvec3(0.0);
 	};
 
 	// The view's shadow casters (ShadowPass::PrepareCasters).
@@ -185,6 +189,10 @@ namespace Engine {
 		uint32_t FirstRecord = 0;
 		std::span<const StaticShadowCaster> Casters{};
 		std::span<const uint32_t> Keys{};
+		// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3E): the cell's items' precise translations
+		// (RenderStaticCell::Translations, by item index; empty: each caster's World translation), borrowed for the render, from
+		// which a face at a non-zero origin places each caster in render space (Box stays absolute, as the prepared cell's).
+		std::span<const glm::dvec3> Translations{};
 	};
 
 	// M43: one indexed draw of a face: the face's Count visible static casters of key Key, whose records' indices are
@@ -367,6 +375,9 @@ namespace Engine {
 		const glm::mat4* PrecipitationViewProjection = nullptr;
 		nvrhi::ITexture* PrecipitationTarget = nullptr;
 		nvrhi::IFramebuffer* PrecipitationFramebuffer = nullptr;
+		// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3E): the view's origin cell (its snapshot's Origin
+		// over StaticCellSize), written into every caster slot's ShadowCasterConstants::OriginCell.
+		glm::ivec3 OriginCell = glm::ivec3(0);
 	};
 
 	struct ShadowRenderResult

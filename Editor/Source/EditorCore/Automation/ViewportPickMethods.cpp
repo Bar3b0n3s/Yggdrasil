@@ -71,14 +71,17 @@ namespace Engine {
 		ViewportPickResult result{ .View = params.View, .Width = size.Width, .Height = size.Height };
 		if (!ray)
 			return result;
+		// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3K): the scene is raycast in world space, so the pixel's
+		// ray leaves the snapshot's render space first.
+		const RenderRay worldRay = ToWorldRay(ray->Ray, snapshot.Origin);
 		// M21 (Docs/Decisions/0032-m21-contract.md decision 14): sprites draw over meshes without writing depth, so the sprite
 		// the pixel shows comes first, in the project's sorting layers; without one, the nearest mesh or terrain triangle (M26).
 		ENGINE_TRY_ASSIGN(std::optional<SceneRaycastHit> hit,
-			PickSprite(*scene, *assets, { .Ray = ray->Ray, .MaxDistance = ray->MaxDistance, .MinDistance = ray->MinDistance, .Alpha = snapshot.Alpha, .SortingLayers = settings->SortingLayers.Layers }));
+			PickSprite(*scene, *assets, { .Ray = worldRay, .MaxDistance = ray->MaxDistance, .MinDistance = ray->MinDistance, .Alpha = snapshot.Alpha, .SortingLayers = settings->SortingLayers.Layers }));
 		const bool sprite = hit.has_value();
 		if (!hit)
 		{
-			ENGINE_TRY_ASSIGN(hit, RaycastScene(*scene, *assets, layers, { .Ray = ray->Ray, .MaxDistance = ray->MaxDistance, .MinDistance = ray->MinDistance, .Alpha = snapshot.Alpha }));
+			ENGINE_TRY_ASSIGN(hit, RaycastScene(*scene, *assets, layers, { .Ray = worldRay, .MaxDistance = ray->MaxDistance, .MinDistance = ray->MinDistance, .Alpha = snapshot.Alpha }));
 		}
 		// M50 (Docs/Decisions/0069-m50-island-scenes-in-one-world.md decision 3G; the W50.2 review, finding 5; ledger cc6046af): the
 		// Scene view of the active tab's edit scene draws the world context around it (not under the UI preview), and a pixel that
@@ -87,7 +90,7 @@ namespace Engine {
 		const bool sceneView = params.View == ViewportView::Scene && !playTarget && scene == &context.GetEditor().GetScene();
 		if (!sprite && sceneView && !context.GetEditor().GetViewportState().GetOptions().UiPreview)
 		{
-			ENGINE_TRY_ASSIGN(const std::optional<WorldContextHit> around, RaycastWorldContext(context.GetEditor(), *scene, *assets, layers, { .Ray = ray->Ray, .MaxDistance = ray->MaxDistance, .MinDistance = ray->MinDistance, .Alpha = snapshot.Alpha }));
+			ENGINE_TRY_ASSIGN(const std::optional<WorldContextHit> around, RaycastWorldContext(context.GetEditor(), *scene, *assets, layers, { .Ray = worldRay, .MaxDistance = ray->MaxDistance, .MinDistance = ray->MinDistance, .Alpha = snapshot.Alpha }));
 			if (around.has_value() && (!hit || around->Hit.Distance < hit->Distance))
 			{
 				if (!around->PickAs.IsValid())

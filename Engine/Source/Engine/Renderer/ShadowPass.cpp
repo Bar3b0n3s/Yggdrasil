@@ -10,6 +10,7 @@
 #include "Engine/Renderer/GpuResourceCache.h"
 #include "Engine/Renderer/MeshLod.h"
 #include "Engine/Renderer/Private/ForwardPipelines.h"
+#include "Engine/Renderer/RenderStaticSet.h"
 #include "Engine/Renderer/SceneTargetFormats.h"
 #include "Engine/Renderer/Weather.h"
 #include "Shared/DrawConstants.h"
@@ -85,6 +86,17 @@ namespace Engine {
 		{
 			hasher.UpdateU64(values.size());
 			hasher.Update(std::as_bytes(values));
+		}
+
+		// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3F; render space's rule 6): a cached map's signature
+		// holds the view's origin cell when it is not 0. Its static layer draws the shared, absolute static records rebased by it,
+		// so a map drawn at one origin is reused at that origin only (every other value it hashes is render-space data, which an
+		// origin move changes too); at an origin of 0 the signature is the one before M68.
+		static void HashShadowOrigin(XXH64Hasher& hasher, const glm::ivec3& originCell)
+		{
+			if (originCell == glm::ivec3(0))
+				return;
+			HashShadowValue(hasher, originCell);
 		}
 
 		// A signature is never 0, which the cache reserves for "nothing reusable".
@@ -227,9 +239,29 @@ namespace Engine {
 			return face;
 		}
 
+		// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3E): caster `caster` of `cell` in the render space of
+		// `origin`, as its record draws it: its matrix from its item's precise translation and its box's centre, each less the
+		// origin in double, rounded once; at an origin of 0 the caster's own, as before M68.
+		struct StaticCasterPlacement
+		{
+			glm::mat4 World = glm::mat4(1.0f);
+			ShadowBox Box{};
+		};
+
+		[[nodiscard]] static StaticCasterPlacement PlaceStaticCaster(const StaticShadowCell& cell, const StaticShadowCaster& caster, const glm::dvec3& origin)
+		{
+			if (origin == glm::dvec3(0.0))
+				return StaticCasterPlacement{ .World = caster.World, .Box = caster.Box };
+			const glm::dvec3 translation = caster.Item < cell.Translations.size() ? cell.Translations[caster.Item] : glm::dvec3(glm::vec3(caster.World[3]));
+			return StaticCasterPlacement{ .World = ToRenderSpaceWorld(caster.World, translation, origin),
+				.Box = ShadowBox{ .Centre = ToRenderSpace(caster.Box.Centre, origin), .HalfExtent = caster.Box.HalfExtent } };
+		}
+
 		// M43: the cells a face of the light box `light` (null: a cascade's, every cell) may draw from: those whose box is not
-		// outside the light's (ClassifyStaticCellLight; an unbounded cell always), in cell order.
-		static void SelectStaticFaceCandidates(std::span<const StaticShadowCell> cells, const ShadowBox* light, std::vector<StaticFaceCandidate>& candidates)
+		// outside the light's (ClassifyStaticCellLight; an unbounded cell always), in cell order. M68 (decision 3E): the light
+		// box is in the render space of `origin`, each cell's box rebased by it.
+		static void SelectStaticFaceCandidates(std::span<const StaticShadowCell> cells, const ShadowBox* light, std::vector<StaticFaceCandidate>& candidates,
+			const glm::dvec3& origin)
 		{
 			candidates.clear();
 			for (uint32_t index = 0; index < cells.size(); ++index)
@@ -238,8 +270,9 @@ namespace Engine {
 				StaticCellVisibility visibility = StaticCellVisibility::Inside;
 				if (light != nullptr)
 				{
-					visibility = cell.Unbounded ? StaticCellVisibility::Partial
-												: ClassifyStaticCellLight(InflateStaticCellBox(cell.Box, light->Centre), light->Centre, light->HalfExtent);
+					visibility = cell.Unbounded
+						? StaticCellVisibility::Partial
+						: ClassifyStaticCellLight(InflateStaticCellBox(ToRenderSpaceBox(cell.Box, origin), light->Centre), light->Centre, light->HalfExtent);
 				}
 				if (visibility != StaticCellVisibility::Outside)
 					candidates.push_back({ .Cell = index, .Light = visibility });
@@ -248,8 +281,10 @@ namespace Engine {
 
 		// M46 (the W46.4 review, finding 3): the first entry in buckets.Levels of cell `index`'s casters' levels for the render,
 		// chosen at the first face that looks at the cell: PrepareCasters' SelectViewShadowLod by `camera` (level 0 without a
-		// camera, and, unmeasured, for a caster without levels or CullDistance, which is what it gives such a caster).
-		[[nodiscard]] static uint32_t ChooseStaticCellLevels(const StaticShadowCell& cell, uint32_t index, const CameraData* camera, StaticShadowBuckets& buckets)
+		// camera, and, unmeasured, for a caster without levels or CullDistance, which is what it gives such a caster). M68
+		// (decision 3E): each caster at its render-space matrix (PlaceStaticCaster).
+		[[nodiscard]] static uint32_t ChooseStaticCellLevels(const StaticShadowCell& cell, uint32_t index, const CameraData* camera, StaticShadowBuckets& buckets,
+			const glm::dvec3& origin)
 		{
 			uint32_t& first = buckets.CellLevels[index];
 			if (first != NoStaticCellLevels)
@@ -260,8 +295,8 @@ namespace Engine {
 				std::optional<uint32_t> level = 0U;
 				if (camera != nullptr && (caster.LodCount != 0 || caster.Distance.CullDistance > 0.0f))
 				{
-					level = SelectViewShadowLod(std::span<const float>(caster.LodScreenSizes.data(), caster.LodCount), caster.MeshBounds, caster.World,
-						caster.Distance, *camera);
+					level = SelectViewShadowLod(std::span<const float>(caster.LodScreenSizes.data(), caster.LodCount), caster.MeshBounds,
+						PlaceStaticCaster(cell, caster, origin).World, caster.Distance, *camera);
 				}
 				buckets.Levels.push_back(level.has_value() ? static_cast<uint8_t>(*level) : NoStaticShadowLevel);
 			}
@@ -271,9 +306,10 @@ namespace Engine {
 		// M43: one face's visible static casters into `buckets`: of each candidate cell not outside the face's frustum, each
 		// caster the dynamic path's tests keep (ShadowBoxesOverlap with `light`, then IsOutsideShadow), a test the cell's
 		// classification settles for all its casters skipped. M46 (W46.4): each at its level in the render
-		// (ChooseStaticCellLevels), none beyond its CullDistance or at a level where it has no indices.
+		// (ChooseStaticCellLevels), none beyond its CullDistance or at a level where it has no indices. M68 (decision 3E): the
+		// face is in the render space of `origin`, each cell's box and caster placed in it.
 		static void CullStaticFace(std::span<const StaticShadowCell> cells, std::span<const StaticFaceCandidate> candidates, const ShadowBox* light,
-			const glm::mat4& viewProjection, bool pancake, const CameraData* camera, StaticShadowBuckets& buckets)
+			const glm::mat4& viewProjection, bool pancake, const CameraData* camera, StaticShadowBuckets& buckets, const glm::dvec3& origin)
 		{
 			// The face's frustum's centre bounds the magnitudes its clip coordinates are computed from (InflateStaticCellBox); a
 			// degenerate face's falls back to the origin, so no margin is ever non-finite.
@@ -283,17 +319,19 @@ namespace Engine {
 			for (const StaticFaceCandidate& candidate : candidates)
 			{
 				const StaticShadowCell& cell = cells[candidate.Cell];
-				const StaticCellVisibility frustum = cell.Unbounded ? StaticCellVisibility::Partial
-																	: ClassifyStaticCellShadow(InflateStaticCellBox(cell.Box, reference), viewProjection, pancake);
+				const StaticCellVisibility frustum = cell.Unbounded
+					? StaticCellVisibility::Partial
+					: ClassifyStaticCellShadow(InflateStaticCellBox(ToRenderSpaceBox(cell.Box, origin), reference), viewProjection, pancake);
 				if (frustum == StaticCellVisibility::Outside)
 					continue;
-				const uint32_t levels = ChooseStaticCellLevels(cell, candidate.Cell, camera, buckets);
+				const uint32_t levels = ChooseStaticCellLevels(cell, candidate.Cell, camera, buckets, origin);
 				for (uint32_t casterIndex = 0; casterIndex < cell.Casters.size(); ++casterIndex)
 				{
 					const StaticShadowCaster& caster = cell.Casters[casterIndex];
-					if (light != nullptr && candidate.Light != StaticCellVisibility::Inside && !ShadowBoxesOverlap(caster.Box, *light))
+					const StaticCasterPlacement placed = PlaceStaticCaster(cell, caster, origin);
+					if (light != nullptr && candidate.Light != StaticCellVisibility::Inside && !ShadowBoxesOverlap(placed.Box, *light))
 						continue;
-					if (frustum != StaticCellVisibility::Inside && IsOutsideShadow(caster.Bounds, viewProjection * caster.World, pancake))
+					if (frustum != StaticCellVisibility::Inside && IsOutsideShadow(caster.Bounds, viewProjection * placed.World, pancake))
 						continue;
 					const uint8_t level = buckets.Levels[levels + casterIndex];
 					if (level == NoStaticShadowLevel)
@@ -702,6 +740,7 @@ namespace Engine {
 		ENGINE_CORE_ASSERT(sources.empty() || sources.size() == casters.size(), "the casters' vertex sources are none or one per caster");
 		// The draws in caster order with their keys and records, sorted below.
 		std::vector<Utils::ShadowCasterCandidate> candidates;
+		const glm::ivec3 originCell = GetRenderOriginCell(view.Origin); // M68 (decision 3E)
 		for (size_t casterIndex = 0; casterIndex < casters.size(); ++casterIndex)
 		{
 			const MeshDrawItem& item = casters[casterIndex];
@@ -721,7 +760,11 @@ namespace Engine {
 									   : std::optional<uint32_t>(0U);
 			if (!level.has_value())
 				continue;
+			const size_t firstCandidate = candidates.size();
 			Utils::AppendCasterCandidates(cache, mesh, item, source, *level, view.Wind != nullptr, view.Wind, candidates);
+			// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3E): a caster's record is relative to the origin.
+			for (size_t index = firstCandidate; index < candidates.size(); ++index)
+				candidates[index].Record.Cell = originCell;
 		}
 
 		// Equal draws adjacent, ties in caster order (the candidates' index).
@@ -815,10 +858,10 @@ namespace Engine {
 		if (cascades != nullptr)
 		{
 			ENGINE_CORE_ASSERT(cascades->Count <= MaxShadowCascades, "Directional shadow cascade count is invalid");
-			Utils::SelectStaticFaceCandidates(cells, nullptr, candidates);
+			Utils::SelectStaticFaceCandidates(cells, nullptr, candidates, view.Origin);
 			for (uint32_t index = 0; index < cascades->Count; ++index)
 			{
-				Utils::CullStaticFace(cells, candidates, nullptr, cascades->Cascades[index].ViewProjection, depthClamp, view.Camera, buckets);
+				Utils::CullStaticFace(cells, candidates, nullptr, cascades->Cascades[index].ViewProjection, depthClamp, view.Camera, buckets, view.Origin);
 				set.Cascades[index] = Utils::FinishStaticFace(buckets, false, set, indices, view.Wind); // cascades are drawn every frame
 			}
 		}
@@ -828,8 +871,8 @@ namespace Engine {
 			for (size_t index = 0; index < spots->Tiles.size(); ++index)
 			{
 				const ShadowBox light = Utils::GetShadowFrustumBox(spots->Tiles[index].ViewProjection);
-				Utils::SelectStaticFaceCandidates(cells, &light, candidates);
-				Utils::CullStaticFace(cells, candidates, &light, spots->Tiles[index].ViewProjection, false, view.Camera, buckets);
+				Utils::SelectStaticFaceCandidates(cells, &light, candidates, view.Origin);
+				Utils::CullStaticFace(cells, candidates, &light, spots->Tiles[index].ViewProjection, false, view.Camera, buckets, view.Origin);
 				set.Spots[index] = Utils::FinishStaticFace(buckets, true, set, indices, view.Wind);
 			}
 		}
@@ -841,10 +884,10 @@ namespace Engine {
 				// Every face lies inside the light's cube of FarClip (the Range) around it, as Record's candidates.
 				const PointShadowLight& planned = points->Lights[index];
 				const ShadowBox light{ .Centre = planned.Position, .HalfExtent = glm::vec3(planned.FarClip) };
-				Utils::SelectStaticFaceCandidates(cells, &light, candidates);
+				Utils::SelectStaticFaceCandidates(cells, &light, candidates, view.Origin);
 				for (uint32_t face = 0; face < PointShadowFaceCount; ++face)
 				{
-					Utils::CullStaticFace(cells, candidates, &light, planned.FaceViewProjections[face], false, view.Camera, buckets);
+					Utils::CullStaticFace(cells, candidates, &light, planned.FaceViewProjections[face], false, view.Camera, buckets, view.Origin);
 					set.Points[index][face] = Utils::FinishStaticFace(buckets, true, set, indices, view.Wind);
 				}
 			}
@@ -852,8 +895,8 @@ namespace Engine {
 		// M61 (decision 3D): the occlusion face, a cascade's candidates and cull, hashed without the wind (drawn unswayed).
 		if (precipitation != nullptr)
 		{
-			Utils::SelectStaticFaceCandidates(cells, nullptr, candidates);
-			Utils::CullStaticFace(cells, candidates, nullptr, *precipitation, depthClamp, view.Camera, buckets);
+			Utils::SelectStaticFaceCandidates(cells, nullptr, candidates, view.Origin);
+			Utils::CullStaticFace(cells, candidates, nullptr, *precipitation, depthClamp, view.Camera, buckets, view.Origin);
 			set.Precipitation = Utils::FinishStaticFace(buckets, true, set, indices, nullptr);
 		}
 		return set;
@@ -1193,6 +1236,8 @@ namespace Engine {
 		// its binding offset is aligned on every device.
 		std::array<std::array<std::byte, ShadowCasterSlotStride>, ShadowCasterSlotCount> slots{};
 		std::array<ShadowCasterConstants, ShadowCasterSlotCount> constants{};
+		for (ShadowCasterConstants& slot : constants)
+			slot.OriginCell = inputs.OriginCell; // M68 (decision 3E): the records' rebase
 		uint32_t usedSlots = 0;
 		if (directional)
 		{
@@ -1290,6 +1335,7 @@ namespace Engine {
 			// M29 (decision 4): the atlas is cleared whole (NVRHI clears whole subresources), so it is reused or drawn whole.
 			XXH64Hasher signature;
 			signature.UpdateU64(desc.width);
+			Utils::HashShadowOrigin(signature, inputs.OriginCell); // M68
 			for (size_t index = 0; index < inputs.Spots->Tiles.size(); ++index)
 			{
 				const SpotShadowTile& tile = inputs.Spots->Tiles[index];
@@ -1375,6 +1421,7 @@ namespace Engine {
 				signature.UpdateU64(std::to_underlying(light.Tier));
 				signature.UpdateU64(light.Layer);
 				signature.UpdateU64(desc.width);
+				Utils::HashShadowOrigin(signature, inputs.OriginCell); // M68
 				Utils::HashShadowValue(signature, light.NearClip);
 				Utils::HashShadowValue(signature, light.FarClip);
 				// Every face lies inside the light's cube of FarClip (the Range) around it.
@@ -1519,6 +1566,7 @@ namespace Engine {
 			Utils::CullShadowView(casters, state.EveryDraw, viewProjection, pancake, visible);
 			XXH64Hasher signature;
 			signature.UpdateU64(desc.width);
+			Utils::HashShadowOrigin(signature, inputs.OriginCell); // M68
 			Utils::HashShadowValue(signature, viewProjection);
 			for (const uint32_t index : visible)
 				signature.UpdateU64(casters.Draws[index].CalmSignature);

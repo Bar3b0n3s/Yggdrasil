@@ -38,6 +38,14 @@ namespace Engine {
 	//     WindResponse, with DrawFlagWind, its material's wind block as four unorm8 bytes (Renderer/MeshWind.h's
 	//     PackWindResponse: Bend, Branch, Flutter and Stiffness over their ranges, Shared/WindConstants.h), which every vertex
 	//     entry's displacement reads (Common/Wind.slang); 0 and unread without the flag.
+	//   - M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3E; appended, 208 to 224 bytes): Cell, the
+	//     StaticCellSize (32 m) cell World's and PreviousWorld's translations are relative to. A static or foliage record's is
+	//     the cell of its item's precise translation toward zero (trunc(T / 32) per axis, its translation T - 32 Cell in
+	//     (-32, 32), exact for a float T: Renderer/RenderStaticSet.h's ComputeStaticRecordAnchor), written once and shared by
+	//     every view; a per-view record's (the camera's draws, the casters', the selection mask's dynamic
+	//     items) is the view's origin cell (its snapshot's Origin / 32), its translation relative to the render origin; the
+	//     selection mask's copy of a static item keeps the static record's. Every program rebases a record into its view's
+	//     render space with Common/RenderSpace.slang's ApplyRenderSpace, the one rebase. Reserved is 0, kept for the ledger.
 	// The members are ordered so that every Float4x4 and Float3 starts at a 16-byte boundary, every Float2 at an 8-byte one,
 	// and the size is a multiple of 16, which makes the C++ layout equal the std430 layout of a Vulkan structured buffer.
 	struct InstanceRecord
@@ -60,6 +68,8 @@ namespace Engine {
 		Float2 UVOffset = Float2(0.0f, 0.0f);
 		float LodFade = 0.0f;
 		uint32_t WindResponse = 0;
+		Int3 Cell = Int3(0, 0, 0); // M68
+		uint32_t Reserved = 0;     // M68: 0, unread
 	};
 
 	// M43 (Docs/Decisions/0061-m43-static-scenery.md decision 3): one entry of a view's InstanceIndices structured buffer (t22
@@ -77,10 +87,11 @@ namespace Engine {
 
 #if !defined(ENGINE_SHADER)
 	static_assert(sizeof(InstanceIndex) == 8 && offsetof(InstanceIndex, Reserved) == 4, "InstanceIndex must match its 8-byte structured-buffer layout");
-	static_assert(sizeof(InstanceRecord) == 208, "InstanceRecord must match its 208-byte structured-buffer layout");
+	static_assert(sizeof(InstanceRecord) == 224, "InstanceRecord must match its 224-byte structured-buffer layout");
 	static_assert(offsetof(InstanceRecord, PreviousWorld) == 64 && offsetof(InstanceRecord, EntityId) == 128 && offsetof(InstanceRecord, Tint) == 144
 			&& offsetof(InstanceRecord, Emissive) == 160 && offsetof(InstanceRecord, DissolveEdge) == 176 && offsetof(InstanceRecord, UVOffset) == 192
-			&& offsetof(InstanceRecord, LodFade) == 200 && offsetof(InstanceRecord, WindResponse) == 204,
+			&& offsetof(InstanceRecord, LodFade) == 200 && offsetof(InstanceRecord, WindResponse) == 204 && offsetof(InstanceRecord, Cell) == 208
+			&& offsetof(InstanceRecord, Reserved) == 220,
 		"InstanceRecord members must sit where the structured-buffer layout puts them");
 
 }

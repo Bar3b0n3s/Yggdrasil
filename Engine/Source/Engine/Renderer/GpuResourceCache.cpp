@@ -188,6 +188,12 @@ namespace Engine {
 				// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3E): DrawFlagNoDecals for an item tagged NoDecals.
 				InstanceRecord record = MakeMeshInstanceRecord(item, (item.ReceiveShadows ? DrawFlagReceiveShadows : 0U) | (item.ReceiveDecals ? 0U : DrawFlagNoDecals));
 				record.EntityId = StaticPickIdBase + first + static_cast<uint32_t>(index);
+				// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3E): cell-anchored from the item's precise
+				// translation, so the record is the same for every view and origin (Common/RenderSpace.slang rebases it).
+				const StaticRecordAnchor anchor = ComputeStaticRecordAnchor(GetStaticItemTranslation(cell, index));
+				record.Cell = anchor.Cell;
+				record.World[3] = glm::vec4(anchor.Offset, 1.0f);
+				record.PreviousWorld[3] = glm::vec4(anchor.Offset, 1.0f);
 				records.push_back(record);
 			}
 		}

@@ -31,6 +31,11 @@ namespace Engine {
 		return projected;
 	}
 
+	RenderRay ToWorldRay(const RenderRay& ray, const glm::dvec3& origin)
+	{
+		return RenderRay{ .Origin = glm::vec3(glm::dvec3(ray.Origin) + origin), .Direction = ray.Direction };
+	}
+
 	Result<RenderRay> ComputeViewPixelRay(const CameraData& camera, uint32_t x, uint32_t y)
 	{
 		if (camera.ViewportWidth == 0 || camera.ViewportHeight == 0 || x >= camera.ViewportWidth || y >= camera.ViewportHeight)

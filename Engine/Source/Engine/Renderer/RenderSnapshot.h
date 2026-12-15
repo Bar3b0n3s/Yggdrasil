@@ -1450,11 +1450,17 @@ namespace Engine {
 	};
 
 	// World ray through pixel centre (x + 0.5, y + 0.5), top-left origin, in Camera.ViewportWidth/Height: scene pixels (M18:
-	// a view pixel maps to them through MapViewPixelToScenePixel first).
+	// a view pixel maps to them through MapViewPixelToScenePixel first). M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md
+	// decision 3K): in the render space of the camera's snapshot, so a caller that raycasts the scene takes it into world
+	// space with ToWorldRay and its snapshot's Origin; one that meets the snapshot's own items keeps it.
 	// Perspective starts at Position; orthographic starts on the near plane and uses constant forward direction.
 	// Pure, thread-safe, deterministic (DetMath). InvalidArgument: non-finite/singular camera, invalid clip range,
 	// zero extent or pixel outside [0, width) x [0, height). No viewport or GPU state is read.
 	[[nodiscard]] Result<RenderRay> ComputeViewPixelRay(const CameraData& camera, uint32_t x, uint32_t y);
+
+	// M68 (decision 3K): `ray`, in the render space of a snapshot whose Origin is `origin`, in world space: its origin plus
+	// `origin` in double, rounded once to float; its direction unchanged (at an origin of 0, the ray itself). Pure.
+	[[nodiscard]] RenderRay ToWorldRay(const RenderRay& ray, const glm::dvec3& origin);
 
 	// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3L): the render-space point `point` as the camera draws
 	// it, with the vertex shader's float operations: (Projection * View) * point (MakeViewConstants' unjittered

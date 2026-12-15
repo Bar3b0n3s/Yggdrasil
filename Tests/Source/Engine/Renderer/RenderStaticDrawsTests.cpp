@@ -4,12 +4,14 @@
 #include "Engine/Core/Random.h"
 #include "Engine/Renderer/PlanarReflections.h"
 #include "Engine/Renderer/RenderPrepare.h"
+#include "Engine/Renderer/RenderStaticSet.h"
 #include "Engine/Renderer/ShadowPass.h"
 
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <vector>
 
@@ -174,6 +176,34 @@ namespace Engine {
 			CHECK(outside > 20);
 			CHECK(inside > 10);
 			CHECK(lightOutside > 10);
+		}
+		// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3E; the W68.2 record's departure): a cell-anchored
+		// record's cell is taken toward zero, so its offset carries the translation's sign, stays under a cell in magnitude and
+		// is exact: the cell's corner plus the offset, the GPU's rebase at an origin of 0, is the float translation bit for bit,
+		// at a cell's edges, at zero and where a floor cell would round (-5.4 in cell -1 would take 26.6).
+		TEST_CASE("RenderStaticSet: a record anchor's cell is toward zero and its offset exact")
+		{
+			const float below32 = std::nextafter(32.0f, 0.0f);
+			const std::array<float, 14> values{ 0.0f, 32.0f, -32.0f, below32, -below32, 31.999998f, -31.999998f, -5.4f, 5.4f, 64.0f, -64.0f,
+				std::nextafter(-64.0f, 0.0f), 24576.25f, -99840.0078125f };
+			for (const float value : values)
+			{
+				CAPTURE(value);
+				const glm::vec3 translation(value, -value, value * 0.5f);
+				const StaticRecordAnchor anchor = ComputeStaticRecordAnchor(glm::dvec3(translation));
+				for (glm::length_t axis = 0; axis < 3; ++axis)
+				{
+					const float offset = anchor.Offset[axis];
+					const float corner = static_cast<float>(anchor.Cell[axis]) * StaticCellSize;
+					CHECK(std::abs(offset) < StaticCellSize);
+					CHECK((offset == 0.0f || (offset < 0.0f) == (translation[axis] < 0.0f)));
+					CHECK(corner + offset == translation[axis]);
+					CHECK(glm::dvec3(anchor.Cell)[axis] * static_cast<double>(StaticCellSize) + static_cast<double>(offset) == static_cast<double>(translation[axis]));
+				}
+			}
+			// The cells: toward zero, so -5.4 is in cell 0 (a floor cell would be -1) and -32 in cell -1.
+			CHECK(ComputeStaticRecordAnchor(glm::dvec3(-5.4, 31.999998, -32.0)).Cell == glm::ivec3(0, 0, -1));
+			CHECK(ComputeStaticRecordAnchor(glm::dvec3(-64.0, 64.0, -63.5)).Cell == glm::ivec3(-2, 2, -1));
 		}
 	}
 

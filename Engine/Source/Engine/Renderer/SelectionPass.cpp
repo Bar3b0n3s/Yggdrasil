@@ -234,10 +234,13 @@ namespace Engine {
 	}
 
 	SelectionDrawSet SelectionPass::PrepareDraws(GpuResourceCache& cache, const RenderSnapshot& snapshot, bool instancing,
-		std::vector<InstanceRecord>& instances, std::span<const DeformedVertexSource> sources, std::span<const MeshDrawItem> staticItems, bool wind)
+		std::vector<InstanceRecord>& instances, std::span<const DeformedVertexSource> sources, std::span<const MeshDrawItem> staticItems, bool wind,
+		std::span<const StaticRecordAnchor> staticAnchors)
 	{
 		ENGINE_CORE_ASSERT(sources.empty() || sources.size() == snapshot.Meshes.size(), "the items' vertex sources are none or one per item");
+		ENGINE_CORE_ASSERT(staticAnchors.empty() || staticAnchors.size() == staticItems.size(), "the static copies' anchors are none or one per copy");
 		SelectionDrawSet set;
+		set.OriginCell = GetRenderOriginCell(snapshot.Origin); // M68
 		if (!snapshot.HasCamera || snapshot.SelectedEntities.empty())
 			return set;
 		std::vector<MeshInstanceKey> keys;
@@ -296,6 +299,16 @@ namespace Engine {
 				const bool swaying = wind && material.Wind.Enabled;
 				InstanceRecord record = MakeMeshInstanceRecord(item, swaying ? DrawFlagWind : 0U);
 				record.WindResponse = swaying ? PackWindResponse(material.Wind) : 0U;
+				// M68 (decision 3E): a static copy keeps its static record's cell and offset, a snapshot item is origin-relative.
+				const size_t staticIndex = itemIndex - snapshot.Meshes.size();
+				if (itemIndex >= snapshot.Meshes.size() && staticIndex < staticAnchors.size())
+				{
+					record.Cell = staticAnchors[staticIndex].Cell;
+					record.World[3] = glm::vec4(staticAnchors[staticIndex].Offset, 1.0f);
+					record.PreviousWorld[3] = record.World[3];
+				}
+				else
+					record.Cell = set.OriginCell;
 				instances.push_back(record);
 				// Only a Mask draw binds its material: the other draws of one mesh batch whatever their materials.
 				keys.push_back({ .Pipeline = variant,
@@ -376,6 +389,9 @@ namespace Engine {
 				SelectionMaskConstants constants{};
 				constants.ViewProjection = viewProjection;
 				constants.FirstInstance = draw.Instance;
+				constants.OriginCellX = prepared.OriginCell.x; // M68
+				constants.OriginCellY = prepared.OriginCell.y;
+				constants.OriginCellZ = prepared.OriginCell.z;
 				commandList.setPushConstants(&constants, sizeof(constants));
 				commandList.drawIndexed(nvrhi::DrawArguments().setVertexCount(draw.IndexCount).setInstanceCount(batch.Count).setStartIndexLocation(draw.IndexOffset));
 				++scope.Counters.DrawCalls;

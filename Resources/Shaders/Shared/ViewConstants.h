@@ -33,7 +33,7 @@ inline constexpr uint32_t ProjectionKindOrthographic = 1;
 		Float4x4 ViewProjection;
 		Float4x4 InverseProjection;
 		Float4x4 InverseViewProjection;
-		Float3 CameraPosition;                               // world space
+		Float3 CameraPosition;                               // render space (M68: the camera less the snapshot's Origin)
 		uint32_t ProjectionKind = ProjectionKindPerspective; // or ProjectionKindOrthographic
 		Float2 OrthoHalfExtents;                             // orthographic: half the view volume's width and height in view units; zero otherwise
 		float Near = 0.1f;
@@ -48,9 +48,12 @@ inline constexpr uint32_t ProjectionKindOrthographic = 1;
 		// entries of the Lights structured buffer (t0, Shared/ShaderLight.h), at most RenderQualitySettings::MaxShadedLights; 0 for passes that
 		// bind no light list.
 		uint32_t LightCount = 0;
-		uint32_t Padding1 = 0;
-		uint32_t Padding2 = 0;
-		uint32_t Padding3 = 0;
+		// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3E; in Padding1 to Padding3, the size unchanged): the
+		// view's origin cell, its snapshot's Origin over StaticCellSize (32 m), which Common/RenderSpace.slang's
+		// ApplyRenderSpace rebases every instance record by. CameraPosition and every matrix here are in render space.
+		int32_t OriginCellX = 0;
+		int32_t OriginCellY = 0;
+		int32_t OriginCellZ = 0;
 		// M26 (C26.1, R-TAA-VEL, R-TAA; Docs/Decisions/0037-m26-contract.md decisions 10, 11, 14 and 17; stream X-C: appended,
 		// the members above are frozen): the view's temporal inputs (RenderSnapshot.h's CameraData). With TAA (a Lit view
 		// outside the wireframe and pixel-art mode whose PostProcessSettings::AntiAliasing is Taa) the scene passes' Projection

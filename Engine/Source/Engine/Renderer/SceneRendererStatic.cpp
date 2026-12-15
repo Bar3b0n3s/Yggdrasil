@@ -113,9 +113,12 @@ namespace Engine {
 		// it (the view's frustum test, ClassifyStaticCell, its FarClip included, and within its largest CullDistance), 1 when a
 		// shadow-casting light reaches it (a directional light within its ShadowDistance of the camera, a point or spot light
 		// within its Range), 2 for the rest. Without a camera, only the lights.
-		[[nodiscard]] static uint32_t ClassifyWaitingStaticCell(const Detail::SceneRendererWaitingCell& cell, const CameraData* camera, std::span<const LightData> lights)
+		// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3E): the camera and lights are in the render space of
+		// `origin`, the cell's box absolute, so the box is rebased first.
+		[[nodiscard]] static uint32_t ClassifyWaitingStaticCell(const Detail::SceneRendererWaitingCell& cell, const CameraData* camera, std::span<const LightData> lights,
+			const glm::dvec3& origin)
 		{
-			const Aabb& box = cell.Box;
+			const Aabb box = ToRenderSpaceBox(cell.Box, origin);
 			if (box.IsEmpty())
 				return 2;
 			const auto distanceTo = [&box](const glm::vec3& point)
@@ -167,8 +170,10 @@ namespace Engine {
 		// M46 (W46.4): whether every drawable item of `cell` lies at or beyond its CullDistance from `position` (the view's level
 		// camera's), so SelectViewMeshLod culls each by distance: the distance from `position` to the box of their level spheres'
 		// centres, in double, clears the cell's largest CullDistance by a margin above the per-item test's single-precision
-		// rounding (a ten-thousandth of it and a millimetre). A cell this does not settle is measured item by item.
-		[[nodiscard]] static bool IsStaticCellBeyondCullDistance(const Detail::SceneRendererStaticCell& cell, const glm::vec3& position)
+		// rounding (a ten-thousandth of it and a millimetre). A cell this does not settle is measured item by item. M68
+		// (decision 3E): `position` is the camera's absolute position in double (its render-space position plus the snapshot's
+		// Origin), the centres being absolute.
+		[[nodiscard]] static bool IsStaticCellBeyondCullDistance(const Detail::SceneRendererStaticCell& cell, const glm::dvec3& position)
 		{
 			if (cell.DrawableItems == 0 || !std::isfinite(cell.MaxCullDistance) || cell.Centres.IsEmpty())
 				return false;
@@ -186,12 +191,13 @@ namespace Engine {
 		}
 
 		// M46 (the W46.4 review, finding 3): the levels `camera` draws of static item `item`: SelectViewMeshLod's, or, unmeasured,
-		// level 0 unfaded for an item without levels or CullDistance, which is what SelectViewMeshLod gives such an item.
-		[[nodiscard]] static MeshLodSelection SelectStaticItemLod(const Detail::SceneRendererStaticItem& item, const CameraData& camera)
+		// level 0 unfaded for an item without levels or CullDistance, which is what SelectViewMeshLod gives such an item. M68
+		// (decision 3E): at `world`, the item's matrix in the camera's render space (ToRenderSpaceWorld).
+		[[nodiscard]] static MeshLodSelection SelectStaticItemLod(const Detail::SceneRendererStaticItem& item, const glm::mat4& world, const CameraData& camera)
 		{
 			if (item.LodCount == 0 && !(item.Distance.CullDistance > 0.0f))
 				return MeshLodSelection{ .DrawCount = 1 };
-			return SelectViewMeshLod(std::span<const float>(item.LodScreenSizes.data(), item.LodCount), item.MeshBounds, item.World, item.Distance, camera);
+			return SelectViewMeshLod(std::span<const float>(item.LodScreenSizes.data(), item.LodCount), item.MeshBounds, world, item.Distance, camera);
 		}
 
 		// Whether the mesh of mirror `mesh` deforms an item that sets no morph weight: it has morph targets with a default weight
@@ -454,7 +460,7 @@ namespace Engine {
 					auto measured = WaitingStaticCells.find(cell.get());
 					if (measured == WaitingStaticCells.end() || measured->second.Cell != cell)
 						measured = WaitingStaticCells.insert_or_assign(cell.get(), Utils::MeasureWaitingStaticCell(*Cache, cell)).first;
-					place = Utils::ClassifyWaitingStaticCell(measured->second, camera, snapshot.Lights);
+					place = Utils::ClassifyWaitingStaticCell(measured->second, camera, snapshot.Lights, snapshot.Origin);
 				}
 				order.emplace_back(place, index);
 			}
@@ -975,6 +981,12 @@ namespace Engine {
 		// M46 (decision 3D): a view chooses levels by its own camera (a mirror view's, never its cull camera's, whose projection
 		// is cropped to the glass), as PrepareViewDraws does.
 		const CameraData& lodCamera = mirror != nullptr && mirror->View != nullptr ? *mirror->View : camera;
+		// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3E; decision 4.12): the cameras are in the snapshot's
+		// render space and the shared cells absolute, so the view rebases each cell's box and each item's matrix (from its precise
+		// translation) by the Origin, in double, before it culls them and chooses their levels; the distance cull measures the
+		// absolute centres from the camera's absolute position.
+		const glm::dvec3 origin = frame.Snapshot->Origin;
+		const glm::dvec3 lodPosition = glm::dvec3(lodCamera.Position) + origin;
 		for (const Detail::SceneRendererStaticCellRef& reference : frame.StaticCells)
 		{
 			const Detail::SceneRendererStaticCell& cell = *reference.Prepared;
@@ -992,7 +1004,7 @@ namespace Engine {
 			}
 			// M46 (W46.4): a cell whose every drawable item lies beyond its CullDistance is culled by distance whole, each item
 			// counted as the dynamic path counts it, before its frustum test.
-			if (Utils::IsStaticCellBeyondCullDistance(cell, lodCamera.Position))
+			if (Utils::IsStaticCellBeyondCullDistance(cell, lodPosition))
 			{
 				if (main)
 					Stats.DistanceCulledMeshes += cell.DrawableItems;
@@ -1003,7 +1015,7 @@ namespace Engine {
 			StaticCellVisibility visibility = StaticCellVisibility::Partial;
 			if (!cell.Unbounded)
 			{
-				const Aabb box = InflateStaticCellBox(cell.Box, camera.Position);
+				const Aabb box = InflateStaticCellBox(ToRenderSpaceBox(cell.Box, origin), camera.Position);
 				visibility = ClassifyStaticCell(box, camera);
 				if (mirror != nullptr && visibility != StaticCellVisibility::Outside)
 				{
@@ -1022,12 +1034,14 @@ namespace Engine {
 						Stats.CulledSubmeshes += cell.SubmeshCount;
 					else
 					{
-						for (const Detail::SceneRendererStaticItem& item : cell.Items)
+						for (uint32_t itemIndex = 0; itemIndex < cell.Items.size(); ++itemIndex)
 						{
+							const Detail::SceneRendererStaticItem& item = cell.Items[itemIndex];
 							if (!item.Finite || !item.Drawable)
 								continue;
+							const glm::mat4 world = ToRenderSpaceWorld(item.World, GetStaticItemTranslation(*cell.Cell, itemIndex), origin);
 							if (item.Distance.CullDistance > 0.0f
-								&& SelectViewMeshLod(std::span<const float>(item.LodScreenSizes.data(), item.LodCount), item.MeshBounds, item.World, item.Distance, lodCamera)
+								&& SelectViewMeshLod(std::span<const float>(item.LodScreenSizes.data(), item.LodCount), item.MeshBounds, world, item.Distance, lodCamera)
 										.DrawCount
 									== 0)
 								++Stats.DistanceCulledMeshes;
@@ -1052,8 +1066,10 @@ namespace Engine {
 					continue; // M52
 				if (!item.Finite || !item.Drawable)
 					continue;
-				// M46 (decision 3D): the item's levels in this view; an item at or beyond its CullDistance draws nothing.
-				const MeshLodSelection lods = Utils::SelectStaticItemLod(item, lodCamera);
+				// M46 (decision 3D): the item's levels in this view; an item at or beyond its CullDistance draws nothing. M68: at its
+				// render-space matrix.
+				const glm::mat4 world = ToRenderSpaceWorld(item.World, GetStaticItemTranslation(*cell.Cell, itemIndex), origin);
+				const MeshLodSelection lods = Utils::SelectStaticItemLod(item, world, lodCamera);
 				if (lods.DrawCount == 0)
 				{
 					if (main)
@@ -1066,8 +1082,8 @@ namespace Engine {
 				{
 					const Detail::SceneRendererStaticDraw& draw = cell.Draws[index];
 					if (visibility != StaticCellVisibility::Inside
-						&& (IsOutsideView(draw.Bounds, item.World, camera)
-							|| (mirror != nullptr && IsBehindPlanarReflectionClipPlane(draw.Bounds, item.World, mirror->ClipPlane))))
+						&& (IsOutsideView(draw.Bounds, world, camera)
+							|| (mirror != nullptr && IsBehindPlanarReflectionClipPlane(draw.Bounds, world, mirror->ClipPlane))))
 					{
 						if (main)
 							++Stats.CulledSubmeshes;
@@ -1093,7 +1109,7 @@ namespace Engine {
 						{
 							// PrepareViewDraws' view depth, from the same products, so the back-to-front order is the dynamic path's.
 							Detail::SceneRendererDraw transparentDraw = makeDraw(key, set);
-							const glm::mat4 worldView = camera.View * item.World;
+							const glm::mat4 worldView = camera.View * world;
 							const glm::vec3 centre = draw.Bounds.IsEmpty() ? glm::vec3(0.0f) : (draw.Bounds.Min + draw.Bounds.Max) * 0.5f;
 							transparentDraw.ViewDepth = -(worldView * glm::vec4(centre, 1.0f)).z;
 							transparentDraw.Entity = cell.Cell->Items[itemIndex].Entity;
@@ -1172,8 +1188,12 @@ namespace Engine {
 				if (casters.empty())
 					continue;
 			}
-			frame.StaticShadowCells.push_back(
-				{ .Box = cell.CasterBox, .Unbounded = cell.CastersUnbounded, .FirstRecord = reference.FirstRecord, .Casters = casters, .Keys = reference.CasterKeys });
+			frame.StaticShadowCells.push_back({ .Box = cell.CasterBox,
+				.Unbounded = cell.CastersUnbounded,
+				.FirstRecord = reference.FirstRecord,
+				.Casters = casters,
+				.Keys = reference.CasterKeys,
+				.Translations = cell.Cell->Translations }); // M68 (decision 3E)
 		}
 		if (frame.StaticShadowCells.empty())
 			return;
@@ -1182,9 +1202,10 @@ namespace Engine {
 			StaticFaceBuckets, InstanceIndices, view, frame.PrecipitationOcclusion ? &frame.PrecipitationViewProjection : nullptr); // M61: the occlusion face
 	}
 
-	std::vector<MeshDrawItem> SceneRenderer::State::CollectSelectedStaticItems(const Detail::SceneRendererFrame& frame) const
+	std::vector<MeshDrawItem> SceneRenderer::State::CollectSelectedStaticItems(const Detail::SceneRendererFrame& frame, std::vector<StaticRecordAnchor>& anchors) const
 	{
 		std::vector<MeshDrawItem> selected;
+		anchors.clear();
 		const RenderSnapshot& snapshot = *frame.Snapshot;
 		std::vector<uint32_t> items;
 		for (const Detail::SceneRendererStaticCellRef& reference : frame.StaticCells)
@@ -1204,7 +1225,13 @@ namespace Engine {
 			const auto unique = std::ranges::unique(items);
 			items.erase(unique.begin(), unique.end());
 			for (const uint32_t item : items)
+			{
+				// M68 (decision 3E): in render space, with its static record's anchor.
+				const glm::dvec3 translation = GetStaticItemTranslation(*cell.Cell, item);
 				selected.push_back(cell.Cell->Items[item]);
+				selected.back().World[3] = glm::vec4(glm::vec3(translation - snapshot.Origin), 1.0f);
+				anchors.push_back(ComputeStaticRecordAnchor(translation));
+			}
 		}
 		return selected;
 	}

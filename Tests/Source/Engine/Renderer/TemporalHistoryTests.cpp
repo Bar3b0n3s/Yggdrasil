@@ -358,6 +358,98 @@ namespace Engine {
 			CHECK_FALSE(third.Waters[0].PreviousWorld.has_value());
 			CHECK_FALSE(third.Waters[0].PreviousPhases.has_value());
 		}
+		// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3G): the previous frame lives in the current origin.
+		// While a view's origin stays, nothing is rebased: a still item's previous world is its world, bit for bit (zero
+		// motion), and the previous camera is the float Projection * View. When the origin moves a grid step, the previous
+		// camera sees the new render space through T(Origin - previous Origin) and the previous worlds, particles and waters move
+		// by the previous Origin less the new one, exactly; the history keeps the origin for the host's next extraction, and a
+		// reset hands none.
+		TEST_CASE("TemporalHistory: an origin move rebases the previous camera, worlds, particles and waters, and a still item keeps zero motion while the origin stays")
+		{
+			const glm::dvec3 home(15104.0, 0.0, 15104.0);
+			const glm::dvec3 moved = home + glm::dvec3(256.0, 0.0, -256.0);
+			// The same absolute scene at origin `origin`: the camera at (15100.5, 3, 15110.25) looking down -Z, a still item at
+			// (15107.25, 1, 15095.5), a particle at (15101.75, 2, 15098), a water at (15000, 0.5, 15200).
+			const auto makeFrame = [](const glm::dvec3& origin)
+			{
+				const auto relative = [&origin](const glm::dvec3& absolute)
+				{
+					return glm::vec3(absolute - origin);
+				};
+				RenderSnapshot snapshot;
+				snapshot.Origin = origin;
+				snapshot.AnchorOrigin = origin;
+				snapshot.HasCamera = true;
+				snapshot.Camera.Position = relative(glm::dvec3(15100.5, 3.0, 15110.25));
+				snapshot.Camera.View = glm::translate(glm::mat4(1.0f), -snapshot.Camera.Position);
+				snapshot.Camera.Projection = ComputeReverseZProjection(RenderProjection::Perspective, 60.0f, 10.0f, 0.1f, 1000.0f, 320, 180);
+				snapshot.Camera.ViewportWidth = 320;
+				snapshot.Camera.ViewportHeight = 180;
+				MeshDrawItem still;
+				still.Entity = UUID(0xA1);
+				still.World = glm::translate(glm::mat4(1.0f), relative(glm::dvec3(15107.25, 1.0, 15095.5)));
+				snapshot.Meshes.push_back(still);
+				snapshot.ParticleEmitters.push_back(ParticleEmitterItem{ .First = 0, .Count = 1, .Entity = UUID(0xE1) });
+				snapshot.Particles.push_back(ParticleItem{ .Position = relative(glm::dvec3(15101.75, 2.0, 15098.0)), .Size = 0.25f, .Serial = 3 });
+				WaterItem water;
+				water.Entity = UUID(0xC3);
+				water.World = glm::translate(glm::mat4(1.0f), relative(glm::dvec3(15000.0, 0.5, 15200.0)));
+				snapshot.Waters.push_back(water);
+				return snapshot;
+			};
+
+			RenderViewHistory history;
+			CHECK_FALSE(history.GetOrigin().has_value());
+			RenderSnapshot first = makeFrame(home);
+			history.Apply(first, 0.016f);
+			REQUIRE(history.GetOrigin().has_value());
+			CHECK(*history.GetOrigin() == home);
+
+			// The origin stays: today's arithmetic, a still item's motion exactly zero.
+			RenderSnapshot second = makeFrame(home);
+			history.Apply(second, 0.016f);
+			REQUIRE(second.Camera.PreviousViewProjection.has_value());
+			CHECK(*second.Camera.PreviousViewProjection == first.Camera.Projection * first.Camera.View);
+			REQUIRE(second.Meshes[0].PreviousWorld.has_value());
+			CHECK(*second.Meshes[0].PreviousWorld == second.Meshes[0].World);
+			REQUIRE(second.Particles[0].Previous.has_value());
+			CHECK(second.Particles[0].Previous->Position == second.Particles[0].Position);
+			REQUIRE(second.Waters[0].PreviousWorld.has_value());
+			CHECK(*second.Waters[0].PreviousWorld == second.Waters[0].World);
+
+			// The origin moves a grid step: the previous values arrive in the new render space, the still ones exactly where
+			// they are now.
+			RenderSnapshot third = makeFrame(moved);
+			history.Apply(third, 0.016f);
+			REQUIRE(third.Meshes[0].PreviousWorld.has_value());
+			CHECK(*third.Meshes[0].PreviousWorld == third.Meshes[0].World);
+			REQUIRE(third.Particles[0].Previous.has_value());
+			CHECK(third.Particles[0].Previous->Position == third.Particles[0].Position);
+			REQUIRE(third.Waters[0].PreviousWorld.has_value());
+			CHECK(*third.Waters[0].PreviousWorld == third.Waters[0].World);
+			REQUIRE(third.Camera.PreviousViewProjection.has_value());
+			const glm::mat4 expected = glm::mat4(glm::dmat4(second.Camera.Projection) * glm::dmat4(second.Camera.View) * glm::translate(glm::dmat4(1.0), moved - home));
+			CHECK(*third.Camera.PreviousViewProjection == expected);
+			// The camera did not move: a point of the new render space projects where its previous self did, within the float
+			// product's rounding.
+			const glm::vec4 point(third.Meshes[0].World[3]);
+			const glm::vec4 now = third.Camera.Projection * third.Camera.View * point;
+			const glm::vec4 before = *third.Camera.PreviousViewProjection * point;
+			for (glm::length_t component = 0; component < 4; ++component)
+				CHECK(before[component] == doctest::Approx(now[component]).epsilon(1e-5));
+			REQUIRE(history.GetOrigin().has_value());
+			CHECK(*history.GetOrigin() == moved);
+
+			// A reset hands no origin to the next extraction, which then chooses afresh; the reset frame rebases nothing.
+			history.Reset();
+			CHECK_FALSE(history.GetOrigin().has_value());
+			RenderSnapshot reset = makeFrame(home);
+			history.Apply(reset, 0.016f);
+			CHECK_FALSE(reset.Camera.PreviousViewProjection.has_value());
+			CHECK_FALSE(reset.Meshes[0].PreviousWorld.has_value());
+			REQUIRE(history.GetOrigin().has_value());
+			CHECK(*history.GetOrigin() == home);
+		}
 	}
 
 }

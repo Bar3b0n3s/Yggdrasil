@@ -498,6 +498,9 @@ namespace Engine {
 			nvrhi::TextureHandle Image{};
 			bool HasImage = false;
 			std::optional<glm::mat4> PreviousViewProjection{};
+			// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3G): the render origin of the snapshot the slot
+			// last rendered, whose space PreviousViewProjection takes.
+			glm::dvec3 Origin = glm::dvec3(0.0);
 			uint32_t JitterFrame = 0;
 			float DeltaTime = 0.0f;
 			RenderProjection ProjectionKind = RenderProjection::Perspective;
@@ -826,7 +829,8 @@ namespace Engine {
 		[[nodiscard]] Result<nvrhi::BufferHandle> CreateViewBuffer(GraphicsDevice& device, size_t size, uint32_t structStride, std::string debugName);
 		// The ViewConstants of `camera` for a `width` x `height` target without jitter, with `exposure` (SceneRenderer.cpp's
 		// MakeViewConstants).
-		[[nodiscard]] ViewConstants MakeSceneViewConstants(const CameraData& camera, uint32_t width, uint32_t height, float exposure);
+		// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3E): with the origin cell of `origin`, the snapshot's.
+		[[nodiscard]] ViewConstants MakeSceneViewConstants(const CameraData& camera, uint32_t width, uint32_t height, float exposure, const glm::dvec3& origin);
 		// M43 (SceneRendererStatic.cpp): SceneRenderer.cpp's material choice of a submesh: the material slot `slot` of `item`
 		// drawing a submesh of a mesh with `defaults`: the item's slot when it is set, else the mesh's default material, else
 		// the built-in Default material.
@@ -1287,6 +1291,9 @@ namespace Engine {
 		bool FogVolumeHistoryValid = false;
 		uint32_t FogVolumeHistoryFrames = 0;
 		glm::mat4 FogVolumeHistoryViewProjection = glm::mat4(1.0f);
+		// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3G): the render origin of the render that recorded
+		// the history, whose space FogVolumeHistoryViewProjection takes.
+		glm::dvec3 FogVolumeHistoryOrigin = glm::dvec3(0.0);
 		bool FogVolumeHistoryOrthographic = false;
 		float FogVolumeHistoryFarDepth = 0.0f;
 		float FogVolumeHistoryNearClip = 0.0f;
@@ -1408,8 +1415,10 @@ namespace Engine {
 		// the casters' levels, its wind the faces' wind).
 		void PrepareStaticShadows(Detail::SceneRendererFrame& frame, const ShadowCasterView& view);
 		// M43: copies of the static set's items whose entity the snapshot selects, in cell order then item order (the
-		// selection mask's static items, SelectionPass::PrepareDraws).
-		[[nodiscard]] std::vector<MeshDrawItem> CollectSelectedStaticItems(const Detail::SceneRendererFrame& frame) const;
+		// selection mask's static items, SelectionPass::PrepareDraws). M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md
+		// decision 3E): each copy in the snapshot's render space (its precise translation less the Origin), and in `anchors`, one
+		// per copy, its static record's cell and offset.
+		[[nodiscard]] std::vector<MeshDrawItem> CollectSelectedStaticItems(const Detail::SceneRendererFrame& frame, std::vector<StaticRecordAnchor>& anchors) const;
 		// M43: the end of the Prepare stage: InstanceIndexBuffer grown to InstanceIndices (at least 64 entries, so every set binds
 		// one); when it cannot grow, every static draw of the render is dropped (the camera's, the mirror views' and the shadow
 		// faces') and the error is kept, an earlier buffer bound. Errors: Gpu when no buffer exists and none can be created.

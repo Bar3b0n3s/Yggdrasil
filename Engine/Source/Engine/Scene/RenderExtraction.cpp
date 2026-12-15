@@ -1058,11 +1058,33 @@ namespace Engine {
 			return true;
 		}
 
-		// M68 (decision 3B): the view's render origin: the request's override, else 0, the world origin (the record of ADR 0092's
-		// first wave: the renderer's static, foliage and world-anchored paths still read absolute positions in this tree).
-		static glm::dvec3 ChooseRenderOrigin(const RenderExtractionRequest& request)
+		// M68 (decision 3B): the view's render origin: the request's Origin when it sets one (a bake, a test), else
+		// SelectRenderOrigin of the camera's rendered absolute translation in double (the primary or named entity camera's,
+		// ComputeRenderedTranslation; an explicit camera's Position) and the view's last origin (PreviousOrigin), which it keeps
+		// while the camera stays within reach of it. A view without a camera (no primary one, an entity that is not a camera)
+		// or whose camera is not finite keeps its last origin, or takes 0.
+		static glm::dvec3 ChooseRenderOrigin(const Scene& scene, const RenderExtractionRequest& request)
 		{
-			return request.Origin.value_or(glm::dvec3(0.0));
+			if (request.Origin.has_value())
+				return *request.Origin;
+			std::optional<glm::dvec3> camera;
+			switch (request.Camera)
+			{
+				case RenderCameraSource::Primary:
+					if (const ConstEntity entity = FindPrimaryCamera(scene); entity.IsValid())
+						camera = ComputeRenderedTranslation(entity, request.Alpha);
+					break;
+				case RenderCameraSource::Entity:
+					if (const ConstEntity entity = scene.FindEntityByID(request.CameraEntity); entity.IsValid() && entity.HasComponent<CameraComponent>())
+						camera = ComputeRenderedTranslation(entity, request.Alpha);
+					break;
+				case RenderCameraSource::Explicit:
+					camera = request.ExplicitCamera.Position;
+					break;
+			}
+			if (!camera.has_value() || !std::isfinite(camera->x) || !std::isfinite(camera->y) || !std::isfinite(camera->z))
+				return request.PreviousOrigin.value_or(glm::dvec3(0.0));
+			return SelectRenderOrigin(*camera, request.PreviousOrigin);
 		}
 
 		// The camera of `request` in `snapshot`. Errors: those of ExtractRenderSnapshot for Entity and Explicit requests.
@@ -1347,7 +1369,7 @@ namespace Engine {
 		canonicalize(snapshot.Annotations.LabelEntities);
 		// M68 (decisions 3B and 3C): the render origin every position and matrix below is relative to, and the anchor of the
 		// world-anchored patterns, which extraction sets to it.
-		const glm::dvec3 origin = Utils::ChooseRenderOrigin(request);
+		const glm::dvec3 origin = Utils::ChooseRenderOrigin(scene, request);
 		snapshot.Origin = origin;
 		snapshot.AnchorOrigin = origin;
 		ENGINE_TRY(Utils::ExtractCamera(scene, request, snapshot));

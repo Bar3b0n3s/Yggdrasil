@@ -12,6 +12,7 @@
 #include "Engine/Renderer/TextureViews.h"
 
 #include <glm/glm.hpp>
+#include <glm/gtc/matrix_transform.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -138,6 +139,11 @@ namespace Engine {
 		{
 			++entry.JitterFrame;
 			camera.PreviousViewProjection = entry.PreviousViewProjection;
+			// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3G): across an origin move, the previous camera sees
+			// this render space through T(Origin - its Origin), in double.
+			const glm::dvec3 moved = snapshot.Origin - entry.Origin;
+			if (camera.PreviousViewProjection.has_value() && moved != glm::dvec3(0.0))
+				camera.PreviousViewProjection = glm::mat4(glm::dmat4(*camera.PreviousViewProjection) * glm::translate(glm::dmat4(1.0), moved));
 			camera.DeltaTime = Utils::SanitizeDeltaTime(deltaTime);
 		}
 		camera.Jitter = full && textureView.Post.AntiAliasing == RenderAntiAliasing::Taa ? GetTaaJitter(entry.JitterFrame) : glm::vec2(0.0f);
@@ -179,6 +185,7 @@ namespace Engine {
 			return rendered;
 		}
 		entry.PreviousViewProjection = camera.Projection * camera.View;
+		entry.Origin = snapshot.Origin; // M68
 		// Its image: the child's display-encoded bytes, reinterpreted as sRGB (decision 3F).
 		nvrhi::ITexture* image = child.GetFinalTexture();
 		ENGINE_CORE_ASSERT(image != nullptr, "a texture view's child that recorded has a final image");

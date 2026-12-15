@@ -132,6 +132,34 @@ namespace Engine {
 			CHECK(GetShadowCascadeDebugColor(2) == glm::vec3(0, 0, 1));
 			CHECK(GetShadowCascadeDebugColor(3) == glm::vec3(1, 1, 0));
 		}
+		// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3K): a pixel's ray is in its camera's render space;
+		// ToWorldRay adds the snapshot's origin in double. At an origin of 0 it is the ray itself, today's world ray, bit for bit;
+		// far out, a camera at the render-space pose of a camera at home gives home's direction and home's origin plus the
+		// render origin, rounded once.
+		TEST_CASE("ViewProjection: a render-space pixel ray plus the origin is today's world ray at home")
+		{
+			CameraData camera;
+			camera.ViewportWidth = 320;
+			camera.ViewportHeight = 180;
+			camera.NearClip = 0.1f;
+			camera.Position = glm::vec3(1.0f, 2.0f, 5.0f);
+			camera.View = glm::lookAt(camera.Position, glm::vec3(0.5f, 1.5f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+			camera.Projection = ComputeReverseZProjection(RenderProjection::Perspective, 60.0f, 10.0f, 0.1f, 1000.0f, 320, 180);
+			for (const glm::uvec2 pixel : { glm::uvec2(0, 0), glm::uvec2(160, 90), glm::uvec2(319, 179), glm::uvec2(200, 40) })
+			{
+				CAPTURE(pixel.x);
+				CAPTURE(pixel.y);
+				const Result<RenderRay> ray = ComputeViewPixelRay(camera, pixel.x, pixel.y);
+				REQUIRE(ray.has_value());
+				const RenderRay home = ToWorldRay(*ray, glm::dvec3(0.0));
+				CHECK(home.Origin == ray->Origin);
+				CHECK(home.Direction == ray->Direction);
+				const glm::dvec3 origin(99840.0, 0.0, -24576.0);
+				const RenderRay far = ToWorldRay(*ray, origin);
+				CHECK(far.Direction == ray->Direction);
+				CHECK(far.Origin == glm::vec3(glm::dvec3(ray->Origin) + origin));
+			}
+		}
 	}
 
 }

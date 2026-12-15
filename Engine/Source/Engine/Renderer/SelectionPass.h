@@ -6,6 +6,7 @@
 #include "Engine/Renderer/PassBindingCache.h"
 #include "Engine/Renderer/RenderPrepare.h"
 #include "Engine/Renderer/RenderSnapshot.h"
+#include "Engine/Renderer/RenderStaticSet.h"
 #include "Engine/Renderer/RenderStats.h"
 #include "Engine/Renderer/SkinningPass.h"
 #include "Shared/InstanceRecord.h"
@@ -45,6 +46,9 @@ namespace Engine {
 		// The instanced draws: maximal runs of adjacent Draws with equal keys (GroupMeshInstances), or one per draw without
 		// instancing (RenderQualitySettings::Instancing false).
 		std::vector<MeshInstanceBatch> Batches{};
+		// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3E): the view's origin cell (its snapshot's Origin over
+		// StaticCellSize), which Record writes into every draw's SelectionMaskConstants.
+		glm::ivec3 OriginCell = glm::ivec3(0);
 	};
 
 	struct SelectionRenderInputs
@@ -94,14 +98,17 @@ namespace Engine {
 		// its VertexStream, so they batch with no other item's; a Skipped item draws no mask. M43
 		// (Docs/Decisions/0061-m43-static-scenery.md decision 3): `staticItems`, the selected items of the snapshot's static set
 		// (copies, in cell order then item order), draw after the snapshot's items by the same rule, so Selection.slang reads
-		// every selected record from Instances.
+		// every selected record from Instances. M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3E): the static
+		// copies are in the snapshot's render space, and `staticAnchors`, one per copy, are their static records' cells and
+		// offsets (ComputeStaticRecordAnchor), which their records keep, so Selection.slang rebases a copy exactly as the prepass
+		// rebases its static record; a snapshot item's record is relative to the origin (Cell the origin cell).
 		// M46 (Docs/Decisions/0064-m46-mesh-lods-draw-distance-and-wind.md decisions 3E and 3G): each selected item, static or
 		// not, draws the level the camera's view holds most of its pixels with (SelectViewMeshLod's Level), unfaded, and nothing
 		// beyond its CullDistance; with `wind` (the snapshot has a Wind), a draw whose material has wind gets DrawFlagWind and its
 		// WindResponse, so its mask covers the prepass's displaced surface.
 		[[nodiscard]] static SelectionDrawSet PrepareDraws(GpuResourceCache& cache, const RenderSnapshot& snapshot, bool instancing,
 			std::vector<InstanceRecord>& instances, std::span<const DeformedVertexSource> sources = {}, std::span<const MeshDrawItem> staticItems = {},
-			bool wind = false);
+			bool wind = false, std::span<const StaticRecordAnchor> staticAnchors = {});
 		// Empty selection clears mask and does no composite; invalid/deleted ids are ignored. InvalidArgument for invalid
 		// radius/descriptors, or a selection without its prepared draws or instance buffer; Gpu from resources/bindings.
 		// commandList open asserted; all inputs borrowed for this call. Every mask draw is instanced (Selection.slang reads its

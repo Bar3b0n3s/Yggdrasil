@@ -22,6 +22,7 @@
 
 #include "Shared/DrawConstants.h"
 #include "Shared/InstanceRecord.h"
+#include "Common/RenderSpace.slang"
 
 // The bit of an instance index that marks a static record (StaticInstances) rather than a view's record (Instances).
 static const uint StaticInstanceIndexBit = 0x80000000u;
@@ -38,7 +39,9 @@ uint GetInstanceIndex(uint instance)
 }
 
 // The record of instance index `index` (GetInstanceIndex's). M46: a static record with its entry's LodFade and, under
-// DrawConstantsWind, the draw's wind (the file comment).
+// DrawConstantsWind, the draw's wind (the file comment). M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision
+// 3E): every record in the view's render space (ApplyRenderSpace by GetRenderOriginCell(), which the including program
+// defines before it includes this file: the Scene program's ViewConstants, the Shadow program's ShadowCasterConstants).
 InstanceRecord LoadInstanceRecord(uint index)
 {
 	if ((index & StaticInstanceIndexBit) != 0)
@@ -51,7 +54,10 @@ InstanceRecord LoadInstanceRecord(uint index)
 			record.Flags |= DrawFlagWind;
 			record.WindResponse = Draw.WindResponse;
 		}
+		ApplyRenderSpace(record, GetRenderOriginCell());
 		return record;
 	}
-	return Instances[index];
+	InstanceRecord record = Instances[index];
+	ApplyRenderSpace(record, GetRenderOriginCell());
+	return record;
 }

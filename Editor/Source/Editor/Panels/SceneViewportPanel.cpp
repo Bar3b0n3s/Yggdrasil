@@ -136,7 +136,8 @@ namespace Engine {
 				ENGINE_TRY_ASSIGN(const std::optional<RenderRayInterval> ray, ComputeOutputPixelRayInterval(image.Camera, mapping, pixel->X, pixel->Y));
 				if (ray)
 				{
-					if (const std::optional<glm::vec3> point = IntersectSpritePlane(ray->Ray))
+					// M68 (decision 3K): the plane z = 0 is the world's, so the ray leaves the image's render space first.
+					if (const std::optional<glm::vec3> point = IntersectSpritePlane(ToWorldRay(ray->Ray, image.Origin)))
 						position = *point;
 				}
 			}
@@ -337,7 +338,7 @@ namespace Engine {
 		bool gizmoOwnsPointer = false;
 		if (draggingAtStart && (m_DragInPlay != playing || !std::ranges::equal(m_DragSelection, context.Editor.GetSelection())))
 		{
-			record(DrawGizmoOverlay(context.Editor, context.Gizmos, image.Camera, {}, m_GizmoSettings, gizmoOwnsPointer));
+			record(DrawGizmoOverlay(context.Editor, context.Gizmos, image.Camera, {}, m_GizmoSettings, gizmoOwnsPointer, image.Origin));
 			record(MakeError(ErrorCode::Conflict, "The selection changed during the gizmo drag"));
 		}
 		else
@@ -345,7 +346,7 @@ namespace Engine {
 			// An armed tile brush hides the gizmo, so its handles never stand over a cell the brush would paint; the UI preview
 			// (M22, decision 33) draws none either.
 			record(DrawGizmoOverlay(context.Editor, context.Gizmos, image.Camera, m_TilemapBrush.IsArmed() || m_TerrainBrush.IsArmed() || m_FoliageBrush.IsArmed() || previewFrame.has_value() ? EditorViewportRect{} : rectangle,
-				m_GizmoSettings, gizmoOwnsPointer));
+				m_GizmoSettings, gizmoOwnsPointer, image.Origin));
 		}
 		if (context.Gizmos.IsDragging() && !draggingAtStart)
 		{

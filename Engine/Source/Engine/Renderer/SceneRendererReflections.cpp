@@ -278,7 +278,7 @@ namespace Engine {
 		}
 
 		// The mirror view's constants: unjittered, with the main view's exposure; clipped at the glass; the main view's cascades.
-		slot.View = Detail::MakeSceneViewConstants(slot.Camera, size.x, size.y, frame.View.Exposure);
+		slot.View = Detail::MakeSceneViewConstants(slot.Camera, size.x, size.y, frame.View.Exposure, frame.Snapshot->Origin); // M68: the view's origin
 		slot.View.LightCount = static_cast<uint32_t>(slot.Lights.size());
 		slot.View.ReflectionView = 1;
 		slot.View.ClipPlane = clipPlane;

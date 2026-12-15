@@ -27,6 +27,9 @@ namespace Engine {
 		uint64_t SceneRevision = 0; // revision of the scene from which this image and its PickTable were extracted
 		CameraData Camera{};        // camera copied from the same render snapshot as the displayed image
 		bool Picking = false;       // rendered with RenderViewFlags::Picking: only such an image accepts RequestPick
+		// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3K): that snapshot's Origin, the render space of
+		// Camera, which a ray through the image takes into world space (ToWorldRay) before it meets the scene.
+		glm::dvec3 Origin = glm::dvec3(0.0);
 		// M21: the interpolation alpha the image's snapshot was extracted at (RenderSnapshot::Alpha; 1 for an edit scene), so
 		// what the UI finds under the cursor (the tile brush's cell) is posed as the image shows it (ComputeRenderedWorldMatrix).
 		float Alpha = 1.0f;
