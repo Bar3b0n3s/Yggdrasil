@@ -26,6 +26,7 @@
 
 #include <cstdint>
 #include <map>
+#include <optional>
 #include <vector>
 
 // The Jolt side of PhysicsWorld and PhysicsShape (Architecture §9.1), shared by the Physics module's .cpp files: the world
@@ -84,6 +85,100 @@ namespace Engine {
 			JPH::BodyID Body{};
 		};
 
+		// One wrap run a rope's load path holds between steps (PhysicsRopeRecord::Runs, decision 3C): on a body (or a rope wrap's
+		// node), the cable points where the cable meets and leaves it, those points in the body's centre-of-mass space, the
+		// cable's material between them (its arc), its bend into the body, the combined friction, and its stick or slip state.
+		struct PhysicsRopeRun
+		{
+			JPH::BodyID Body{};
+			// The body's user data (its owner's UUID): the hash's name for it.
+			uint64_t Owner = 0;
+			// The rope wrap's node it is (its index in PhysicsWorld::State::RopeNodes), or -1 on a body.
+			int32_t Node = -1;
+			uint32_t Entry = 0;
+			uint32_t Exit = 0;
+			glm::vec3 LocalEntry = glm::vec3(0.0f);
+			glm::vec3 LocalExit = glm::vec3(0.0f);
+			float Arc = 0.0f;
+			float Theta = 0.0f;
+			float Mu = 0.0f;
+			bool Slips = false;
+			// +1 while material slides toward the end, -1 toward the start, 0 before it first slid.
+			int8_t Direction = 0;
+			// While it slides: how much material crossed it in the last step (m), 0 when it began to.
+			float Slid = 0.0f;
+			// The cable's material from the entry and exit points to its end (RopeCable::GetMaterialFromEnd): where the run lies
+			// along the material (the exit ends its segment), kept through a winch's new point or a new spacing.
+			float EntryFromEnd = 0.0f;
+			float ExitFromEnd = 0.0f;
+			// Whether it continues a run of the step before (the same body or node, its points overlapping), so the load path's
+			// materials carry over.
+			bool Continues = false;
+		};
+
+		// One place another rope's link (or this rope's own) touched a rope's link in the last step (its last substep that did).
+		struct PhysicsRopeTouch
+		{
+			uint32_t Link = 0;
+			float Along = 0.0f;
+			RopeHandle Other{};
+			glm::vec3 Normal = glm::vec3(0.0f, 1.0f, 0.0f);
+		};
+
+		// A rope wrap (decision 3C): a taut cable (Hanging) bent over another rope's taut span (Supporter) at a node both load
+		// paths run through, a massless point kept relative to the supporter's cable anchor, placed before each step at the
+		// minimum of the two paths' stretch energy and fixed through it; each side's bend and its capstan state.
+		struct PhysicsRopeNode
+		{
+			RopeHandle Hanging{};
+			RopeHandle Supporter{};
+			uint32_t HangingPoint = 0;
+			uint32_t SupporterPoint = 0;
+			glm::vec3 Position = glm::vec3(0.0f);
+			float HangingTheta = 0.0f;
+			float SupporterTheta = 0.0f;
+			float Mu = 0.0f;
+			bool HangingSlips = false;
+			bool SupporterSlips = false;
+			int8_t HangingDirection = 0;
+			int8_t SupporterDirection = 0;
+			float HangingSlid = 0.0f;
+			float SupporterSlid = 0.0f;
+			// Whether it continues the node of the step before for the same two ropes (their materials carry over).
+			bool Continues = false;
+		};
+
+		struct PhysicsRopeRecord;
+
+		// An impulse a rope's cable gives a Dynamic body at the next step's start: the body, the impulse (N s, world space) and
+		// its arm from the body's centre of mass (world space).
+		struct PhysicsRopeImpulse
+		{
+			JPH::BodyID Body{};
+			glm::vec3 Impulse = glm::vec3(0.0f);
+			glm::vec3 Arm = glm::vec3(0.0f);
+		};
+
+		// Two stepping ropes' links that may touch in a step (PhysicsWorld::State::GatherRopePairs): A before B in the solve
+		// order (a rope's own links A < B), B's anchor less A's, the side each began on, the ropes' places in the order and their
+		// handles, and where they touched.
+		struct RopeLinkPair
+		{
+			PhysicsRopeRecord* A = nullptr;
+			uint32_t LinkA = 0;
+			PhysicsRopeRecord* B = nullptr;
+			uint32_t LinkB = 0;
+			glm::vec3 Offset = glm::vec3(0.0f);
+			// The direction from B's link to A's when the step began (unit, or zero when they met): the side each keeps.
+			glm::vec3 Side = glm::vec3(0.0f);
+			uint32_t RopeA = 0;
+			uint32_t RopeB = 0;
+			RopeHandle HandleA{};
+			RopeHandle HandleB{};
+			// Where they touched in the last substep that they did.
+			std::optional<RopeLinkTouch> Touch{};
+		};
+
 		// One live rope of a PhysicsWorld (M70, Docs/Decisions/0094-m70-ropes.md decision 3B; PhysicsWorldRopes.cpp).
 		struct PhysicsRopeRecord
 		{
@@ -128,6 +223,38 @@ namespace Engine {
 			float StepDelta = 0.0f;
 			bool Broke = false;
 			float BreakTension = 0.0f;
+			// Its handle (what other ropes' touches and nodes name it by).
+			RopeHandle Handle{};
+			// This step's body contacts (PhysicsWorld::State::GatherRopeContacts), the bodies their Target indexes, each
+			// contact's collider, and the rope touches of the step.
+			std::vector<RopeBodyContact> Contacts{};
+			std::vector<JPH::BodyID> ContactBodies{};
+			std::vector<uint32_t> ContactColliders{};
+			std::vector<PhysicsRopeTouch> RopeTouches{};
+			// The load path's wraps for the next step: the runs (body runs and rope wraps' nodes, by cable point), each segment's
+			// material (one more than the runs), and the cable points the start's and the end's folds reach to (0 and the last
+			// point without a fold).
+			std::vector<PhysicsRopeRun> Runs{};
+			std::vector<float> Materials{};
+			uint32_t StartFold = 0;
+			uint32_t EndFold = 0;
+			bool EndFolded = false;
+			// The layout the Materials belong to: the material from each break of the path (its start, each run's exit, its end)
+			// to the cable's end, and whether its ends were folded. A step with the same layout moves each segment's material by
+			// how far its breaks moved along the cable; a new layout takes the cable's material between its breaks.
+			std::vector<float> BreakFromEnd{};
+			bool PathStartFolded = false;
+			bool PathEndFolded = false;
+			// Each fold's point on its body (centre-of-mass space) and the material from it to the cable's end (-1 without one):
+			// kept while the fold leaves the cable at the same material.
+			glm::vec3 StartFoldPoint = glm::vec3(0.0f);
+			float StartFoldFromEnd = -1.0f;
+			glm::vec3 EndFoldPoint = glm::vec3(0.0f);
+			float EndFoldFromEnd = -1.0f;
+			// The last segment's tension (the end's), beside Tension (the start's).
+			float EndTension = 0.0f;
+			// What the cable gives its bodies at the next step's start (PrepareRopes), in the order the step found them.
+			std::vector<PhysicsRopeImpulse> Pending{};
 		};
 
 	}
@@ -175,6 +302,8 @@ namespace Engine {
 		// (OrderRopes), never by handle. Destroyed with the state, after the world's destructor removed their constraints.
 		std::map<uint32_t, Detail::PhysicsRopeRecord> Ropes{};
 		uint32_t NextRope = 1;
+		// This step's rope wraps, in the order the hanging ropes solve (BuildRopeNodes).
+		std::vector<Detail::PhysicsRopeNode> RopeNodes{};
 		// A TempAllocatorImpl of Specification.Limits.TempAllocatorBytes (§9.1, 16 MB by default) that falls back to the heap
 		// when a step needs more, so no content can exhaust it (JPH::TempAllocatorImpl aborts the process when it is full).
 		Scope<JPH::TempAllocator> TempAllocator;
@@ -216,7 +345,8 @@ namespace Engine {
 		void MarkRopesPlaced(const JPH::BodyID& body);
 		// Removes every rope's constraint from the system without waking anything (the world's destructor, before the rest).
 		void DestroyAllRopes();
-		// Before Jolt's update: each rope's ends where the step starts.
+		// Before Jolt's update: what each cable gave its bodies in the last step, the rope wraps' nodes, each rope's ends where the
+		// step starts.
 		void PrepareRopes();
 		// After Jolt's update: each rope's readings and break, then its cable over `deltaTime`, in priority order.
 		void StepRopes(float deltaTime);
@@ -235,6 +365,29 @@ namespace Engine {
 		// The attach rule (decision 3E): a path longer than Length sets Length to it, at most MaxLength.
 		static void ApplyRopeAttachRule(const glm::dvec3& start, const glm::dvec3& end, PhysicsRopeSettings& settings);
 		[[nodiscard]] static bool IsRopePointNear(const glm::dvec3& a, const glm::dvec3& b, double distance);
+		// The record's body contacts for this step: one broad-phase query of the cable's swept box on its layer, then each
+		// link's capsule and each point's sphere against each candidate body in that body's frame, in canonical order
+		// (DetectRopeWraps reads them).
+		void GatherRopeContacts(Detail::PhysicsRopeRecord& record, float deltaTime, const glm::dvec3& start, const glm::dvec3* end);
+		// The link pairs of the stepping ropes `ropes` (in solve order) that may touch this step, in canonical order.
+		[[nodiscard]] std::vector<Detail::RopeLinkPair> GatherRopePairs(std::span<Detail::PhysicsRopeRecord* const> ropes, float deltaTime) const;
+		// After Jolt's step: the capstan's stick and slip and the sliding spans' material.
+		void UpdateRopeCapstan(Detail::PhysicsRopeRecord& record);
+		// After the cables' step: a rope's body wraps and folds for the next step.
+		void DetectRopeWraps(Detail::PhysicsRopeRecord& record);
+		// After every cable's wraps: the rope wraps between them, each a node run on both ropes.
+		void BuildRopeNodes(std::span<Detail::PhysicsRopeRecord* const> ropes);
+		// The node runs' capstan state back on their nodes.
+		void KeepRopeNodeStates(const Detail::PhysicsRopeRecord& record);
+		// Before Jolt's update: each node at the minimum of its ropes' stretch energy.
+		void PlaceRopeNodes();
+		// The load path for the next step from the wraps, folds, nodes and materials.
+		void ApplyRopePath(Detail::PhysicsRopeRecord& record);
+		// No wraps, folds or materials: the load path straight between the attachments, of the whole Length.
+		void ClearRopePath(Detail::PhysicsRopeRecord& record);
+		// A new Length (`delta` from the last, the winch's or a setting's) or SegmentLength in `settings`: the start's segment
+		// takes the change unless the start is folded, and the cable's material follows.
+		void ChangeRopeLength(Detail::PhysicsRopeRecord& record, const PhysicsRopeSettings& settings, float delta);
 	};
 
 }

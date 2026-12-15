@@ -28,16 +28,30 @@ namespace Engine::Detail {
 			return point.Body->GetRotation() * point.LocalPoint;
 		}
 
-		// The vector from `from` to `to`: the difference of their bodies' centres of mass (the fixed body's point standing for
-		// its own) plus the difference of their arms. Two nearby centres far from the origin subtract exactly, so only small
-		// vectors are rounded: the path's segments keep their precision at the map's corner.
+		// The point's body's centre of mass in double (the fixed body's: the point itself, World).
+		[[nodiscard]] glm::dvec3 GetCentre(const RopePathPoint& point)
+		{
+			if (point.Body == &JPH::Body::sFixedToWorld)
+				return point.World;
+			const JPH::RVec3 centre = point.Body->GetCenterOfMassPosition();
+			return glm::dvec3(centre.GetX(), centre.GetY(), centre.GetZ());
+		}
+
+		// The vector from `from` to `to`: the difference of their centres in double (exact for two float positions, and a rope
+		// wrap's node keeps its double place), rounded once, plus the difference of their arms, so only small vectors are
+		// rounded: the path's segments keep their precision at the map's corner.
 		[[nodiscard]] JPH::Vec3 GetSegmentDelta(const RopePathPoint& from, const RopePathPoint& to)
 		{
-			const auto centre = [](const RopePathPoint& point)
-			{
-				return point.Body == &JPH::Body::sFixedToWorld ? point.LocalPoint : JPH::Vec3(point.Body->GetCenterOfMassPosition());
-			};
-			return (centre(to) - centre(from)) + (GetArm(to) - GetArm(from));
+			const glm::dvec3 centres = GetCentre(to) - GetCentre(from);
+			const JPH::Vec3 rounded(static_cast<float>(centres.x), static_cast<float>(centres.y), static_cast<float>(centres.z));
+			return rounded + (GetArm(to) - GetArm(from));
+		}
+
+		// The point in world space, double: its centre plus its arm.
+		[[nodiscard]] glm::dvec3 GetWorldPoint(const RopePathPoint& point)
+		{
+			const JPH::Vec3 arm = GetArm(point);
+			return GetCentre(point) + glm::dvec3(arm.GetX(), arm.GetY(), arm.GetZ());
 		}
 
 		void AddUnique(std::vector<JPH::Body*>& bodies, JPH::Body* body)
@@ -53,25 +67,61 @@ namespace Engine::Detail {
 		: JPH::Constraint(settings)
 	{
 		m_UnreadSettings.SetEmbedded();
-		SetPath(start, end, {});
-		SetMaterial(length, stiffness, dampingRatio);
+		const float material = length;
+		SetPath(start, end, {}, std::span<const float>(&material, 1));
+		SetMaterial(stiffness, dampingRatio);
 	}
 
-	void RopeConstraint::SetPath(const RopePathPoint& start, const RopePathPoint& end, std::span<const RopePathRun> runs)
+	void RopeConstraint::SetPath(const RopePathPoint& start, const RopePathPoint& end, std::span<const RopePathRun> runs, std::span<const float> materials)
 	{
 		ENGINE_CORE_ASSERT(start.Body != nullptr && end.Body != nullptr, "RopeConstraint::SetPath: a path's ends need bodies");
+		ENGINE_CORE_ASSERT(materials.size() == runs.size() + 1, "RopeConstraint::SetPath: one material per segment");
+		const bool sameLayout = runs.size() == m_Runs.size();
 		m_Start = start;
 		m_End = end;
 		m_Runs.assign(runs.begin(), runs.end());
+		m_Materials.assign(materials.begin(), materials.end());
+		m_Length = 0.0f;
+		for (const float material : m_Materials)
+			m_Length += material;
 		m_Directions.resize(m_Runs.size() + 1, JPH::Vec3(0.0f, -1.0f, 0.0f));
-		m_Rows.clear();
+		if (!sameLayout)
+			m_Rows.clear();
 	}
 
-	void RopeConstraint::SetMaterial(float length, float stiffness, float dampingRatio)
+	void RopeConstraint::SetMaterial(float stiffness, float dampingRatio)
 	{
-		m_Length = length;
 		m_Stiffness = stiffness;
 		m_DampingRatio = dampingRatio;
+	}
+
+	void RopeConstraint::AddLength(float delta)
+	{
+		m_Materials.front() = std::max(m_Materials.front() + delta, 1.0e-4f);
+		m_Length = 0.0f;
+		for (const float material : m_Materials)
+			m_Length += material;
+	}
+
+	void RopeConstraint::SetRunPoint(size_t run, const glm::dvec3& point)
+	{
+		ENGINE_CORE_ASSERT(run < m_Runs.size(), "RopeConstraint::SetRunPoint: no run {}", run);
+		if (run >= m_Runs.size())
+			return;
+		m_Runs[run].Entry = MakeFixedRopePathPoint(point);
+		m_Runs[run].Exit = m_Runs[run].Entry;
+	}
+
+	void RopeConstraint::GetNodes(std::vector<glm::dvec3>& nodes) const
+	{
+		nodes.clear();
+		nodes.push_back(GetWorldPoint(m_Start));
+		for (const RopePathRun& run : m_Runs)
+		{
+			nodes.push_back(GetWorldPoint(run.Entry));
+			nodes.push_back(GetWorldPoint(run.Exit));
+		}
+		nodes.push_back(GetWorldPoint(m_End));
 	}
 
 	void RopeConstraint::ComputeSegmentDeltas(std::vector<JPH::Vec3>& deltas) const
@@ -98,18 +148,60 @@ namespace Engine::Detail {
 		return length;
 	}
 
-	float RopeConstraint::GetStartImpulse() const
+	void RopeConstraint::ComputeSegmentLengths(std::vector<float>& lengths) const
 	{
-		return m_Rows.empty() ? 0.0f : -m_Rows.front().TotalLambda;
+		std::vector<JPH::Vec3> deltas;
+		ComputeSegmentDeltas(deltas);
+		lengths.resize(deltas.size());
+		for (size_t segment = 0; segment < deltas.size(); ++segment)
+			lengths[segment] = deltas[segment].Length() + (segment < m_Runs.size() ? m_Runs[segment].Arc : 0.0f);
 	}
 
-	float RopeConstraint::GetMaxImpulse() const
+	std::vector<float> RopeConstraint::GetSegmentTensions(float stepDelta) const
 	{
-		// A row's segments carry w_k lambda; every weight is 1 while the path holds one row.
-		float largest = 0.0f;
-		for (const Row& row : m_Rows)
-			largest = std::max(largest, -row.TotalLambda);
-		return largest;
+		const size_t segments = m_Runs.size() + 1;
+		std::vector<float> tensions(segments, 0.0f);
+		std::vector<float> lengths;
+		ComputeSegmentLengths(lengths);
+		// Span by span (the segments joined by sliding runs), as SetupVelocityConstraint lays the rows out.
+		size_t first = 0;
+		while (first < segments)
+		{
+			std::vector<float> weights;
+			float weight = 1.0f;
+			float error = 0.0f;
+			float compliance = 0.0f;
+			size_t segment = first;
+			for (;;)
+			{
+				weights.push_back(weight);
+				error += weight * (lengths[segment] - m_Materials[segment]);
+				compliance += weight * weight * m_Materials[segment];
+				if (segment + 1 == segments || !m_Runs[segment].Slips)
+					break;
+				weight *= m_Runs[segment].Capstan;
+				++segment;
+			}
+			// The row Jolt solved for this span, when it did.
+			const Row* solved = nullptr;
+			if (m_Solved)
+			{
+				for (const Row& row : m_Rows)
+				{
+					if (row.Active && row.First == first && row.End == segment + 1)
+						solved = &row;
+				}
+			}
+			float pull = 0.0f;
+			if (solved != nullptr)
+				pull = stepDelta > 0.0f ? -solved->TotalLambda / stepDelta : 0.0f;
+			else if (error > 0.0f && compliance > 0.0f)
+				pull = m_Stiffness / compliance * error;
+			for (size_t index = 0; index < weights.size(); ++index)
+				tensions[first + index] = pull * weights[index];
+			first = segment + 1;
+		}
+		return tensions;
 	}
 
 	bool RopeConstraint::IsActive() const
@@ -170,8 +262,24 @@ namespace Engine::Detail {
 		row.Entries.push_back(Entry{ .Body = &body, .Linear = linear, .Angular = angular });
 	}
 
+	void RopeConstraint::RefreshDirections()
+	{
+		std::vector<JPH::Vec3> deltas;
+		ComputeSegmentDeltas(deltas);
+		m_Directions.resize(deltas.size(), JPH::Vec3(0.0f, -1.0f, 0.0f));
+		for (size_t segment = 0; segment < deltas.size(); ++segment)
+		{
+			const float length = deltas[segment].Length();
+			if (length > MinSegmentLength)
+				m_Directions[segment] = deltas[segment] / length;
+		}
+		m_StartDirection = m_Directions.front();
+		m_EndDirection = -m_Directions.back();
+	}
+
 	void RopeConstraint::SetupVelocityConstraint(float deltaTime)
 	{
+		m_Solved = true;
 		std::vector<JPH::Vec3> deltas;
 		ComputeSegmentDeltas(deltas);
 		const size_t segments = m_Runs.size() + 1;
@@ -188,50 +296,73 @@ namespace Engine::Detail {
 		m_StartDirection = m_Directions.front();
 		m_EndDirection = -m_Directions.back();
 
+		m_SegmentLengths.assign(segments, 0.0f);
+		for (size_t segment = 0; segment < segments; ++segment)
+			m_SegmentLengths[segment] = lengths[segment] + (segment < m_Runs.size() ? m_Runs[segment].Arc : 0.0f);
+
 		// The previous rows' impulses carry over as the warm start when the rows keep their layout.
-		std::vector<float> previous;
+		std::vector<std::pair<size_t, float>> previous;
 		previous.reserve(m_Rows.size());
 		for (const Row& row : m_Rows)
-			previous.push_back(row.TotalLambda);
+			previous.emplace_back(row.First, row.TotalLambda);
 		m_Rows.clear();
 
-		// One row over every segment, each weighing 1: a path whose runs all slide without friction.
-		Row row;
-		float pathLength = 0.0f;
-		for (size_t segment = 0; segment < segments; ++segment)
+		// One row per span: the segments joined by sliding runs, each weighted by the capstan factors of the sliding runs before
+		// it in the span (a sticking run ends a span), C = sum w (L - l), its stiffness EA / sum w^2 l (its segments in series,
+		// each carrying w times the row's force).
+		size_t first = 0;
+		while (first < segments)
 		{
-			const RopePathPoint& from = segment == 0 ? m_Start : m_Runs[segment - 1].Exit;
-			const RopePathPoint& to = segment + 1 == segments ? m_End : m_Runs[segment].Entry;
-			AddEntry(row, *to.Body, GetArm(to), m_Directions[segment], 1.0f);
-			AddEntry(row, *from.Body, GetArm(from), -m_Directions[segment], 1.0f);
-			pathLength += lengths[segment];
-		}
-		for (const RopePathRun& run : m_Runs)
-			pathLength += run.Arc;
+			Row row;
+			row.First = first;
+			float weight = 1.0f;
+			size_t segment = first;
+			float error = 0.0f;
+			float compliance = 0.0f;
+			for (;;)
+			{
+				row.Weights.push_back(weight);
+				const RopePathPoint& from = segment == 0 ? m_Start : m_Runs[segment - 1].Exit;
+				const RopePathPoint& to = segment + 1 == segments ? m_End : m_Runs[segment].Entry;
+				AddEntry(row, *to.Body, GetArm(to), m_Directions[segment], weight);
+				AddEntry(row, *from.Body, GetArm(from), -m_Directions[segment], weight);
+				const float material = m_Materials[segment];
+				error += weight * (m_SegmentLengths[segment] - material);
+				compliance += weight * weight * material;
+				if (segment + 1 == segments || !m_Runs[segment].Slips)
+					break;
+				weight *= m_Runs[segment].Capstan;
+				++segment;
+			}
+			row.End = segment + 1;
 
-		float inverseEffectiveMass = 0.0f;
-		for (Entry& entry : row.Entries)
-		{
-			if (!entry.Body->IsDynamic())
-				continue;
-			const JPH::MotionProperties& motion = *entry.Body->GetMotionPropertiesUnchecked();
-			entry.InverseInertiaAngular = motion.MultiplyWorldSpaceInverseInertiaByVector(entry.Body->GetRotation(), entry.Angular);
-			inverseEffectiveMass += motion.GetInverseMass() * entry.Linear.LengthSq() + entry.InverseInertiaAngular.Dot(entry.Angular);
+			float inverseEffectiveMass = 0.0f;
+			for (Entry& entry : row.Entries)
+			{
+				if (!entry.Body->IsDynamic())
+					continue;
+				const JPH::MotionProperties& motion = *entry.Body->GetMotionPropertiesUnchecked();
+				entry.InverseInertiaAngular = motion.MultiplyWorldSpaceInverseInertiaByVector(entry.Body->GetRotation(), entry.Angular);
+				inverseEffectiveMass += motion.GetInverseMass() * entry.Linear.LengthSq() + entry.InverseInertiaAngular.Dot(entry.Angular);
+			}
+			if (inverseEffectiveMass > 0.0f && compliance > 0.0f)
+			{
+				// Catto's soft constraint (Jolt's SpringPart in stiffness mode): implicit, so stable at any stiffness and step.
+				const float stiffness = m_Stiffness / compliance;
+				const float damping = 2.0f * m_DampingRatio * std::sqrt(stiffness / inverseEffectiveMass);
+				row.Softness = 1.0f / (deltaTime * (damping + deltaTime * stiffness));
+				row.Bias = deltaTime * stiffness * row.Softness * error;
+				row.EffectiveMass = 1.0f / (inverseEffectiveMass + row.Softness);
+				row.Active = true;
+				for (const auto& [rowStart, lambda] : previous)
+				{
+					if (rowStart == row.First)
+						row.TotalLambda = lambda;
+				}
+			}
+			m_Rows.push_back(std::move(row));
+			first = segment + 1;
 		}
-		if (inverseEffectiveMass > 0.0f && m_Length > 0.0f)
-		{
-			// Catto's soft constraint (Jolt's SpringPart in stiffness mode): implicit, so stable at any stiffness and step.
-			const float stiffness = m_Stiffness / m_Length;
-			const float damping = 2.0f * m_DampingRatio * std::sqrt(stiffness / inverseEffectiveMass);
-			const float error = pathLength - m_Length;
-			row.Softness = 1.0f / (deltaTime * (damping + deltaTime * stiffness));
-			row.Bias = deltaTime * stiffness * row.Softness * error;
-			row.EffectiveMass = 1.0f / (inverseEffectiveMass + row.Softness);
-			row.Active = true;
-		}
-		if (row.Active && previous.size() == 1)
-			row.TotalLambda = previous.front();
-		m_Rows.push_back(std::move(row));
 	}
 
 	void RopeConstraint::ApplyImpulse(const Row& row, float lambda)

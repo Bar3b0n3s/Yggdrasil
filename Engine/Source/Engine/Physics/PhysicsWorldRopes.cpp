@@ -2,6 +2,9 @@
 #include "Engine/Physics/PhysicsWorld.h"
 
 #include "Engine/Core/Assert.h"
+#include "Engine/Core/DetMath.h"
+#include "Engine/Physics/PhysicsJoint.h"
+#include "Engine/Physics/PhysicsLayers.h"
 #include "Engine/Physics/Private/PhysicsConversions.h"
 #include "Engine/Physics/Private/PhysicsEngineState.h"
 #include "Engine/Physics/Private/PhysicsWorldState.h"
@@ -13,10 +16,22 @@
 #include <Jolt/Physics/Body/BodyLock.h>
 #include <Jolt/Physics/Body/BodyLockInterface.h>
 #include <Jolt/Physics/Body/MotionProperties.h>
+#include <Jolt/Physics/Collision/BroadPhase/BroadPhaseQuery.h>
+#include <Jolt/Physics/Collision/CollideShape.h>
+#include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
+#include <Jolt/Physics/Collision/CollisionDispatch.h>
+#include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
+#include <Jolt/Physics/Collision/Shape/SphereShape.h>
+#include <Jolt/Physics/Collision/Shape/SubShapeIDPair.h>
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
+#include <limits>
+#include <numbers>
+#include <optional>
+#include <span>
 #include <string_view>
 #include <utility>
 
@@ -123,11 +138,19 @@ namespace Engine {
 			return glm::dvec3(centre.GetX(), centre.GetY(), centre.GetZ()) + glm::dvec3(arm.GetX(), arm.GetY(), arm.GetZ());
 		}
 
+		// The world point `point` in `body`'s centre-of-mass space (its offset from the centre of mass formed in double).
+		[[nodiscard]] static glm::vec3 ToRopeBodyPoint(const JPH::Body& body, const glm::dvec3& point)
+		{
+			const JPH::RVec3 centre = body.GetCenterOfMassPosition();
+			const glm::vec3 offset(point - glm::dvec3(centre.GetX(), centre.GetY(), centre.GetZ()));
+			return Detail::ToGlm(body.GetRotation().Conjugated() * Detail::ToJolt(offset));
+		}
+
 		// The load path's point for `anchor` on `body`: relative to its centre of mass (world space for the fixed body).
 		[[nodiscard]] static Detail::RopePathPoint MakePathPoint(JPH::Body& body, const glm::vec3& anchor)
 		{
 			if (&body == &JPH::Body::sFixedToWorld)
-				return Detail::RopePathPoint{ .Body = &body, .LocalPoint = Detail::ToJolt(anchor) };
+				return Detail::MakeFixedRopePathPoint(glm::dvec3(anchor));
 			return Detail::RopePathPoint{ .Body = &body, .LocalPoint = Detail::ToJolt(anchor) - body.GetShape()->GetCenterOfMass() };
 		}
 
@@ -139,6 +162,85 @@ namespace Engine {
 			if (body != nullptr && !body->IsStatic())
 				system.GetBodyInterface().ActivateBody(id);
 		}
+
+		// The broad-phase side of a rope's contact query: every layer but the sensors'.
+		class RopeBroadPhaseLayerFilter final : public JPH::BroadPhaseLayerFilter
+		{
+		public:
+			bool ShouldCollide(JPH::BroadPhaseLayer layer) const override
+			{
+				constexpr JPH::BroadPhaseLayer SensorLayer(static_cast<JPH::BroadPhaseLayer::Type>(PhysicsBroadPhaseLayer::Sensor));
+				return layer != SensorLayer;
+			}
+		};
+
+		// The object-layer side: the project matrix between the rope's layer and the body's, sensors never (a character's inner
+		// body pairs by its layer as a moving body would).
+		class RopeObjectLayerFilter final : public JPH::ObjectLayerFilter
+		{
+		public:
+			RopeObjectLayerFilter(const PhysicsLayerTable& layers, uint32_t ropeLayer)
+				: m_Layers(layers), m_Rope(MakePhysicsObjectLayer(ropeLayer, PhysicsObjectKind::Moving))
+			{
+			}
+
+			bool ShouldCollide(JPH::ObjectLayer layer) const override
+			{
+				const auto objectLayer = static_cast<PhysicsObjectLayer>(layer);
+				const PhysicsObjectKind kind = GetPhysicsObjectKind(objectLayer);
+				if (kind == PhysicsObjectKind::Sensor)
+					return false;
+				const uint32_t index = GetPhysicsLayerIndex(objectLayer);
+				if (index >= m_Layers.GetLayerCount())
+					return false;
+				const PhysicsObjectKind as = kind == PhysicsObjectKind::Character ? PhysicsObjectKind::Moving : kind;
+				return m_Layers.ShouldCollide(m_Rope, MakePhysicsObjectLayer(index, as));
+			}
+		private:
+			const PhysicsLayerTable& m_Layers;
+			PhysicsObjectLayer m_Rope{};
+		};
+
+		// A candidate body's canonical key: its owner's UUID (user data), then its origin's bits (a foliage cell's body shares
+		// its owner), never its BodyID.
+		struct RopeCandidate
+		{
+			uint64_t Owner = 0;
+			std::array<uint32_t, 3> Origin{};
+			JPH::BodyID Body{};
+
+			bool operator<(const RopeCandidate& other) const
+			{
+				if (Owner != other.Owner)
+					return Owner < other.Owner;
+				return Origin < other.Origin;
+			}
+		};
+
+		// No runs, folds or materials: the load path straight between the attachments until the next wraps.
+		static void ResetRopeLayout(Detail::PhysicsRopeRecord& record)
+		{
+			record.Runs.clear();
+			record.Materials.clear();
+			record.BreakFromEnd.clear();
+			record.StartFold = 0;
+			record.EndFold = static_cast<uint32_t>(record.Cable.GetPoints().size() - 1);
+			record.EndFolded = false;
+			record.PathStartFolded = false;
+			record.PathEndFolded = false;
+			record.StartFoldFromEnd = -1.0f;
+			record.EndFoldFromEnd = -1.0f;
+		}
+
+	}
+
+	namespace {
+
+		// A point lies on a body when its nearest contact's gap after the step is within this many radii (decision 3D's
+		// "contacted points"), or within RopeWrapStayGap radii for a point of a run of that body the step before, so a run
+		// whose cable lifts a hair holds.
+		constexpr float RopeWrapEnterGap = 0.5f;
+		constexpr float RopeWrapStayGap = 2.0f;
 
 	}
 
@@ -175,10 +277,12 @@ namespace Engine {
 			System->RemoveConstraint(record.Constraint.get());
 			record.Constraint.reset();
 		}
+		Utils::ResetRopeLayout(record);
 		Utils::WakeRopeBody(*System, record.Body);
 		Utils::WakeRopeBody(*System, record.ConnectedBody);
 		record.Tension = 0.0f;
 		record.PathTension = 0.0f;
+		record.EndTension = 0.0f;
 		record.MaxTension = 0.0f;
 	}
 
@@ -314,6 +418,30 @@ namespace Engine {
 
 	void PhysicsWorld::State::PrepareRopes()
 	{
+		// What each cable gave the Dynamic bodies it holds and touches in the last step, at the start of this one (so a body's
+		// velocity between steps is its solve's): a sleeping body takes it only when it would move faster than Jolt's sleep
+		// threshold, smaller pulls on a resting body being what its contacts hold anyway.
+		const JPH::BodyLockInterfaceNoLock& locks = System->GetBodyLockInterfaceNoLock();
+		const float wakeSpeed = System->GetPhysicsSettings().mPointVelocitySleepThreshold;
+		for (Detail::PhysicsRopeRecord* record : OrderRopes())
+		{
+			for (const Detail::PhysicsRopeImpulse& pending : record->Pending)
+			{
+				const JPH::BodyLockWrite lock(locks, pending.Body);
+				if (!lock.Succeeded() || !lock.GetBody().IsDynamic())
+					continue;
+				JPH::Body& body = lock.GetBody();
+				if (!body.IsActive() && glm::length(pending.Impulse) * body.GetMotionProperties()->GetInverseMass() < wakeSpeed)
+					continue;
+				const JPH::Vec3 impulse = Detail::ToJolt(pending.Impulse);
+				body.AddImpulse(impulse);
+				body.AddAngularImpulse(Detail::ToJolt(pending.Arm).Cross(impulse));
+				if (!body.IsActive())
+					System->GetBodyInterfaceNoLock().ActivateBody(pending.Body);
+			}
+			record->Pending.clear();
+		}
+		PlaceRopeNodes();
 		for (Detail::PhysicsRopeRecord* record : OrderRopes())
 		{
 			glm::dvec3 start(0.0);
@@ -321,6 +449,8 @@ namespace Engine {
 			const bool attached = GetRopeEnds(*record, start, end);
 			record->StartFrom = start;
 			record->EndFrom = attached ? end : record->Cable.GetWorldPoint(record->Cable.GetPoints().size() - 1);
+			if (record->Constraint != nullptr)
+				record->Constraint->ClearSolved();
 		}
 	}
 
@@ -328,24 +458,69 @@ namespace Engine {
 	{
 		const glm::vec3 gravity = Detail::ToGlm(System->GetGravity());
 		const JPH::BodyLockInterfaceNoLock& locks = System->GetBodyLockInterfaceNoLock();
+		// What the cable gives a Dynamic body (its ends, what it touches) at a world point, kept for the next step's start (its
+		// arm from the body's centre of mass formed in double).
+		const auto give = [&locks](Detail::PhysicsRopeRecord& record, const JPH::BodyID& id, const glm::vec3& impulse, const glm::dvec3& at)
+		{
+			if (id.IsInvalid() || impulse == glm::vec3(0.0f))
+				return;
+			const JPH::Body* body = locks.TryGetBody(id);
+			if (body == nullptr || !body->IsDynamic())
+				return;
+			const JPH::RVec3 centre = body->GetCenterOfMassPosition();
+			record.Pending.push_back(Detail::PhysicsRopeImpulse{ .Body = id, .Impulse = impulse, .Arm = glm::vec3(at - glm::dvec3(centre.GetX(), centre.GetY(), centre.GetZ())) });
+		};
+		// The start's tension: the load path's pull along its first segment and the cable's weight and drag the start takes
+		// (a sleeping cable keeps its last step's), 0 while the load path is slack or free.
+		const auto readTension = [](Detail::PhysicsRopeRecord& record)
+		{
+			record.Tension = 0.0f;
+			if (record.PathTension > 0.0f)
+				record.Tension = glm::length(record.PathTension * record.StartDirection + record.StartImpulse / record.StepDelta);
+		};
+		const auto isAwake = [](const JPH::Body* body)
+		{
+			return body != nullptr && body->IsActive();
+		};
+
+		// Each rope's readings, break, capstan, ends and contacts, then its step's start, in priority order.
+		struct Stepping
+		{
+			Detail::PhysicsRopeRecord* Record = nullptr;
+			glm::dvec3 Start = glm::dvec3(0.0);
+			glm::dvec3 End = glm::dvec3(0.0);
+			bool EndPinned = false;
+			const JPH::Body* StartBody = nullptr;
+			const JPH::Body* EndBody = nullptr;
+			// Its place in the solve order.
+			size_t Order = 0;
+		};
+		std::vector<Stepping> stepping;
+		std::vector<Stepping> sleepers;
 		for (Detail::PhysicsRopeRecord* pointer : OrderRopes())
 		{
 			Detail::PhysicsRopeRecord& record = *pointer;
 			record.Broke = false;
 			record.StepDelta = deltaTime;
+			record.Pending.clear();
 
-			// The load path's readings: its impulses over the last collision step.
-			if (record.Constraint != nullptr && CollisionStepDelta > 0.0f)
+			// The load path's readings: its segments' tensions (their rows' impulses over the last collision step, or a span
+			// Jolt did not solve its spring's pull).
+			if (record.Constraint != nullptr)
 			{
-				record.PathTension = record.Constraint->GetStartImpulse() / CollisionStepDelta;
-				record.MaxTension = record.Constraint->GetMaxImpulse() / CollisionStepDelta;
+				const std::vector<float> tensions = record.Constraint->GetSegmentTensions(CollisionStepDelta);
+				record.PathTension = tensions.front();
+				record.EndTension = tensions.back();
+				record.MaxTension = *std::max_element(tensions.begin(), tensions.end());
 				record.PathLength = record.Constraint->ComputePathLength();
+				record.Constraint->RefreshDirections();
 				record.StartDirection = Detail::ToGlm(record.Constraint->GetStartDirection());
 				record.EndDirection = Detail::ToGlm(record.Constraint->GetEndDirection());
 			}
 			else
 			{
 				record.PathTension = 0.0f;
+				record.EndTension = 0.0f;
 				record.MaxTension = 0.0f;
 			}
 
@@ -359,46 +534,89 @@ namespace Engine {
 				record.Broke = true;
 				record.Sleeping = false;
 				record.StillTicks = 0;
+				ClearRopePath(record);
 			}
+			// The capstan: which runs stick and slide from the next step, and the sliding spans' material.
+			UpdateRopeCapstan(record);
+			KeepRopeNodeStates(record);
 
-			glm::dvec3 start(0.0);
-			glm::dvec3 end(0.0);
-			const bool endPinned = GetRopeEnds(record, start, end);
-			const JPH::Body* startBody = Utils::FindRopeBody(*System, record.Body);
-			const JPH::Body* endBody = endPinned ? Utils::FindRopeBody(*System, record.ConnectedBody) : nullptr;
-			record.Cable.Reanchor(start);
+			Stepping entry;
+			entry.Record = &record;
+			entry.Order = stepping.size() + sleepers.size();
+			entry.EndPinned = GetRopeEnds(record, entry.Start, entry.End);
+			entry.StartBody = Utils::FindRopeBody(*System, record.Body);
+			entry.EndBody = entry.EndPinned ? Utils::FindRopeBody(*System, record.ConnectedBody) : nullptr;
+			record.Cable.Reanchor(entry.Start);
 			if (record.Reform)
 			{
 				record.Reform = false;
-				record.Cable.Form(start, endPinned ? &end : nullptr, record.Settings, gravity);
+				record.Cable.Form(entry.Start, entry.EndPinned ? &entry.End : nullptr, record.Settings, gravity);
 				record.Sleeping = false;
 				record.StillTicks = 0;
-				record.StartFrom = start;
-				record.EndFrom = end;
+				record.StartFrom = entry.Start;
+				record.EndFrom = entry.End;
+				ClearRopePath(record);
 			}
-			if (!endPinned || record.Constraint == nullptr)
+			if (!entry.EndPinned || record.Constraint == nullptr)
 				record.PathLength = record.Cable.ComputeLength();
 
 			// Sleep: a still cable whose ends sleep or cannot move stays as it is until an end, its air or a setting wakes it.
-			const auto isAwake = [](const JPH::Body* body)
-			{
-				return body != nullptr && body->IsActive();
-			};
-			// The start's tension: the load path's pull along its first segment and the cable's weight and drag the start takes
-			// (a sleeping cable keeps its last step's), 0 while the load path is slack or free.
-			const auto readTension = [&record]()
-			{
-				record.Tension = 0.0f;
-				if (record.PathTension > 0.0f)
-					record.Tension = glm::length(record.PathTension * record.StartDirection + record.StartImpulse / record.StepDelta);
-			};
-			const bool endsAwake = isAwake(startBody) || isAwake(endBody);
+			const bool endsAwake = isAwake(entry.StartBody) || isAwake(entry.EndBody);
 			if (record.Sleeping && !endsAwake && !record.AirChanged)
 			{
-				record.Cable.Hold();
-				readTension();
+				sleepers.push_back(entry);
 				continue;
 			}
+			stepping.push_back(entry);
+		}
+
+		// A sleeping cable a stepping one may touch this step wakes (its rope pairs need both stepping).
+		if (!sleepers.empty() && !stepping.empty())
+		{
+			std::vector<Detail::PhysicsRopeRecord*> all;
+			for (const Stepping& entry : stepping)
+				all.push_back(entry.Record);
+			for (const Stepping& entry : sleepers)
+				all.push_back(entry.Record);
+			const std::vector<Detail::RopeLinkPair> near = GatherRopePairs(all, deltaTime);
+			const auto isStepping = [&stepping](const Detail::PhysicsRopeRecord* record)
+			{
+				return std::any_of(stepping.begin(), stepping.end(), [record](const Stepping& other)
+				{
+					return other.Record == record;
+				});
+			};
+			for (Stepping& entry : sleepers)
+			{
+				const bool touched = std::any_of(near.begin(), near.end(), [&entry, &isStepping](const Detail::RopeLinkPair& pair)
+				{
+					return (pair.A == entry.Record && isStepping(pair.B)) || (pair.B == entry.Record && isStepping(pair.A));
+				});
+				if (touched)
+				{
+					entry.Record->Sleeping = false;
+					entry.Record->StillTicks = 0;
+				}
+			}
+		}
+		for (const Stepping& entry : sleepers)
+		{
+			if (entry.Record->Sleeping)
+			{
+				entry.Record->Cable.Hold();
+				readTension(*entry.Record);
+			}
+			else
+				stepping.push_back(entry);
+		}
+		// The stepping ropes in solve order (a woken sleeper joins at its place).
+		std::stable_sort(stepping.begin(), stepping.end(), [](const Stepping& a, const Stepping& b)
+		{
+			return a.Order < b.Order;
+		});
+		for (const Stepping& entry : stepping)
+		{
+			Detail::PhysicsRopeRecord& record = *entry.Record;
 			// A cable woken (by its air or an end) counts its still ticks again.
 			if (record.Sleeping)
 			{
@@ -406,46 +624,76 @@ namespace Engine {
 				record.StillTicks = 0;
 			}
 			record.AirChanged = false;
-
+			record.RopeTouches.clear();
+			GatherRopeContacts(record, deltaTime, entry.Start, entry.EndPinned ? &entry.End : nullptr);
 			Detail::RopeCableStepInput input;
 			input.DeltaTime = deltaTime;
 			input.Gravity = gravity;
-			input.Start = Detail::RopeCableEnd{ .Pinned = startBody != nullptr, .From = record.StartFrom, .To = start };
-			input.End = Detail::RopeCableEnd{ .Pinned = endPinned, .From = record.EndFrom, .To = end };
+			input.Start = Detail::RopeCableEnd{ .Pinned = entry.StartBody != nullptr, .From = record.StartFrom, .To = entry.Start };
+			input.End = Detail::RopeCableEnd{ .Pinned = entry.EndPinned, .From = record.EndFrom, .To = entry.End };
 			input.PathLength = record.Constraint != nullptr ? record.PathLength : 0.0f;
 			input.Tension = record.PathTension;
 			input.Taut = record.Constraint != nullptr && record.PathTension > 0.0f;
-			const Detail::RopeCableStepResult result = record.Cable.Step(input, record.Settings);
+			record.Cable.BeginStep(input, record.Settings, record.Contacts);
+		}
+
+		// The cables in lockstep: each substep every cable's own constraints and body contacts in priority order, then the rope
+		// contacts in canonical order, then their velocities. A pair's touch is its last substep's that touched.
+		std::vector<Detail::PhysicsRopeRecord*> records;
+		records.reserve(stepping.size());
+		for (const Stepping& entry : stepping)
+			records.push_back(entry.Record);
+		std::vector<Detail::RopeLinkPair> pairs = GatherRopePairs(records, deltaTime);
+		for (uint32_t substep = 0; substep < RopeSubsteps; ++substep)
+		{
+			for (Detail::PhysicsRopeRecord* record : records)
+				record->Cable.Substep(substep);
+			for (Detail::RopeLinkPair& pair : pairs)
+			{
+				const std::optional<Detail::RopeLinkTouch> touch = Detail::RopeCable::SolveLinkPair(pair.A->Cable, pair.LinkA, pair.B->Cable, pair.LinkB,
+					pair.Offset, pair.Side);
+				if (touch.has_value())
+					pair.Touch = touch;
+			}
+			for (Detail::PhysicsRopeRecord* record : records)
+				record->Cable.FinishSubstep();
+		}
+		for (const Detail::RopeLinkPair& pair : pairs)
+		{
+			if (!pair.Touch.has_value())
+				continue;
+			pair.A->RopeTouches.push_back(Detail::PhysicsRopeTouch{ .Link = pair.LinkA, .Along = pair.Touch->AlongA, .Other = pair.HandleB, .Normal = pair.Touch->Normal });
+			if (pair.A != pair.B)
+				pair.B->RopeTouches.push_back(
+					Detail::PhysicsRopeTouch{ .Link = pair.LinkB, .Along = pair.Touch->AlongB, .Other = pair.HandleA, .Normal = -pair.Touch->Normal });
+		}
+
+		for (const Stepping& entry : stepping)
+		{
+			Detail::PhysicsRopeRecord& record = *entry.Record;
+			const Detail::RopeCableStepResult result = record.Cable.EndStep();
 			record.StartImpulse = result.StartImpulse;
 			record.EndImpulse = result.EndImpulse;
-			readTension();
-
-			// What the cable gives its Dynamic ends, at their attachments. A sleeping end takes it only when it would move faster
-			// than Jolt's sleep threshold: smaller pulls on a resting body are what its contacts hold anyway.
-			const float wakeSpeed = System->GetPhysicsSettings().mPointVelocitySleepThreshold;
-			const auto give = [this, &locks, wakeSpeed](const JPH::BodyID& id, const glm::vec3& impulse, const glm::vec3& anchor)
+			readTension(record);
+			if (entry.StartBody != nullptr)
+				give(record, record.Body, result.StartImpulse, entry.Start);
+			if (entry.EndPinned)
+				give(record, record.ConnectedBody, result.EndImpulse, entry.End);
+			// What it pressed on the Dynamic bodies it touched, at the touching points.
+			bool touchesMoving = false;
+			for (const Detail::RopeBodyContact& contact : record.Contacts)
 			{
-				if (id.IsInvalid() || impulse == glm::vec3(0.0f))
-					return;
-				const JPH::BodyLockWrite lock(locks, id);
-				if (!lock.Succeeded() || !lock.GetBody().IsDynamic())
-					return;
-				JPH::Body& body = lock.GetBody();
-				const float change = glm::length(impulse) * body.GetMotionProperties()->GetInverseMass();
-				if (!body.IsActive() && change < wakeSpeed)
-					return;
-				const JPH::Vec3 joltImpulse = Detail::ToJolt(impulse);
-				body.AddImpulse(joltImpulse);
-				body.AddAngularImpulse(Utils::GetRopeArm(body, anchor).Cross(joltImpulse));
-				if (!body.IsActive())
-					System->GetBodyInterfaceNoLock().ActivateBody(id);
-			};
-			if (startBody != nullptr)
-				give(record.Body, result.StartImpulse, record.Anchor);
-			if (endPinned)
-				give(record.ConnectedBody, result.EndImpulse, record.ConnectedAnchor);
+				if (!contact.Touching)
+					continue;
+				const JPH::BodyID body = record.ContactBodies[contact.Target];
+				const JPH::Body* touched = locks.TryGetBody(body);
+				touchesMoving = touchesMoving || (touched != nullptr && touched->IsActive());
+				give(record, body, contact.Impulse, record.Cable.GetAnchor() + glm::dvec3(contact.Point));
+			}
+			// The wraps the cable makes now, for the next step's load path.
+			DetectRopeWraps(record);
 
-			const bool endsStill = !isAwake(startBody) && !isAwake(endBody);
+			const bool endsStill = !isAwake(entry.StartBody) && !isAwake(entry.EndBody) && !touchesMoving;
 			if (endsStill && result.MaxSpeed < RopeSleepSpeed)
 			{
 				if (++record.StillTicks >= RopeSleepTicks)
@@ -457,6 +705,1169 @@ namespace Engine {
 			else
 				record.StillTicks = 0;
 		}
+
+		// The rope wraps between every rope's cable now (a sleeping rope's from its last touches), then each load path for the
+		// next step.
+		const std::vector<Detail::PhysicsRopeRecord*> ordered = OrderRopes();
+		for (Detail::PhysicsRopeRecord* record : ordered)
+		{
+			std::erase_if(record->Runs, [](const Detail::PhysicsRopeRun& run)
+			{
+				return run.Node >= 0;
+			});
+		}
+		BuildRopeNodes(ordered);
+		for (Detail::PhysicsRopeRecord* record : ordered)
+			ApplyRopePath(*record);
+	}
+
+	void PhysicsWorld::State::GatherRopeContacts(Detail::PhysicsRopeRecord& record, float deltaTime, const glm::dvec3& start, const glm::dvec3* end)
+	{
+		record.Contacts.clear();
+		record.ContactBodies.clear();
+		record.ContactColliders.clear();
+		if (!record.Settings.Collide)
+			return;
+		const Detail::RopeCable& cable = record.Cable;
+		const std::vector<glm::vec3>& points = cable.GetPoints();
+		const std::vector<glm::vec3>& velocities = cable.GetVelocities();
+		const glm::dvec3 anchor = cable.GetAnchor();
+		const float radius = record.Settings.Radius;
+		const size_t links = points.size() - 1;
+
+		// How far anything of the cable can go in the step: its fastest point and its ends' moves, plus a radius and a hair.
+		float reach = 0.0f;
+		for (const glm::vec3& velocity : velocities)
+			reach = std::max(reach, glm::length(velocity));
+		reach *= deltaTime;
+		reach = std::max(reach, static_cast<float>(glm::length(start - record.StartFrom)));
+		if (end != nullptr)
+			reach = std::max(reach, static_cast<float>(glm::length(*end - record.EndFrom)));
+		const float margin = reach + 2.0f * radius + 0.01f;
+
+		glm::vec3 low(std::numeric_limits<float>::max());
+		glm::vec3 high(-std::numeric_limits<float>::max());
+		for (const glm::vec3& point : points)
+		{
+			low = glm::min(low, point);
+			high = glm::max(high, point);
+		}
+		const glm::dvec3 worldLow = anchor + glm::dvec3(low) - glm::dvec3(margin);
+		const glm::dvec3 worldHigh = anchor + glm::dvec3(high) + glm::dvec3(margin);
+		const JPH::AABox box(JPH::Vec3(static_cast<float>(worldLow.x), static_cast<float>(worldLow.y), static_cast<float>(worldLow.z)),
+			JPH::Vec3(static_cast<float>(worldHigh.x), static_cast<float>(worldHigh.y), static_cast<float>(worldHigh.z)));
+		JPH::AllHitCollisionCollector<JPH::CollideShapeBodyCollector> found;
+		const Utils::RopeBroadPhaseLayerFilter broadPhaseFilter;
+		const Utils::RopeObjectLayerFilter objectFilter(Specification.Layers, record.Settings.Layer);
+		System->GetBroadPhaseQuery().CollideAABox(box, found, broadPhaseFilter, objectFilter);
+
+		const JPH::BodyLockInterfaceNoLock& locks = System->GetBodyLockInterfaceNoLock();
+		std::vector<Utils::RopeCandidate> candidates;
+		candidates.reserve(found.mHits.size());
+		for (const JPH::BodyID& id : found.mHits)
+		{
+			const JPH::Body* body = locks.TryGetBody(id);
+			if (body == nullptr || body->IsSensor())
+				continue;
+			const JPH::RVec3 origin = body->GetPosition();
+			candidates.push_back(Utils::RopeCandidate{ .Owner = body->GetUserData(),
+				.Origin = { std::bit_cast<uint32_t>(origin.GetX()), std::bit_cast<uint32_t>(origin.GetY()), std::bit_cast<uint32_t>(origin.GetZ()) },
+				.Body = id });
+		}
+		std::sort(candidates.begin(), candidates.end());
+
+		// The ends' attachments (relative to the anchor): an end body never touches the cable within 4 radii of them.
+		const glm::vec3 startPoint = glm::vec3(start - anchor);
+		const glm::vec3 endPoint = end != nullptr ? glm::vec3(*end - anchor) : glm::vec3(0.0f);
+		const float ignore = 4.0f * radius;
+		// The shapes the cable meets bodies with: a capsule per link (an edge or corner between two points) and a sphere per
+		// point (the face, edge or corner nearest it).
+		JPH::SphereShape sphere(radius);
+		sphere.SetEmbedded();
+
+		for (const Utils::RopeCandidate& candidate : candidates)
+		{
+			const JPH::Body& body = *locks.TryGetBody(candidate.Body);
+			const JPH::AABox bounds = body.GetWorldSpaceBounds();
+			const JPH::RVec3 centreOfMass = body.GetCenterOfMassPosition();
+			const glm::dvec3 center(centreOfMass.GetX(), centreOfMass.GetY(), centreOfMass.GetZ());
+			const glm::vec3 boundsLow = glm::vec3(glm::dvec3(Detail::ToGlm(bounds.mMin)) - anchor) - glm::vec3(margin);
+			const glm::vec3 boundsHigh = glm::vec3(glm::dvec3(Detail::ToGlm(bounds.mMax)) - anchor) + glm::vec3(margin);
+			const JPH::Mat44 bodyFrame = JPH::Mat44::sRotation(body.GetRotation());
+			const bool isStart = candidate.Body == record.Body;
+			const bool isEnd = end != nullptr && candidate.Body == record.ConnectedBody;
+			const uint32_t slot = candidate.Body.GetIndex();
+			const Detail::PhysicsBodyRecord* bodyRecord = slot < Bodies.size() && Bodies[slot].ID == candidate.Body ? &Bodies[slot] : nullptr;
+			uint32_t target = UINT32_MAX;
+			// A body that holds an end of the cable inside it (an attachment at its centre, a load let go of): the links from that
+			// end that reach inside the body (a contact deeper than the radius: the crossing one included), and the next if it
+			// presses on the surface, never touch it, nor do their points. The others do (a skid's edge, a floor under a dropped
+			// end).
+			const size_t firstContact = record.Contacts.size();
+			std::vector<float> depths(links, -std::numeric_limits<float>::max());
+
+			// A point (relative to the anchor) where the shape `shape` touches the body, in the body's centre-of-mass frame: its
+			// pose relative to the body computed in double from the anchor and the points, rounded once, so a cable far from the
+			// origin touches as precisely as at home.
+			const auto collide = [&](const JPH::Shape& shape, const glm::vec3& at, const JPH::Quat& turn, JPH::AllHitCollisionCollector<JPH::CollideShapeCollector>& hits)
+			{
+				const glm::vec3 relative = glm::vec3(anchor + glm::dvec3(at) - center);
+				const JPH::Mat44 frame = JPH::Mat44::sRotationTranslation(turn, Detail::ToJolt(relative));
+				JPH::CollideShapeSettings settings;
+				settings.mMaxSeparationDistance = margin;
+				JPH::CollisionDispatch::sCollideShapeVsShape(&shape, body.GetShape(), JPH::Vec3::sOne(), JPH::Vec3::sOne(), frame, bodyFrame, JPH::SubShapeIDCreator(),
+					JPH::SubShapeIDCreator(), settings, hits);
+			};
+			// A contact from `hit` holding the link's point `along` (a point's own when `atPoint`), unless an end body's
+			// attachment is within 4 radii of `onCable`.
+			const auto add = [&](const JPH::CollideShapeResult& hit, uint32_t link, float along, bool atPoint, const glm::vec3& onCable)
+			{
+				if ((isStart && glm::length(onCable - startPoint) < ignore) || (isEnd && glm::length(onCable - endPoint) < ignore))
+					return;
+				const uint32_t collider = bodyRecord != nullptr && bodyRecord->Shape != nullptr
+					? ResolveColliderUserData(*bodyRecord->Shape, hit.mSubShapeID2.GetValue())
+					: 0;
+				float friction = body.GetFriction();
+				if (bodyRecord != nullptr)
+				{
+					for (const PhysicsColliderSurface& surfaceEntry : bodyRecord->Surfaces)
+					{
+						if (surfaceEntry.Collider == collider)
+							friction = surfaceEntry.Friction;
+					}
+				}
+				if (target == UINT32_MAX)
+				{
+					target = static_cast<uint32_t>(record.ContactBodies.size());
+					record.ContactBodies.push_back(candidate.Body);
+				}
+				const glm::vec3 surface = glm::vec3(center + glm::dvec3(Detail::ToGlm(hit.mContactPointOn2)) - anchor);
+				// The surface point's arm from the body's centre of mass, formed in double.
+				const glm::vec3 arm(anchor + glm::dvec3(surface) - center);
+				record.Contacts.push_back(Detail::RopeBodyContact{ .Link = link,
+					.Along = along,
+					.AtPoint = atPoint,
+					.Point = surface,
+					.Normal = Detail::ToGlm(-hit.mPenetrationAxis.Normalized()),
+					.SurfaceVelocity = body.IsStatic() ? glm::vec3(0.0f) : Detail::ToGlm(body.GetPointVelocityCOM(Detail::ToJolt(arm))),
+					.Friction = std::sqrt(record.Settings.Friction * friction),
+					.Target = target });
+				record.ContactColliders.push_back(collider);
+			};
+			const auto nearBody = [&boundsLow, &boundsHigh](const glm::vec3& from, const glm::vec3& to)
+			{
+				return !(to.x < boundsLow.x || from.x > boundsHigh.x || to.y < boundsLow.y || from.y > boundsHigh.y || to.z < boundsLow.z || from.z > boundsHigh.z);
+			};
+
+			for (size_t link = 0; link < links; ++link)
+			{
+				const glm::vec3& a = points[link];
+				const glm::vec3& b = points[link + 1];
+				if (!nearBody(glm::min(a, b) - glm::vec3(radius), glm::max(a, b) + glm::vec3(radius)))
+					continue;
+				const glm::vec3 axis = b - a;
+				const float length = glm::length(axis);
+				JPH::CapsuleShape capsule(std::max(0.5f * length, 1.0e-4f), radius);
+				capsule.SetEmbedded();
+				const JPH::Quat turn = length > 1.0e-6f ? JPH::Quat::sFromTo(JPH::Vec3::sAxisY(), Detail::ToJolt(axis / length)) : JPH::Quat::sIdentity();
+				JPH::AllHitCollisionCollector<JPH::CollideShapeCollector> hits;
+				collide(capsule, a + 0.5f * axis, turn, hits);
+				for (const JPH::CollideShapeResult& hit : hits.mHits)
+				{
+					if (hit.mPenetrationAxis.LengthSq() <= 1.0e-12f)
+						continue;
+					const glm::vec3 onCapsule = glm::vec3(center + glm::dvec3(Detail::ToGlm(hit.mContactPointOn1)) - anchor);
+					const float along = length > 1.0e-6f ? std::clamp(glm::dot(onCapsule - a, axis) / (length * length), 0.0f, 1.0f) : 0.0f;
+					depths[link] = std::max(depths[link], hit.mPenetrationDepth);
+					add(hit, static_cast<uint32_t>(link), along, false, a + axis * along);
+				}
+			}
+			for (size_t point = 0; point <= links; ++point)
+			{
+				const glm::vec3& at = points[point];
+				if (!nearBody(at - glm::vec3(radius), at + glm::vec3(radius)))
+					continue;
+				JPH::AllHitCollisionCollector<JPH::CollideShapeCollector> hits;
+				collide(sphere, at, JPH::Quat::sIdentity(), hits);
+				for (const JPH::CollideShapeResult& hit : hits.mHits)
+				{
+					if (hit.mPenetrationAxis.LengthSq() <= 1.0e-12f)
+						continue;
+					const bool last = point == links;
+					add(hit, static_cast<uint32_t>(last ? point - 1 : point), last ? 1.0f : 0.0f, true, at);
+				}
+			}
+
+			// From the end inside the body over the links that reach inside it, and the next one while it presses on the surface;
+			// the points of those links but the last's outer one.
+			size_t keepFrom = 0;
+			if (links > 0 && depths[0] > radius)
+			{
+				while (keepFrom < links && depths[keepFrom] > radius)
+					++keepFrom;
+				if (keepFrom < links && depths[keepFrom] > 0.0f)
+					++keepFrom;
+			}
+			size_t keepTo = links;
+			if (links > 0 && depths[links - 1] > radius)
+			{
+				while (keepTo > keepFrom && depths[keepTo - 1] > radius)
+					--keepTo;
+				if (keepTo > keepFrom && depths[keepTo - 1] > 0.0f)
+					--keepTo;
+			}
+			std::vector<Detail::RopeBodyContact> kept;
+			std::vector<uint32_t> keptColliders;
+			for (size_t index = firstContact; index < record.Contacts.size(); ++index)
+			{
+				const Detail::RopeBodyContact& contact = record.Contacts[index];
+				const bool keep = contact.AtPoint ? (contact.Link + (contact.Along > 0.5f ? 1u : 0u) >= keepFrom && contact.Link + (contact.Along > 0.5f ? 1u : 0u) <= keepTo)
+												  : (contact.Link >= keepFrom && contact.Link < keepTo);
+				if (!keep)
+					continue;
+				kept.push_back(contact);
+				keptColliders.push_back(record.ContactColliders[index]);
+			}
+			record.Contacts.resize(firstContact);
+			record.ContactColliders.resize(firstContact);
+			record.Contacts.insert(record.Contacts.end(), kept.begin(), kept.end());
+			record.ContactColliders.insert(record.ContactColliders.end(), keptColliders.begin(), keptColliders.end());
+			if (kept.empty() && target != UINT32_MAX && target + 1 == record.ContactBodies.size())
+				record.ContactBodies.pop_back();
+		}
+	}
+
+	std::vector<Detail::RopeLinkPair> PhysicsWorld::State::GatherRopePairs(std::span<Detail::PhysicsRopeRecord* const> ropes, float deltaTime) const
+	{
+		struct LinkBox
+		{
+			glm::dvec3 Low{};
+			glm::dvec3 High{};
+			uint32_t Rope = 0;
+			uint32_t Link = 0;
+		};
+		std::vector<LinkBox> boxes;
+		for (uint32_t rope = 0; rope < ropes.size(); ++rope)
+		{
+			const Detail::PhysicsRopeRecord& record = *ropes[rope];
+			if (!record.Settings.Collide || !record.Settings.CollideRopes)
+				continue;
+			const Detail::RopeCable& cable = record.Cable;
+			const std::vector<glm::vec3>& points = cable.GetPoints();
+			const std::vector<glm::vec3>& velocities = cable.GetVelocities();
+			const double grow = static_cast<double>(record.Settings.Radius) + 0.01;
+			for (uint32_t link = 0; link + 1 < points.size(); ++link)
+			{
+				glm::vec3 low = glm::min(points[link], points[link + 1]);
+				glm::vec3 high = glm::max(points[link], points[link + 1]);
+				low = glm::min(low, glm::min(points[link] + velocities[link] * deltaTime, points[link + 1] + velocities[link + 1] * deltaTime));
+				high = glm::max(high, glm::max(points[link] + velocities[link] * deltaTime, points[link + 1] + velocities[link + 1] * deltaTime));
+				boxes.push_back(LinkBox{ .Low = cable.GetAnchor() + glm::dvec3(low) - glm::dvec3(grow),
+					.High = cable.GetAnchor() + glm::dvec3(high) + glm::dvec3(grow),
+					.Rope = rope,
+					.Link = link });
+			}
+		}
+		std::stable_sort(boxes.begin(), boxes.end(), [](const LinkBox& a, const LinkBox& b)
+		{
+			return a.Low.x < b.Low.x;
+		});
+
+		std::vector<Detail::RopeLinkPair> pairs;
+		for (size_t first = 0; first < boxes.size(); ++first)
+		{
+			for (size_t second = first + 1; second < boxes.size() && boxes[second].Low.x <= boxes[first].High.x; ++second)
+			{
+				const LinkBox* a = &boxes[first];
+				const LinkBox* b = &boxes[second];
+				if (a->High.y < b->Low.y || b->High.y < a->Low.y || a->High.z < b->Low.z || b->High.z < a->Low.z)
+					continue;
+				if (b->Rope < a->Rope || (b->Rope == a->Rope && b->Link < a->Link))
+					std::swap(a, b);
+				if (a->Rope == b->Rope)
+				{
+					if (b->Link - a->Link <= 2)
+						continue;
+				}
+				else
+				{
+					const PhysicsObjectLayer layerA = MakePhysicsObjectLayer(ropes[a->Rope]->Settings.Layer, PhysicsObjectKind::Moving);
+					const PhysicsObjectLayer layerB = MakePhysicsObjectLayer(ropes[b->Rope]->Settings.Layer, PhysicsObjectKind::Moving);
+					if (!Specification.Layers.ShouldCollide(layerA, layerB))
+						continue;
+				}
+				// The side each link began the step on (the direction from B's to A's between their closest points).
+				const glm::vec3 offset = glm::vec3(ropes[b->Rope]->Cable.GetAnchor() - ropes[a->Rope]->Cable.GetAnchor());
+				const glm::vec3 between = Detail::RopeCable::MeasureLinkPair(ropes[a->Rope]->Cable, a->Link, ropes[b->Rope]->Cable, b->Link, offset);
+				const float apart = glm::length(between);
+				pairs.push_back(Detail::RopeLinkPair{ .A = ropes[a->Rope],
+					.LinkA = a->Link,
+					.B = ropes[b->Rope],
+					.LinkB = b->Link,
+					.Offset = offset,
+					.Side = apart > 1.0e-6f ? between / apart : glm::vec3(0.0f),
+					.RopeA = a->Rope,
+					.RopeB = b->Rope,
+					.HandleA = ropes[a->Rope]->Handle,
+					.HandleB = ropes[b->Rope]->Handle });
+			}
+		}
+		std::sort(pairs.begin(), pairs.end(), [](const Detail::RopeLinkPair& x, const Detail::RopeLinkPair& y)
+		{
+			if (x.RopeA != y.RopeA)
+				return x.RopeA < y.RopeA;
+			if (x.RopeB != y.RopeB)
+				return x.RopeB < y.RopeB;
+			if (x.LinkA != y.LinkA)
+				return x.LinkA < y.LinkA;
+			return x.LinkB < y.LinkB;
+		});
+		return pairs;
+	}
+
+	void PhysicsWorld::State::UpdateRopeCapstan(Detail::PhysicsRopeRecord& record)
+	{
+		if (record.Constraint == nullptr || record.Runs.empty())
+			return;
+		const std::vector<float> tensions = record.Constraint->GetSegmentTensions(CollisionStepDelta);
+		std::vector<float> lengths;
+		record.Constraint->ComputeSegmentLengths(lengths);
+		std::vector<float> materials(record.Constraint->GetMaterials().begin(), record.Constraint->GetMaterials().end());
+		const size_t segments = materials.size();
+		if (tensions.size() != segments || lengths.size() != segments || record.Runs.size() + 1 != segments)
+			return;
+
+		// Each sliding span (segments joined by sliding runs) shares its material out as the span at rest holds it: at the one
+		// tension t whose segments' strains w_k t / EA fit the span's material into the path as it lies, sum L_k / (1 + w_k t / EA)
+		// = sum l_k (w_k the capstan factors the step solved with; Newton's steps from t = 0, the sum convex and falling in t),
+		// each segment then L_k / (1 + w_k t / EA); a slack span's by its segments' lengths. So a run that sticks again leaves its
+		// sides at tensions in the capstan's ratio.
+		const std::span<const Detail::RopePathRun> pathRuns = record.Constraint->GetRuns();
+		const double stiffness = record.Settings.Stiffness;
+		const std::vector<float> before = materials;
+		size_t first = 0;
+		while (first < segments)
+		{
+			size_t last = first;
+			while (last + 1 < segments && record.Runs[last].Slips)
+				++last;
+			if (last > first)
+			{
+				std::vector<double> weights(last - first + 1, 1.0);
+				for (size_t segment = first + 1; segment <= last; ++segment)
+					weights[segment - first] = weights[segment - first - 1] * static_cast<double>(pathRuns[segment - 1].Capstan);
+				double total = 0.0;
+				for (size_t segment = first; segment <= last; ++segment)
+					total += materials[segment];
+				const auto fit = [&lengths, &weights, first, last, stiffness](double tension)
+				{
+					double sum = 0.0;
+					for (size_t segment = first; segment <= last; ++segment)
+						sum += lengths[segment] / (1.0 + weights[segment - first] * tension / stiffness);
+					return sum;
+				};
+				const double slack = fit(0.0);
+				double tension = 0.0;
+				if (slack > total)
+				{
+					for (uint32_t step = 0; step < 16; ++step)
+					{
+						const double excess = fit(tension) - total;
+						double slope = 0.0;
+						for (size_t segment = first; segment <= last; ++segment)
+						{
+							const double strain = 1.0 + weights[segment - first] * tension / stiffness;
+							slope -= lengths[segment] * weights[segment - first] / stiffness / (strain * strain);
+						}
+						if (!(excess > 1.0e-12 * total) || !(slope < 0.0))
+							break;
+						tension -= excess / slope;
+					}
+				}
+				for (size_t segment = first; segment <= last; ++segment)
+				{
+					const double share = slack > total ? lengths[segment] / (1.0 + weights[segment - first] * tension / stiffness)
+													   : (slack > 0.0 ? lengths[segment] * total / slack : total / static_cast<double>(last - first + 1));
+					materials[segment] = std::max(static_cast<float>(share), 1.0e-4f);
+				}
+			}
+			first = last + 1;
+		}
+
+		for (size_t run = 0; run < record.Runs.size(); ++run)
+		{
+			Detail::PhysicsRopeRun& wrap = record.Runs[run];
+			const float hold = DetMath::Exp(wrap.Mu * wrap.Theta);
+			const float lower = std::min(tensions[run], tensions[run + 1]);
+			const float higher = std::max(tensions[run], tensions[run + 1]);
+			if (!wrap.Slips)
+			{
+				if (higher > 0.0f && higher > hold * lower)
+				{
+					wrap.Slips = true;
+					wrap.Direction = tensions[run + 1] > tensions[run] ? 1 : -1;
+					wrap.Slid = 0.0f;
+				}
+				continue;
+			}
+			if (wrap.Mu * wrap.Theta <= 1.0e-6f)
+				continue; // a frictionless run always slides
+			// The material that crossed the run toward the end this step: what the segments after it gained. A slide sticks when it
+			// went backwards, or when it moved under 0.1 mm and no further than the step before (a slide coming to rest; one
+			// starting from rest moves further each step, however little it moves in its first).
+			float crossed = 0.0f;
+			for (size_t segment = run + 1; segment < segments; ++segment)
+				crossed += materials[segment] - before[segment];
+			const float moved = std::abs(crossed);
+			if (crossed * static_cast<float>(wrap.Direction) < 0.0f || (moved < 1.0e-4f && moved <= wrap.Slid))
+			{
+				wrap.Slips = false;
+				wrap.Slid = 0.0f;
+			}
+			else
+				wrap.Slid = moved;
+		}
+		record.Materials = materials;
+	}
+
+	// After the cable's step: the wraps it makes for the next step's load path (decision 3D). A point lies on a body when its
+	// nearest contact after the step is within half a radius (two radii for a point of a run of that body the step before); it
+	// bends when its incoming and outgoing directions part by more than 1 degree (0.5 to stay bent) and the bend presses into
+	// that contact's normal. A run spans the points near one body (each with a contact of it: a cable lifting off a face
+	// between two corners stays one run) from a bent point on it to the last; a run on the start's body before any other folds
+	// into the start (the path starts at its exit), one on the end's body into the end (the path ends at its entry). Then the
+	// unwrap rule: the load path runs straight from each run to the next, so a run's ends are trimmed while that path would not
+	// press into the body there by the bend's angle (a cable landing on a face, or lifting off a corner), and a run trimmed
+	// away goes. A run's theta is the path's turning over it into the body (each bend weighted by how squarely it presses into
+	// the surface, so a cable's kinks along a face cancel), its mu its points' largest friction.
+	void PhysicsWorld::State::DetectRopeWraps(Detail::PhysicsRopeRecord& record)
+	{
+		const Detail::RopeCable& cable = record.Cable;
+		const std::vector<glm::vec3>& points = cable.GetPoints();
+		const size_t count = points.size();
+		const glm::dvec3 anchor = cable.GetAnchor();
+		const std::vector<Detail::PhysicsRopeRun> previous = std::move(record.Runs);
+		record.Runs.clear();
+		record.StartFold = 0;
+		record.EndFold = static_cast<uint32_t>(count - 1);
+		record.EndFolded = false;
+		if (record.Constraint == nullptr || count < 3)
+			return;
+		const float radius = record.Settings.Radius;
+		const float spacing = cable.GetSpacing();
+
+		// Whether point `point` lay in a run of `body` the step before, by its material from the cable's end (which a winch's
+		// new point and a new spacing keep).
+		const auto wasIn = [&previous, &cable, spacing](size_t point, const JPH::BodyID& body)
+		{
+			const float at = cable.GetMaterialFromEnd(point);
+			return std::any_of(previous.begin(), previous.end(), [at, spacing, &body](const Detail::PhysicsRopeRun& run)
+			{
+				return run.Node < 0 && run.Body == body && at <= run.EntryFromEnd + spacing && at + spacing >= run.ExitFromEnd;
+			});
+		};
+
+		// Each point's nearest surface after the step: the smallest gap of its own contacts and its links'.
+		std::vector<int32_t> nearest(count, -1);
+		for (size_t index = 0; index < record.Contacts.size(); ++index)
+		{
+			const Detail::RopeBodyContact& contact = record.Contacts[index];
+			const auto consider = [&record, &nearest, &contact, index](size_t point)
+			{
+				if (nearest[point] < 0 || contact.Gap < record.Contacts[static_cast<size_t>(nearest[point])].Gap)
+					nearest[point] = static_cast<int32_t>(index);
+			};
+			if (contact.AtPoint)
+				consider(contact.Link + (contact.Along > 0.5f ? 1u : 0u));
+			else
+			{
+				consider(contact.Link);
+				consider(contact.Link + 1);
+			}
+		}
+		// Near: the body of a point's nearest contact; on: that contact within its tolerance.
+		std::vector<int32_t> near(count, -1);
+		std::vector<bool> on(count, false);
+		std::vector<bool> stays(count, false);
+		std::vector<glm::vec3> normals(count, glm::vec3(0.0f));
+		std::vector<float> frictions(count, 0.0f);
+		for (size_t point = 0; point < count; ++point)
+		{
+			if (nearest[point] < 0)
+				continue;
+			const Detail::RopeBodyContact& contact = record.Contacts[static_cast<size_t>(nearest[point])];
+			near[point] = static_cast<int32_t>(contact.Target);
+			stays[point] = wasIn(point, record.ContactBodies[contact.Target]);
+			on[point] = contact.Gap <= (stays[point] ? RopeWrapStayGap : RopeWrapEnterGap) * radius;
+			normals[point] = contact.Normal;
+			frictions[point] = contact.Friction;
+		}
+
+		const auto angleBetween = [](const glm::vec3& a, const glm::vec3& b)
+		{
+			return DetMath::ATan2(glm::length(glm::cross(a, b)), glm::dot(a, b));
+		};
+		// How far a bend from `in` to `out` (unit) turns into the surface of `normal`: its angle in full while its curvature lies
+		// within 45 degrees of pointing into the surface (an edge's or corner's normal lies anywhere in its cone, so a contact's
+		// normal there may be either face's), less as it turns sideways, negative as it turns away.
+		const auto turnInto = [&angleBetween](const glm::vec3& in, const glm::vec3& out, const glm::vec3& normal)
+		{
+			const glm::vec3 curvature = out - in;
+			const float length = glm::length(curvature);
+			if (length <= 1.0e-7f)
+				return 0.0f;
+			return angleBetween(in, out) * std::clamp(-std::numbers::sqrt2_v<float> * glm::dot(curvature / length, normal), -1.0f, 1.0f);
+		};
+		constexpr float Enter = 1.0f * JointDegreesToRadians;
+		constexpr float Stay = 0.5f * JointDegreesToRadians;
+		std::vector<float> bends(count, 0.0f);
+		std::vector<bool> bent(count, false);
+		for (size_t point = 1; point + 1 < count; ++point)
+		{
+			if (near[point] < 0)
+				continue;
+			const glm::vec3 in = points[point] - points[point - 1];
+			const glm::vec3 out = points[point + 1] - points[point];
+			const float inLength = glm::length(in);
+			const float outLength = glm::length(out);
+			if (inLength <= 1.0e-6f || outLength <= 1.0e-6f)
+				continue;
+			bends[point] = turnInto(in / inLength, out / outLength, normals[point]);
+			bent[point] = on[point] && bends[point] > (stays[point] ? Stay : Enter);
+		}
+
+		// The spans: the points near one body from a bent point to the last bent one, the start's and the end's folds marked.
+		enum class SpanKind : uint8_t
+		{
+			Run,
+			StartFold,
+			EndFold
+		};
+		struct Span
+		{
+			int32_t Target = -1;
+			size_t Entry = 0;
+			size_t Exit = 0;
+			SpanKind Kind = SpanKind::Run;
+			bool Dropped = false;
+		};
+		std::vector<Span> spans;
+		size_t point = 1;
+		while (point + 1 < count)
+		{
+			if (!bent[point])
+			{
+				++point;
+				continue;
+			}
+			const int32_t target = near[point];
+			size_t exit = point;
+			size_t next = point;
+			while (next + 1 < count && near[next] == target)
+			{
+				if (bent[next])
+					exit = next;
+				++next;
+			}
+			const JPH::BodyID body = record.ContactBodies[static_cast<size_t>(target)];
+			Span span{ .Target = target, .Entry = point, .Exit = exit };
+			// A fold is the cable lying along its end's body before it bends off it (a skid): one that only leaves the body from
+			// inside it (an attachment at its centre: the points before it have no contact there) is no fold.
+			if (body == record.Body && spans.empty())
+			{
+				span.Kind = SpanKind::StartFold;
+				span.Dropped = near[span.Entry - 1] != target;
+			}
+			else if (body == record.ConnectedBody)
+			{
+				span.Kind = SpanKind::EndFold;
+				span.Dropped = next >= count || near[span.Exit + 1] != target;
+			}
+			spans.push_back(span);
+			if (span.Kind == SpanKind::EndFold)
+				break;
+			point = next;
+		}
+
+		// The unwrap rule, repeated until nothing changes: the path from the node before a span (the last live span's exit, or
+		// the start) and to the node after it (the next live span's entry, or the end) must turn into the body at its entry and
+		// exit. A fold's path runs from the start's attachment to its exit (into the end's from its entry).
+		const auto at = [&anchor, &points](size_t index)
+		{
+			return anchor + glm::dvec3(points[index]);
+		};
+		const auto toward = [](const glm::dvec3& from, const glm::dvec3& to)
+		{
+			const glm::dvec3 delta = to - from;
+			const double length = std::sqrt(glm::dot(delta, delta));
+			return length > 1.0e-9 ? glm::vec3(delta / length) : glm::vec3(0.0f);
+		};
+		const auto neighbours = [&spans, &at, count](size_t index, glm::dvec3& before, glm::dvec3& after)
+		{
+			before = at(0);
+			for (size_t other = index; other-- > 0;)
+			{
+				if (!spans[other].Dropped)
+				{
+					before = at(spans[other].Exit);
+					break;
+				}
+			}
+			after = at(count - 1);
+			for (size_t other = index + 1; other < spans.size(); ++other)
+			{
+				if (!spans[other].Dropped)
+				{
+					after = at(spans[other].Entry);
+					break;
+				}
+			}
+		};
+		// The directions into and out of the span's entry (from `before`) and exit (to `after`).
+		const auto entryTurn = [&](const Span& span, const glm::dvec3& before, const glm::dvec3& after)
+		{
+			const glm::vec3 in = toward(before, at(span.Entry));
+			const glm::vec3 out = span.Entry == span.Exit || span.Kind == SpanKind::EndFold
+				? toward(at(span.Entry), span.Kind == SpanKind::EndFold ? at(count - 1) : after)
+				: toward(at(span.Entry), at(span.Entry + 1));
+			return turnInto(in, out, normals[span.Entry]);
+		};
+		const auto exitTurn = [&](const Span& span, const glm::dvec3& before, const glm::dvec3& after)
+		{
+			const glm::vec3 in = span.Entry == span.Exit || span.Kind == SpanKind::StartFold
+				? toward(span.Kind == SpanKind::StartFold ? at(0) : before, at(span.Exit))
+				: toward(at(span.Exit - 1), at(span.Exit));
+			const glm::vec3 out = toward(at(span.Exit), after);
+			return turnInto(in, out, normals[span.Exit]);
+		};
+		for (size_t pass = 0; pass <= spans.size(); ++pass)
+		{
+			bool changed = false;
+			for (size_t index = 0; index < spans.size(); ++index)
+			{
+				Span& span = spans[index];
+				if (span.Dropped)
+					continue;
+				glm::dvec3 before(0.0);
+				glm::dvec3 after(0.0);
+				neighbours(index, before, after);
+				while (!span.Dropped && span.Kind != SpanKind::StartFold && entryTurn(span, before, after) <= (stays[span.Entry] ? Stay : Enter))
+				{
+					changed = true;
+					if (span.Entry == span.Exit)
+						span.Dropped = true;
+					else
+						++span.Entry;
+				}
+				while (!span.Dropped && span.Kind != SpanKind::EndFold && exitTurn(span, before, after) <= (stays[span.Exit] ? Stay : Enter))
+				{
+					changed = true;
+					if (span.Entry == span.Exit)
+						span.Dropped = true;
+					else
+						--span.Exit;
+				}
+			}
+			if (!changed)
+				break;
+		}
+
+		const JPH::BodyLockInterfaceNoLock& locks = System->GetBodyLockInterfaceNoLock();
+		for (size_t index = 0; index < spans.size(); ++index)
+		{
+			const Span& span = spans[index];
+			if (span.Dropped)
+				continue;
+			if (span.Kind == SpanKind::StartFold)
+			{
+				record.StartFold = static_cast<uint32_t>(span.Exit);
+				continue;
+			}
+			if (span.Kind == SpanKind::EndFold)
+			{
+				record.EndFold = static_cast<uint32_t>(span.Entry);
+				record.EndFolded = true;
+				continue;
+			}
+			glm::dvec3 before(0.0);
+			glm::dvec3 after(0.0);
+			neighbours(index, before, after);
+			Detail::PhysicsRopeRun run;
+			run.Body = record.ContactBodies[static_cast<size_t>(span.Target)];
+			run.Entry = static_cast<uint32_t>(span.Entry);
+			run.Exit = static_cast<uint32_t>(span.Exit);
+			// The path's turning into the body over the run: into its entry, along the cable, out of its exit.
+			if (span.Entry == span.Exit)
+				run.Theta = entryTurn(span, before, after);
+			else
+			{
+				run.Theta = entryTurn(span, before, after) + exitTurn(span, before, after);
+				for (size_t inner = span.Entry + 1; inner < span.Exit; ++inner)
+					run.Theta += bends[inner];
+			}
+			run.Theta = std::max(run.Theta, 0.0f);
+			for (size_t inner = span.Entry; inner <= span.Exit; ++inner)
+				run.Mu = std::max(run.Mu, frictions[inner]);
+			// Its arc is the cable's material between its entry and exit: the cable's own polyline cuts the corners it bends round
+			// and moves with its every small motion, while its material is the length it lays round the body.
+			run.EntryFromEnd = cable.GetMaterialFromEnd(span.Entry);
+			run.ExitFromEnd = cable.GetMaterialFromEnd(span.Exit);
+			run.Arc = run.EntryFromEnd - run.ExitFromEnd;
+			const JPH::Body* body = locks.TryGetBody(run.Body);
+			if (body != nullptr)
+			{
+				run.Owner = body->GetUserData();
+				run.LocalEntry = Utils::ToRopeBodyPoint(*body, at(span.Entry));
+				run.LocalExit = Utils::ToRopeBodyPoint(*body, at(span.Exit));
+			}
+			// The state of the run it continues (the same body, overlapping along the material), else sticking (sliding when
+			// frictionless). Each end that still meets the cable at the same material keeps its place on the body, and a sticking
+			// run's ends hold within a point of where they were (where its bend lies between two points the first or last bent one
+			// may change from step to step): the load path never follows the cable's own small motion, whose length a stiff span
+			// would read as tension.
+			run.Slips = run.Mu * run.Theta <= 1.0e-6f;
+			for (const Detail::PhysicsRopeRun& old : previous)
+			{
+				if (old.Node < 0 && old.Body == run.Body && run.ExitFromEnd <= old.EntryFromEnd + 2.0f * spacing
+					&& old.ExitFromEnd <= run.EntryFromEnd + 2.0f * spacing)
+				{
+					run.Slips = old.Slips || run.Slips;
+					run.Direction = old.Direction;
+					run.Slid = old.Slid;
+					run.Continues = true;
+					const float keep = old.Slips ? 0.0f : 1.01f * spacing;
+					const auto pointAt = [&cable, count](float fromEnd)
+					{
+						return static_cast<uint32_t>(count - 1) - static_cast<uint32_t>(std::floor(fromEnd / cable.GetSpacing() + 0.5f));
+					};
+					if (std::abs(old.EntryFromEnd - run.EntryFromEnd) <= keep && old.EntryFromEnd < cable.GetMaterialFromEnd(0))
+					{
+						run.EntryFromEnd = old.EntryFromEnd;
+						run.Entry = pointAt(old.EntryFromEnd);
+						run.LocalEntry = old.LocalEntry;
+					}
+					if (std::abs(old.ExitFromEnd - run.ExitFromEnd) <= keep)
+					{
+						run.ExitFromEnd = old.ExitFromEnd;
+						run.Exit = pointAt(old.ExitFromEnd);
+						run.LocalExit = old.LocalExit;
+					}
+					run.Arc = run.EntryFromEnd - run.ExitFromEnd;
+					break;
+				}
+			}
+			record.Runs.push_back(run);
+		}
+	}
+
+	void PhysicsWorld::State::BuildRopeNodes(std::span<Detail::PhysicsRopeRecord* const> ropes)
+	{
+		const std::vector<Detail::PhysicsRopeNode> previous = std::move(RopeNodes);
+		RopeNodes.clear();
+		const auto isPair = [](const Detail::PhysicsRopeNode& node, RopeHandle a, RopeHandle b)
+		{
+			return (node.Hanging == a && node.Supporter == b) || (node.Hanging == b && node.Supporter == a);
+		};
+		const auto angleBetween = [](const glm::vec3& a, const glm::vec3& b)
+		{
+			return DetMath::ATan2(glm::length(glm::cross(a, b)), glm::dot(a, b));
+		};
+		// Where `hanging`'s cable bends over `supporter`'s, pressing toward it by more than `threshold`, at one of its touches:
+		// the inner point of the touching link that bends more.
+		struct Bend
+		{
+			uint32_t Point = 0;
+			float Angle = 0.0f;
+			glm::vec3 Normal = glm::vec3(0.0f);
+		};
+		const auto findBend = [&angleBetween](const Detail::PhysicsRopeRecord& hanging, RopeHandle supporter, float threshold) -> std::optional<Bend>
+		{
+			const std::vector<glm::vec3>& points = hanging.Cable.GetPoints();
+			const auto bendAt = [&points, &angleBetween](uint32_t index)
+			{
+				if (index == 0 || index + 1 >= points.size())
+					return -1.0f;
+				return angleBetween(points[index] - points[index - 1], points[index + 1] - points[index]);
+			};
+			for (const Detail::PhysicsRopeTouch& touch : hanging.RopeTouches)
+			{
+				if (touch.Other != supporter)
+					continue;
+				const uint32_t point = bendAt(touch.Link) >= bendAt(touch.Link + 1) ? touch.Link : touch.Link + 1;
+				if (point == 0 || point + 1 >= points.size())
+					continue;
+				const glm::vec3 in = points[point] - points[point - 1];
+				const glm::vec3 out = points[point + 1] - points[point];
+				const float inLength = glm::length(in);
+				const float outLength = glm::length(out);
+				if (inLength <= 1.0e-6f || outLength <= 1.0e-6f)
+					continue;
+				const float angle = angleBetween(in, out);
+				if (angle > threshold && glm::dot(out / outLength - in / inLength, touch.Normal) < 0.0f)
+					return Bend{ .Point = point, .Angle = angle, .Normal = touch.Normal };
+			}
+			return std::nullopt;
+		};
+
+		// One node per pair of ropes whose cables touch, each with a load path, taken in the solve order: the rope that hangs
+		// keeps its role while it bends 0.5 degrees, else the first of the two in the solve order to bend 1 degree hangs.
+		for (Detail::PhysicsRopeRecord* first : ropes)
+		{
+			if (first->Constraint == nullptr)
+				continue;
+			for (const Detail::PhysicsRopeTouch& touch : first->RopeTouches)
+			{
+				const auto other = Ropes.find(touch.Other.GetValue());
+				if (other == Ropes.end() || &other->second == first || other->second.Constraint == nullptr)
+					continue;
+				const RopeHandle a = first->Handle;
+				const RopeHandle b = other->second.Handle;
+				if (std::any_of(RopeNodes.begin(), RopeNodes.end(), [&isPair, a, b](const Detail::PhysicsRopeNode& node)
+				{
+					return isPair(node, a, b);
+				}))
+					continue;
+				const auto last = std::find_if(previous.begin(), previous.end(), [&isPair, a, b](const Detail::PhysicsRopeNode& node)
+				{
+					return isPair(node, a, b);
+				});
+				Detail::PhysicsRopeRecord& partner = other->second;
+				std::array<std::pair<Detail::PhysicsRopeRecord*, Detail::PhysicsRopeRecord*>, 2> roles{ std::pair(first, &partner), std::pair(&partner, first) };
+				if (last != previous.end() && last->Hanging == b)
+					std::swap(roles[0], roles[1]);
+				for (size_t role = 0; role < roles.size(); ++role)
+				{
+					Detail::PhysicsRopeRecord& hanging = *roles[role].first;
+					Detail::PhysicsRopeRecord& supporter = *roles[role].second;
+					const bool keeps = last != previous.end() && last->Hanging == hanging.Handle;
+					const std::optional<Bend> bend = findBend(hanging, supporter.Handle, (keeps ? 0.5f : 1.0f) * JointDegreesToRadians);
+					if (!bend.has_value())
+						continue;
+					// The supporter's point under it: the nearest of its inner points.
+					const Detail::RopeCable& below = supporter.Cable;
+					const glm::vec3 here = glm::vec3(hanging.Cable.GetAnchor() + glm::dvec3(hanging.Cable.GetPoints()[bend->Point]) - below.GetAnchor());
+					uint32_t nearest = 1;
+					float best = std::numeric_limits<float>::max();
+					for (uint32_t candidate = 1; candidate + 1 < below.GetPoints().size(); ++candidate)
+					{
+						const float distance = glm::length(below.GetPoints()[candidate] - here);
+						if (distance < best)
+						{
+							best = distance;
+							nearest = candidate;
+						}
+					}
+					const std::vector<glm::vec3>& support = below.GetPoints();
+					Detail::PhysicsRopeNode node;
+					node.Hanging = hanging.Handle;
+					node.Supporter = supporter.Handle;
+					node.HangingPoint = bend->Point;
+					node.SupporterPoint = nearest;
+					node.HangingTheta = bend->Angle;
+					node.SupporterTheta = angleBetween(support[nearest] - support[nearest - 1], support[nearest + 1] - support[nearest]);
+					node.Mu = std::sqrt(hanging.Settings.Friction * supporter.Settings.Friction);
+					node.Continues = last != previous.end();
+					if (last != previous.end())
+					{
+						// Placed from where it was last step (relative to that step's supporter's anchor), its sides' states kept.
+						const Detail::PhysicsRopeRecord& lastSupporter = last->Supporter == first->Handle ? *first : partner;
+						node.Position = glm::vec3(lastSupporter.Cable.GetAnchor() + glm::dvec3(last->Position) - below.GetAnchor());
+						const bool same = last->Hanging == hanging.Handle;
+						node.HangingSlips = same ? last->HangingSlips : last->SupporterSlips;
+						node.HangingDirection = same ? last->HangingDirection : last->SupporterDirection;
+						node.HangingSlid = same ? last->HangingSlid : last->SupporterSlid;
+						node.SupporterSlid = same ? last->SupporterSlid : last->HangingSlid;
+						node.SupporterSlips = same ? last->SupporterSlips : last->HangingSlips;
+						node.SupporterDirection = same ? last->SupporterDirection : last->HangingDirection;
+					}
+					else
+					{
+						// Placed from between the two cables.
+						node.Position = here - bend->Normal * (0.5f * (hanging.Settings.Radius + supporter.Settings.Radius));
+						node.HangingSlips = node.Mu * node.HangingTheta <= 1.0e-6f;
+						node.SupporterSlips = node.Mu * node.SupporterTheta <= 1.0e-6f;
+					}
+					RopeNodes.push_back(node);
+					break;
+				}
+			}
+		}
+
+		// Each node is a run on both of its ropes, in the order of their cable points.
+		for (size_t index = 0; index < RopeNodes.size(); ++index)
+		{
+			const Detail::PhysicsRopeNode& node = RopeNodes[index];
+			for (const bool hangingSide : { true, false })
+			{
+				const auto found = Ropes.find((hangingSide ? node.Hanging : node.Supporter).GetValue());
+				if (found == Ropes.end())
+					continue;
+				Detail::PhysicsRopeRecord& rope = found->second;
+				Detail::PhysicsRopeRun run;
+				run.Node = static_cast<int32_t>(index);
+				run.Entry = hangingSide ? node.HangingPoint : node.SupporterPoint;
+				run.Exit = run.Entry;
+				run.Theta = hangingSide ? node.HangingTheta : node.SupporterTheta;
+				run.Mu = node.Mu;
+				run.Slips = hangingSide ? node.HangingSlips : node.SupporterSlips;
+				run.Direction = hangingSide ? node.HangingDirection : node.SupporterDirection;
+				run.Slid = hangingSide ? node.HangingSlid : node.SupporterSlid;
+				run.EntryFromEnd = rope.Cable.GetMaterialFromEnd(run.Entry);
+				run.ExitFromEnd = run.EntryFromEnd;
+				run.Continues = node.Continues;
+				// Inside the folds only, after the runs before it along the cable.
+				if (run.Entry <= rope.StartFold || (rope.EndFolded && run.Entry >= rope.EndFold))
+					continue;
+				const auto at = std::find_if(rope.Runs.begin(), rope.Runs.end(), [&run](const Detail::PhysicsRopeRun& other)
+				{
+					return other.Entry > run.Entry;
+				});
+				rope.Runs.insert(at, run);
+			}
+		}
+	}
+
+	// After the capstan's update, the node runs' stick and slip state back on their nodes (DetectRopeWraps rebuilds the runs).
+	void PhysicsWorld::State::KeepRopeNodeStates(const Detail::PhysicsRopeRecord& record)
+	{
+		for (const Detail::PhysicsRopeRun& run : record.Runs)
+		{
+			if (run.Node < 0 || static_cast<size_t>(run.Node) >= RopeNodes.size())
+				continue;
+			Detail::PhysicsRopeNode& node = RopeNodes[static_cast<size_t>(run.Node)];
+			if (node.Hanging == record.Handle)
+			{
+				node.HangingSlips = run.Slips;
+				node.HangingDirection = run.Direction;
+				node.HangingSlid = run.Slid;
+			}
+			else if (node.Supporter == record.Handle)
+			{
+				node.SupporterSlips = run.Slips;
+				node.SupporterDirection = run.Direction;
+				node.SupporterSlid = run.Slid;
+			}
+		}
+	}
+
+	// Before Jolt's update: each rope wrap's node at the minimum of its two ropes' stretch energy (Detail::PlaceRopeNode), then
+	// both load paths' node runs moved to it.
+	void PhysicsWorld::State::PlaceRopeNodes()
+	{
+		for (size_t index = 0; index < RopeNodes.size(); ++index)
+		{
+			Detail::PhysicsRopeNode& node = RopeNodes[index];
+			const auto supporter = Ropes.find(node.Supporter.GetValue());
+			const auto hanging = Ropes.find(node.Hanging.GetValue());
+			if (supporter == Ropes.end() || hanging == Ropes.end())
+				continue;
+			const glm::dvec3 anchor = supporter->second.Cable.GetAnchor();
+			std::vector<Detail::RopeNodeSide> sides;
+			std::vector<std::pair<Detail::PhysicsRopeRecord*, size_t>> placed;
+			for (Detail::PhysicsRopeRecord* rope : { &hanging->second, &supporter->second })
+			{
+				if (rope->Constraint == nullptr)
+					continue;
+				const std::span<const Detail::RopePathRun> runs = rope->Constraint->GetRuns();
+				size_t run = runs.size();
+				for (size_t candidate = 0; candidate < rope->Runs.size() && candidate < runs.size(); ++candidate)
+				{
+					if (rope->Runs[candidate].Node == static_cast<int32_t>(index))
+						run = candidate;
+				}
+				if (run == runs.size())
+					continue;
+				placed.emplace_back(rope, run);
+				std::vector<glm::dvec3> nodes;
+				rope->Constraint->GetNodes(nodes);
+				const std::span<const float> materials = rope->Constraint->GetMaterials();
+				std::vector<float> lengths;
+				rope->Constraint->ComputeSegmentLengths(lengths);
+				if (lengths.size() != materials.size())
+					continue;
+				// Segment `run` ends at the node and segment run + 1 starts at it (the arc of the run after it its own).
+				const glm::dvec3 before = nodes[2 * run];
+				const glm::dvec3 after = nodes[2 * run + 3];
+				const double afterArc = run + 1 < runs.size() ? runs[run + 1].Arc : 0.0;
+				size_t first = run;
+				while (first > 0 && runs[first - 1].Slips)
+					--first;
+				size_t last = run + 1;
+				while (last + 1 < materials.size() && runs[last].Slips)
+					++last;
+				if (runs[run].Slips)
+				{
+					Detail::RopeNodeSide side;
+					side.Stiffness = rope->Settings.Stiffness;
+					side.Before = before;
+					side.After = after;
+					side.Fixed = afterArc;
+					for (size_t segment = first; segment <= last; ++segment)
+					{
+						side.Material += materials[segment];
+						if (segment != run && segment != run + 1)
+							side.Fixed += lengths[segment];
+					}
+					sides.push_back(side);
+					continue;
+				}
+				// A sticking node splits the path: each side's span on its own.
+				for (const bool front : { true, false })
+				{
+					Detail::RopeNodeSide side;
+					side.Stiffness = rope->Settings.Stiffness;
+					side.Before = front ? before : after;
+					side.Single = true;
+					side.Fixed = front ? 0.0 : afterArc;
+					const size_t from = front ? first : run + 1;
+					const size_t to = front ? run : last;
+					const size_t adjacent = front ? run : run + 1;
+					for (size_t segment = from; segment <= to; ++segment)
+					{
+						side.Material += materials[segment];
+						if (segment != adjacent)
+							side.Fixed += lengths[segment];
+					}
+					sides.push_back(side);
+				}
+			}
+			const glm::dvec3 position = Detail::PlaceRopeNode(anchor + glm::dvec3(node.Position), sides);
+			node.Position = glm::vec3(position - anchor);
+			for (const auto& [rope, run] : placed)
+				rope->Constraint->SetRunPoint(run, position);
+		}
+	}
+
+	// The load path for the next step from the wraps: the folded ends, the runs with their capstan factors, and each segment's
+	// material. Its breaks (its start, each run's exit, its end) lie on the cable's material; while the layout holds (the same
+	// folds, each run continuing one of the step before) each segment keeps its material, moved by how far its breaks moved
+	// along the cable (a run's edge passing to the next point, a winch's change at the start); a new layout takes the cable's
+	// material between its breaks.
+	void PhysicsWorld::State::ApplyRopePath(Detail::PhysicsRopeRecord& record)
+	{
+		if (record.Constraint == nullptr)
+			return;
+		const Detail::RopeCable& cable = record.Cable;
+		const std::vector<glm::vec3>& points = cable.GetPoints();
+		const glm::dvec3 anchor = cable.GetAnchor();
+		const JPH::BodyLockInterfaceNoLock& locks = System->GetBodyLockInterfaceNoLock();
+
+		JPH::Body* startBody = Utils::FindRopeBody(*System, record.Body);
+		JPH::Body* endBody = record.ConnectedBody.IsInvalid() ? &JPH::Body::sFixedToWorld : Utils::FindRopeBody(*System, record.ConnectedBody);
+		if (startBody == nullptr || endBody == nullptr)
+			return;
+		const bool startFolded = record.StartFold > 0;
+		const bool endFolded = record.EndFolded && endBody != &JPH::Body::sFixedToWorld;
+		// A fold's point on its body (centre-of-mass space): kept while the fold leaves the cable at the same material, as a
+		// run's is.
+		const auto foldPoint = [&cable, &anchor, &points](const JPH::Body& body, uint32_t index, float& fromEnd, glm::vec3& local)
+		{
+			const float at = cable.GetMaterialFromEnd(index);
+			if (at != fromEnd)
+			{
+				fromEnd = at;
+				local = Utils::ToRopeBodyPoint(body, anchor + glm::dvec3(points[index]));
+			}
+		};
+		if (startFolded)
+			foldPoint(*startBody, record.StartFold, record.StartFoldFromEnd, record.StartFoldPoint);
+		else
+			record.StartFoldFromEnd = -1.0f;
+		if (endFolded)
+			foldPoint(*endBody, record.EndFold, record.EndFoldFromEnd, record.EndFoldPoint);
+		else
+			record.EndFoldFromEnd = -1.0f;
+		const Detail::RopePathPoint start = startFolded ? Detail::RopePathPoint{ .Body = startBody, .LocalPoint = Detail::ToJolt(record.StartFoldPoint) }
+														: Utils::MakePathPoint(*startBody, record.Anchor);
+		const Detail::RopePathPoint end = endFolded ? Detail::RopePathPoint{ .Body = endBody, .LocalPoint = Detail::ToJolt(record.EndFoldPoint) }
+													: Utils::MakePathPoint(*endBody, record.ConnectedAnchor);
+
+		// A run whose body went (or whose node did) leaves the path.
+		std::erase_if(record.Runs, [this, &locks](const Detail::PhysicsRopeRun& run)
+		{
+			if (run.Node >= 0)
+				return static_cast<size_t>(run.Node) >= RopeNodes.size();
+			return locks.TryGetBody(run.Body) == nullptr;
+		});
+		std::vector<Detail::RopePathRun> runs;
+		runs.reserve(record.Runs.size());
+		for (const Detail::PhysicsRopeRun& run : record.Runs)
+		{
+			const float capstan = run.Direction == 0 ? 1.0f : DetMath::Exp(static_cast<float>(run.Direction) * run.Mu * run.Theta);
+			if (run.Node >= 0)
+			{
+				// A rope wrap's node: a point of the fixed body where its supporter's anchor and its place put it.
+				const Detail::PhysicsRopeNode& node = RopeNodes[static_cast<size_t>(run.Node)];
+				const auto supporter = Ropes.find(node.Supporter.GetValue());
+				const glm::dvec3 place = (supporter != Ropes.end() ? supporter->second.Cable.GetAnchor() : glm::dvec3(0.0)) + glm::dvec3(node.Position);
+				const Detail::RopePathPoint point = Detail::MakeFixedRopePathPoint(place);
+				runs.push_back(Detail::RopePathRun{ .Entry = point, .Exit = point, .Arc = 0.0f, .Slips = run.Slips, .Capstan = capstan });
+				continue;
+			}
+			JPH::Body* body = locks.TryGetBody(run.Body);
+			runs.push_back(Detail::RopePathRun{ .Entry = Detail::RopePathPoint{ .Body = body, .LocalPoint = Detail::ToJolt(run.LocalEntry) },
+				.Exit = Detail::RopePathPoint{ .Body = body, .LocalPoint = Detail::ToJolt(run.LocalExit) },
+				.Arc = run.Arc,
+				.Slips = run.Slips,
+				.Capstan = capstan });
+		}
+
+		// The breaks along the material, from the cable's end.
+		std::vector<float> breaks;
+		breaks.reserve(record.Runs.size() + 2);
+		breaks.push_back(cable.GetMaterialFromEnd(record.StartFold));
+		for (const Detail::PhysicsRopeRun& run : record.Runs)
+			breaks.push_back(run.ExitFromEnd);
+		breaks.push_back(endFolded ? cable.GetMaterialFromEnd(record.EndFold) : 0.0f);
+		const bool sameLayout = record.Materials.size() == runs.size() + 1 && record.BreakFromEnd.size() == breaks.size()
+			&& record.PathStartFolded == startFolded && record.PathEndFolded == endFolded
+			&& std::all_of(record.Runs.begin(), record.Runs.end(), [](const Detail::PhysicsRopeRun& run)
+		{
+			return run.Continues;
+		});
+		std::vector<float> materials(runs.size() + 1, 0.0f);
+		for (size_t segment = 0; segment < materials.size(); ++segment)
+		{
+			const float material = sameLayout ? record.Materials[segment] + (breaks[segment] - record.BreakFromEnd[segment])
+					- (breaks[segment + 1] - record.BreakFromEnd[segment + 1])
+											  : breaks[segment] - breaks[segment + 1];
+			materials[segment] = std::max(material, 1.0e-4f);
+		}
+		record.Materials = materials;
+		record.BreakFromEnd = std::move(breaks);
+		record.PathStartFolded = startFolded;
+		record.PathEndFolded = endFolded;
+		record.Constraint->SetPath(start, end, runs, materials);
+	}
+
+	void PhysicsWorld::State::ClearRopePath(Detail::PhysicsRopeRecord& record)
+	{
+		Utils::ResetRopeLayout(record);
+		if (record.Constraint == nullptr)
+			return;
+		JPH::Body* start = Utils::FindRopeBody(*System, record.Body);
+		JPH::Body* end = record.ConnectedBody.IsInvalid() ? &JPH::Body::sFixedToWorld : Utils::FindRopeBody(*System, record.ConnectedBody);
+		if (start == nullptr || end == nullptr)
+			return;
+		const float material = record.Settings.Length;
+		record.Constraint->SetPath(Utils::MakePathPoint(*start, record.Anchor), Utils::MakePathPoint(*end, record.ConnectedAnchor), {},
+			std::span<const float>(&material, 1));
+	}
+
+	// A new Length (the winch's, a setting's): the change is the start's segment's, unless the start is folded (the folded cable
+	// takes it), and the cable's material follows.
+	void PhysicsWorld::State::ChangeRopeLength(Detail::PhysicsRopeRecord& record, const PhysicsRopeSettings& settings, float delta)
+	{
+		if (delta != 0.0f && record.StartFold == 0)
+		{
+			if (record.Constraint != nullptr)
+				record.Constraint->AddLength(delta);
+			if (!record.Materials.empty())
+				record.Materials.front() = std::max(record.Materials.front() + delta, 1.0e-4f);
+			if (!record.BreakFromEnd.empty())
+				record.BreakFromEnd.front() += delta;
+		}
+		record.Cable.UpdateMaterial(settings);
 	}
 
 	Result<RopeHandle> PhysicsWorld::CreateRope(const PhysicsRopeDescription& description)
@@ -497,8 +1908,19 @@ namespace Engine {
 		record.Cable.Form(startPoint, attached ? &endPoint : nullptr, record.Settings, Detail::ToGlm(state.System->GetGravity()), description.Points);
 		state.AddRopeConstraint(record);
 		Utils::WakeRopeBody(*state.System, record.Body);
+		// A cable laid over bodies wraps them from its first step: its wraps found where it lies now.
+		record.StartFrom = startPoint;
+		record.EndFrom = attached ? endPoint : record.Cable.GetWorldPoint(record.Cable.GetPoints().size() - 1);
+		if (record.Constraint != nullptr)
+		{
+			state.GatherRopeContacts(record, 0.0f, startPoint, &endPoint);
+			record.Cable.MeasureContacts(record.Contacts, 0.0f);
+			state.DetectRopeWraps(record);
+			state.ApplyRopePath(record);
+		}
 
 		const RopeHandle handle(state.NextRope++);
+		record.Handle = handle;
 		state.Ropes.emplace(handle.GetValue(), std::move(record));
 		return handle;
 	}
@@ -530,15 +1952,22 @@ namespace Engine {
 		record.Settings = settings;
 		const bool rebuild = previous.CollideConnected != settings.CollideConnected || previous.VelocitySteps != settings.VelocitySteps
 			|| previous.PositionSteps != settings.PositionSteps;
+		const bool material = previous.Length != settings.Length || previous.SegmentLength != settings.SegmentLength;
 		if (rebuild && record.Constraint != nullptr)
 		{
+			// Made again at the new Length, straight until its next wraps.
 			state.RemoveRopeConstraint(record);
 			state.AddRopeConstraint(record);
+			if (material)
+				record.Cable.UpdateMaterial(settings);
 		}
-		else if (record.Constraint != nullptr)
-			record.Constraint->SetMaterial(settings.Length, settings.Stiffness, settings.Damping);
-		if (previous.Length != settings.Length || previous.SegmentLength != settings.SegmentLength)
-			record.Cable.UpdateMaterial(settings);
+		else
+		{
+			if (record.Constraint != nullptr)
+				record.Constraint->SetMaterial(settings.Stiffness, settings.Damping);
+			if (material)
+				state.ChangeRopeLength(record, settings, settings.Length - previous.Length);
+		}
 		state.WakeRope(record);
 		return {};
 	}
@@ -679,10 +2108,9 @@ namespace Engine {
 		}
 		if (length != settings.Length)
 		{
+			const float delta = length - settings.Length;
 			settings.Length = length;
-			if (record.Constraint != nullptr)
-				record.Constraint->SetMaterial(settings.Length, settings.Stiffness, settings.Damping);
-			record.Cable.UpdateMaterial(settings);
+			state.ChangeRopeLength(record, settings, delta);
 			state.WakeRope(record);
 		}
 		return settings.Length;
@@ -706,7 +2134,7 @@ namespace Engine {
 		reading.Broke = record.Broke;
 		reading.BreakTension = record.Broke ? record.BreakTension : 0.0f;
 		reading.Sleeping = record.Sleeping;
-		reading.Wraps = record.Constraint != nullptr ? static_cast<uint32_t>(record.Constraint->GetRuns().size()) : 0;
+		reading.Wraps = record.Constraint != nullptr ? static_cast<uint32_t>(record.Runs.size()) + (record.StartFold > 0 ? 1u : 0u) + (record.EndFolded ? 1u : 0u) : 0u;
 
 		const float inverseDelta = record.StepDelta > 0.0f ? 1.0f / record.StepDelta : 0.0f;
 		const auto readEnd = [&state, &cable](const JPH::BodyID& id, const glm::vec3& anchor, bool isStart, PhysicsRopeEndState& end)
@@ -727,9 +2155,74 @@ namespace Engine {
 			reading.End.Position = record.ConnectedAnchor;
 		else
 			readEnd(record.Attached ? record.ConnectedBody : JPH::BodyID(), record.ConnectedAnchor, false, reading.End);
-		const float pull = record.Constraint != nullptr ? record.PathTension : 0.0f;
-		reading.Start.Force = pull * record.StartDirection + record.StartImpulse * inverseDelta;
-		reading.End.Force = pull * record.EndDirection + record.EndImpulse * inverseDelta;
+		// The load path's pull on each end: its first segment's tension at the start, its last's at the end (they part across a
+		// wrap with friction).
+		const float startPull = record.Constraint != nullptr ? record.PathTension : 0.0f;
+		const float endPull = record.Constraint != nullptr ? record.EndTension : 0.0f;
+		reading.Start.Force = startPull * record.StartDirection + record.StartImpulse * inverseDelta;
+		reading.End.Force = endPull * record.EndDirection + record.EndImpulse * inverseDelta;
+		// Where the cable touches bodies and ropes, by distance along it from the start, each marked when the load path wraps
+		// there (a run, a node or a fold).
+		const glm::dvec3 anchor = cable.GetAnchor();
+		const std::vector<glm::vec3>& points = cable.GetPoints();
+		const auto distanceAt = [&cable, &points](uint32_t link, float along)
+		{
+			return cable.ComputeLengthTo(link) + along * glm::length(points[link + 1] - points[link]);
+		};
+		const auto wraps = [&record](uint32_t link)
+		{
+			if (record.Constraint == nullptr)
+				return false;
+			if (link < record.StartFold || (record.EndFolded && link + 1 > record.EndFold))
+				return true;
+			return std::any_of(record.Runs.begin(), record.Runs.end(), [link](const Detail::PhysicsRopeRun& run)
+			{
+				return link + 1 >= run.Entry && link <= run.Exit;
+			});
+		};
+		// Each point's own contacts and the links' at an edge between two points, pressed in the step or lying within half a
+		// radius of the surface after it.
+		for (size_t index = 0; index < record.Contacts.size(); ++index)
+		{
+			const Detail::RopeBodyContact& contact = record.Contacts[index];
+			if (contact.Link + 1 >= points.size() || (!contact.AtPoint && (contact.Along <= 0.0f || contact.Along >= 1.0f)))
+				continue;
+			if (!contact.Touching && contact.Gap > RopeWrapEnterGap * record.Settings.Radius)
+				continue;
+			reading.Contacts.push_back(PhysicsRopeContact{ .Body = Detail::ToBodyHandle(record.ContactBodies[contact.Target]),
+				.Collider = record.ContactColliders[index],
+				.Point = glm::vec3(anchor + glm::dvec3(contact.Point)),
+				.Normal = contact.Normal,
+				.Distance = distanceAt(contact.Link, contact.Along),
+				.Wrap = wraps(contact.Link) });
+		}
+		// Where it touches other ropes: a rope wrap's at its node (where both load paths bend), any other at the cable's point.
+		for (const Detail::PhysicsRopeTouch& touch : record.RopeTouches)
+		{
+			if (touch.Link + 1 >= points.size())
+				continue;
+			glm::dvec3 point = anchor + glm::dvec3(points[touch.Link] + (points[touch.Link + 1] - points[touch.Link]) * touch.Along);
+			for (const Detail::PhysicsRopeRun& run : record.Runs)
+			{
+				if (run.Node < 0 || static_cast<size_t>(run.Node) >= state.RopeNodes.size() || touch.Link + 1 < run.Entry || touch.Link > run.Exit)
+					continue;
+				const Detail::PhysicsRopeNode& node = state.RopeNodes[static_cast<size_t>(run.Node)];
+				if (node.Hanging != touch.Other && node.Supporter != touch.Other)
+					continue;
+				const auto supporter = state.Ropes.find(node.Supporter.GetValue());
+				if (supporter != state.Ropes.end())
+					point = supporter->second.Cable.GetAnchor() + glm::dvec3(node.Position);
+			}
+			reading.Contacts.push_back(PhysicsRopeContact{ .Rope = touch.Other,
+				.Point = glm::vec3(point),
+				.Normal = touch.Normal,
+				.Distance = distanceAt(touch.Link, touch.Along),
+				.Wrap = wraps(touch.Link) });
+		}
+		std::stable_sort(reading.Contacts.begin(), reading.Contacts.end(), [](const PhysicsRopeContact& a, const PhysicsRopeContact& b)
+		{
+			return a.Distance < b.Distance;
+		});
 		return reading;
 	}
 
@@ -761,6 +2254,59 @@ namespace Engine {
 		Detail::AppendRopeHashValue(bytes, static_cast<uint8_t>(record.Attached ? 1 : 0));
 		Detail::AppendRopeHashValue(bytes, static_cast<uint8_t>(record.Sleeping ? 1 : 0));
 		Detail::AppendRopeHashValue(bytes, record.StillTicks);
+		// The load path's wraps: its folds, each run's body (its owner's UUID) or node, points, local points, arc, bend,
+		// friction and capstan state, each segment's material.
+		Detail::AppendRopeHashValue(bytes, record.StartFold);
+		Detail::AppendRopeHashValue(bytes, record.EndFold);
+		Detail::AppendRopeHashValue(bytes, static_cast<uint8_t>(record.EndFolded ? 1 : 0));
+		Detail::AppendRopeHashValue(bytes, static_cast<uint32_t>(record.Runs.size()));
+		for (const Detail::PhysicsRopeRun& run : record.Runs)
+		{
+			Detail::AppendRopeHashValue(bytes, run.Owner);
+			Detail::AppendRopeHashValue(bytes, std::bit_cast<uint32_t>(run.Node));
+			Detail::AppendRopeHashValue(bytes, run.Entry);
+			Detail::AppendRopeHashValue(bytes, run.Exit);
+			for (const glm::vec3& point : { run.LocalEntry, run.LocalExit })
+			{
+				Detail::AppendRopeHashValue(bytes, std::bit_cast<uint32_t>(point.x));
+				Detail::AppendRopeHashValue(bytes, std::bit_cast<uint32_t>(point.y));
+				Detail::AppendRopeHashValue(bytes, std::bit_cast<uint32_t>(point.z));
+			}
+			for (const float value : { run.Arc, run.Theta, run.Mu, run.EntryFromEnd, run.ExitFromEnd, run.Slid })
+				Detail::AppendRopeHashValue(bytes, std::bit_cast<uint32_t>(value));
+			Detail::AppendRopeHashValue(bytes, static_cast<uint8_t>(run.Slips ? 1 : 0));
+			Detail::AppendRopeHashValue(bytes, std::bit_cast<uint8_t>(run.Direction));
+		}
+		Detail::AppendRopeHashValue(bytes, static_cast<uint32_t>(record.Materials.size()));
+		for (const float material : record.Materials)
+			Detail::AppendRopeHashValue(bytes, std::bit_cast<uint32_t>(material));
+		// The layout the materials belong to: its breaks along the material and its folds.
+		Detail::AppendRopeHashValue(bytes, static_cast<uint32_t>(record.BreakFromEnd.size()));
+		for (const float value : record.BreakFromEnd)
+			Detail::AppendRopeHashValue(bytes, std::bit_cast<uint32_t>(value));
+		Detail::AppendRopeHashValue(bytes, static_cast<uint8_t>((record.PathStartFolded ? 1 : 0) | (record.PathEndFolded ? 2 : 0)));
+		for (const float value : { record.StartFoldFromEnd, record.StartFoldPoint.x, record.StartFoldPoint.y, record.StartFoldPoint.z, record.EndFoldFromEnd,
+				 record.EndFoldPoint.x, record.EndFoldPoint.y, record.EndFoldPoint.z })
+			Detail::AppendRopeHashValue(bytes, std::bit_cast<uint32_t>(value));
+		// The rope wraps it hangs on: each node's place, relative to its supporter's anchor.
+		for (const Detail::PhysicsRopeRun& run : record.Runs)
+		{
+			if (run.Node < 0 || static_cast<size_t>(run.Node) >= m_State->RopeNodes.size())
+				continue;
+			const glm::vec3 position = m_State->RopeNodes[static_cast<size_t>(run.Node)].Position;
+			Detail::AppendRopeHashValue(bytes, std::bit_cast<uint32_t>(position.x));
+			Detail::AppendRopeHashValue(bytes, std::bit_cast<uint32_t>(position.y));
+			Detail::AppendRopeHashValue(bytes, std::bit_cast<uint32_t>(position.z));
+		}
+		// What the cable gives its bodies at the next step's start: each body (its owner's UUID), impulse and arm.
+		Detail::AppendRopeHashValue(bytes, static_cast<uint32_t>(record.Pending.size()));
+		for (const Detail::PhysicsRopeImpulse& pending : record.Pending)
+		{
+			const JPH::Body* body = Utils::FindRopeBody(*m_State->System, pending.Body);
+			Detail::AppendRopeHashValue(bytes, body != nullptr ? body->GetUserData() : uint64_t{ 0 });
+			for (const float value : { pending.Impulse.x, pending.Impulse.y, pending.Impulse.z, pending.Arm.x, pending.Arm.y, pending.Arm.z })
+				Detail::AppendRopeHashValue(bytes, std::bit_cast<uint32_t>(value));
+		}
 		record.Cable.AppendState(bytes);
 	}
 

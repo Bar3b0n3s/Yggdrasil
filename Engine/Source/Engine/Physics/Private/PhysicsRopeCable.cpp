@@ -46,6 +46,42 @@ namespace Engine::Detail {
 			return 2.0 * a * DetMath::Sinh(horizontal / (2.0 * a));
 		}
 
+		// The point of the link from `a` to `b` nearest `point`, 0 to 1 along it (0 for a link of no length).
+		[[nodiscard]] float FindNearestAlong(const glm::vec3& a, const glm::vec3& b, const glm::vec3& point)
+		{
+			const glm::vec3 axis = b - a;
+			const float lengthSquared = glm::dot(axis, axis);
+			if (lengthSquared <= MinDirectionLength * MinDirectionLength)
+				return 0.0f;
+			return std::clamp(glm::dot(point - a, axis) / lengthSquared, 0.0f, 1.0f);
+		}
+
+		// The closest points of the segments p0-p1 and q0-q1, as fractions along each (0 to 1).
+		void FindClosestOnLinks(const glm::vec3& p0, const glm::vec3& p1, const glm::vec3& q0, const glm::vec3& q1, float& s, float& u)
+		{
+			const glm::vec3 d1 = p1 - p0;
+			const glm::vec3 d2 = q1 - q0;
+			const glm::vec3 r = p0 - q0;
+			const float a11 = glm::dot(d1, d1);
+			const float a22 = glm::dot(d2, d2);
+			const float a12 = glm::dot(d1, d2);
+			const float c1 = glm::dot(d1, r);
+			const float c2 = glm::dot(d2, r);
+			const float denominator = a11 * a22 - a12 * a12;
+			s = 0.0f;
+			u = 0.0f;
+			if (a11 > MinDirectionLength && a22 > MinDirectionLength)
+			{
+				s = denominator > 1.0e-12f * a11 * a22 ? std::clamp((a12 * c2 - a22 * c1) / denominator, 0.0f, 1.0f) : 0.0f;
+				u = std::clamp((a12 * s + c2) / a22, 0.0f, 1.0f);
+				s = std::clamp((a12 * u - c1) / a11, 0.0f, 1.0f);
+			}
+			else if (a11 > MinDirectionLength)
+				s = std::clamp(-c1 / a11, 0.0f, 1.0f);
+			else if (a22 > MinDirectionLength)
+				u = std::clamp(c2 / a22, 0.0f, 1.0f);
+		}
+
 		[[nodiscard]] glm::dvec3 GetDown(const glm::vec3& gravity)
 		{
 			const double length = std::sqrt(static_cast<double>(gravity.x) * gravity.x + static_cast<double>(gravity.y) * gravity.y
@@ -55,6 +91,45 @@ namespace Engine::Detail {
 			return glm::dvec3(gravity) / length;
 		}
 
+	}
+
+	glm::dvec3 PlaceRopeNode(const glm::dvec3& from, std::span<const RopeNodeSide> sides)
+	{
+		glm::dvec3 node = from;
+		for (uint32_t step = 0; step < MaxRopeNodeSteps; ++step)
+		{
+			glm::dvec3 gradient(0.0);
+			glm::dmat3 hessian(0.0);
+			for (const RopeNodeSide& side : sides)
+			{
+				const glm::dvec3 toBefore = node - side.Before;
+				const glm::dvec3 toAfter = node - side.After;
+				const double before = std::sqrt(glm::dot(toBefore, toBefore));
+				const double after = side.Single ? 0.0 : std::sqrt(glm::dot(toAfter, toAfter));
+				if (before < 1.0e-6 || (!side.Single && after < 1.0e-6) || side.Material <= 0.0)
+					continue;
+				const double stretch = before + after + side.Fixed - side.Material;
+				if (stretch <= 0.0)
+					continue;
+				const double stiffness = side.Stiffness / side.Material;
+				const glm::dvec3 unitBefore = toBefore / before;
+				const glm::dvec3 unitAfter = side.Single ? glm::dvec3(0.0) : toAfter / after;
+				const glm::dvec3 slope = unitBefore + unitAfter;
+				gradient += stiffness * stretch * slope;
+				hessian += stiffness * glm::outerProduct(slope, slope);
+				hessian += stiffness * stretch * ((glm::dmat3(1.0) - glm::outerProduct(unitBefore, unitBefore)) / before);
+				if (!side.Single)
+					hessian += stiffness * stretch * ((glm::dmat3(1.0) - glm::outerProduct(unitAfter, unitAfter)) / after);
+			}
+			const double determinant = glm::determinant(hessian);
+			if (!(std::abs(determinant) > 1.0e-30))
+				break;
+			const glm::dvec3 move = -(glm::inverse(hessian) * gradient);
+			node += move;
+			if (glm::dot(move, move) < 1.0e-12)
+				break;
+		}
+		return node;
 	}
 
 	glm::dvec3 GetRopeCableAnchorFor(const glm::dvec3& position)
@@ -149,23 +224,39 @@ namespace Engine::Detail {
 		m_Anchor = GetRopeCableAnchorFor(start);
 		m_Length = settings.Length;
 		m_SegmentLength = settings.SegmentLength;
+		m_Radius = settings.Radius;
+		m_Friction = settings.Friction;
 		m_Spacing = std::max(settings.SegmentLength, settings.Length / static_cast<float>(MaxRopePoints - 1));
 
 		std::vector<glm::dvec3> world;
+		// The material's arcs: the first link's share at the start, then a spacing each.
+		const uint32_t links = std::clamp(static_cast<uint32_t>(std::floor(static_cast<double>(m_Length) / m_Spacing + 0.5)), 1u, MaxRopePoints - 1);
+		m_FirstMaterial = m_Length - static_cast<float>(links - 1) * m_Spacing;
+		std::vector<double> arcs(links + 1, 0.0);
+		for (uint32_t point = 1; point <= links; ++point)
+			arcs[point] = static_cast<double>(m_FirstMaterial) + static_cast<double>(point - 1) * m_Spacing;
+		arcs.back() = m_Length;
+		world.resize(arcs.size());
 		if (points.size() >= 2)
 		{
-			world.assign(points.begin(), points.end());
-			m_FirstMaterial = m_Length - static_cast<float>(world.size() - 2) * m_Spacing;
+			// The given shape, sampled at the material's arcs scaled to its own length.
+			std::vector<double> along(points.size(), 0.0);
+			for (size_t point = 1; point < points.size(); ++point)
+				along[point] = along[point - 1] + glm::length(points[point] - points[point - 1]);
+			const double scale = m_Length > 0.0f ? along.back() / m_Length : 0.0;
+			size_t segment = 0;
+			for (size_t point = 0; point < arcs.size(); ++point)
+			{
+				const double at = arcs[point] * scale;
+				while (segment + 2 < points.size() && along[segment + 1] < at)
+					++segment;
+				const double span = along[segment + 1] - along[segment];
+				const double fraction = span > 0.0 ? std::clamp((at - along[segment]) / span, 0.0, 1.0) : 0.0;
+				world[point] = points[segment] + (points[segment + 1] - points[segment]) * fraction;
+			}
 		}
 		else
 		{
-			const uint32_t links = std::clamp(static_cast<uint32_t>(std::floor(static_cast<double>(m_Length) / m_Spacing + 0.5)), 1u, MaxRopePoints - 1);
-			m_FirstMaterial = m_Length - static_cast<float>(links - 1) * m_Spacing;
-			std::vector<double> arcs(links + 1, 0.0);
-			for (uint32_t point = 1; point <= links; ++point)
-				arcs[point] = static_cast<double>(m_FirstMaterial) + static_cast<double>(point - 1) * m_Spacing;
-			arcs.back() = m_Length;
-			world.resize(arcs.size());
 			const glm::dvec3 down = GetDown(gravity);
 			if (end != nullptr)
 				FormRopeCatenary(start, *end, m_Length, down, arcs, world);
@@ -299,251 +390,433 @@ namespace Engine::Detail {
 
 	float RopeCable::ComputeLength() const
 	{
+		return ComputeLengthTo(m_Points.size() - 1);
+	}
+
+	float RopeCable::ComputeLengthTo(size_t index) const
+	{
 		float length = 0.0f;
-		for (size_t point = 0; point + 1 < m_Points.size(); ++point)
+		for (size_t point = 0; point < index && point + 1 < m_Points.size(); ++point)
 			length += glm::length(m_Points[point + 1] - m_Points[point]);
 		return length;
 	}
 
-	RopeCableStepResult RopeCable::Step(const RopeCableStepInput& input, const PhysicsRopeSettings& settings)
+	float RopeCable::GetMaterialFromEnd(size_t index) const
+	{
+		const size_t last = m_Points.size() - 1;
+		if (index == 0)
+			return m_Length;
+		return static_cast<float>(last - std::min(index, last)) * m_Spacing;
+	}
+
+	void RopeCable::React(size_t pinned, size_t point, const glm::vec3& move)
+	{
+		glm::vec3& impulse = pinned == 0 ? m_StartImpulse : m_EndImpulse;
+		impulse -= m_Masses[point] * move / m_Substep;
+	}
+
+	void RopeCable::BeginStep(const RopeCableStepInput& input, const PhysicsRopeSettings& settings, std::span<RopeBodyContact> contacts)
 	{
 		const size_t count = m_Points.size();
-		ENGINE_CORE_ASSERT(count >= 2, "RopeCable::Step: a cable has two points or more");
-		RopeCableStepResult result;
+		ENGINE_CORE_ASSERT(count >= 2, "RopeCable::BeginStep: a cable has two points or more");
 		m_Previous = m_Points;
-		if (count < 2 || input.DeltaTime <= 0.0f)
-			return result;
+		m_Input = input;
+		m_Settings = settings;
+		m_Contacts = contacts;
+		m_Radius = settings.Radius;
+		m_Friction = settings.Friction;
+		m_StartImpulse = glm::vec3(0.0f);
+		m_EndImpulse = glm::vec3(0.0f);
+		m_DragImpulse = 0.0f;
+		m_DragMomentum = glm::vec3(0.0f);
+		m_Substep = input.DeltaTime / static_cast<float>(RopeSubsteps);
+		for (RopeBodyContact& contact : contacts)
+		{
+			contact.Impulse = glm::vec3(0.0f);
+			contact.Touching = false;
+			contact.Gap = 0.0f;
+		}
 
-		const float substep = input.DeltaTime / static_cast<float>(RopeSubsteps);
-		const bool startPinned = input.Start.Pinned;
-		const bool endPinned = input.End.Pinned;
 		const size_t last = count - 1;
-
 		// The cable's length along its pinned ends: the material at the load path's strain, never shorter than the path, so a
 		// taut cable lies along it (the attachments' reaches). Its links' rest lengths are that unstretched by the strain: a taut
 		// cable carries the load path's tension in its links, which holds it straight and lets it ring as a string does.
 		float rest = m_Length;
 		float strain = 0.0f;
-		if (startPinned && endPinned && input.PathLength > 0.0f)
+		if (input.Start.Pinned && input.End.Pinned && input.PathLength > 0.0f)
 		{
 			strain = std::max(input.Tension, 0.0f) / settings.Stiffness;
 			rest = std::max(m_Length * (1.0f + strain), input.PathLength);
 		}
 		const float scale = rest / m_Length;
 
-		std::vector<float> restLengths(last);
-		std::vector<float> linkLengths(last);
-		std::vector<float> masses(count, 0.0f);
-		std::vector<float> inverseMasses(count, 0.0f);
+		m_RestLengths.assign(last, 0.0f);
+		m_LinkLengths.assign(last, 0.0f);
+		m_Masses.assign(count, 0.0f);
+		m_InverseMasses.assign(count, 0.0f);
 		for (size_t link = 0; link < last; ++link)
 		{
 			const float material = link == 0 ? m_FirstMaterial : m_Spacing;
-			restLengths[link] = material * scale;
-			linkLengths[link] = restLengths[link] / (1.0f + strain);
+			m_RestLengths[link] = material * scale;
+			m_LinkLengths[link] = m_RestLengths[link] / (1.0f + strain);
 			const float half = 0.5f * material * settings.MassPerMetre;
-			masses[link] += half;
-			masses[link + 1] += half;
+			m_Masses[link] += half;
+			m_Masses[link + 1] += half;
 		}
 		for (size_t point = 0; point < count; ++point)
 		{
-			const bool pinned = (point == 0 && startPinned) || (point == last && endPinned);
-			inverseMasses[point] = pinned || masses[point] <= 0.0f ? 0.0f : 1.0f / masses[point];
+			const bool pinned = (point == 0 && input.Start.Pinned) || (point == last && input.End.Pinned);
+			m_InverseMasses[point] = pinned || m_Masses[point] <= 0.0f ? 0.0f : 1.0f / m_Masses[point];
 		}
-		// The long-range attachments' reaches: each point's rest distance along the cable from each end.
-		std::vector<float> fromStart(count, 0.0f);
+		// The long-range attachments' reaches: each point's rest distance along the cable from the start.
+		m_FromStart.assign(count, 0.0f);
 		for (size_t point = 1; point < count; ++point)
-			fromStart[point] = fromStart[point - 1] + restLengths[point - 1];
-		const float total = fromStart[last];
+			m_FromStart[point] = m_FromStart[point - 1] + m_RestLengths[point - 1];
 
-		const float dragFactor = settings.MassPerMetre > 0.0f ? RopeAirDensity * settings.DragCoefficient * settings.Radius / settings.MassPerMetre : 0.0f;
-		const float bendFactor = settings.BendStiffness > 0.0f
-			? 1.0f - DetMath::Pow(1.0f - std::min(settings.BendStiffness, 1.0f), 1.0f / static_cast<float>(RopeSubsteps))
-			: 0.0f;
-		const float inverseStep = 1.0f / substep;
 		// A taut cable rings as a string between its ends: its points' motion apart from the line between the ends' motions
 		// decays at Damping times the string's fundamental, pi sqrt(T / mu) / L (a rope's internal friction; air alone would
 		// leave a cable between two still ends ringing for minutes).
-		float ringDecay = 0.0f;
-		glm::vec3 startVelocity(0.0f);
-		glm::vec3 endVelocity(0.0f);
-		if (input.Taut && startPinned && endPinned && input.Tension > 0.0f && settings.Damping > 0.0f)
+		m_RingDecay = 0.0f;
+		if (input.Taut && input.Start.Pinned && input.End.Pinned && input.Tension > 0.0f && settings.Damping > 0.0f)
 		{
 			const float fundamental = std::numbers::pi_v<float> * std::sqrt(input.Tension / settings.MassPerMetre) / rest;
-			ringDecay = 1.0f - DetMath::Exp(-settings.Damping * fundamental * substep);
-			startVelocity = glm::vec3((input.Start.To - input.Start.From) / static_cast<double>(input.DeltaTime));
-			endVelocity = glm::vec3((input.End.To - input.End.From) / static_cast<double>(input.DeltaTime));
+			m_RingDecay = 1.0f - DetMath::Exp(-settings.Damping * fundamental * m_Substep);
+			m_StartVelocity = glm::vec3((input.Start.To - input.Start.From) / static_cast<double>(input.DeltaTime));
+			m_EndVelocity = glm::vec3((input.End.To - input.End.From) / static_cast<double>(input.DeltaTime));
+		}
+		m_DragFactor = settings.MassPerMetre > 0.0f ? RopeAirDensity * settings.DragCoefficient * settings.Radius / settings.MassPerMetre : 0.0f;
+		m_BendFactor = settings.BendStiffness > 0.0f
+			? 1.0f - DetMath::Pow(1.0f - std::min(settings.BendStiffness, 1.0f), 1.0f / static_cast<float>(RopeSubsteps))
+			: 0.0f;
+	}
+
+	void RopeCable::Substep(uint32_t substep)
+	{
+		const size_t count = m_Points.size();
+		const size_t last = count - 1;
+		const float step = m_Substep;
+		const float inverseStep = 1.0f / step;
+		const double along = static_cast<double>(substep + 1) / static_cast<double>(RopeSubsteps);
+		m_Before = m_Points;
+		if (m_Input.Start.Pinned)
+			m_Points[0] = ToLocal(m_Input.Start.From + (m_Input.Start.To - m_Input.Start.From) * along);
+		if (m_Input.End.Pinned)
+			m_Points[last] = ToLocal(m_Input.End.From + (m_Input.End.To - m_Input.End.From) * along);
+
+		// Gravity, the air's drag across the cable, and the predicted positions.
+		for (size_t point = 0; point < count; ++point)
+		{
+			if (m_InverseMasses[point] == 0.0f)
+				continue;
+			glm::vec3& velocity = m_Velocities[point];
+			velocity += m_Input.Gravity * step;
+			if (m_DragFactor > 0.0f)
+			{
+				const glm::vec3 span = m_Points[std::min(point + 1, last)] - m_Points[point > 0 ? point - 1 : 0];
+				const float spanLength = glm::length(span);
+				const glm::vec3 tangent = spanLength > MinDirectionLength ? span / spanLength : glm::vec3(0.0f);
+				const glm::vec3 relative = velocity - m_Air[point];
+				const glm::vec3 across = relative - glm::dot(relative, tangent) * tangent;
+				const float speed = glm::length(across);
+				const glm::vec3 slowed = across / (1.0f + m_DragFactor * speed * step);
+				velocity += slowed - across;
+				m_DragImpulse += m_Masses[point] * glm::length(slowed - across);
+				m_DragMomentum += m_Masses[point] * (slowed - across);
+			}
+			m_Points[point] += velocity * step;
 		}
 
-		glm::vec3 startImpulse(0.0f);
-		glm::vec3 endImpulse(0.0f);
-		float dragImpulse = 0.0f;
-		glm::vec3 dragMomentum(0.0f);
-		std::vector<glm::vec3> before(count);
-		// What a correction of `point` by `move` gives a pinned neighbour (its reaction), into `impulse`.
-		const auto react = [&masses, inverseStep](glm::vec3& impulse, size_t point, const glm::vec3& move)
+		// The links, start to end, each softened by its compliance l / EA (XPBD, its multiplier reset each substep). A cable
+		// pulls and never pushes: a link shorter than its rest length is left alone, so a slack cable folds.
+		for (size_t link = 0; link < last; ++link)
 		{
-			impulse -= masses[point] * move * inverseStep;
-		};
+			const size_t a = link;
+			const size_t b = link + 1;
+			const float weight = m_InverseMasses[a] + m_InverseMasses[b];
+			if (weight == 0.0f)
+				continue;
+			const glm::vec3 delta = m_Points[b] - m_Points[a];
+			const float length = glm::length(delta);
+			if (length <= m_LinkLengths[link] || length <= MinDirectionLength)
+				continue;
+			const float compliance = m_LinkLengths[link] / m_Settings.Stiffness * inverseStep * inverseStep;
+			const float lambda = -(length - m_LinkLengths[link]) / (weight + compliance);
+			const glm::vec3 direction = delta / length;
+			const glm::vec3 moveA = -m_InverseMasses[a] * lambda * direction;
+			const glm::vec3 moveB = m_InverseMasses[b] * lambda * direction;
+			m_Points[a] += moveA;
+			m_Points[b] += moveB;
+			if (m_InverseMasses[a] == 0.0f)
+				React(a, b, moveB);
+			if (m_InverseMasses[b] == 0.0f)
+				React(b, a, moveA);
+		}
 
-		for (uint32_t step = 0; step < RopeSubsteps; ++step)
+		// Bending: each point moved toward the midpoint of its neighbours and they toward it (C = x - (x_a + x_b) / 2, its
+		// gradients 1 and -1/2, so momentum is kept), by the bend factor of the full projection; a pinned neighbour takes the
+		// reaction of what the others moved.
+		if (m_BendFactor > 0.0f)
 		{
-			const double along = static_cast<double>(step + 1) / static_cast<double>(RopeSubsteps);
-			before = m_Points;
-			if (startPinned)
-				m_Points[0] = ToLocal(input.Start.From + (input.Start.To - input.Start.From) * along);
-			if (endPinned)
-				m_Points[last] = ToLocal(input.End.From + (input.End.To - input.End.From) * along);
-
-			// Gravity, the air's drag across the cable, and the predicted positions.
-			for (size_t point = 0; point < count; ++point)
+			for (size_t point = 1; point < last; ++point)
 			{
-				if (inverseMasses[point] == 0.0f)
-					continue;
-				glm::vec3& velocity = m_Velocities[point];
-				velocity += input.Gravity * substep;
-				if (dragFactor > 0.0f)
-				{
-					const glm::vec3 along3 = m_Points[std::min(point + 1, last)] - m_Points[point > 0 ? point - 1 : 0];
-					const float alongLength = glm::length(along3);
-					const glm::vec3 tangent = alongLength > MinDirectionLength ? along3 / alongLength : glm::vec3(0.0f);
-					const glm::vec3 relative = velocity - m_Air[point];
-					const glm::vec3 across = relative - glm::dot(relative, tangent) * tangent;
-					const float speed = glm::length(across);
-					const glm::vec3 slowed = across / (1.0f + dragFactor * speed * substep);
-					velocity += slowed - across;
-					dragImpulse += masses[point] * glm::length(slowed - across);
-					dragMomentum += masses[point] * (slowed - across);
-				}
-				m_Points[point] += velocity * substep;
-			}
-
-			// The links, start to end, each softened by its compliance l / EA (XPBD, its multiplier reset each substep). A cable
-			// pulls and never pushes: a link shorter than its rest length is left alone, so a slack cable folds.
-			for (size_t link = 0; link < last; ++link)
-			{
-				const size_t a = link;
-				const size_t b = link + 1;
-				const float weight = inverseMasses[a] + inverseMasses[b];
+				const size_t a = point - 1;
+				const size_t b = point + 1;
+				const float weight = m_InverseMasses[point] + 0.25f * (m_InverseMasses[a] + m_InverseMasses[b]);
 				if (weight == 0.0f)
 					continue;
-				const glm::vec3 delta = m_Points[b] - m_Points[a];
-				const float length = glm::length(delta);
-				if (length <= linkLengths[link] || length <= MinDirectionLength)
+				const glm::vec3 bend = m_Points[point] - 0.5f * (m_Points[a] + m_Points[b]);
+				if (glm::length(bend) <= MinDirectionLength)
 					continue;
-				const float compliance = linkLengths[link] / settings.Stiffness * inverseStep * inverseStep;
-				const float lambda = -(length - linkLengths[link]) / (weight + compliance);
-				const glm::vec3 direction = delta / length;
-				const glm::vec3 moveA = -inverseMasses[a] * lambda * direction;
-				const glm::vec3 moveB = inverseMasses[b] * lambda * direction;
+				const glm::vec3 scaled = bend * (m_BendFactor / weight);
+				const glm::vec3 movePoint = -m_InverseMasses[point] * scaled;
+				const glm::vec3 moveA = 0.5f * m_InverseMasses[a] * scaled;
+				const glm::vec3 moveB = 0.5f * m_InverseMasses[b] * scaled;
+				m_Points[point] += movePoint;
 				m_Points[a] += moveA;
 				m_Points[b] += moveB;
-				if (inverseMasses[a] == 0.0f)
-					react(a == 0 ? startImpulse : endImpulse, b, moveB);
-				if (inverseMasses[b] == 0.0f)
-					react(b == last ? endImpulse : startImpulse, a, moveA);
-			}
-
-			// Bending: each point moved toward the midpoint of its neighbours and they toward it (C = x - (x_a + x_b) / 2, its
-			// gradients 1 and -1/2, so momentum is kept), by bendFactor of the full projection; a pinned neighbour takes the
-			// reaction of what the others moved.
-			if (bendFactor > 0.0f)
-			{
-				for (size_t point = 1; point < last; ++point)
-				{
-					const size_t a = point - 1;
-					const size_t b = point + 1;
-					const float weight = inverseMasses[point] + 0.25f * (inverseMasses[a] + inverseMasses[b]);
-					if (weight == 0.0f)
-						continue;
-					const glm::vec3 bend = m_Points[point] - 0.5f * (m_Points[a] + m_Points[b]);
-					if (glm::length(bend) <= MinDirectionLength)
-						continue;
-					const glm::vec3 scaled = bend * (bendFactor / weight);
-					const glm::vec3 movePoint = -inverseMasses[point] * scaled;
-					const glm::vec3 moveA = 0.5f * inverseMasses[a] * scaled;
-					const glm::vec3 moveB = 0.5f * inverseMasses[b] * scaled;
-					m_Points[point] += movePoint;
-					m_Points[a] += moveA;
-					m_Points[b] += moveB;
-					const bool pinnedA = inverseMasses[a] == 0.0f;
-					const bool pinnedB = inverseMasses[b] == 0.0f;
-					if (!pinnedA && !pinnedB)
-						continue;
-					glm::vec3 reaction(0.0f);
-					react(reaction, point, movePoint);
-					if (!pinnedA)
-						react(reaction, a, moveA);
-					if (!pinnedB)
-						react(reaction, b, moveB);
-					const float share = pinnedA && pinnedB ? 0.5f : 1.0f;
-					if (pinnedA)
-						(a == 0 ? startImpulse : endImpulse) += share * reaction;
-					if (pinnedB)
-						(b == last ? endImpulse : startImpulse) += share * reaction;
-				}
-			}
-
-			// The long-range attachments: no point farther from a pinned end than its rest distance along the cable.
-			const auto attach = [this, &inverseMasses, &react](size_t pinned, size_t point, float reach, glm::vec3& impulse)
-			{
-				if (inverseMasses[point] == 0.0f)
-					return;
-				const glm::vec3 delta = m_Points[point] - m_Points[pinned];
-				const float length = glm::length(delta);
-				if (length <= reach || length <= MinDirectionLength)
-					return;
-				const glm::vec3 move = -(length - reach) * (delta / length);
-				m_Points[point] += move;
-				react(impulse, point, move);
-			};
-			if (startPinned)
-			{
-				for (size_t point = 1; point < count; ++point)
-					attach(0, point, fromStart[point], startImpulse);
-			}
-			if (endPinned)
-			{
-				for (size_t point = last; point-- > 0;)
-					attach(last, point, (total - fromStart[point]) + EndReachSlack * total, endImpulse);
-			}
-
-			for (size_t point = 0; point < count; ++point)
-			{
-				m_Velocities[point] = (m_Points[point] - before[point]) * inverseStep;
-				if (ringDecay > 0.0f && inverseMasses[point] != 0.0f)
-				{
-					const glm::vec3 line = startVelocity + (endVelocity - startVelocity) * (fromStart[point] / total);
-					m_Velocities[point] -= (m_Velocities[point] - line) * ringDecay;
-				}
+				const bool pinnedA = m_InverseMasses[a] == 0.0f;
+				const bool pinnedB = m_InverseMasses[b] == 0.0f;
+				if (!pinnedA && !pinnedB)
+					continue;
+				// The reaction of the free points' moves, shared by the pinned neighbours.
+				const size_t pinned = pinnedA ? a : b;
+				const float share = pinnedA && pinnedB ? 0.5f : 1.0f;
+				React(pinned, point, share * movePoint);
+				if (!pinnedA)
+					React(pinned, a, share * moveA);
+				if (!pinnedB)
+					React(pinned, b, share * moveB);
+				if (pinnedA && pinnedB)
+					React(b, point, share * movePoint);
 			}
 		}
 
-		// What the ends take. Taut: half the cable's weight and drag each, the load path carrying the line's mean tension.
-		if (input.Taut && startPinned && endPinned)
+		// The long-range attachments: no point farther from a pinned end than its rest distance along the cable.
+		const float total = m_FromStart[last];
+		const auto attach = [this](size_t pinned, size_t point, float reach)
 		{
-			startImpulse = 0.5f * (settings.MassPerMetre * m_Length * input.Gravity * input.DeltaTime + dragMomentum);
-			endImpulse = startImpulse;
+			if (m_InverseMasses[point] == 0.0f)
+				return;
+			const glm::vec3 delta = m_Points[point] - m_Points[pinned];
+			const float length = glm::length(delta);
+			if (length <= reach || length <= MinDirectionLength)
+				return;
+			const glm::vec3 move = -(length - reach) * (delta / length);
+			m_Points[point] += move;
+			React(pinned, point, move);
+		};
+		if (m_Input.Start.Pinned)
+		{
+			for (size_t point = 1; point < count; ++point)
+				attach(0, point, m_FromStart[point]);
+		}
+		if (m_Input.End.Pinned)
+		{
+			for (size_t point = last; point-- > 0;)
+				attach(last, point, (total - m_FromStart[point]) + EndReachSlack * total);
+		}
+
+		// The body contacts: the held point (a point's own, or a link's nearest the moving contact point) kept Radius above the
+		// moving plane, with Coulomb friction against the surface's motion; the surface takes the particles' impulse.
+		const float elapsed = static_cast<float>(substep + 1) * step;
+		for (RopeBodyContact& contact : m_Contacts)
+		{
+			const size_t a = contact.Link;
+			const size_t b = contact.Link + 1;
+			const glm::vec3 surface = contact.Point + contact.SurfaceVelocity * elapsed;
+			if (!contact.AtPoint)
+				contact.Along = FindNearestAlong(m_Points[a], m_Points[b], surface);
+			const float t = contact.Along;
+			const float weight = (1.0f - t) * (1.0f - t) * m_InverseMasses[a] + t * t * m_InverseMasses[b];
+			if (weight == 0.0f)
+				continue;
+			const glm::vec3 point = m_Points[a] * (1.0f - t) + m_Points[b] * t;
+			const float depth = glm::dot(point - surface, contact.Normal) - m_Radius;
+			if (depth >= 0.0f)
+				continue;
+			contact.Touching = true;
+			// The push out, then the slide: the tangential motion over the substep against the surface's, held while it is under
+			// friction times the push, else slowed by it.
+			glm::vec3 correction = -depth * contact.Normal;
+			const glm::vec3 moved = (m_Points[a] - m_Before[a]) * (1.0f - t) + (m_Points[b] - m_Before[b]) * t + correction;
+			const glm::vec3 relative = moved - contact.SurfaceVelocity * step;
+			const glm::vec3 slide = relative - glm::dot(relative, contact.Normal) * contact.Normal;
+			const float slideLength = glm::length(slide);
+			const float hold = contact.Friction * -depth;
+			if (slideLength > 0.0f)
+				correction -= slideLength <= hold ? slide : slide * (hold / slideLength);
+			const glm::vec3 moveA = (1.0f - t) * m_InverseMasses[a] / weight * correction;
+			const glm::vec3 moveB = t * m_InverseMasses[b] / weight * correction;
+			m_Points[a] += moveA;
+			m_Points[b] += moveB;
+			contact.Impulse -= (m_Masses[a] * moveA + m_Masses[b] * moveB) * inverseStep;
+			if (m_InverseMasses[a] == 0.0f && t < 1.0f)
+				React(a, b, moveB);
+			if (m_InverseMasses[b] == 0.0f && t > 0.0f)
+				React(b, a, moveA);
+		}
+	}
+
+	glm::vec3 RopeCable::MeasureLinkPair(const RopeCable& a, uint32_t linkA, const RopeCable& b, uint32_t linkB, const glm::vec3& offset)
+	{
+		const glm::vec3 p0 = a.m_Points[linkA];
+		const glm::vec3 p1 = a.m_Points[linkA + 1];
+		const glm::vec3 q0 = b.m_Points[linkB] + offset;
+		const glm::vec3 q1 = b.m_Points[linkB + 1] + offset;
+		float s = 0.0f;
+		float u = 0.0f;
+		FindClosestOnLinks(p0, p1, q0, q1, s, u);
+		return (p0 + (p1 - p0) * s) - (q0 + (q1 - q0) * u);
+	}
+
+	std::optional<RopeLinkTouch> RopeCable::SolveLinkPair(RopeCable& a, uint32_t linkA, RopeCable& b, uint32_t linkB, const glm::vec3& offset,
+		const glm::vec3& side)
+	{
+		// The closest points of the two links (b's points in a's frame: offset added).
+		const glm::vec3 p0 = a.m_Points[linkA];
+		const glm::vec3 p1 = a.m_Points[linkA + 1];
+		const glm::vec3 q0 = b.m_Points[linkB] + offset;
+		const glm::vec3 q1 = b.m_Points[linkB + 1] + offset;
+		float s = 0.0f;
+		float u = 0.0f;
+		FindClosestOnLinks(p0, p1, q0, q1, s, u);
+		const glm::vec3 delta = (p0 + (p1 - p0) * s) - (q0 + (q1 - q0) * u);
+		const float distance = glm::length(delta);
+		const float reach = a.m_Radius + b.m_Radius;
+		// The normal from b toward a and how far apart along it: the links' own while they keep the side they began the step
+		// on; that side once their centrelines crossed (or met), pushed back from wherever they went.
+		glm::vec3 normal(0.0f);
+		float separation = distance;
+		const float onSide = glm::dot(delta, side);
+		if (onSide >= 0.0f && distance > MinDirectionLength)
+			normal = delta / distance;
+		else if (glm::dot(side, side) > 0.0f)
+		{
+			normal = side;
+			separation = onSide;
+		}
+		else
+			return std::nullopt;
+		if (separation >= reach)
+			return std::nullopt;
+
+		const size_t a0 = linkA;
+		const size_t a1 = linkA + 1;
+		const size_t b0 = linkB;
+		const size_t b1 = linkB + 1;
+		const float wa0 = (1.0f - s) * (1.0f - s) * a.m_InverseMasses[a0];
+		const float wa1 = s * s * a.m_InverseMasses[a1];
+		const float wb0 = (1.0f - u) * (1.0f - u) * b.m_InverseMasses[b0];
+		const float wb1 = u * u * b.m_InverseMasses[b1];
+		const float weight = wa0 + wa1 + wb0 + wb1;
+		if (weight == 0.0f)
+			return std::nullopt;
+		glm::vec3 push = (reach - separation) * normal;
+		// Friction between the two cables over the substep.
+		const glm::vec3 movedA = (a.m_Points[a0] - a.m_Before[a0]) * (1.0f - s) + (a.m_Points[a1] - a.m_Before[a1]) * s;
+		const glm::vec3 movedB = (b.m_Points[b0] - b.m_Before[b0]) * (1.0f - u) + (b.m_Points[b1] - b.m_Before[b1]) * u;
+		const glm::vec3 relative = movedA - movedB;
+		const glm::vec3 slide = relative - glm::dot(relative, normal) * normal;
+		const float slideLength = glm::length(slide);
+		const float hold = std::sqrt(a.m_Friction * b.m_Friction) * (reach - separation);
+		if (slideLength > 0.0f)
+			push -= slideLength <= hold ? slide : slide * (hold / slideLength);
+		const glm::vec3 lambda = push / weight;
+		a.m_Points[a0] += (1.0f - s) * a.m_InverseMasses[a0] * lambda;
+		a.m_Points[a1] += s * a.m_InverseMasses[a1] * lambda;
+		b.m_Points[b0] -= (1.0f - u) * b.m_InverseMasses[b0] * lambda;
+		b.m_Points[b1] -= u * b.m_InverseMasses[b1] * lambda;
+		return RopeLinkTouch{ .AlongA = s, .AlongB = u, .Normal = normal };
+	}
+
+	void RopeCable::FinishSubstep()
+	{
+		// After the rope contacts moved the points: each point's velocity over the substep.
+		const float inverseStep = 1.0f / m_Substep;
+		const float total = m_FromStart.back();
+		for (size_t point = 0; point < m_Points.size(); ++point)
+		{
+			m_Velocities[point] = (m_Points[point] - m_Before[point]) * inverseStep;
+			if (m_RingDecay > 0.0f && m_InverseMasses[point] != 0.0f)
+			{
+				const glm::vec3 line = m_StartVelocity + (m_EndVelocity - m_StartVelocity) * (m_FromStart[point] / total);
+				m_Velocities[point] -= (m_Velocities[point] - line) * m_RingDecay;
+			}
+		}
+	}
+
+	RopeCableStepResult RopeCable::EndStep()
+	{
+		const size_t count = m_Points.size();
+		RopeCableStepResult result;
+
+		// What the ends take. Taut: half the cable's weight and drag each, the load path carrying the line's mean tension.
+		if (m_Input.Taut && m_Input.Start.Pinned && m_Input.End.Pinned)
+		{
+			m_StartImpulse = 0.5f * (m_Settings.MassPerMetre * m_Length * m_Input.Gravity * m_Input.DeltaTime + m_DragMomentum);
+			m_EndImpulse = m_StartImpulse;
 		}
 		// Slack or free: the cable's weight, drag and inertia as its corrections gave them, never more than its weight and drag
 		// over the step.
-		const float gravity = glm::length(input.Gravity);
-		const float bound = settings.MassPerMetre * m_Length * gravity * input.DeltaTime + dragImpulse;
-		const auto limit = [bound](glm::vec3& impulse)
+		const float gravity = glm::length(m_Input.Gravity);
+		const float bound = m_Settings.MassPerMetre * m_Length * gravity * m_Input.DeltaTime + m_DragImpulse;
+		const auto limit = [bound](glm::vec3 impulse)
 		{
 			const float length = glm::length(impulse);
 			if (length > bound && length > 0.0f)
 				impulse *= bound / length;
+			return impulse;
 		};
-		limit(startImpulse);
-		limit(endImpulse);
-		result.StartImpulse = startPinned ? startImpulse : glm::vec3(0.0f);
-		result.EndImpulse = endPinned ? endImpulse : glm::vec3(0.0f);
+		result.StartImpulse = m_Input.Start.Pinned ? limit(m_StartImpulse) : glm::vec3(0.0f);
+		result.EndImpulse = m_Input.End.Pinned ? limit(m_EndImpulse) : glm::vec3(0.0f);
 		for (size_t point = 0; point < count; ++point)
 		{
-			if (inverseMasses[point] != 0.0f)
+			if (m_InverseMasses[point] != 0.0f)
 				result.MaxSpeed = std::max(result.MaxSpeed, glm::length(m_Velocities[point]));
 		}
+		// Where each contact's held point ended, from its plane at the step's end.
+		for (RopeBodyContact& contact : m_Contacts)
+			MeasureContact(contact, m_Input.DeltaTime);
+		m_Contacts = {};
 		return result;
+	}
+
+	void RopeCable::MeasureContact(RopeBodyContact& contact, float elapsed) const
+	{
+		const size_t a = contact.Link;
+		const size_t b = contact.Link + 1;
+		if (b >= m_Points.size())
+			return;
+		const glm::vec3 surface = contact.Point + contact.SurfaceVelocity * elapsed;
+		if (!contact.AtPoint)
+			contact.Along = FindNearestAlong(m_Points[a], m_Points[b], surface);
+		const glm::vec3 point = m_Points[a] * (1.0f - contact.Along) + m_Points[b] * contact.Along;
+		contact.Gap = glm::dot(point - surface, contact.Normal) - m_Radius;
+	}
+
+	void RopeCable::MeasureContacts(std::span<RopeBodyContact> contacts, float elapsed) const
+	{
+		for (RopeBodyContact& contact : contacts)
+		{
+			MeasureContact(contact, elapsed);
+			contact.Touching = contact.Gap < 0.0f;
+		}
+	}
+
+	RopeCableStepResult RopeCable::Step(const RopeCableStepInput& input, const PhysicsRopeSettings& settings, std::span<RopeBodyContact> contacts)
+	{
+		if (m_Points.size() < 2 || input.DeltaTime <= 0.0f)
+		{
+			Hold();
+			return {};
+		}
+		BeginStep(input, settings, contacts);
+		for (uint32_t substep = 0; substep < RopeSubsteps; ++substep)
+		{
+			Substep(substep);
+			FinishSubstep();
+		}
+		return EndStep();
 	}
 
 	void RopeCable::AppendState(std::vector<std::byte>& bytes) const

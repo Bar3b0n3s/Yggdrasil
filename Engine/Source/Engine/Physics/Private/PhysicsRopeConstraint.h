@@ -7,6 +7,8 @@
 #include <Jolt/Physics/Body/Body.h>
 #include <Jolt/Physics/Constraints/Constraint.h>
 
+#include <glm/glm.hpp>
+
 #include <cstdint>
 #include <span>
 #include <vector>
@@ -37,17 +39,28 @@ namespace Engine::Detail {
 	{
 		JPH::Body* Body = nullptr;
 		JPH::Vec3 LocalPoint = JPH::Vec3::sZero();
+		// On the fixed body: the world point in double (a world end, a rope wrap's node), which the segments read.
+		glm::dvec3 World = glm::dvec3(0.0);
 	};
 
-	// A wrap run of the load path: where the cable meets a body and leaves it, the arc between them along the cable (0 at an
-	// edge), and its material state.
+	// A point of a load path on the fixed body at `point` (world space).
+	[[nodiscard]] inline RopePathPoint MakeFixedRopePathPoint(const glm::dvec3& point)
+	{
+		return RopePathPoint{ .Body = &JPH::Body::sFixedToWorld,
+			.LocalPoint = JPH::Vec3(static_cast<float>(point.x), static_cast<float>(point.y), static_cast<float>(point.z)),
+			.World = point };
+	}
+
+	// A wrap run of the load path: where the cable meets a body (or a rope wrap's node, on the fixed body) and leaves it, the
+	// arc between them along the cable (0 at an edge or a node), and its capstan state.
 	struct RopePathRun
 	{
 		RopePathPoint Entry{};
 		RopePathPoint Exit{};
 		float Arc = 0.0f;
-		// Whether material crosses the run (it slides) and the factor e^(mu theta) a sliding run's tension changes by in its
-		// direction (the capstan); 1 for a frictionless one.
+		// Whether material crosses the run (it slides), and the factor the tension of the segment after it has to the one
+		// before it while it slides: e^(mu theta) when material slides toward the segment after it, e^(-mu theta) the other
+		// way, 1 for a frictionless one. A sticking run splits the path into two spans.
 		bool Slips = true;
 		float Capstan = 1.0f;
 	};
@@ -64,21 +77,41 @@ namespace Engine::Detail {
 		RopeConstraint(const JPH::ConstraintSettings& settings, const RopePathPoint& start, const RopePathPoint& end, float length, float stiffness,
 			float dampingRatio);
 
-		// The path's ends and runs, between steps. The runs' bodies are linked into the rope's island while it is active.
-		void SetPath(const RopePathPoint& start, const RopePathPoint& end, std::span<const RopePathRun> runs);
-		void SetMaterial(float length, float stiffness, float dampingRatio);
+		// The path's ends and runs, between steps, and each segment's material (one more than the runs, summing to the path's
+		// material; a segment owns the arc of the run after it). The runs' bodies are linked into the rope's island while it is
+		// active. A path of another layout starts without a warm start.
+		void SetPath(const RopePathPoint& start, const RopePathPoint& end, std::span<const RopePathRun> runs, std::span<const float> materials);
+		// The stiffness EA and the stretch's damping ratio.
+		void SetMaterial(float stiffness, float dampingRatio);
+		// Adds `delta` metres of material to the first segment (the winch's, at the start), never leaving it under a tenth of a
+		// millimetre.
+		void AddLength(float delta);
+		// Moves run `run`'s entry and exit to the world point `point` on the fixed body (a rope wrap's node, placed before a step).
+		void SetRunPoint(size_t run, const glm::dvec3& point);
+		[[nodiscard]] std::span<const float> GetMaterials() const { return m_Materials; }
+		// The world positions of the path's nodes now, double: the start, each run's entry and exit, the end (each a centre of
+		// mass plus its arm).
+		void GetNodes(std::vector<glm::dvec3>& nodes) const;
 
 		[[nodiscard]] const RopePathPoint& GetStart() const { return m_Start; }
 		[[nodiscard]] const RopePathPoint& GetEnd() const { return m_End; }
 		[[nodiscard]] std::span<const RopePathRun> GetRuns() const { return m_Runs; }
 		// The path's length now (its segments and arcs), from the bodies' current poses.
 		[[nodiscard]] float ComputePathLength() const;
-		// The unit direction of the path's first segment (from the start) and its last (from the end), from the last setup.
+		// Every segment's direction from the bodies' poses now (a segment of no length keeps its last).
+		void RefreshDirections();
+		// The unit direction of the path's first segment (from the start) and its last (from the end), from the last setup or
+		// RefreshDirections.
 		[[nodiscard]] JPH::Vec3 GetStartDirection() const { return m_StartDirection; }
 		[[nodiscard]] JPH::Vec3 GetEndDirection() const { return m_EndDirection; }
-		// The impulse (N s, >= 0) the first span and the largest span applied in the last collision step.
-		[[nodiscard]] float GetStartImpulse() const;
-		[[nodiscard]] float GetMaxImpulse() const;
+		// Each segment's tension (N, >= 0) from the start: a span Jolt solved in its last update (since ClearSolved) carries its
+		// row's impulse over `stepDelta` times the segment's weight; a span it did not (its bodies all static or kinematic, or
+		// the rope asleep) its spring's pull EA / sum w^2 l times its stretch sum w (L - l) as the path lies now.
+		[[nodiscard]] std::vector<float> GetSegmentTensions(float stepDelta) const;
+		// Before Jolt's update: no span solved yet.
+		void ClearSolved() { m_Solved = false; }
+		// Each segment's length along the path now (its straight part and the arc of the run after it), from the bodies' poses.
+		void ComputeSegmentLengths(std::vector<float>& lengths) const;
 
 		[[nodiscard]] JPH::EConstraintSubType GetSubType() const override { return JPH::EConstraintSubType::User2; }
 		[[nodiscard]] bool IsActive() const override;
@@ -106,9 +139,13 @@ namespace Engine::Detail {
 			JPH::Vec3 InverseInertiaAngular = JPH::Vec3::sZero();
 		};
 
-		// One span: its entries (each body once), segments' weights folded in, and its soft row.
+		// One span: its segments (the first and one past the last) and their weights, its entries (each body once, the weights
+		// folded in), and its soft row.
 		struct Row
 		{
+			size_t First = 0;
+			size_t End = 0;
+			std::vector<float> Weights{};
 			std::vector<Entry> Entries{};
 			float EffectiveMass = 0.0f;
 			float Softness = 0.0f;
@@ -131,9 +168,13 @@ namespace Engine::Detail {
 		RopePathPoint m_End{};
 		std::vector<RopePathRun> m_Runs{};
 		float m_Length = 1.0f;
+		std::vector<float> m_Materials{};
+		std::vector<float> m_SegmentLengths{};
 		float m_Stiffness = 1.0f;
 		float m_DampingRatio = 0.0f;
 		std::vector<Row> m_Rows{};
+		// Whether Jolt set the rows up in its update since ClearSolved.
+		bool m_Solved = false;
 		// The last directions of every segment (a zero-length one keeps its last), from the start.
 		std::vector<JPH::Vec3> m_Directions{};
 		JPH::Vec3 m_StartDirection = JPH::Vec3(0.0f, -1.0f, 0.0f);

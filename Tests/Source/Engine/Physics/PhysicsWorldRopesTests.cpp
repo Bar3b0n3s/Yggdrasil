@@ -22,8 +22,9 @@
 // The physics world's ropes (M70, Docs/Decisions/0094-m70-ropes.md decisions 3B to 3E and 3H; Architecture §9.14): the load
 // path against analytic cases (a two-body pendulum's period, a cable's stretch, a winch under load and its energy, a light
 // hook under a heavy body), breaking and stalling, a free end, sleep, the cable's drag, bodies destroyed under ropes, random
-// ropes and edits, priorities against creation order, the cable anchor far from the origin, and SetBodyMass in place.
-// ECS-agnostic: bodies and ropes are created directly.
+// ropes and edits, priorities against creation order, the cable anchor far from the origin, contacts and wraps (a box's edge,
+// an end body's fold, a Dynamic body pressed, the capstan on a table and a post, a rope wrap over another rope, ropes and a
+// coil never passing through), and SetBodyMass in place. ECS-agnostic: bodies and ropes are created directly.
 
 namespace Engine {
 
@@ -153,8 +154,11 @@ namespace Engine {
 				PhysicsDofs::TranslationX | PhysicsDofs::TranslationZ);
 			// Swung 3 m sideways at the line's length (attaching never yanks: a farther load would lengthen it); its weight then
 			// stretches the line by T L / EA.
-			const BodyHandle load = CreateBody(*world, glm::vec3(3.0f, 100.0f - std::sqrt(Length * Length - 9.0f), 0.0f), PhysicsMotionType::Dynamic, Load);
-			const RopeHandle rope = CreateRope(*world, MakeRope(top, load, MakeSettings(Length)));
+			// Hung from the top's underside.
+			const BodyHandle load = CreateBody(*world, glm::vec3(3.0f, 99.0f - std::sqrt(Length * Length - 9.0f), 0.0f), PhysicsMotionType::Dynamic, Load);
+			PhysicsRopeDescription description = MakeRope(top, load, MakeSettings(Length));
+			description.Anchor = glm::vec3(0.0f, -1.0f, 0.0f);
+			const RopeHandle rope = CreateRope(*world, description);
 			CHECK(world->GetRopeState(rope).Length == doctest::Approx(Length));
 			const float stretched = Length * (1.0f + Load * Gravity / 1.0e6f);
 
@@ -317,9 +321,11 @@ namespace Engine {
 			Scope<PhysicsWorld> world = CreateWorld();
 			const BodyHandle top = CreateBody(*world, glm::vec3(0.0f, 100.0f, 0.0f), PhysicsMotionType::Dynamic, Top, BoxShapeGeometry{ .HalfExtents = glm::vec3(1.0f) },
 				PhysicsDofs::TranslationX | PhysicsDofs::TranslationY | PhysicsDofs::TranslationZ);
-			const BodyHandle hook = CreateBody(*world, glm::vec3(0.0f, 100.0f - Length, 0.0f), PhysicsMotionType::Dynamic, Hook);
+			const BodyHandle hook = CreateBody(*world, glm::vec3(0.0f, 99.0f - Length, 0.0f), PhysicsMotionType::Dynamic, Hook);
 			const PhysicsRopeSettings settings = MakeSettings(Length);
-			const RopeHandle rope = CreateRope(*world, MakeRope(top, hook, settings));
+			PhysicsRopeDescription description = MakeRope(top, hook, settings);
+			description.Anchor = glm::vec3(0.0f, -1.0f, 0.0f);
+			const RopeHandle rope = CreateRope(*world, description);
 			const float cable = settings.MassPerMetre * Length;
 			for (uint32_t tick = 0; tick < 600; ++tick)
 			{
@@ -327,7 +333,7 @@ namespace Engine {
 				const float side = tick >= 150 && tick < 450 ? 3000.0f * DetMath::Sin(static_cast<float>(tick) * 0.05f) : 0.0f;
 				world->AddForce(top, glm::vec3(side, (Top + Hook + cable) * Gravity, 0.0f));
 				REQUIRE(world->Step(FixedDelta, 1).has_value());
-				const float distance = GetDistance(world->GetPose(top).Position, world->GetPose(hook).Position);
+				const float distance = GetDistance(world->GetPose(top).Position - glm::vec3(0.0f, 1.0f, 0.0f), world->GetPose(hook).Position);
 				CHECK(std::abs(distance - Length) <= 0.01f);
 			}
 			CHECK(world->GetRopeState(rope).Tension == doctest::Approx(Hook * Gravity + cable * Gravity).epsilon(0.25));
@@ -912,15 +918,17 @@ namespace Engine {
 
 		TEST_CASE("PhysicsWorldRopes: a rope between kinematic ends at (24,576, 50, 24,576) swings, sags and slides as at home")
 		{
-			// The same rope between kinematic ends at home and at the map's corner (each end exact in float at both), started
-			// sideways so it swings and sags, its start drifting up at 0.05 m/s: its points less the offset stay within 0.1 mm of
-			// home's. The drift is vertical at y = 50, where world floats keep 4 um; the slow motion on a far axis is the
-			// swing's decay in z, which world-space float points at the corner (a 2 mm step) would freeze and jump.
+			// The same rope between kinematic ends at home and at the map's corner (each end and the ledge under it exact in float at
+			// both), started sideways so it swings, sags onto the ledge and slides on it, its start drifting up at 0.05 m/s: its
+			// points less the offset stay within 0.1 mm of home's. The drift is vertical at y = 50, where world floats keep 4 um;
+			// the slow motion on a far axis is the swing's decay in z and the slide on the ledge, which world-space float points at
+			// the corner (a 2 mm step) would freeze and jump.
 			const auto run = [](const glm::vec3& offset)
 			{
 				Scope<PhysicsWorld> world = CreateWorld();
 				const BodyHandle start = CreateBody(*world, offset + glm::vec3(-5.0f, 50.0f, 0.0f), PhysicsMotionType::Kinematic);
 				const BodyHandle end = CreateBody(*world, offset + glm::vec3(5.0f, 50.0f, 0.0f), PhysicsMotionType::Kinematic);
+				CreateBody(*world, offset + glm::vec3(0.0f, 47.5f, 0.0f), PhysicsMotionType::Static, 1.0f, BoxShapeGeometry{ .HalfExtents = glm::vec3(1.0f, 0.5f, 3.0f) });
 				PhysicsRopeDescription description = MakeRope(start, end, MakeSettings(12.0f));
 				// A shape sideways from the line between the ends.
 				for (uint32_t point = 0; point <= 24; ++point)
@@ -939,6 +947,12 @@ namespace Engine {
 					frames.push_back(GetRopePointsFrom(*world, rope, offset));
 				}
 				CHECK(world->GetRopeCableAnchor(rope) == glm::dvec3(offset.x, 0.0, offset.z));
+				// It came to lie on the ledge.
+				const PhysicsRopeState state = world->GetRopeState(rope);
+				CHECK(std::any_of(state.Contacts.begin(), state.Contacts.end(), [](const PhysicsRopeContact& contact)
+				{
+					return contact.Body.IsValid();
+				}));
 				return frames;
 			};
 			const std::vector<std::vector<glm::vec3>> home = run(glm::vec3(0.0f));
@@ -1484,6 +1498,370 @@ namespace Engine {
 			CHECK(state.MaxTension == doctest::Approx(Load * Gravity + 0.5f * cable).epsilon(0.02));
 		}
 
+		TEST_CASE("PhysicsWorldRopes: a cable laid over a box edge carries its load along the wrapped path and slides as its anchor passes")
+		{
+			// A kinematic start above a static ledge's top, its load hanging past the ledge's edge: the taut cable bends over the
+			// edge, the load path runs along it (its length the two segments' within 1 %), and as the start moves away the cable
+			// slides over the edge, the load rising, no point ever deeper in the ledge than the cable's radius.
+			constexpr float Load = 50.0f;
+			Scope<PhysicsWorld> world = CreateWorld();
+			CreateBody(*world, glm::vec3(0.0f), PhysicsMotionType::Static, 1.0f, BoxShapeGeometry{ .HalfExtents = glm::vec3(2.0f, 1.0f, 2.0f) });
+			const BodyHandle start = CreateBody(*world, glm::vec3(-1.0f, 2.0f, 0.0f), PhysicsMotionType::Kinematic);
+			const glm::vec3 edge(2.0f, 1.0f, 0.0f);
+			const BodyHandle hung = CreateBody(*world, glm::vec3(2.3f, -4.0f, 0.0f), PhysicsMotionType::Dynamic, Load);
+			PhysicsRopeSettings settings = MakeSettings(glm::length(edge - glm::vec3(-1.0f, 2.0f, 0.0f)) + glm::length(glm::vec3(2.3f, -4.0f, 0.0f) - edge));
+			settings.Friction = 0.0f;
+			settings.Radius = 0.02f;
+			settings.SegmentLength = 0.1f;
+			PhysicsRopeDescription description = MakeRope(start, hung, settings);
+			description.Points = { glm::dvec3(-1.0, 2.0, 0.0), glm::dvec3(2.0, 1.02, 0.0), glm::dvec3(2.3, -4.0, 0.0) };
+			const RopeHandle rope = CreateRope(*world, description);
+			StepWorld(*world, 300);
+
+			PhysicsRopeState state = world->GetRopeState(rope);
+			CHECK(state.Wraps == 1u);
+			const glm::vec3 load = world->GetPose(hung).Position;
+			const float wrapped = glm::length(edge - glm::vec3(-1.0f, 2.0f, 0.0f)) + glm::length(load - edge);
+			CHECK(state.PathLength == doctest::Approx(wrapped).epsilon(0.01));
+			const auto touchesLedge = [&state]()
+			{
+				return std::any_of(state.Contacts.begin(), state.Contacts.end(), [](const PhysicsRopeContact& contact)
+				{
+					return contact.Body.IsValid() && contact.Wrap;
+				});
+			};
+			CHECK(touchesLedge());
+
+			// The start moves 3 m away from the edge: the cable slides over it and the load rises by about as much.
+			const float before = load.y;
+			float deepest = 0.0f;
+			for (uint32_t tick = 0; tick < 240; ++tick)
+			{
+				const float x = -1.0f - 3.0f * std::min(1.0f, static_cast<float>(tick + 1) / 180.0f);
+				world->MoveKinematic(start, PhysicsPose{ .Position = glm::vec3(x, 2.0f, 0.0f) }, FixedDelta);
+				REQUIRE(world->Step(FixedDelta, 1).has_value());
+				const glm::dvec3 anchor = world->GetRopeCableAnchor(rope);
+				for (const glm::vec3& point : world->GetRopePoints(rope))
+				{
+					const glm::vec3 at = glm::vec3(anchor + glm::dvec3(point));
+					if (std::abs(at.x) < 2.0f && std::abs(at.z) < 2.0f && at.y < 1.0f && at.y > -1.0f)
+						deepest = std::max(deepest, std::min({ 2.0f - std::abs(at.x), 1.0f - at.y, 2.0f - std::abs(at.z) }));
+				}
+			}
+			StepWorld(*world, 120);
+			state = world->GetRopeState(rope);
+			CHECK(deepest <= settings.Radius);
+			CHECK(world->GetPose(hung).Position.y > before + 2.5f);
+			CHECK(touchesLedge());
+		}
+
+		TEST_CASE("PhysicsWorldRopes: a wrap on an end body folds into its attachment")
+		{
+			// A skid: the cable leaves its start over the edge of the start's own body (a kinematic box), then hangs to a load. The
+			// run on the start's body folds into the attachment: the load path starts at the edge, the cable from the anchor to
+			// it off the path, so the load hangs below the edge by the rest of the length.
+			constexpr float Load = 40.0f;
+			Scope<PhysicsWorld> world = CreateWorld();
+			const BodyHandle skid = CreateBody(*world, glm::vec3(0.0f, 10.0f, 0.0f), PhysicsMotionType::Kinematic, 1.0f, BoxShapeGeometry{ .HalfExtents = glm::vec3(1.0f, 0.25f, 0.5f) });
+			const BodyHandle hung = CreateBody(*world, glm::vec3(1.1f, 4.0f, 0.0f), PhysicsMotionType::Dynamic, Load);
+			PhysicsRopeSettings settings = MakeSettings(7.0f);
+			settings.Friction = 0.0f;
+			settings.Radius = 0.02f;
+			settings.SegmentLength = 0.1f;
+			PhysicsRopeDescription description = MakeRope(skid, hung, settings);
+			// The anchor on the skid's top, 1 m in from its edge.
+			description.Anchor = glm::vec3(0.0f, 0.27f, 0.0f);
+			description.Points = { glm::dvec3(0.0, 10.27, 0.0), glm::dvec3(1.02, 10.27, 0.0), glm::dvec3(1.1, 4.0, 0.0) };
+			const RopeHandle rope = CreateRope(*world, description);
+			StepWorld(*world, 300);
+
+			const PhysicsRopeState state = world->GetRopeState(rope);
+			CHECK(state.Wraps == 1u);
+			// The path from the edge (1, 10.25) to the load: the length less the 1 m along the top.
+			const glm::vec3 load = world->GetPose(hung).Position;
+			const glm::vec3 edge(1.0f, 10.25f, 0.0f);
+			CHECK(state.PathLength == doctest::Approx(glm::length(load - edge)).epsilon(0.02));
+			CHECK(glm::length(load - edge) == doctest::Approx(state.Length - 1.0f).epsilon(0.02));
+		}
+
+		TEST_CASE("PhysicsWorldRopes: a cable bent over a Dynamic body presses it with T (u_in - u_out)")
+		{
+			// A frictionless cable from a static anchor over a Dynamic box's top edge to a hanging load: the box, held by a fixed
+			// joint to the world, takes the load path's pull at the bend, T (u_out - u_in) toward the inside of the bend, which the
+			// joint holds with the box's weight.
+			constexpr float Load = 100.0f;
+			constexpr float Box = 20.0f;
+			Scope<PhysicsWorld> world = CreateWorld();
+			const BodyHandle anchor = CreateBody(*world, glm::vec3(-5.0f, 1.5f, 0.0f), PhysicsMotionType::Static);
+			const BodyHandle box = CreateBody(*world, glm::vec3(0.0f), PhysicsMotionType::Dynamic, Box, BoxShapeGeometry{ .HalfExtents = glm::vec3(0.5f) });
+			PhysicsJointDescription joint;
+			joint.Type = PhysicsJointType::Fixed;
+			joint.Body = box;
+			const Result<JointHandle> held = world->CreateJoint(joint);
+			REQUIRE(held.has_value());
+			const BodyHandle hung = CreateBody(*world, glm::vec3(0.52f, -5.0f, 0.0f), PhysicsMotionType::Dynamic, Load);
+			PhysicsRopeSettings settings = MakeSettings(5.6f + 5.5f);
+			settings.Friction = 0.0f;
+			settings.Radius = 0.02f;
+			settings.SegmentLength = 0.1f;
+			PhysicsRopeDescription description = MakeRope(anchor, hung, settings);
+			description.Points = { glm::dvec3(-5.0, 1.5, 0.0), glm::dvec3(0.52, 0.52, 0.0), glm::dvec3(0.52, -5.0, 0.0) };
+			const RopeHandle rope = CreateRope(*world, description);
+			StepWorld(*world, 300);
+
+			const PhysicsRopeState state = world->GetRopeState(rope);
+			REQUIRE(state.Wraps == 1u);
+			const glm::vec3 corner(0.5f, 0.5f, 0.0f);
+			const glm::vec3 in = glm::normalize(corner - glm::vec3(-5.0f, 1.5f, 0.0f));
+			const glm::vec3 out = glm::normalize(world->GetPose(hung).Position - corner);
+			// The load path's tension at the bend (one frictionless span: the same on both sides).
+			const glm::vec3 press = state.MaxTension * (out - in);
+			const glm::vec3 holding = press + glm::vec3(0.0f, -Box * Gravity, 0.0f);
+			CHECK(state.Tension == doctest::Approx(Load * Gravity).epsilon(0.03));
+			CHECK(world->GetJointState(*held).Force == doctest::Approx(glm::length(holding)).epsilon(0.05));
+		}
+
+		TEST_CASE("PhysicsWorldRopes: a wrap holds until its sides' tensions part by e^(mu theta), then slips")
+		{
+			// A cable over a static table from a 100 kg load on its left, across its top, to a load on its right whose mass grows
+			// by 0.1 % a tick from rest: the run over both edges (theta pi) holds while the right's weight is under e^(mu pi) times
+			// the left's and slips past it, within 2 %; with Friction 0 it slides as one span at once. A slip shows as the right
+			// load sinking at 5 mm/s: a slide's acceleration grows with the mass's excess, about 1 % of it after 11 ticks. (The
+			// cable's own 0.9 kg, half of it on each end, puts the loads' ratio at the slip 0.4 % above its sides' tensions'.)
+			constexpr float Load = 100.0f;
+			const auto slipRatio = [](float friction)
+			{
+				Scope<PhysicsWorld> world = CreateWorld();
+				CreateBody(*world, glm::vec3(0.0f), PhysicsMotionType::Static, 1.0f, BoxShapeGeometry{ .HalfExtents = glm::vec3(1.0f, 0.5f, 1.0f) });
+				const BodyHandle left = CreateBody(*world, glm::vec3(-1.05f, -3.0f, 0.0f), PhysicsMotionType::Dynamic, Load, BoxShapeGeometry{ .HalfExtents = glm::vec3(0.02f) });
+				const BodyHandle right = CreateBody(*world, glm::vec3(1.05f, -3.0f, 0.0f), PhysicsMotionType::Dynamic, Load, BoxShapeGeometry{ .HalfExtents = glm::vec3(0.02f) });
+				PhysicsRopeSettings settings = MakeSettings(3.5f + 2.1f + 3.5f);
+				settings.Friction = friction;
+				settings.Radius = 0.02f;
+				settings.SegmentLength = 0.1f;
+				PhysicsRopeDescription description = MakeRope(left, right, settings);
+				// Laid over the table: up the left side, across the top, down the right.
+				description.Points = { glm::dvec3(-1.05, -3.0, 0.0), glm::dvec3(-1.03, 0.52, 0.0), glm::dvec3(0.0, 0.52, 0.0), glm::dvec3(1.03, 0.52, 0.0),
+					glm::dvec3(1.05, -3.0, 0.0) };
+				CreateRope(*world, description);
+				StepWorld(*world, 240);
+				// From rest: the settling's last drift (a frictionless span's loads balance anywhere) set to zero.
+				for (const BodyHandle load : { left, right })
+				{
+					world->SetLinearVelocity(load, glm::vec3(0.0f));
+					world->SetAngularVelocity(load, glm::vec3(0.0f));
+				}
+				float mass = Load;
+				for (uint32_t tick = 0; tick < 6000; ++tick)
+				{
+					if (world->GetLinearVelocity(right).y < -0.005f)
+						return mass / Load;
+					mass *= 1.001f;
+					REQUIRE(world->SetBodyMass(right, mass, PhysicsMassOverride{}).has_value());
+					REQUIRE(world->Step(FixedDelta, 1).has_value());
+				}
+				return 0.0f;
+			};
+			// mu = sqrt(0.5 x 0.5) on the table's default friction.
+			const float expected = DetMath::Exp(0.5f * std::numbers::pi_v<float>);
+			CHECK(slipRatio(0.5f) == doctest::Approx(expected).epsilon(0.02));
+			CHECK(slipRatio(0.0f) < 1.02f);
+		}
+
+		TEST_CASE("PhysicsWorldRopes: a cable wound twice round a post holds e^(4 pi mu) times its free end's pull")
+		{
+			// Without gravity, a cable wound twice round a static square post (eight right-angle bends, theta 4 pi), one end on a
+			// body pulled away with a constant force, the other on a body pulled the other way harder: it holds while the harder
+			// pull is under e^(4 pi mu) times the free end's, and slips above it (mu = sqrt(0.02 x 0.5) = 0.1: 3.51 times). Both
+			// pulls start at once on a cable laid without tension, so it takes up its first pull by sliding a little; the hold is
+			// read over the last 300 of 600 ticks.
+			const auto holds = [](float ratio)
+			{
+				Result<Scope<PhysicsWorld>> created = PhysicsWorld::Create(PhysicsWorldSpecification{ .Gravity = glm::vec3(0.0f) });
+				REQUIRE(created.has_value());
+				Scope<PhysicsWorld> world = std::move(*created);
+				CreateBody(*world, glm::vec3(0.0f, 5.0f, 0.0f), PhysicsMotionType::Static, 1.0f, BoxShapeGeometry{ .HalfExtents = glm::vec3(0.25f, 5.0f, 0.25f) });
+				constexpr float Pull = 5.0f;
+				constexpr float Friction = 0.02f;
+				const float mu = std::sqrt(Friction * 0.5f);
+				const float hold = ratio * Pull * DetMath::Exp(4.0f * std::numbers::pi_v<float> * mu);
+				const BodyHandle pulled = CreateBody(*world, glm::vec3(-2.0f, 5.0f, 0.27f), PhysicsMotionType::Dynamic, 1.0f, BoxShapeGeometry{ .HalfExtents = glm::vec3(0.02f) });
+				const BodyHandle held = CreateBody(*world, glm::vec3(2.0f, 4.9f, 0.27f), PhysicsMotionType::Dynamic, 1.0f, BoxShapeGeometry{ .HalfExtents = glm::vec3(0.02f) });
+				PhysicsRopeDescription description = MakeRope(pulled, held, MakeSettings(1.0f));
+				description.Settings.Friction = Friction;
+				description.Settings.Radius = 0.02f;
+				description.Settings.SegmentLength = 0.1f;
+				// Along the post's +z face, twice round its corners (0.27 off its centre), then out along the +z face again, each
+				// turn 0.1 m below the last so the cable's three passes along that face lie 5 cm apart (its diameter is 4 cm).
+				description.Points.push_back(glm::dvec3(-2.0, 5.0, 0.27));
+				for (uint32_t turn = 0; turn < 2; ++turn)
+				{
+					const double y = 5.0 - 0.1 * turn;
+					for (const glm::dvec2 corner : { glm::dvec2(0.27, 0.27), glm::dvec2(0.27, -0.27), glm::dvec2(-0.27, -0.27), glm::dvec2(-0.27, 0.27) })
+						description.Points.push_back(glm::dvec3(corner.x, y, corner.y));
+				}
+				description.Points.push_back(glm::dvec3(2.0, 4.9, 0.27));
+				double length = 0.0;
+				for (size_t point = 1; point < description.Points.size(); ++point)
+					length += glm::length(description.Points[point] - description.Points[point - 1]);
+				description.Settings.Length = static_cast<float>(length);
+				const RopeHandle rope = CreateRope(*world, description);
+				float settled = 0.0f;
+				for (uint32_t tick = 0; tick < 600; ++tick)
+				{
+					if (tick == 300)
+						settled = world->GetPose(held).Position.x;
+					world->AddForce(pulled, glm::vec3(-Pull, 0.0f, 0.0f));
+					world->AddForce(held, glm::vec3(hold, 0.0f, 0.0f));
+					REQUIRE(world->Step(FixedDelta, 1).has_value());
+				}
+				CHECK(world->GetRopeState(rope).Wraps >= 1u);
+				// Holding: once the cable has taken up its first pull, the held body stays within 5 cm over the last 300 ticks.
+				return std::abs(world->GetPose(held).Position.x - settled) < 0.05f;
+			};
+			CHECK(holds(0.9f));
+			CHECK_FALSE(holds(1.1f));
+		}
+
+		TEST_CASE("PhysicsWorldRopes: a cable hung over another rope's span carries its load into that rope's ends")
+		{
+			// A frictionless line from a static post to a body held by a fixed joint (so its load path is solved), and a cable from a
+			// static post over the line's middle to a hanging load: the cable bends over the line at a rope wrap's node, which sits
+			// where the two load paths' pulls balance, so the line's ends take the load (its tension rises from nothing) and the
+			// node's two pulls cancel.
+			constexpr float Load = 60.0f;
+			Scope<PhysicsWorld> world = CreateWorld();
+			const BodyHandle post = CreateBody(*world, glm::vec3(-5.0f, 10.0f, 0.0f), PhysicsMotionType::Static);
+			const BodyHandle holder = CreateBody(*world, glm::vec3(5.0f, 10.0f, 0.0f), PhysicsMotionType::Dynamic, 10.0f);
+			PhysicsJointDescription joint;
+			joint.Type = PhysicsJointType::Fixed;
+			joint.Body = holder;
+			// Held where it is (the world frame's point is world space).
+			joint.ConnectedFrame.Point = glm::vec3(5.0f, 10.0f, 0.0f);
+			REQUIRE(world->CreateJoint(joint).has_value());
+			PhysicsRopeSettings lineSettings = MakeSettings(10.0f);
+			lineSettings.Friction = 0.0f;
+			lineSettings.Radius = 0.02f;
+			lineSettings.SegmentLength = 0.2f;
+			const RopeHandle line = CreateRope(*world, MakeRope(post, holder, lineSettings));
+			const BodyHandle top = CreateBody(*world, glm::vec3(0.0f, 12.0f, -3.0f), PhysicsMotionType::Static);
+			const BodyHandle hung = CreateBody(*world, glm::vec3(0.0f, 6.0f, 0.3f), PhysicsMotionType::Dynamic, Load);
+			PhysicsRopeSettings cableSettings = MakeSettings(3.7f + 4.0f);
+			cableSettings.Friction = 0.0f;
+			cableSettings.Radius = 0.02f;
+			cableSettings.SegmentLength = 0.2f;
+			PhysicsRopeDescription cable = MakeRope(top, hung, cableSettings);
+			// Laid over the line with its links clear of it (a link cuts the laid corner by about 8 cm), so it drops onto the line.
+			cable.Points = { glm::dvec3(0.0, 12.0, -3.0), glm::dvec3(0.0, 10.15, 0.0), glm::dvec3(0.0, 6.0, 0.3) };
+			const RopeHandle hanging = CreateRope(*world, cable);
+			StepWorld(*world, 600);
+
+			const PhysicsRopeState lineState = world->GetRopeState(line);
+			const PhysicsRopeState cableState = world->GetRopeState(hanging);
+			CHECK(cableState.Tension == doctest::Approx(Load * Gravity).epsilon(0.05));
+			CHECK(lineState.Tension > 0.5f * Load * Gravity);
+			const auto node = std::find_if(cableState.Contacts.begin(), cableState.Contacts.end(), [line](const PhysicsRopeContact& contact)
+			{
+				return contact.Rope == line && contact.Wrap;
+			});
+			REQUIRE(node != cableState.Contacts.end());
+			// The node's two pulls: the cable's (toward its post and its load) and the line's (toward its two ends).
+			const glm::vec3 at = node->Point;
+			const auto pull = [&at](float tension, const glm::vec3& a, const glm::vec3& b)
+			{
+				return tension * (glm::normalize(a - at) + glm::normalize(b - at));
+			};
+			const glm::vec3 cablePull = pull(cableState.MaxTension, glm::vec3(0.0f, 12.0f, -3.0f), world->GetPose(hung).Position);
+			const glm::vec3 linePull = pull(lineState.MaxTension, glm::vec3(-5.0f, 10.0f, 0.0f), world->GetPose(holder).Position);
+			CHECK(glm::length(cablePull + linePull) < 0.1f * glm::length(cablePull));
+		}
+
+		TEST_CASE("PhysicsWorldRopes: ropes and one rope's own segments never pass through each other")
+		{
+			// A slack cable between two kinematic ends dragged across another resting slack across its path: their segments never
+			// come closer than a radius, so neither passes through the other; and a long cable dropped in a coil onto a floor piles,
+			// its links more than two apart never closer than a radius.
+			const auto closest = [](const std::vector<glm::vec3>& a, const glm::dvec3& anchorA, const std::vector<glm::vec3>& b, const glm::dvec3& anchorB,
+									 bool same)
+			{
+				float nearest = std::numeric_limits<float>::max();
+				const glm::vec3 offset = glm::vec3(anchorB - anchorA);
+				for (size_t i = 0; i + 1 < a.size(); ++i)
+				{
+					for (size_t j = same ? i + 3 : 0; j + 1 < b.size(); ++j)
+					{
+						for (uint32_t step = 0; step <= 8; ++step)
+						{
+							const float t = static_cast<float>(step) / 8.0f;
+							const glm::vec3 p = a[i] + (a[i + 1] - a[i]) * t;
+							const glm::vec3 q0 = b[j] + offset;
+							const glm::vec3 q1 = b[j + 1] + offset;
+							const glm::vec3 d = q1 - q0;
+							const float u = std::clamp(glm::dot(p - q0, d) / std::max(glm::dot(d, d), 1.0e-12f), 0.0f, 1.0f);
+							nearest = std::min(nearest, glm::length(p - (q0 + d * u)));
+						}
+					}
+				}
+				return nearest;
+			};
+
+			// A line lying on a floor along z between two static posts, and a slack cable between two kinematic ends dragged along x
+			// so the part of it lying on the floor is pulled across the line and must ride over it.
+			Scope<PhysicsWorld> world = CreateWorld();
+			CreateBody(*world, glm::vec3(0.0f, -0.5f, 0.0f), PhysicsMotionType::Static, 1.0f, BoxShapeGeometry{ .HalfExtents = glm::vec3(10.0f, 0.5f, 10.0f) });
+			const BodyHandle a0 = CreateBody(*world, glm::vec3(0.0f, 0.06f, -3.0f), PhysicsMotionType::Static);
+			const BodyHandle a1 = CreateBody(*world, glm::vec3(0.0f, 0.06f, 3.0f), PhysicsMotionType::Static);
+			const BodyHandle b0 = CreateBody(*world, glm::vec3(-4.0f, 1.0f, 0.0f), PhysicsMotionType::Kinematic);
+			const BodyHandle b1 = CreateBody(*world, glm::vec3(-2.0f, 1.0f, 0.0f), PhysicsMotionType::Kinematic);
+			PhysicsRopeSettings settings = MakeSettings(6.0f);
+			settings.Radius = 0.05f;
+			settings.SegmentLength = 0.2f;
+			const RopeHandle resting = CreateRope(*world, MakeRope(a0, a1, settings));
+			PhysicsRopeSettings draggedSettings = settings;
+			draggedSettings.Length = 3.5f;
+			const RopeHandle dragged = CreateRope(*world, MakeRope(b0, b1, draggedSettings));
+			StepWorld(*world, 60);
+			float nearest = std::numeric_limits<float>::max();
+			for (uint32_t tick = 0; tick < 240; ++tick)
+			{
+				const float x = 6.0f * static_cast<float>(tick + 1) / 240.0f;
+				world->MoveKinematic(b0, PhysicsPose{ .Position = glm::vec3(-4.0f + x, 1.0f, 0.0f) }, FixedDelta);
+				world->MoveKinematic(b1, PhysicsPose{ .Position = glm::vec3(-2.0f + x, 1.0f, 0.0f) }, FixedDelta);
+				REQUIRE(world->Step(FixedDelta, 1).has_value());
+				nearest = std::min(nearest, closest(world->GetRopePoints(resting), world->GetRopeCableAnchor(resting), world->GetRopePoints(dragged), world->GetRopeCableAnchor(dragged), false));
+			}
+			// Never closer than a radius: neither crossed the other, and the dragged cable is past the line.
+			CHECK(nearest >= settings.Radius);
+			const glm::dvec3 draggedAnchor = world->GetRopeCableAnchor(dragged);
+			for (const glm::vec3& point : world->GetRopePoints(dragged))
+				CHECK(draggedAnchor.x + point.x > 0.0);
+
+			// A long cable dropped in a coil onto a floor piles without passing through itself.
+			Scope<PhysicsWorld> floorWorld = CreateWorld();
+			CreateBody(*floorWorld, glm::vec3(0.0f, -0.5f, 0.0f), PhysicsMotionType::Static, 1.0f, BoxShapeGeometry{ .HalfExtents = glm::vec3(5.0f, 0.5f, 5.0f) });
+			const BodyHandle hold = CreateBody(*floorWorld, glm::vec3(0.0f, 0.5f, 0.0f), PhysicsMotionType::Static);
+			PhysicsRopeSettings coilSettings = MakeSettings(8.0f);
+			coilSettings.Radius = 0.03f;
+			coilSettings.SegmentLength = 0.1f;
+			PhysicsRopeDescription coil = MakeRope(hold, BodyHandle(), coilSettings);
+			coil.End.Attached = false;
+			for (uint32_t point = 0; point <= 80; ++point)
+			{
+				const double angle = 0.25 * point;
+				coil.Points.push_back(glm::dvec3(0.4 * DetMath::Cos(angle), 0.5 + 0.01 * point, 0.4 * DetMath::Sin(angle)));
+			}
+			const RopeHandle coiled = CreateRope(*floorWorld, coil);
+			float coilNearest = std::numeric_limits<float>::max();
+			for (uint32_t tick = 0; tick < 180; ++tick)
+			{
+				REQUIRE(floorWorld->Step(FixedDelta, 1).has_value());
+				const std::vector<glm::vec3> points = floorWorld->GetRopePoints(coiled);
+				const glm::dvec3 anchor = floorWorld->GetRopeCableAnchor(coiled);
+				coilNearest = std::min(coilNearest, closest(points, anchor, points, anchor, true));
+			}
+			CHECK(coilNearest >= coilSettings.Radius);
+		}
+
 		TEST_CASE("PhysicsWorld: SetBodyMass changes a Dynamic body's mass in place, keeping its handle, contacts, joints and ropes")
 		{
 			Scope<PhysicsWorld> world = CreateWorld();
@@ -1497,7 +1875,8 @@ namespace Engine {
 			joint.Settings.UpperLimit = 20.0f;
 			const Result<JointHandle> jointHandle = world->CreateJoint(joint);
 			REQUIRE(jointHandle.has_value());
-			PhysicsRopeSettings settings = MakeSettings(12.0f);
+			// A little slack: the line from the post to the box, never through the ground.
+			PhysicsRopeSettings settings = MakeSettings(9.6f);
 			const RopeHandle rope = CreateRope(*world, MakeRope(post, box, settings));
 			StepWorld(*world, 60);
 			static_cast<void>(world->DrainContactEvents());
