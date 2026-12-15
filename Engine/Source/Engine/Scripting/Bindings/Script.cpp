@@ -647,8 +647,9 @@ namespace Engine {
 				"inside it. A new scene's behaviours after Scene.Load or Scene.Reload start in the locale without it.");
 			// M37 (Docs/Decisions/0054-m37-joints.md decision 8): a joint's break, appended in landing order after M38's.
 			behaviour.Callback("OnJointBreak", "(self: ScriptInstance, force: number, torque: number) -> ()",
-				"Called in the fixed step when this entity's HingeJoint, SliderJoint, DistanceJoint or FixedJoint breaks, after the physics step's "
-				"collision and trigger callbacks, with the force (N) and torque (N m) of the last collision step that broke it; Broken is true by then.");
+				"Called in the fixed step when this entity's joint (any of the twelve joint components; a GearJoint or RackAndPinionJoint that "
+				"slips) breaks, after the physics step's collision and trigger callbacks, with the force (N) and torque (N m) of the last collision "
+				"step that broke it; Broken is true by then.");
 			// M50 (Docs/Decisions/0069-m50-island-scenes-in-one-world.md decision 3E): an anchor's island placed and destroyed,
 			// appended after M37's.
 			behaviour.Callback("OnSubSceneLoaded", "(self: ScriptInstance) -> ()",

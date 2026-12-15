@@ -26,7 +26,8 @@
 // (Docs/Decisions/0054-m37-joints.md decision 10), and M44 adds physics.bodyInfo's centerOfMass before tick and appends
 // physics.vehicleInfo (Docs/Decisions/0062-m44-wheeled-vehicles.md decision 3), and M54 adds physics.bodyInfo's
 // groundSurface before tick and the wheels' surface after lateralSlip (Docs/Decisions/0074-m54-terrain-for-islands.md
-// decision 3J), each reviewed as a change to the frozen wire format.
+// decision 3J), and M69 appends physics.jointInfo's twist, swing, translation, rotation, pathPosition, length and error
+// (Docs/Decisions/0093-m69-joints-ii.md decision 3G), each reviewed as a change to the frozen wire format.
 
 namespace Engine {
 
@@ -105,8 +106,8 @@ namespace Engine {
 		uint32_t Tick = 0; // the session's tick when read
 	};
 
-	// physics.jointInfo {entity} (M37, Docs/Decisions/0054-m37-joints.md decision 10): the HingeJoint, SliderJoint,
-	// DistanceJoint or FixedJoint of an entity of the play scene as the session holds it (PhysicsSystem::GetJointInfo):
+	// physics.jointInfo {entity} (M37, Docs/Decisions/0054-m37-joints.md decision 10; M69's eight types, 0093 decision 3G): the
+	// joint component of an entity of the play scene (one of the twelve) as the session holds it (PhysicsSystem::GetJointInfo):
 	// which bodies it joins, whether it is in force or broken, its reading after the last physics step and its motor. Joints
 	// are in force only in a play session (Play or Simulate), so the method always reads the play scene.
 	struct PhysicsJointInfoParams
@@ -130,8 +131,17 @@ namespace Engine {
 		float Distance = 0.0f;                      // a distance joint's, metres between its anchors
 		float Force = 0.0f;                         // N, the last collision step's, as the break test measures it
 		float Torque = 0.0f;                        // N m
-		JointMotorMode Motor = JointMotorMode::Off; // registry enum "JointMotorMode"; Off for distance and fixed joints
+		JointMotorMode Motor = JointMotorMode::Off; // registry enum "JointMotorMode"; a hinge's, slider's or path's, else Off
 		uint32_t Tick = 0;                          // the session's tick when read
+		// M69 (Docs/Decisions/0093-m69-joints-ii.md decision 3G), appended: each 0 outside its type and while not Created. M11's
+		// wire format, a reviewed change. Angle also carries a cone's angle; Motor a path's motor.
+		float Twist = 0.0f;                      // a swing-twist's, degrees about its twist axis
+		glm::vec2 Swing = glm::vec2(0.0f);       // a swing-twist's, degrees about its Y and Z axes
+		glm::vec3 Translation = glm::vec3(0.0f); // a six-DOF's, metres along its X, Y and Z axes
+		glm::vec3 Rotation = glm::vec3(0.0f);    // a six-DOF's, degrees about its X, Y and Z axes
+		float PathPosition = 0.0f;               // a path joint's, metres along its path from the first point
+		float Length = 0.0f;                     // a pulley's, metres
+		float Error = 0.0f;                      // a gear's phase error in degrees, a rack's in metres
 	};
 
 	// physics.vehicleInfo {entity} (M44, Docs/Decisions/0062-m44-wheeled-vehicles.md decision 3): the WheeledVehicle an entity
@@ -195,7 +205,7 @@ namespace Engine {
 
 		// physics.jointInfo. Errors: InvalidState "not playing" without a play session (the hint names play.start); the errors
 		// of AutomationMethodContext::ResolveEntity at /entity; NotFound at /entity "entity '<name>' (<id>) has no joint" when it
-		// holds no HingeJoint, SliderJoint, DistanceJoint or FixedJoint.
+		// holds no joint component (any of the twelve).
 		[[nodiscard]] Result<PhysicsJointInfoResult> PhysicsJointInfo(AutomationMethodContext& context, const PhysicsJointInfoParams& params);
 
 		// physics.vehicleInfo (M44). Errors: InvalidState "not playing" without a play session (the hint names play.start); the

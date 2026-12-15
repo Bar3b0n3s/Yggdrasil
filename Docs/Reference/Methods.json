@@ -9273,7 +9273,7 @@
 								"pattern": "^([0-9a-fA-F]{6,16}|/.+)$"
 							},
 							"Anchor": {
-								"description": "The point of this body that rides the path, in this entity's space, in metres (its scale applies).",
+								"description": "The point of this body that rides the path, in this entity's space, in metres (its scale applies). The motor's spring forms from the body's effective mass at this point, its rotation included, so an anchor far from the centre of a light body softens a Position motor a lot: keep it near the centre.",
 								"type": "array",
 								"prefixItems": [
 									{
@@ -17994,7 +17994,7 @@
 								"pattern": "^([0-9a-fA-F]{6,16}|/.+)$"
 							},
 							"Anchor": {
-								"description": "The point of this body that rides the path, in this entity's space, in metres (its scale applies).",
+								"description": "The point of this body that rides the path, in this entity's space, in metres (its scale applies). The motor's spring forms from the body's effective mass at this point, its rotation included, so an anchor far from the centre of a light body softens a Position motor a lot: keep it near the centre.",
 								"type": "array",
 								"prefixItems": [
 									{
@@ -25192,7 +25192,7 @@
 		{
 			"name": "physics.jointInfo",
 			"domain": "physics",
-			"description": "Reports the joint (HingeJoint, SliderJoint, DistanceJoint or FixedJoint) of an entity of the play scene: the bodies it joins, whether it is in force or broken, its angle, position or distance, its force and torque of the last physics step and its motor. Needs a play session.",
+			"description": "Reports the joint (any of the twelve joint components) of an entity of the play scene: the bodies it joins, whether it is in force or broken, its type's reading (an angle, position, distance, twist and swing, translation and rotation, path position, length or coupling error), its force and torque of the last physics step and its motor. Needs a play session.",
 			"exposeAsTool": false,
 			"mutates": false,
 			"supportsDryRun": false,
@@ -25236,10 +25236,10 @@
 						"enum": ["Hinge", "Slider", "Distance", "Fixed", "Point", "SwingTwist", "Cone", "SixDof", "Path", "Pulley", "Gear", "RackAndPinion"]
 					},
 					"body": {
-						"description": "The owner of the joint's body, the RigidBody at or above the joint's entity, as {id, name, path}; null when the joint has none."
+						"description": "The owner of the joint's body, the RigidBody at or above the joint's entity, as {id, name, path}; null when the joint has none and for a gear or rack and pinion, which joins two joints rather than bodies."
 					},
 					"connectedBody": {
-						"description": "The owner of the body the joint joins its body to, as {id, name, path}; null when it joins the world (or the end resolves to no body)."
+						"description": "The owner of the body the joint joins its body to, as {id, name, path}; null when it joins the world (or the end resolves to no body) and for a gear or rack and pinion."
 					},
 					"created": {
 						"description": "Whether the joint is in force; false for a joint that is refused (PHYSICS_JOINT_INVALID), broken, disabled or not made yet.",
@@ -25250,7 +25250,7 @@
 						"type": "boolean"
 					},
 					"angle": {
-						"description": "A hinge's angle in degrees from the pose it was made in, after the last physics step; 0 for the other types and while not in force.",
+						"description": "A hinge's angle in degrees from the pose it was made in, or a cone joint's angle between its axes, after the last physics step; 0 for the other types and while not in force.",
 						"type": "number"
 					},
 					"position": {
@@ -25270,7 +25270,7 @@
 						"type": "number"
 					},
 					"motor": {
-						"description": "A hinge's or slider's motor; Off for distance and fixed joints.",
+						"description": "A hinge's, slider's or path joint's motor; Off for the other types.",
 						"enum": ["Off", "Velocity", "Position"]
 					},
 					"tick": {
@@ -25278,6 +25278,70 @@
 						"type": "integer",
 						"minimum": 0,
 						"maximum": 4294967295
+					},
+					"twist": {
+						"description": "A swing-twist joint's twist in degrees about its twist axis from the pose it was made in, after the last physics step; 0 otherwise.",
+						"type": "number"
+					},
+					"swing": {
+						"description": "A swing-twist joint's swing in degrees about its Y axis and its Z axis from the pose it was made in, after the last physics step; 0 otherwise.",
+						"type": "array",
+						"prefixItems": [
+							{
+								"type": "number"
+							},
+							{
+								"type": "number"
+							}
+						],
+						"minItems": 2,
+						"maxItems": 2
+					},
+					"translation": {
+						"description": "A six-DOF joint's translation in metres along its X, Y and Z axes from the pose it was made in, after the last physics step; 0 otherwise.",
+						"type": "array",
+						"prefixItems": [
+							{
+								"type": "number"
+							},
+							{
+								"type": "number"
+							},
+							{
+								"type": "number"
+							}
+						],
+						"minItems": 3,
+						"maxItems": 3
+					},
+					"rotation": {
+						"description": "A six-DOF joint's rotation in degrees from the pose it was made in, its twist about X and swing about Y and Z, after the last physics step; 0 otherwise.",
+						"type": "array",
+						"prefixItems": [
+							{
+								"type": "number"
+							},
+							{
+								"type": "number"
+							},
+							{
+								"type": "number"
+							}
+						],
+						"minItems": 3,
+						"maxItems": 3
+					},
+					"pathPosition": {
+						"description": "Where a path joint's body rides, in metres along its path from the first point, after the last physics step; 0 otherwise.",
+						"type": "number"
+					},
+					"length": {
+						"description": "A pulley joint's rope length in metres (the connected side's segment plus Ratio times its own), after the last physics step; 0 otherwise.",
+						"type": "number"
+					},
+					"error": {
+						"description": "How far a coupling is out of mesh after the last physics step: a gear joint's phase error in degrees, a rack and pinion's in metres; 0 otherwise.",
+						"type": "number"
 					},
 					"_meta": {
 						"description": "The diagnostics delta every response carries: revision, dirty, undoLabel, tick, playState, diagnostics. The editor's revision advances with every change to the open scene or the project settings; asset and script files are outside it, so writing one alone leaves it unchanged. The Runtime's is its play scene's.",
@@ -33747,7 +33811,7 @@
 								"pattern": "^([0-9a-fA-F]{6,16}|/.+)$"
 							},
 							"Anchor": {
-								"description": "The point of this body that rides the path, in this entity's space, in metres (its scale applies).",
+								"description": "The point of this body that rides the path, in this entity's space, in metres (its scale applies). The motor's spring forms from the body's effective mass at this point, its rotation included, so an anchor far from the centre of a light body softens a Position motor a lot: keep it near the centre.",
 								"type": "array",
 								"prefixItems": [
 									{

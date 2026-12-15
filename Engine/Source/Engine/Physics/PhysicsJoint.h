@@ -119,8 +119,10 @@ namespace Engine {
 	// A frame on one side of a joint, in that side's body space relative to the body origin (world space for the world):
 	// a point and two perpendicular unit axes. Axis is the hinge's or slider's axis (a fixed joint's X axis); Normal is
 	// perpendicular to it and fixes the hinge's angle 0 (a fixed joint's Y axis). A distance joint reads Point alone. M69: a
-	// swing-twist's Axis is its twist axis and Normal its plane axis (Jolt's), a cone's Axis its twist axis, a six-DOF's Axis
-	// and Normal its X and Y axes; point, path and pulley joints read Point alone; a coupling reads no frame.
+	// swing-twist's and a six-DOF's Axis and Normal are their X (twist) and Y axes, the frame's Z Axis x Normal, and their
+	// limits, motor targets and readings are about those axes (a swing-twist gives Jolt Axis x Normal as its plane axis, so
+	// Jolt's constraint space is the frame); a cone's Axis is its twist axis; point, path and pulley joints read Point alone;
+	// a coupling reads no frame.
 	struct PhysicsJointFrame
 	{
 		glm::vec3 Point = glm::vec3(0.0f);
@@ -136,7 +138,7 @@ namespace Engine {
 	struct PhysicsJointSwingTwistSettings
 	{
 		PhysicsJointSwingType SwingType = PhysicsJointSwingType::Cone;
-		// The swing about the normal axis (Frame.Axis x Frame.Normal, Jolt's Z) and about the plane axis (Frame.Normal, Y).
+		// The most the twist axis swings about the frame's Z axis (Frame.Axis x Frame.Normal) and about its Y axis (Frame.Normal).
 		float NormalHalfConeAngle = std::numbers::pi_v<float> / 4.0f;
 		float PlaneHalfConeAngle = std::numbers::pi_v<float> / 4.0f;
 		float TwistMinAngle = -std::numbers::pi_v<float> / 4.0f;

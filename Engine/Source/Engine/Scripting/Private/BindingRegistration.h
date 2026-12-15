@@ -148,7 +148,7 @@ namespace Engine {
 		// M30 (Docs/Decisions/0045-m30-navigation.md decision 10): the Navigation module and its NavigationRaycast alias.
 		[[nodiscard]] Status RegisterNavigation(ScriptApiRegistry& api);
 		// M37 (Docs/Decisions/0054-m37-joints.md decision 8): the HingeJoint, SliderJoint, DistanceJoint and FixedJoint proxies'
-		// methods.
+		// methods; M69 (Docs/Decisions/0093-m69-joints-ii.md decision 3F): the eight new joints' 22 reads.
 		[[nodiscard]] Status RegisterJoints(ScriptApiRegistry& api);
 		// M44 (Docs/Decisions/0062-m44-wheeled-vehicles.md decision 3): the WheeledVehicle and VehicleWheel proxies' methods.
 		[[nodiscard]] Status RegisterVehicles(ScriptApiRegistry& api);

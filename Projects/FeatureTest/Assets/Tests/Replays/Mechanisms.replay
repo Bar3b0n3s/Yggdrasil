@@ -1,0 +1,953 @@
+{
+	"Format": "Replay",
+	"Version": 5,
+	"Scene": {
+		"Handle": "84d891379e7854ab",
+		"Path": "Assets/Scenes/Mechanisms.scene"
+	},
+	"Parameters": {},
+	"Seed": 1414,
+	"FixedHz": 64,
+	"EngineVersion": "0.14.0",
+	"Config": "Editor",
+	"SaveData": {},
+	"Locale": "fr-CA",
+	"Fingerprint": {
+		"Entities": [
+			{
+				"Id": "0444d70ec00006b1",
+				"Path": "/Sling/Crane",
+				"Hash": "23832dd3d0a2e731",
+				"Components": {
+					"Transform": "448fb82aa188d890",
+					"MeshRenderer": "7f736706d0daeab0",
+					"RigidBody": "cea9cf4aa5bfe949",
+					"BoxCollider": "5c8184944c7a623b"
+				}
+			},
+			{
+				"Id": "050fe383c0bab2f3",
+				"Path": "/Lock/TumblerMesh2",
+				"Hash": "75acd8d41c94af69",
+				"Components": {
+					"Transform": "82125f902860db21",
+					"GearJoint": "b51eef79e7fa23b6"
+				}
+			},
+			{
+				"Id": "0a1a918830a94bd9",
+				"Path": "/Bail/Bucket",
+				"Hash": "ccd6dfadc30b897b",
+				"Components": {
+					"Transform": "212facc523b0f2b4",
+					"MeshRenderer": "7f736706d0daeab0",
+					"RigidBody": "1bcc53de664627e9",
+					"BoxCollider": "5c8184944c7a623b",
+					"SwingTwistJoint": "68d251220058100b"
+				}
+			},
+			{
+				"Id": "0cf1140e50790a63",
+				"Path": "/Sluice/Wheel",
+				"Hash": "61bd3473ac067b52",
+				"Components": {
+					"Transform": "57190adebb2bd58a",
+					"MeshRenderer": "e0d393507948c953",
+					"RigidBody": "46dba00c21301094",
+					"SphereCollider": "9cd09cbe54c4e3b3",
+					"HingeJoint": "ce29fdf96bb7a97d"
+				}
+			},
+			{
+				"Id": "0e4f26f11bd8fa7a",
+				"Path": "/Camera",
+				"Hash": "b89bfe6930a1e1d8",
+				"Components": {
+					"Transform": "391ef91395eeb2b9",
+					"Camera": "aefb5bd38b77d30c"
+				}
+			},
+			{
+				"Id": "0fd25033276e0192",
+				"Path": "/Sling/Leg2/Foot",
+				"Hash": "e08d3df4f680fb35",
+				"Components": {
+					"Transform": "82125f902860db21",
+					"PointJoint": "0d7cc92a6ce244f3"
+				}
+			},
+			{
+				"Id": "148261ccd1219273",
+				"Path": "/Spares/FixedSpare",
+				"Hash": "fe15f3c1913c3d6e",
+				"Components": {
+					"Transform": "82125f902860db21",
+					"FixedJoint": "723e965304b13040"
+				}
+			},
+			{
+				"Id": "18f3348e2b515851",
+				"Path": "/Mine/Cart",
+				"Hash": "a9d39995dea0a32e",
+				"Components": {
+					"Transform": "9a7a9bfee95e31a4",
+					"RigidBody": "d2a38d1e305aa507",
+					"BoxCollider": "e86261925c65442f",
+					"PathJoint": "25c183f8ac5fe9f4"
+				}
+			},
+			{
+				"Id": "1de6fa121507fd06",
+				"Path": "/Lock/Crank",
+				"Hash": "5ffb1dc26df718f0",
+				"Components": {
+					"Transform": "a5abb6f0d5f0b5e5",
+					"MeshRenderer": "e0d393507948c953",
+					"RigidBody": "0d8db2325a9ad74f",
+					"SphereCollider": "9cd09cbe54c4e3b3",
+					"HingeJoint": "7964376800f2dc0d"
+				}
+			},
+			{
+				"Id": "1e98d9191cfd7de9",
+				"Path": "/Lock/Mesh3",
+				"Hash": "21c22f2db17000ff",
+				"Components": {
+					"Transform": "82125f902860db21",
+					"GearJoint": "2defbb880c50c9ac"
+				}
+			},
+			{
+				"Id": "1e9ac29333bd8bbe",
+				"Path": "/Funicular/Drum",
+				"Hash": "da849b32ba4c7d9d",
+				"Components": {
+					"Transform": "410d3dba9807d900",
+					"MeshRenderer": "e0d393507948c953",
+					"RigidBody": "d2a38d1e305aa507",
+					"SphereCollider": "9cd09cbe54c4e3b3",
+					"HingeJoint": "1367031953573ee3"
+				}
+			},
+			{
+				"Id": "236a3d3b03ba1915",
+				"Path": "/Ground",
+				"Hash": "53b0f3561c10010d",
+				"Components": {
+					"Transform": "37d8fc871101e110",
+					"RigidBody": "cea9cf4aa5bfe949",
+					"BoxCollider": "2d1905d2491f333e"
+				}
+			},
+			{
+				"Id": "2c9e38edeadfba52",
+				"Path": "/Controller",
+				"Hash": "8c6d7ea93222fcc8",
+				"Components": {
+					"Transform": "82125f902860db21",
+					"Script": "91745bc4f5815baa"
+				}
+			},
+			{
+				"Id": "2e30ae5fc248c700",
+				"Path": "/Funicular",
+				"Hash": "ee47af02beb439ec",
+				"Components": {
+					"Transform": "82125f902860db21"
+				}
+			},
+			{
+				"Id": "2eb9595830fd8083",
+				"Path": "/Lock/Tumbler2",
+				"Hash": "9e63b45d0adcd391",
+				"Components": {
+					"Transform": "c5a58012db55c7fc",
+					"MeshRenderer": "e0d393507948c953",
+					"RigidBody": "0d8db2325a9ad74f",
+					"SphereCollider": "9cd09cbe54c4e3b3",
+					"HingeJoint": "864569180dba08ad"
+				}
+			},
+			{
+				"Id": "3125fcf1a5654622",
+				"Path": "/Mine/Cart/Look",
+				"Hash": "3ad80bf953e57a20",
+				"Components": {
+					"Transform": "35ffd981f0fb0a4c",
+					"MeshRenderer": "7f736706d0daeab0"
+				}
+			},
+			{
+				"Id": "3787d19366a00b7b",
+				"Path": "/Spares/PathFree",
+				"Hash": "2b329d1ca7cacfa9",
+				"Components": {
+					"Transform": "82125f902860db21",
+					"PathJoint": "919fa5faee2babbf"
+				}
+			},
+			{
+				"Id": "3c8ef0213e8f71cf",
+				"Path": "/Spares/SixDofSpare",
+				"Hash": "37686fe9080a21ac",
+				"Components": {
+					"Transform": "82125f902860db21",
+					"SixDofJoint": "3d65f6b2e74a494a"
+				}
+			},
+			{
+				"Id": "406c6caee7d1b2a2",
+				"Path": "/Bail",
+				"Hash": "1e085d56bed84f89",
+				"Components": {
+					"Transform": "82125f902860db21"
+				}
+			},
+			{
+				"Id": "4be6e433a165d4fe",
+				"Path": "/Spares/RackSpare",
+				"Hash": "cc244a6922ed2f14",
+				"Components": {
+					"Transform": "82125f902860db21",
+					"RackAndPinionJoint": "c05a23cecaa8503d"
+				}
+			},
+			{
+				"Id": "5f1fcaa2c1043cfb",
+				"Path": "/Lock",
+				"Hash": "cbcfc899f5ab9526",
+				"Components": {
+					"Transform": "82125f902860db21"
+				}
+			},
+			{
+				"Id": "607a8fcf4f970365",
+				"Path": "/Sling/Leg3/Foot",
+				"Hash": "e6faab35110a3844",
+				"Components": {
+					"Transform": "82125f902860db21",
+					"PointJoint": "0d7cc92a6ce244f3"
+				}
+			},
+			{
+				"Id": "612c07d1ee756daf",
+				"Path": "/Spares/ConeSpare",
+				"Hash": "84156d7b7c865ff7",
+				"Components": {
+					"Transform": "82125f902860db21",
+					"ConeJoint": "cdb578864ed840e6"
+				}
+			},
+			{
+				"Id": "637645531fc7c145",
+				"Path": "/Mine",
+				"Hash": "1da5cfe2a9ec1cf7",
+				"Components": {
+					"Transform": "82125f902860db21"
+				}
+			},
+			{
+				"Id": "6385bbb38effc00f",
+				"Path": "/Sling/Leg2",
+				"Hash": "3bac35fea4433505",
+				"Components": {
+					"Transform": "ca648988f7a6fc34",
+					"MeshRenderer": "7f736706d0daeab0",
+					"RigidBody": "0d8db2325a9ad74f",
+					"BoxCollider": "5c8184944c7a623b",
+					"PointJoint": "974c6d9fa9ca5b0a"
+				}
+			},
+			{
+				"Id": "64491244f8addbee",
+				"Path": "/Cabinet",
+				"Hash": "65b6db1df49d56ce",
+				"Components": {
+					"Transform": "327548a764bf8baf",
+					"MeshRenderer": "7f736706d0daeab0",
+					"RigidBody": "cea9cf4aa5bfe949",
+					"BoxCollider": "5c8184944c7a623b"
+				}
+			},
+			{
+				"Id": "665349d95c10edbd",
+				"Path": "/Lock/Gear0",
+				"Hash": "031d10217d2b6a24",
+				"Components": {
+					"Transform": "49a3d44238c93f9c",
+					"MeshRenderer": "e0d393507948c953",
+					"RigidBody": "0d8db2325a9ad74f",
+					"SphereCollider": "9cd09cbe54c4e3b3",
+					"HingeJoint": "7964376800f2dc0d"
+				}
+			},
+			{
+				"Id": "674742468046d3f6",
+				"Path": "/Lock/Wedge",
+				"Hash": "2b9c4acd5382c71c",
+				"Components": {
+					"Transform": "40c78cc4c0831a29",
+					"MeshRenderer": "7f736706d0daeab0",
+					"RigidBody": "cea9cf4aa5bfe949",
+					"BoxCollider": "5c8184944c7a623b"
+				}
+			},
+			{
+				"Id": "681f16fe0dafbd55",
+				"Path": "/Lock/TumblerMesh1",
+				"Hash": "2086b7f4c9a83206",
+				"Components": {
+					"Transform": "82125f902860db21",
+					"GearJoint": "e7f1b1fa7b482754"
+				}
+			},
+			{
+				"Id": "6d35d3ce6a64931e",
+				"Path": "/Lock/Gear4",
+				"Hash": "3ddd272c47bef92c",
+				"Components": {
+					"Transform": "ee804136a63956aa",
+					"MeshRenderer": "e0d393507948c953",
+					"RigidBody": "0d8db2325a9ad74f",
+					"SphereCollider": "9cd09cbe54c4e3b3",
+					"HingeJoint": "7964376800f2dc0d"
+				}
+			},
+			{
+				"Id": "70abbc559be4cb36",
+				"Path": "/Lock/Mesh1",
+				"Hash": "798d015b73e5b5b3",
+				"Components": {
+					"Transform": "82125f902860db21",
+					"GearJoint": "965fb28f888f0293"
+				}
+			},
+			{
+				"Id": "71d623b9fe2e9447",
+				"Path": "/Sling/Spreader",
+				"Hash": "e4432000c821c612",
+				"Components": {
+					"Transform": "9362078d059f4ec5",
+					"MeshRenderer": "7f736706d0daeab0",
+					"RigidBody": "46dba00c21301094",
+					"BoxCollider": "5c8184944c7a623b",
+					"PointJoint": "e2ff1c00214f501d"
+				}
+			},
+			{
+				"Id": "75cca92ddf1e11c2",
+				"Path": "/Funicular/Winch",
+				"Hash": "4b3f6a8dacc4e713",
+				"Components": {
+					"Transform": "82125f902860db21",
+					"RackAndPinionJoint": "65cf6711ff706abc"
+				}
+			},
+			{
+				"Id": "78da82410d839d5f",
+				"Path": "/Lock/Mesh4",
+				"Hash": "df3e451cd37aeae7",
+				"Components": {
+					"Transform": "82125f902860db21",
+					"GearJoint": "2226f3d0103c2830"
+				}
+			},
+			{
+				"Id": "7f00701d278614bf",
+				"Path": "/Lock/Mesh0",
+				"Hash": "e7879f36a91d76a2",
+				"Components": {
+					"Transform": "82125f902860db21",
+					"GearJoint": "e0928f1519b61bc1"
+				}
+			},
+			{
+				"Id": "8238b7f9635ba958",
+				"Path": "/Sling/Leg1",
+				"Hash": "c6411eb0e68eec4f",
+				"Components": {
+					"Transform": "3f421aa17c6d4089",
+					"MeshRenderer": "7f736706d0daeab0",
+					"RigidBody": "0d8db2325a9ad74f",
+					"BoxCollider": "5c8184944c7a623b",
+					"PointJoint": "974c6d9fa9ca5b0a"
+				}
+			},
+			{
+				"Id": "8369a8d10988da97",
+				"Path": "/Sluice",
+				"Hash": "58a7da90a09edaa8",
+				"Components": {
+					"Transform": "82125f902860db21"
+				}
+			},
+			{
+				"Id": "8463741625096d45",
+				"Path": "/Lock/TumblerMesh0",
+				"Hash": "801034c47e28d604",
+				"Components": {
+					"Transform": "82125f902860db21",
+					"GearJoint": "92f34c343b9d87e8"
+				}
+			},
+			{
+				"Id": "8a7b6b2c7f2f88d6",
+				"Path": "/Lock/Tumbler0",
+				"Hash": "ab43b16252981c7d",
+				"Components": {
+					"Transform": "5cc14bf8f8701717",
+					"MeshRenderer": "e0d393507948c953",
+					"RigidBody": "0d8db2325a9ad74f",
+					"SphereCollider": "9cd09cbe54c4e3b3",
+					"HingeJoint": "864569180dba08ad"
+				}
+			},
+			{
+				"Id": "8da8debbe0538e7a",
+				"Path": "/Pendulum",
+				"Hash": "5a436b694d67c9cf",
+				"Components": {
+					"Transform": "9a587769e640af78",
+					"MeshRenderer": "7f736706d0daeab0",
+					"RigidBody": "8df131b255a48344",
+					"BoxCollider": "5c8184944c7a623b",
+					"ConeJoint": "291c2fdfc24c9d6e"
+				}
+			},
+			{
+				"Id": "8f146744be690de7",
+				"Path": "/Spares/SliderSpare",
+				"Hash": "c59294d548001b7d",
+				"Components": {
+					"Transform": "82125f902860db21",
+					"SliderJoint": "83d6f01c7b8d8132"
+				}
+			},
+			{
+				"Id": "905048669372dd5b",
+				"Path": "/Lock/Gear2",
+				"Hash": "fe1cc6f4183373e0",
+				"Components": {
+					"Transform": "f2a7e526212efcbc",
+					"MeshRenderer": "e0d393507948c953",
+					"RigidBody": "0d8db2325a9ad74f",
+					"SphereCollider": "9cd09cbe54c4e3b3",
+					"HingeJoint": "7964376800f2dc0d"
+				}
+			},
+			{
+				"Id": "9ec3cd6a421637b6",
+				"Path": "/Spares/HingeSpare",
+				"Hash": "2a068b2c96f0fa3f",
+				"Components": {
+					"Transform": "82125f902860db21",
+					"HingeJoint": "85c699d376d4f142"
+				}
+			},
+			{
+				"Id": "9fea10d5507ae00e",
+				"Path": "/Spares/PathAroundBinormal",
+				"Hash": "91ce275cfbf2ad41",
+				"Components": {
+					"Transform": "82125f902860db21",
+					"PathJoint": "78bda6322b8c0374"
+				}
+			},
+			{
+				"Id": "a27489a97e667026",
+				"Path": "/Bail/Post",
+				"Hash": "eb2db1e48fa661c3",
+				"Components": {
+					"Transform": "13bc189e8b1e38b5",
+					"MeshRenderer": "7f736706d0daeab0",
+					"RigidBody": "cea9cf4aa5bfe949",
+					"BoxCollider": "5c8184944c7a623b"
+				}
+			},
+			{
+				"Id": "a40cc56db06e595f",
+				"Path": "/Lock/Tumbler1",
+				"Hash": "fa9ab5a9a36175f9",
+				"Components": {
+					"Transform": "c6a3ddf5fd09e4ec",
+					"MeshRenderer": "e0d393507948c953",
+					"RigidBody": "0d8db2325a9ad74f",
+					"SphereCollider": "9cd09cbe54c4e3b3",
+					"HingeJoint": "864569180dba08ad"
+				}
+			},
+			{
+				"Id": "a4b8ca66419c8be4",
+				"Path": "/Sling/Leg0",
+				"Hash": "0dff23a664c77c91",
+				"Components": {
+					"Transform": "00b0b73af16dd46f",
+					"MeshRenderer": "7f736706d0daeab0",
+					"RigidBody": "0d8db2325a9ad74f",
+					"BoxCollider": "5c8184944c7a623b",
+					"PointJoint": "974c6d9fa9ca5b0a"
+				}
+			},
+			{
+				"Id": "a60d22fd536fb41a",
+				"Path": "/Funicular/Car",
+				"Hash": "ed3fbfd78a412dcf",
+				"Components": {
+					"Transform": "2236977d81aeb4ef",
+					"MeshRenderer": "7f736706d0daeab0",
+					"RigidBody": "0740295d3cf418fd",
+					"BoxCollider": "5c8184944c7a623b",
+					"SliderJoint": "5d0d86cb29d8fd39"
+				}
+			},
+			{
+				"Id": "a62c7ab01172a65a",
+				"Path": "/Sling/Stretcher",
+				"Hash": "b802693418a8a8f4",
+				"Components": {
+					"Transform": "013b1c6f778e7ecb",
+					"MeshRenderer": "7f736706d0daeab0",
+					"RigidBody": "f97aab347702750a",
+					"BoxCollider": "5c8184944c7a623b"
+				}
+			},
+			{
+				"Id": "aa7d8f5d3ef0b080",
+				"Path": "/Spares/PathSpare",
+				"Hash": "277e48d52585071f",
+				"Components": {
+					"Transform": "82125f902860db21",
+					"PathJoint": "5953837fcef47d06"
+				}
+			},
+			{
+				"Id": "ac099898e7e8430b",
+				"Path": "/Spares/PathAroundNormal",
+				"Hash": "acdc05436152c05a",
+				"Components": {
+					"Transform": "82125f902860db21",
+					"PathJoint": "a10d1d0cff84f6af"
+				}
+			},
+			{
+				"Id": "b1801eb099665fbe",
+				"Path": "/Spares/DistanceSpare",
+				"Hash": "e75b32183fd8f93c",
+				"Components": {
+					"Transform": "82125f902860db21",
+					"DistanceJoint": "321d064a7e48bf16"
+				}
+			},
+			{
+				"Id": "b3ae537981d8d428",
+				"Path": "/Spares/PathFixed",
+				"Hash": "397825442549df9a",
+				"Components": {
+					"Transform": "82125f902860db21",
+					"PathJoint": "45ec08842b4046c6"
+				}
+			},
+			{
+				"Id": "b61d6f2fd2978b36",
+				"Path": "/Lock/Gear3",
+				"Hash": "a7946a2f6322dc61",
+				"Components": {
+					"Transform": "a8aa3e5593b6dc69",
+					"MeshRenderer": "e0d393507948c953",
+					"RigidBody": "0d8db2325a9ad74f",
+					"SphereCollider": "9cd09cbe54c4e3b3",
+					"HingeJoint": "7964376800f2dc0d"
+				}
+			},
+			{
+				"Id": "b638897250336d87",
+				"Path": "/Sling/Hook",
+				"Hash": "05f2469720d9d3bf",
+				"Components": {
+					"Transform": "056018452923212f",
+					"MeshRenderer": "e0d393507948c953",
+					"RigidBody": "0d8db2325a9ad74f",
+					"SphereCollider": "9cd09cbe54c4e3b3",
+					"PointJoint": "91b9b6ae3c70021a"
+				}
+			},
+			{
+				"Id": "b6b85ad886bd20b0",
+				"Path": "/Sling",
+				"Hash": "3c6e684a533b0896",
+				"Components": {
+					"Transform": "82125f902860db21"
+				}
+			},
+			{
+				"Id": "b9e88c2c81c35a14",
+				"Path": "/Funicular/Counterweight",
+				"Hash": "367b4bf3a180988e",
+				"Components": {
+					"Transform": "eb8f55f367bd1fa7",
+					"MeshRenderer": "e0d393507948c953",
+					"RigidBody": "5109189e5a065cb1",
+					"SphereCollider": "9cd09cbe54c4e3b3",
+					"PulleyJoint": "e57780504e3dcac0"
+				}
+			},
+			{
+				"Id": "bb595dc25e56262d",
+				"Path": "/Sling/Leg1/Foot",
+				"Hash": "4e823dd850561a87",
+				"Components": {
+					"Transform": "82125f902860db21",
+					"PointJoint": "0d7cc92a6ce244f3"
+				}
+			},
+			{
+				"Id": "bcdf5133a12733d0",
+				"Path": "/Spares/GearSpare",
+				"Hash": "8573d9cf053e6452",
+				"Components": {
+					"Transform": "82125f902860db21",
+					"GearJoint": "87073892b022bce1"
+				}
+			},
+			{
+				"Id": "be469eb39c6120af",
+				"Path": "/Sluice/Gate",
+				"Hash": "4470d32815b9331f",
+				"Components": {
+					"Transform": "cff621d49f140ee0",
+					"MeshRenderer": "7f736706d0daeab0",
+					"RigidBody": "c02ba2689029b965",
+					"BoxCollider": "5c8184944c7a623b",
+					"SliderJoint": "7c8f1b259dae9820"
+				}
+			},
+			{
+				"Id": "bebe10a1718b67e6",
+				"Path": "/Spares/PulleySpare",
+				"Hash": "df20cded0925eb86",
+				"Components": {
+					"Transform": "82125f902860db21",
+					"PulleyJoint": "ea28b332d0606d32"
+				}
+			},
+			{
+				"Id": "bf33985225ba4968",
+				"Path": "/Sluice/Rack",
+				"Hash": "3ae498df62790ea0",
+				"Components": {
+					"Transform": "82125f902860db21",
+					"RackAndPinionJoint": "699d7454922d060b"
+				}
+			},
+			{
+				"Id": "d121f82a92fc5d46",
+				"Path": "/Lock/Mesh2",
+				"Hash": "368d478531fd1c0b",
+				"Components": {
+					"Transform": "82125f902860db21",
+					"GearJoint": "5d32ebc52fcf03e8"
+				}
+			},
+			{
+				"Id": "d50131e59e7e1ea3",
+				"Path": "/Sling/Leg3",
+				"Hash": "819e98377f1012bd",
+				"Components": {
+					"Transform": "c7a045c32c5ba506",
+					"MeshRenderer": "7f736706d0daeab0",
+					"RigidBody": "0d8db2325a9ad74f",
+					"BoxCollider": "5c8184944c7a623b",
+					"PointJoint": "974c6d9fa9ca5b0a"
+				}
+			},
+			{
+				"Id": "d6a33877f5502788",
+				"Path": "/Sun",
+				"Hash": "f77021749a93482c",
+				"Components": {
+					"Transform": "b12cf37696743467",
+					"DirectionalLight": "60bab90e2cb40d0e"
+				}
+			},
+			{
+				"Id": "d7e416ccc1ef668d",
+				"Path": "/Drawer",
+				"Hash": "2fe75136a2648ca1",
+				"Components": {
+					"Transform": "3cbffd9d4d73fe7a",
+					"MeshRenderer": "7f736706d0daeab0",
+					"RigidBody": "46dba00c21301094",
+					"BoxCollider": "5c8184944c7a623b",
+					"SixDofJoint": "5771b30fdf98c5e1"
+				}
+			},
+			{
+				"Id": "dc60b624ffd922b6",
+				"Path": "/Sling/Leg0/Foot",
+				"Hash": "8477b144d836f000",
+				"Components": {
+					"Transform": "82125f902860db21",
+					"PointJoint": "0d7cc92a6ce244f3"
+				}
+			},
+			{
+				"Id": "df8ea5eff29f6080",
+				"Path": "/Spares/PointSpare",
+				"Hash": "44560af0a9de0b66",
+				"Components": {
+					"Transform": "82125f902860db21",
+					"PointJoint": "54cafeb267d44c9c"
+				}
+			},
+			{
+				"Id": "e4200223006fbdd6",
+				"Path": "/Spares",
+				"Hash": "c41eba2037ba2038",
+				"Components": {
+					"Transform": "89e40041999152f2",
+					"RigidBody": "cea9cf4aa5bfe949",
+					"BoxCollider": "5c8184944c7a623b"
+				}
+			},
+			{
+				"Id": "f8107e7f4da20b35",
+				"Path": "/Lock/Gear1",
+				"Hash": "900d4025e9d6f800",
+				"Components": {
+					"Transform": "1b7c83f910ab90c2",
+					"MeshRenderer": "e0d393507948c953",
+					"RigidBody": "0d8db2325a9ad74f",
+					"SphereCollider": "9cd09cbe54c4e3b3",
+					"HingeJoint": "7964376800f2dc0d"
+				}
+			},
+			{
+				"Id": "f8be901898f0709d",
+				"Path": "/Spares/SwingTwistSpare",
+				"Hash": "c8dd1573dbd935cd",
+				"Components": {
+					"Transform": "82125f902860db21",
+					"SwingTwistJoint": "9ffd3701a87c4649"
+				}
+			}
+		],
+		"Assets": [
+			{
+				"Handle": "103291d13c7ad4df",
+				"Path": "Assets/Scenes/Components/Materials/Metal.material",
+				"Type": "Material",
+				"Hash": "39e67b550752db1f"
+			},
+			{
+				"Handle": "6afff8ae65c2df50",
+				"Path": "Assets/Scripts/Mechanisms/MechanismController.luau",
+				"Type": "Script",
+				"Hash": "aa97e94b7fef917b"
+			}
+		]
+	},
+	"Events": [
+		{
+			"Tick": 5,
+			"Type": "Key",
+			"State": "Down",
+			"Key": "C"
+		},
+		{
+			"Tick": 45,
+			"Type": "Key",
+			"State": "Up",
+			"Key": "C"
+		},
+		{
+			"Tick": 45,
+			"Type": "Key",
+			"State": "Down",
+			"Key": "W"
+		},
+		{
+			"Tick": 46,
+			"Type": "Key",
+			"State": "Up",
+			"Key": "W"
+		},
+		{
+			"Tick": 65,
+			"Type": "Key",
+			"State": "Down",
+			"Key": "C"
+		},
+		{
+			"Tick": 105,
+			"Type": "Key",
+			"State": "Up",
+			"Key": "C"
+		},
+		{
+			"Tick": 105,
+			"Type": "Key",
+			"State": "Down",
+			"Key": "U"
+		},
+		{
+			"Tick": 106,
+			"Type": "Key",
+			"State": "Up",
+			"Key": "U"
+		},
+		{
+			"Tick": 115,
+			"Type": "Key",
+			"State": "Down",
+			"Key": "F"
+		},
+		{
+			"Tick": 116,
+			"Type": "Key",
+			"State": "Up",
+			"Key": "F"
+		},
+		{
+			"Tick": 275,
+			"Type": "Key",
+			"State": "Down",
+			"Key": "F"
+		},
+		{
+			"Tick": 276,
+			"Type": "Key",
+			"State": "Up",
+			"Key": "F"
+		},
+		{
+			"Tick": 435,
+			"Type": "Key",
+			"State": "Down",
+			"Key": "G"
+		},
+		{
+			"Tick": 585,
+			"Type": "Key",
+			"State": "Up",
+			"Key": "G"
+		},
+		{
+			"Tick": 625,
+			"Type": "Key",
+			"State": "Down",
+			"Key": "H"
+		},
+		{
+			"Tick": 775,
+			"Type": "Key",
+			"State": "Up",
+			"Key": "H"
+		},
+		{
+			"Tick": 815,
+			"Type": "Key",
+			"State": "Down",
+			"Key": "P"
+		},
+		{
+			"Tick": 816,
+			"Type": "Key",
+			"State": "Up",
+			"Key": "P"
+		}
+	],
+	"Expect": [
+		{
+			"Tick": 60,
+			"Luau": "local machines = Scene.FindByName(\"Controller\"):GetScript(\"MechanismController\")\nreturn machines.Cranked == 40 and machines.Wedged == 1 and Scene.FindByPath(\"/Lock/Wedge\").FixedJoint ~= nil"
+		},
+		{
+			"Tick": 110,
+			"Luau": "local machines = Scene.FindByName(\"Controller\"):GetScript(\"MechanismController\")\nreturn machines.Cranked == 80 and machines.Freed == 1 and Scene.FindByPath(\"/Lock/Wedge\").FixedJoint == nil"
+		},
+		{
+			"Tick": 270,
+			"Luau": "local machines = Scene.FindByName(\"Controller\"):GetScript(\"MechanismController\")\nlocal car = Scene.FindByPath(\"/Funicular/Car\").SliderJoint\nreturn machines.Arrivals == 1 and math.abs(car:GetPosition() - car.UpperLimit) < 0.001"
+		},
+		{
+			"Tick": 430,
+			"Luau": "local machines = Scene.FindByName(\"Controller\"):GetScript(\"MechanismController\")\nlocal car = Scene.FindByPath(\"/Funicular/Car\").SliderJoint\nreturn machines.Arrivals == 2 and math.abs(car:GetPosition() - car.LowerLimit) < 0.001"
+		},
+		{
+			"Tick": 620,
+			"Luau": "local gate = Scene.FindByPath(\"/Sluice/Gate\").SliderJoint\nreturn gate:GetPosition() > gate.UpperLimit - 0.01"
+		},
+		{
+			"Tick": 810,
+			"Luau": "local gate = Scene.FindByPath(\"/Sluice/Gate\").SliderJoint\nreturn gate:GetPosition() < gate.LowerLimit + 0.01"
+		},
+		{
+			"Tick": 930,
+			"Luau": "local machines = Scene.FindByName(\"Controller\"):GetScript(\"MechanismController\")\nreturn machines.CartStarted and Scene.FindByPath(\"/Mine/Cart\").PathJoint:GetPathPosition() > 1"
+		}
+	],
+	"Checkpoints": [
+		{
+			"Tick": 60,
+			"StateHash": "4447ba8233e71b2e"
+		},
+		{
+			"Tick": 120,
+			"StateHash": "6fcca2d1ac0e0a9e"
+		},
+		{
+			"Tick": 180,
+			"StateHash": "bcff8ea42f0d2225"
+		},
+		{
+			"Tick": 240,
+			"StateHash": "af5d49240269c79f"
+		},
+		{
+			"Tick": 300,
+			"StateHash": "f99ffc2e89bb821c"
+		},
+		{
+			"Tick": 360,
+			"StateHash": "42fadd059f1a791b"
+		},
+		{
+			"Tick": 420,
+			"StateHash": "e2e895eb481e8a80"
+		},
+		{
+			"Tick": 480,
+			"StateHash": "797946df9f0924fc"
+		},
+		{
+			"Tick": 540,
+			"StateHash": "1793944e3210a445"
+		},
+		{
+			"Tick": 600,
+			"StateHash": "e763a172a7f03880"
+		},
+		{
+			"Tick": 660,
+			"StateHash": "c8469394f999d18e"
+		},
+		{
+			"Tick": 720,
+			"StateHash": "eb33fb3836e68cfe"
+		},
+		{
+			"Tick": 780,
+			"StateHash": "a5e6a9c6568f8a54"
+		},
+		{
+			"Tick": 840,
+			"StateHash": "bf482512d90a4741"
+		},
+		{
+			"Tick": 900,
+			"StateHash": "09191b1e4b9cbd4b"
+		}
+	],
+	"FinalTick": 935,
+	"FinalStateHash": "704183d0f81d409a"
+}

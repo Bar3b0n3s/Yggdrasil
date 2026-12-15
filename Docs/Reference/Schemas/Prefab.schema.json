@@ -5354,7 +5354,7 @@
 					"pattern": "^[0-9a-fA-F]{16}$"
 				},
 				"Anchor": {
-					"description": "The point of this body that rides the path, in this entity's space, in metres (its scale applies).",
+					"description": "The point of this body that rides the path, in this entity's space, in metres (its scale applies). The motor's spring forms from the body's effective mass at this point, its rotation included, so an anchor far from the centre of a light body softens a Position motor a lot: keep it near the centre.",
 					"type": "array",
 					"prefixItems": [
 						{

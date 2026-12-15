@@ -2852,6 +2852,7 @@ Script members of `PointJoint`:
 | `Broken` | proxy field | `boolean` | read/write | All | Whether the joint is broken: the physics sets it when the joint breaks (OnJointBreak), and a broken joint joins nothing until Broken is set false again, which mends it where it was first made. |
 | `CollideConnected` | proxy field | `boolean` | read/write | All | Whether the two joined bodies still collide with each other; false keeps them apart, with no contact or collision event between them, over all of each body: every collider of a static body an ancestor gathers the connected entity's colliders into. |
 | `ConnectedBody` | proxy field | `Entity?` | read/write | All | The entity whose body this one is joined to: the body of the RigidBody at or above it, else the whole static body its own colliders belong to (an ancestor's, when the ancestor gathers them); null joins the body to the world. |
+| `GetForce` | method | `(self: PointJoint) -> number` |  | All | The force the joint applied over the last collision step of the last physics step, in newtons, as the break test measures it against BreakForce. |
 | `PositionSteps` | proxy field | `number` | read/write | All | The joint's solver position steps: 0 is the world's 2; more corrects its drift harder. |
 | `VelocitySteps` | proxy field | `number` | read/write | All | The joint's solver velocity steps: 0 is the world's 10; more makes a long chain, a heavy load on a light link or a jammed gear train firmer, at a cost for its whole island (an island takes the largest of its joints'). |
 
@@ -2899,6 +2900,10 @@ Script members of `SwingTwistJoint`:
 | `Broken` | proxy field | `boolean` | read/write | All | Whether the joint is broken: the physics sets it when the joint breaks (OnJointBreak), and a broken joint joins nothing until Broken is set false again, which mends it where it was first made. |
 | `CollideConnected` | proxy field | `boolean` | read/write | All | Whether the two joined bodies still collide with each other; false keeps them apart, with no contact or collision event between them, over all of each body: every collider of a static body an ancestor gathers the connected entity's colliders into. |
 | `ConnectedBody` | proxy field | `Entity?` | read/write | All | The entity whose body this one is joined to: the body of the RigidBody at or above it, else the whole static body its own colliders belong to (an ancestor's, when the ancestor gathers them); null joins the body to the world. |
+| `GetForce` | method | `(self: SwingTwistJoint) -> number` |  | All | The force the joint applied over the last collision step of the last physics step, in newtons, as the break test measures it against BreakForce. |
+| `GetSwingAngles` | method | `(self: SwingTwistJoint) -> (number, number)` |  | All | The joint's swing in degrees from the pose it was made in, after the last physics step: about the entity's Y axis (limited by PlaneHalfConeAngle) and about its Z axis (limited by NormalHalfConeAngle). |
+| `GetTorque` | method | `(self: SwingTwistJoint) -> number` |  | All | The torque the joint applied over the last collision step of the last physics step, in newton metres, as the break test measures it against BreakTorque. |
+| `GetTwistAngle` | method | `(self: SwingTwistJoint) -> number` |  | All | The joint's twist about its twist axis (the entity's X axis) in degrees from the pose it was made in, after the last physics step. |
 | `MaxFrictionTorque` | proxy field | `number` | read/write | All | The friction torque, in newton metres, that resists turning while the motors are Off. |
 | `MotorDamping` | proxy field | `number` | read/write | All | The damping ratio of the Position motor's spring: 0 oscillates, 1 is critically damped. |
 | `MotorFrequency` | proxy field | `number` | read/write | All | The frequency of the spring a Position motor drives with, in hertz: higher is stiffer (2 Hz is Jolt's default). |
@@ -2949,6 +2954,9 @@ Script members of `ConeJoint`:
 | `Broken` | proxy field | `boolean` | read/write | All | Whether the joint is broken: the physics sets it when the joint breaks (OnJointBreak), and a broken joint joins nothing until Broken is set false again, which mends it where it was first made. |
 | `CollideConnected` | proxy field | `boolean` | read/write | All | Whether the two joined bodies still collide with each other; false keeps them apart, with no contact or collision event between them, over all of each body: every collider of a static body an ancestor gathers the connected entity's colliders into. |
 | `ConnectedBody` | proxy field | `Entity?` | read/write | All | The entity whose body this one is joined to: the body of the RigidBody at or above it, else the whole static body its own colliders belong to (an ancestor's, when the ancestor gathers them); null joins the body to the world. |
+| `GetAngle` | method | `(self: ConeJoint) -> number` |  | All | The angle in degrees between the joint's Axis and where the other body holds it, after the last physics step (at most HalfConeAngle, up to the solver's correction). |
+| `GetForce` | method | `(self: ConeJoint) -> number` |  | All | The force the joint applied over the last collision step of the last physics step, in newtons, as the break test measures it against BreakForce. |
+| `GetTorque` | method | `(self: ConeJoint) -> number` |  | All | The torque the joint applied over the last collision step of the last physics step, in newton metres, as the break test measures it against BreakTorque. |
 | `HalfConeAngle` | proxy field | `number` | read/write | All | The most the axis swings from where the other body holds it, in degrees. |
 | `PositionSteps` | proxy field | `number` | read/write | All | The joint's solver position steps: 0 is the world's 2; more corrects its drift harder. |
 | `VelocitySteps` | proxy field | `number` | read/write | All | The joint's solver velocity steps: 0 is the world's 10; more makes a long chain, a heavy load on a light link or a jammed gear train firmer, at a cost for its whole island (an island takes the largest of its joints'). |
@@ -2995,6 +3003,10 @@ Script members of `SixDofJoint`:
 | `Broken` | proxy field | `boolean` | read/write | All | Whether the joint is broken: the physics sets it when the joint breaks (OnJointBreak), and a broken joint joins nothing until Broken is set false again, which mends it where it was first made. |
 | `CollideConnected` | proxy field | `boolean` | read/write | All | Whether the two joined bodies still collide with each other; false keeps them apart, with no contact or collision event between them, over all of each body: every collider of a static body an ancestor gathers the connected entity's colliders into. |
 | `ConnectedBody` | proxy field | `Entity?` | read/write | All | The entity whose body this one is joined to: the body of the RigidBody at or above it, else the whole static body its own colliders belong to (an ancestor's, when the ancestor gathers them); null joins the body to the world. |
+| `GetForce` | method | `(self: SixDofJoint) -> number` |  | All | The force the joint applied over the last collision step of the last physics step, in newtons, as the break test measures it against BreakForce. |
+| `GetRotation` | method | `(self: SixDofJoint) -> vector` |  | All | The joint's rotation in degrees from the pose it was made in, after the last physics step: its twist about X and its swing about Y and Z. |
+| `GetTorque` | method | `(self: SixDofJoint) -> number` |  | All | The torque the joint applied over the last collision step of the last physics step, in newton metres, as the break test measures it against BreakTorque. |
+| `GetTranslation` | method | `(self: SixDofJoint) -> vector` |  | All | The joint's translation in metres along its X, Y and Z axes from the pose it was made in, after the last physics step. |
 | `MotorDamping` | proxy field | `number` | read/write | All | The damping ratio of the Position motor's spring: 0 oscillates, 1 is critically damped. |
 | `MotorFrequency` | proxy field | `number` | read/write | All | The frequency of the spring a Position motor drives with, in hertz: higher is stiffer (2 Hz is Jolt's default). |
 | `MotorMaxForce` | proxy field | `number` | read/write | All | The most force each translation motor applies, in newtons. |
@@ -3022,7 +3034,7 @@ Makes a point of the body ride a Hermite path held by another body or the world,
 | Field | Type | Default | Range | Unit | Notes | Description |
 |---|---|---|---|---|---|---|
 | `ConnectedBody` | `EntityRef` | `null` |  |  |  | The entity whose body holds the path: the body of the RigidBody at or above it, else the static body its colliders belong to; null fixes the path in the world. |
-| `Anchor` | `Vec3` | `[0,0,0]` | -1e+09 to 1e+09 | m |  | The point of this body that rides the path, in this entity's space, in metres (its scale applies). |
+| `Anchor` | `Vec3` | `[0,0,0]` | -1e+09 to 1e+09 | m |  | The point of this body that rides the path, in this entity's space, in metres (its scale applies). The motor's spring forms from the body's effective mass at this point, its rotation included, so an anchor far from the centre of a light body softens a Position motor a lot: keep it near the centre. |
 | `Points` | `Array<PathJointPoint>` | `[{"Position":[0,0,0],"Tangent":[1,0,0],"Normal":[0,1,0]},{"Position":[1,0,0],"Tangent":[1,0,0],"Normal":[0,1,0]}]` |  |  |  | The path's points in this entity's space: at least 2, consecutive ones (and a looping path's ends) at least 1 mm apart, every tangent nonzero and every normal across its tangent. |
 | `Looping` | `Bool` | `false` |  |  |  | Whether the path closes from its last point back to its first. |
 | `Rotation` | `PathJointRotation` | `"Free"` |  |  |  | What the joint does with the body's rotation. |
@@ -3045,12 +3057,16 @@ Script members of `PathJoint`:
 
 | Member | Kind | Signature | Access | Modes | Description |
 |---|---|---|---|---|---|
-| `Anchor` | proxy field | `vector` | read/write | All | The point of this body that rides the path, in this entity's space, in metres (its scale applies). |
+| `Anchor` | proxy field | `vector` | read/write | All | The point of this body that rides the path, in this entity's space, in metres (its scale applies). The motor's spring forms from the body's effective mass at this point, its rotation included, so an anchor far from the centre of a light body softens a Position motor a lot: keep it near the centre. |
 | `BreakForce` | proxy field | `number` | read/write | All | The force, in newtons, beyond which the joint breaks, measured over the last collision step after each physics step; 0 never breaks. |
 | `BreakTorque` | proxy field | `number` | read/write | All | The torque, in newton metres, beyond which the joint breaks, measured as BreakForce is; 0 never breaks. |
 | `Broken` | proxy field | `boolean` | read/write | All | Whether the joint is broken: the physics sets it when the joint breaks (OnJointBreak), and a broken joint joins nothing until Broken is set false again, which mends it where it was first made. |
 | `CollideConnected` | proxy field | `boolean` | read/write | All | Whether the two joined bodies still collide with each other; false keeps them apart, with no contact or collision event between them, over all of each body: every collider of a static body an ancestor gathers the connected entity's colliders into. |
 | `ConnectedBody` | proxy field | `Entity?` | read/write | All | The entity whose body holds the path: the body of the RigidBody at or above it, else the static body its colliders belong to; null fixes the path in the world. |
+| `GetForce` | method | `(self: PathJoint) -> number` |  | All | The force the joint applied over the last collision step of the last physics step, in newtons, as the break test measures it against BreakForce. |
+| `GetPathLength` | method | `(self: PathJoint) -> number` |  | All | The path's length in metres (a looping path's back to its first point). |
+| `GetPathPosition` | method | `(self: PathJoint) -> number` |  | All | Where the body rides, in metres along the path from its first point, after the last physics step. |
+| `GetTorque` | method | `(self: PathJoint) -> number` |  | All | The torque the joint applied over the last collision step of the last physics step, in newton metres, as the break test measures it against BreakTorque. It leaves out the turning the path does at each position step, so a body a ToPath track turns at a steady rate reads near 0. |
 | `Looping` | proxy field | `boolean` | read/write | All | Whether the path closes from its last point back to its first. |
 | `MaxFrictionForce` | proxy field | `number` | read/write | All | The friction force, in newtons, that resists riding the path while the motor is Off. |
 | `Motor` | proxy field | `JointMotorMode` | read/write | All | What the motor does: Off, drive to a target velocity, or drive to a target through a spring. |
@@ -3103,6 +3119,8 @@ Script members of `PulleyJoint`:
 | `ConnectedBody` | proxy field | `Entity?` | read/write | All | The entity whose body this one is joined to: the body of the RigidBody at or above it, else the whole static body its own colliders belong to (an ancestor's, when the ancestor gathers them); null joins the body to the world. |
 | `ConnectedFixedPoint` | proxy field | `vector` | read/write | All | The fixed point the other body's segment runs to, in this entity's space, in metres; fixed in the world where it stands when the joint is first made. |
 | `FixedPoint` | proxy field | `vector` | read/write | All | The fixed point this body's segment runs to, in this entity's space, in metres; fixed in the world where it stands when the joint is first made. |
+| `GetForce` | method | `(self: PulleyJoint) -> number` |  | All | The force the joint applied over the last collision step of the last physics step, in newtons, as the break test measures it against BreakForce. |
+| `GetLength` | method | `(self: PulleyJoint) -> number` |  | All | The rope's length in metres after the last physics step: the connected side's segment plus Ratio times this body's. |
 | `MaxLength` | proxy field | `number` | read/write | All | The longest the rope's length gets, in metres; -1 is its length when the joint is first made. |
 | `MinLength` | proxy field | `number` | read/write | All | The shortest the rope's length gets, in metres; above a MaxLength that is not -1 the joint is invalid. |
 | `PositionSteps` | proxy field | `number` | read/write | All | The joint's solver position steps: 0 is the world's 2; more corrects its drift harder. |
@@ -3138,6 +3156,8 @@ Script members of `GearJoint`:
 | `Broken` | proxy field | `boolean` | read/write | All | Whether the joint is broken: the physics sets it when the joint breaks (OnJointBreak), and a broken joint joins nothing until Broken is set false again, which mends it where it was first made. |
 | `CollideConnected` | proxy field | `boolean` | read/write | All | Whether the two joined bodies still collide with each other; false keeps them apart, with no contact or collision event between them, over all of each body: every collider of a static body an ancestor gathers the connected entity's colliders into. |
 | `ConnectedHinge` | proxy field | `Entity?` | read/write | All | The entity of the other gear's HingeJoint, on another body. |
+| `GetError` | method | `(self: GearJoint) -> number` |  | All | How far the gears are out of mesh after the last physics step, in degrees of Hinge's turn: its turn from where they meshed less Ratio times ConnectedHinge's (0 in mesh; the solver keeps it near 0). |
+| `GetTorque` | method | `(self: GearJoint) -> number` |  | All | The torque the coupling applied to Hinge's gear over the last collision step of the last physics step, in newton metres, as the break test measures it against BreakTorque. |
 | `Hinge` | proxy field | `Entity?` | read/write | All | The entity of this gear's HingeJoint. |
 | `PositionSteps` | proxy field | `number` | read/write | All | The joint's solver position steps: 0 is the world's 2; more corrects its drift harder. |
 | `Ratio` | proxy field | `number` | read/write | All | Hinge's turns per turn of ConnectedHinge, each about its own hinge's Axis: negative when they turn opposite ways (two meshing gears: -teethConnected / teethThis). |
@@ -3171,6 +3191,8 @@ Script members of `RackAndPinionJoint`:
 | `BreakForce` | proxy field | `number` | read/write | All | The force, in newtons, beyond which the joint breaks, measured over the last collision step after each physics step; 0 never breaks. |
 | `Broken` | proxy field | `boolean` | read/write | All | Whether the joint is broken: the physics sets it when the joint breaks (OnJointBreak), and a broken joint joins nothing until Broken is set false again, which mends it where it was first made. |
 | `CollideConnected` | proxy field | `boolean` | read/write | All | Whether the two joined bodies still collide with each other; false keeps them apart, with no contact or collision event between them, over all of each body: every collider of a static body an ancestor gathers the connected entity's colliders into. |
+| `GetError` | method | `(self: RackAndPinionJoint) -> number` |  | All | How far the rack is out of mesh after the last physics step, in metres: the pinion's turns times MetresPerTurn less the rack's travel, from where they meshed (0 in mesh). |
+| `GetForce` | method | `(self: RackAndPinionJoint) -> number` |  | All | The force the coupling applied along the rack over the last collision step of the last physics step, in newtons, as the break test measures it against BreakForce. |
 | `Hinge` | proxy field | `Entity?` | read/write | All | The entity of the pinion's HingeJoint. |
 | `MetresPerTurn` | proxy field | `number` | read/write | All | The rack's travel along its slider's Axis, in metres, for each turn of the pinion about its hinge's Axis: 2 pi R for a drum of radius R; negative turns it the other way. |
 | `PositionSteps` | proxy field | `number` | read/write | All | The joint's solver position steps: 0 is the world's 2; more corrects its drift harder. |

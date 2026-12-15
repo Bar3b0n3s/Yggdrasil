@@ -12,10 +12,10 @@ namespace Engine {
 
 	// Registry name "SliderJoint" (M37, Architecture §5.3, §9.10; Docs/Decisions/0054-m37-joints.md decision 1): joins the
 	// body of the RigidBody at or above the entity to ConnectedBody's body (null: the world) so it only moves along Axis
-	// through Anchor, without turning. Requires Transform; excludes every other joint component. Anchor (m) and
+	// through Anchor, without turning. Requires Transform; excludes the eleven other joint components. Anchor (m) and
 	// Axis in the entity's space; positions in metres (the authored pose is position 0); forces in N. JointMotorMode is
 	// HingeJointComponent.h's. M69 (Docs/Decisions/0093-m69-joints-ii.md decision 3A) appends the joint tuning, as
-	// HingeJoint's; it excludes the eleven other joints.
+	// HingeJoint's.
 	struct SliderJointComponent
 	{
 		UUID ConnectedBody{}; // EntityRef

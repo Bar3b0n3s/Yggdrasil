@@ -11,10 +11,9 @@ namespace Engine {
 
 	// Registry name "FixedJoint" (M37, Architecture §5.3, §9.10; Docs/Decisions/0054-m37-joints.md decision 1): welds the body
 	// of the RigidBody at or above the entity to ConnectedBody's body (null: the world) in the pose they have when it is first
-	// created, about Anchor (m, in the entity's space). Requires Transform; excludes every other joint component.
+	// created, about Anchor (m, in the entity's space). Requires Transform; excludes the eleven other joint components.
 	// With a BreakForce or BreakTorque it is a weld that breaks. M69
-	// (Docs/Decisions/0093-m69-joints-ii.md decision 3A) appends its solver steps (0: the world's 10 and 2); it excludes the
-	// eleven other joints.
+	// (Docs/Decisions/0093-m69-joints-ii.md decision 3A) appends its solver steps (0: the world's 10 and 2).
 	struct FixedJointComponent
 	{
 		UUID ConnectedBody{}; // EntityRef

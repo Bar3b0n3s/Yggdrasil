@@ -1277,6 +1277,65 @@ namespace Engine {
 			Find(*session, "/A").SetActive(true);
 			Test::RunTicks(*session, 2);
 			CHECK(GetJoint(*session, "/Mesh").Created);
+
+			// The W69.2 review's finding 1. (a) B's hinge broken by the physics: B given its weight and a strong angular damping
+			// (its body made again) while A's motor turns the pair, then B's hinge a BreakForce below that weight, so it breaks
+			// at that tick's step; nothing is written until B is mended a quarter turn of A later (B, damped, has stopped
+			// meanwhile), and the coupling meshes where the gears are then.
+			Test::PatchRigidBody(Find(*session, "/B"), [](RigidBodyComponent& body)
+			{
+				body.GravityFactor = 1.0f;
+				body.AngularDamping = 20.0f;
+			});
+			Find(*session, "/A").Patch<HingeJointComponent>([](HingeJointComponent& hinge)
+			{
+				hinge.Motor = JointMotorMode::Velocity;
+				hinge.MotorTargetVelocity = 180.0f;
+			});
+			Test::RunTicks(*session, 10);
+			REQUIRE(GetJoint(*session, "/Mesh").Created);
+			Find(*session, "/B").Patch<HingeJointComponent>([](HingeJointComponent& hinge)
+			{
+				hinge.BreakForce = 0.01f;
+			});
+			Test::RunTicks(*session, 30);
+			REQUIRE(Find(*session, "/B").GetComponent<HingeJointComponent>().Broken);
+			CHECK_FALSE(GetJoint(*session, "/Mesh").Created);
+			Find(*session, "/B").Patch<HingeJointComponent>([](HingeJointComponent& hinge)
+			{
+				hinge.BreakForce = 0.0f;
+				hinge.Broken = false;
+			});
+			Test::RunTicks(*session, 1);
+			REQUIRE(GetJoint(*session, "/Mesh").Created);
+			CHECK(std::abs(GetJoint(*session, "/Mesh").Error) < 5.0f);
+			Find(*session, "/A").Patch<HingeJointComponent>([](HingeJointComponent& hinge)
+			{
+				hinge.Motor = JointMotorMode::Off;
+			});
+			const auto turnA = [&session]()
+			{
+				Find(*session, "/A").Patch<HingeJointComponent>([](HingeJointComponent& hinge)
+				{
+					hinge.Motor = JointMotorMode::Velocity;
+					hinge.MotorTargetVelocity = 180.0f;
+				});
+				Test::RunTicks(*session, 30);
+				Find(*session, "/A").Patch<HingeJointComponent>([](HingeJointComponent& hinge)
+				{
+					hinge.Motor = JointMotorMode::Off;
+				});
+			};
+			// (b) The coupling's own entity disabled while A turns a quarter turn, then enabled: the same.
+			Find(*session, "/Mesh").SetActive(false);
+			Test::RunTicks(*session, 1);
+			const std::optional<PhysicsJointReport> disabled = session->GetPhysics().GetJointInfo(Find(*session, "/Mesh").GetUUID());
+			CHECK((!disabled.has_value() || !disabled->Created));
+			turnA();
+			Find(*session, "/Mesh").SetActive(true);
+			Test::RunTicks(*session, 1);
+			REQUIRE(GetJoint(*session, "/Mesh").Created);
+			CHECK(std::abs(GetJoint(*session, "/Mesh").Error) < 5.0f);
 			CHECK(session->GetPhysics().GetDiagnostics().empty());
 		}
 

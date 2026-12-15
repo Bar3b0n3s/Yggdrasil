@@ -421,8 +421,9 @@ namespace Engine {
 		// A hinge's or slider's motor (Off for the other types). M69: a path's motor too.
 		PhysicsJointMotor Motor = PhysicsJointMotor::Off;
 		// While Created, the joint in world space as the bodies hold it (PhysicsJointState::Point, ConnectedPoint and Axis): its
-		// point on its body and on the connected body, and a hinge's or slider's axis; zero otherwise. The debug view draws them
-		// in play.
+		// point on its body and on the connected body, and a hinge's or slider's axis (M69: a swing-twist's, cone's or six-DOF's
+		// twist axis; a coupling's two points are its two joints' points on their bodies); zero otherwise. The debug view draws
+		// them in play.
 		glm::vec3 Point = glm::vec3(0.0f);
 		glm::vec3 ConnectedPoint = glm::vec3(0.0f);
 		glm::vec3 Axis = glm::vec3(0.0f);
@@ -438,6 +439,14 @@ namespace Engine {
 		float PathLength = 0.0f;
 		float Length = 0.0f;
 		float Error = 0.0f;
+		// M69 (decision 3H), while Created, what the debug view draws of the new types, zero or empty otherwise: a swing-twist's,
+		// cone's or six-DOF's normal axis (Y) as ConnectedBody holds it; a path's points in world space where ConnectedBody holds
+		// them now, and whether it loops (a read of a path joint allocates them); a pulley's two fixed points.
+		glm::vec3 Normal = glm::vec3(0.0f);
+		std::vector<PhysicsJointPathPoint> Path{};
+		bool PathLooping = false;
+		glm::vec3 FixedPoint = glm::vec3(0.0f);
+		glm::vec3 ConnectedFixedPoint = glm::vec3(0.0f);
 	};
 
 	// M44 (Docs/Decisions/0062-m44-wheeled-vehicles.md decision 3): one wheel of a PhysicsVehicleReport, after the last step.

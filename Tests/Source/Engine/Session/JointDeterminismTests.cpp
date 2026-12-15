@@ -3,8 +3,8 @@
 #include "Engine/Session/PlaySession.h"
 
 #include "Engine/Physics/PhysicsEngine.h"
-#include "Engine/Scene/Components/DistanceJointComponent.h"
 #include "Engine/Scene/Components/ConeJointComponent.h"
+#include "Engine/Scene/Components/DistanceJointComponent.h"
 #include "Engine/Scene/Components/FixedJointComponent.h"
 #include "Engine/Scene/Components/GearJointComponent.h"
 #include "Engine/Scene/Components/HingeJointComponent.h"
@@ -45,7 +45,10 @@ namespace Engine {
 		// settings are what they were.
 		constexpr uint64_t CommittedMachinesHash = 0x1ef3d8f52c26e602;
 		// M69's mechanisms' state hash after MachineTicks ticks, recorded at W69.2 and verified equal in Debug and Release.
-		constexpr uint64_t CommittedMechanismsHash = 0x0928a2bc786b038c;
+		// Re-committed at W69.3 (Docs/Decisions/0093-m69-joints-ii.md, the W69.3 record): a swing-twist joint's constraint
+		// space became its frame (Jolt's plane axis Axis x Normal), so the bucket's unequal half angles limit the swing about
+		// the axes the component names.
+		constexpr uint64_t CommittedMechanismsHash = 0x4baa132557372ab1;
 
 		constexpr uint32_t MachineTicks = 600;
 

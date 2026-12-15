@@ -1752,7 +1752,7 @@ Example: Check whether the ball rests on the ground.
 
 ### physics.jointInfo
 
-Reports the joint (HingeJoint, SliderJoint, DistanceJoint or FixedJoint) of an entity of the play scene: the bodies it joins, whether it is in force or broken, its angle, position or distance, its force and torque of the last physics step and its motor. Needs a play session.
+Reports the joint (any of the twelve joint components) of an entity of the play scene: the bodies it joins, whether it is in force or broken, its type's reading (an angle, position, distance, twist and swing, translation and rotation, path position, length or coupling error), its force and torque of the last physics step and its motor. Needs a play session.
 
 - Flags: runtime, batch
 - Timeout: 60 s
@@ -1766,17 +1766,24 @@ Reports the joint (HingeJoint, SliderJoint, DistanceJoint or FixedJoint) of an e
 |---|---|---|
 | `entity` | `EntitySummary` | The joint's entity. |
 | `type` | `JointType` | Which joint component the entity holds. |
-| `body` | `Variant` | The owner of the joint's body, the RigidBody at or above the joint's entity, as {id, name, path}; null when the joint has none. |
-| `connectedBody` | `Variant` | The owner of the body the joint joins its body to, as {id, name, path}; null when it joins the world (or the end resolves to no body). |
+| `body` | `Variant` | The owner of the joint's body, the RigidBody at or above the joint's entity, as {id, name, path}; null when the joint has none and for a gear or rack and pinion, which joins two joints rather than bodies. |
+| `connectedBody` | `Variant` | The owner of the body the joint joins its body to, as {id, name, path}; null when it joins the world (or the end resolves to no body) and for a gear or rack and pinion. |
 | `created` | `Bool` | Whether the joint is in force; false for a joint that is refused (PHYSICS_JOINT_INVALID), broken, disabled or not made yet. |
 | `broken` | `Bool` | The component's Broken: the joint broke (or was written broken) and joins nothing. |
-| `angle` | `Float` | A hinge's angle in degrees from the pose it was made in, after the last physics step; 0 for the other types and while not in force. |
+| `angle` | `Float` | A hinge's angle in degrees from the pose it was made in, or a cone joint's angle between its axes, after the last physics step; 0 for the other types and while not in force. |
 | `position` | `Float` | A slider's position in metres along its axis from the pose it was made in, after the last physics step; 0 otherwise. |
 | `distance` | `Float` | A distance joint's distance in metres between its anchors, after the last physics step; 0 otherwise. |
 | `force` | `Float` | The force the joint applied over the last collision step, in newtons, as the break test measures it; 0 while not in force. |
 | `torque` | `Float` | The torque the joint applied over the last collision step, in newton metres; 0 for a distance joint and while not in force. |
-| `motor` | `JointMotorMode` | A hinge's or slider's motor; Off for distance and fixed joints. |
+| `motor` | `JointMotorMode` | A hinge's, slider's or path joint's motor; Off for the other types. |
 | `tick` | `UInt32` | The play session's tick when the joint was read. |
+| `twist` | `Float` | A swing-twist joint's twist in degrees about its twist axis from the pose it was made in, after the last physics step; 0 otherwise. |
+| `swing` | `Vec2` | A swing-twist joint's swing in degrees about its Y axis and its Z axis from the pose it was made in, after the last physics step; 0 otherwise. |
+| `translation` | `Vec3` | A six-DOF joint's translation in metres along its X, Y and Z axes from the pose it was made in, after the last physics step; 0 otherwise. |
+| `rotation` | `Vec3` | A six-DOF joint's rotation in degrees from the pose it was made in, its twist about X and swing about Y and Z, after the last physics step; 0 otherwise. |
+| `pathPosition` | `Float` | Where a path joint's body rides, in metres along its path from the first point, after the last physics step; 0 otherwise. |
+| `length` | `Float` | A pulley joint's rope length in metres (the connected side's segment plus Ratio times its own), after the last physics step; 0 otherwise. |
+| `error` | `Float` | How far a coupling is out of mesh after the last physics step: a gear joint's phase error in degrees, a rack and pinion's in metres; 0 otherwise. |
 
 Example: Read how far the trap door has opened.
 

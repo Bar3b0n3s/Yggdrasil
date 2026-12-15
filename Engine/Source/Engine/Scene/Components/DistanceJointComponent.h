@@ -12,10 +12,9 @@ namespace Engine {
 	// Registry name "DistanceJoint" (M37, Architecture §5.3, §9.10; Docs/Decisions/0054-m37-joints.md decision 1): keeps the
 	// distance between Anchor (in the entity's space, on the body of the RigidBody at or above it) and ConnectedAnchor (in
 	// ConnectedBody's space, world space when ConnectedBody is null) between MinDistance and MaxDistance, a rope or a rod.
-	// Requires Transform; excludes every other joint component. Frequency (Hz, 0: rigid) and Damping (ratio) are
+	// Requires Transform; excludes the eleven other joint components. Frequency (Hz, 0: rigid) and Damping (ratio) are
 	// the spring that softens the limits. M69
-	// (Docs/Decisions/0093-m69-joints-ii.md decision 3A) appends its solver steps (0: the world's 10 and 2); it excludes the
-	// eleven other joints.
+	// (Docs/Decisions/0093-m69-joints-ii.md decision 3A) appends its solver steps (0: the world's 10 and 2).
 	struct DistanceJointComponent
 	{
 		UUID ConnectedBody{}; // EntityRef

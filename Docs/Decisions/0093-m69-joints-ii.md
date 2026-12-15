@@ -437,14 +437,168 @@ W69.2, the components and the session, on `milestone/m69` (the builder, 2026-12-
   same reason the unit case "PlaySession: the play copy of each FeatureTest scene keeps its document, load diagnostics and
   state hash" for `Joints.scene` and `CharacterMoves.scene` (their committed documents lack the new fields until regenerated);
   W69.3's scaffolds, `Scaffold.py` regeneration and re-recording turn them green. The feature, determinism and export suites
-  are not run at this checkpoint.
+  are not run at this checkpoint. Also red for the same reasons (the W69.2 review's finding 2): `Scaffold.py --check` and the
+  automation case that runs it, `test_scaffolds_reproduce_the_project_byte_for_byte` (FeatureTest not regenerated: its
+  `Joints.scene` and `CharacterMoves.scene` lack the four joints' new fields), and the feature suite's gates 2 and 4 (no suite
+  reaches the 22 reads, the eight `Entity.<Joint>` properties, `GetComponent`'s eight new names or the new fields' proxies until
+  the `Mechanisms` suite); W69.3 turns each green.
 
+## The W69.2 review fixes
+
+The lead's review of `310f299e` (`bin/Reviews/P14/M69-W2-review.md`: 0 blockers, 1 major, 2 minors, 6 nits) is fixed in
+W69.3's first commit, listed here apart from the wave:
+
+1. **(major) A coupling taken out of force meshes where its joints are when it returns, on every path but its own break.**
+   Two paths kept the old phase: (a) a hinge or slider broken by the physics (`BreakJoints`), whose couplings the world
+   destroys with it, and which `WritePhysicsJointBroken` writes without a signal; (b) the coupling's own entity disabled
+   (`RemoveLeavingJoints`). Mended or enabled again, the coupling was made from its old phase and pulled the train back by what
+   the gears turned meanwhile. `BreakJoints` now marks every coupling naming a broken plain joint to mesh again
+   (`Utils::MarkCouplingsToRemesh`), and `RemoveLeavingJoints` marks a disabled coupling's kept phase; a body rebuild
+   (`RemoveBodyJoints`) still keeps it. "PhysicsJoints: a coupling whose named joint is not in force is not in force, and
+   returns with it" gains (a) B's hinge broken by the physics (its weight against a `BreakForce` of 0.01 N) while A's motor
+   turns A a quarter turn, then mended, and (b) `/Mesh` disabled while A turns a quarter turn, then enabled: each `Error` below
+   5 degrees; each fails alone without its fix (below).
+2. **The red list** above names `Scaffold.py --check`, its automation case and gates 2 and 4.
+3. **The missing assertions:** "PhysicsJoints: a joint component is read in the world's units" reads the four M37 joints' new
+   fields (soft limits, directions, steps), a cone, a path (points, looping, rotation, friction, motor), a pulley (anchors, fixed
+   points, ratio, lengths) and a rack and pinion (names, `MetresPerTurn`, `BreakForce` and no `BreakTorque`), and writes each
+   broken; "…each joint that cannot be made gets one PHYSICS_JOINT_INVALID…" adds a pulley whose `MaxLength` is -0.5 (subject
+   "pulley", field `MaxLength`), and `ProjectValidator.cpp`'s row names it.
+4. **Fresh logs** of `Format.py --check` and `MakeValidationFixtures.py --check` on the final tree (W69.3's runs).
+5. **A small scale keeps the swing limits' axes:** `MakePhysicsJointWorldFrame` normalizes the entity's Y axis before
+   `Orthonormalize`, whose absolute fallback test otherwise took the least-aligned world axis for a uniform scale of 1e-4 or
+   less, swapping `PlaneHalfConeAngle`'s and `NormalHalfConeAngle`'s axes. Fixed rather than refused: such a scale is valid
+   content (its axis passes `MinJointAxisLength`). The frame case checks the sheared matrix scaled by 1e-5 (`Normal.y` 1); it
+   fails without the fix (below).
+6. **`KeepJointStates` after the break pass**, as decision 3D and the ledger say (`BreakJoints` keeps every state before a
+   break destroys anything, so the outcome is unchanged).
+7. **The ledger's `PhysicsSystem` row** names M69's header-comment paragraph: amended on main by the lead (`c9ed0cc6`).
+8. **Comments:** `JointsRegistration.cpp`'s exclusion sentence, one exclusion sentence per M37 header.
+9. **`JointDeterminismTests.cpp`'s includes** in order.
+- **The lead's note on the path motor:** its softness with a far anchor is a property of the technique, documented in
+  `PathJoint.Anchor`'s description (the generated reference), Architecture §9.10 and luau-gameplay's `joints.md`.
+
+## The W69.3 record
+
+W69.3, reads, tools, coverage and documents, on `milestone/m69` (the builder, 2026-12-15), committed with the W69.2 review
+fixes above. Decisions 3F to 3L, exact:
+
+- **Reads** (`Scripting/Bindings/Joints.cpp`, 3F): the 22 methods on M37's `JointRead<>`, its `JointReading` appending
+  `Twist`, `Swing` (two returns), `Translation`, `Rotation`, `PathPosition`, `PathLength`, `Length` and `Error`; the errors
+  M37's. Case "JointBindings: each new joint type reads its readings, force and torque after the last step" (the eight types
+  in the coverage fixture every mode runs, the 22 methods counted) and M37's error case extended (a `PathJoint` authored
+  broken, a `GearJoint` without physics).
+- **`physics.jointInfo`** (3G): `twist`, `swing`, `translation`, `rotation`, `pathPosition`, `length` and `error` appended,
+  each 0 outside its type; a coupling's `body` and `connectedBody` are null (it joins two joints, no body of its own; the
+  members' descriptions say so). Case "PhysicsMethods: physics.jointInfo reports a gear's error, a pulley's length and a
+  six-DOF joint's translation and rotation in play" (also a swing-twist's twist and swings, a cone's angle and a path's
+  position); `test_physics.py::test_joint_info_reads_a_gear_and_a_pulley_in_play` (3J).
+- **The debug view** (`Scene/JointDebugDraw.{h,cpp}`, 3H): `JointDebugShape` appends `Normal`, `Angle` (a cone's half angle)
+  and `Path` (a polyline), `JointDebugPathSegments` 32; the early return checks the twelve components; the lines are absolute
+  floats in world space (M68 rebases them at the landing, ADR 0091's ledger). Case "JointDebugDraw: each new joint type draws
+  its shape in its state's colour" (an edit scene and a play session: each type's record, its lines' count and colour, the
+  cone's rim at its half angle, the six-DOF's third axis, the path's curve and the pulley's rope in play, a refused coupling).
+  Departures:
+  1. **`PhysicsJointReport` appends `Normal`, `Path`, `PathLooping`, `FixedPoint` and `ConnectedFixedPoint`** (M69's region
+     of M70's `PhysicsSystem.h`, ADR 0091's row): in play the view needs a path's kept points (in its connected body's
+     space, the session's state) where the connected body is now, a pulley's kept fixed points and a six-DOF's Y axis as the
+     connected body holds it, which nothing public gave. `GetJointInfo` fills them while the joint is in force.
+  2. **A pulley's rope is one polyline** from its body's point over its two fixed points to the connected point (decision
+     3H's two segments and the rope between the fixed points), and draws no line between its two bodies.
+  3. **A coupling in play** draws its two points at its two joints' bodies' drawn poses (it has no body of its own).
+- **A swing-twist joint's constraint space is its frame** (a departure from decision 3A's "its Y axis Jolt's plane axis",
+  found by the reads' case): the world gave Jolt the frame's Y axis as its plane axis, so Jolt's constraint space was (X,
+  −Z, Y) and `PlaneHalfConeAngle` limited the swing about the entity's Z axis, `NormalHalfConeAngle` about its Y axis, the
+  reverse of the component's descriptions, with the motor target and `GetSwingAngles` in that turned space. The world now
+  gives Jolt `Axis × Normal` (the frame's Z) as its plane axis, so Jolt's constraint space is the frame: `PlaneHalfConeAngle`
+  limits the swing about the entity's Y axis and `NormalHalfConeAngle` about its Z axis, as the descriptions say, and
+  `MotorTargetRotation`, `MotorTargetAngularVelocity` and the readings are the frame's. The W69.1 world case's assertions,
+  written in Jolt's constraint space, hold unchanged; `CommittedMechanismsHash` is re-committed `0x0928a2bc786b038c` to
+  `0x4baa132557372ab1` (the bucket's 10/50 degree cone now limits the axes its fields name), equal in Debug and Release.
+  The six-DOF joint was already in its frame (Jolt's `mAxisX`, `mAxisY`). Decision 3M's frozen "X twist and Y plane axes"
+  reads: X the twist axis, Y the axis `PlaneHalfConeAngle` limits the swing about.
+- **FeatureTest** (3I; drafted and proven on a scratch copy, then generated here by `Scaffold.py`):
+  - `Scaffold/Mechanisms.jsonl` (IdSeed 6601, `Renderer` none) writes `Assets/Scripts/Mechanisms/MechanismController.luau`
+    (C turns the crank by a torque while held, W adds the wedge's `FixedJoint` to the lock's last gear where it stands, U
+    removes it, F reverses the funicular's drum, G and H turn the sluice's wheel by a torque, P starts the cart),
+    `Assets/Scenes/Mechanisms.scene` (bodies are scaled unit meshes with unit colliders, as `Joints.scene`'s; `/Lock`: the
+    crank, `Gear0`-`Gear4` on `Mesh0`-`Mesh4` at the five ratios with `VelocitySteps` 20, `Tumbler0`-`Tumbler2` with limits
+    ±90 on `TumblerMesh0`-`TumblerMesh2` (ratio −0.2), a static wedge; `/Funicular`: the drum (Velocity motor, target 0
+    until F), the car on its slider between stations −1 and +1 m, the `Winch` rack and pinion of 2π·0.3 m, the counterweight
+    on a `PulleyJoint` (`MaxLength` −1); `/Sluice`: the wheel (friction holding the gate), the gate on a vertical slider with
+    soft limits (20 Hz), the `Rack` (0.2 m a turn, `CollideConnected` true); `/Sling`: crane, hook, spreader, four legs with
+    `Foot` children, the stretcher; `/Bail`: a bucket turned so its twist axis is up, on a 30/30 degree `SwingTwistJoint`;
+    the `ConeJoint` pendulum; the `SixDofJoint` drawer in a static cabinet; `/Mine/Cart` on a looping four-point path,
+    `ToPath`; `/Spares`: sixteen joints authored `Broken` and valid, carrying every field the machines leave at its default
+    and every value of `SixDofAxisMode`, `JointSwingType`, `PathJointRotation` and `JointMotorDirection`) and
+    `Assets/Tests/Mechanisms/Mechanisms.test.luau`.
+  - The `Mechanisms` suite (`Isolation` Case, every mode), eleven cases: the crank turned by a torque sets the tumblers
+    through the gear train; a wedge stops the train and the crank, and a second wedge holds the gear where it then stands;
+    the funicular makes 20 round trips and stops at both stations within 1 mm (41 trips, the car and the winch's `GetError`
+    within 1 mm at every station); the sluice opens and shuts; the stretcher hangs level; the bucket swings within its
+    cone and turns freely; the pendulum stays in its cone; the drawer slides on its one free axis; the cart laps its track;
+    every new field read and written through its proxy; a new joint not in force has no reading (about 9,000 ticks).
+  - `Scaffold/MechanismsReplay.jsonl` (IdSeed 6602): the Editor-only `Assets/Tests/Record/Mechanisms.test.luau` records
+    `Assets/Tests/Replays/Mechanisms.replay` (935 ticks: C, W, C, U, F twice, G, H, P), expectations at ticks 60 (wedged),
+    110 (freed), 270 (the car at the upper station), 430 (the lower), 620 (the gate open), 810 (shut) and 930 (the cart
+    running); without its input every checkpoint differs (the input check).
+  - `Scaffolds.json` lists both after the IdSeed 6301 entry; `Suites.jsonl` appends `Mechanisms` and `Record.Mechanisms`.
+  - **Moved replays:** `Joints.replay` and `CharacterMoves.replay` take new hashes, recorded again by `Scaffold.py`: M69's
+    default fields of the four M37 joints enter their scenes' canonical JSON (the simulation is unchanged at the defaults).
+- **Perf** (3K): the part `joints` after `volumetric`; `joints/Mechanisms/tickMs` (budget 1.0 ms) after
+  `volumetric/StormUltra/gpuCostMs`: FeatureTest's Mechanisms scene with a 20-gear clock train (`VelocitySteps` 30) driven
+  at 20 rad/s, the funicular's drum and the cart started, the median of 20 calls of 30 lockstep ticks (600) in the
+  `--renderer none` editor; `test_perf.py`'s case pins the part, the budget, the train and the sampling.
+- **Documents** (3L): Architecture §5.3 (the eight rows, the four's new fields, "excludes the eleven other joints"), §9.7,
+  §9.10 (the Joints II bullet: types, tuning, the session, the hash, reads and tools, the techniques' behaviours), §9.11,
+  §11.5, §13.5, §13.7, §15.5; luau-gameplay's `joints.md` (every type; gears, racks and pulleys; the recipes; the
+  techniques' behaviours) and its `SKILL.md` line (284 bytes, was 303); game-building's machines line (530 bytes, was
+  534); game-debugging's `PHYSICS_JOINT_INVALID` row; `Docs/Backlog.md` §2 `:118` closed and `:117`'s constraints
+  delivered, §6's four joint rows amended. The behaviours of the techniques the suite met, documented as design (ADR 0091
+  decision 7): a path joint's torque reading leaves out the position step's turning (a cart a `ToPath` track turns steadily
+  reads near 0 N m), a train run into a limit rebounds before it settles, and Jolt's path motor forms its spring from the
+  effective mass at the anchor's path point (`PathJoint.Anchor`'s description, §9.10, `joints.md`).
+- **Departure, the Backlog's `:117`:** the row stays scheduled for M80's ragdolls, its constraints marked delivered by M69:
+  the row's own rule ("the later lander closes the row") and ADR 0091's split (M69 takes `:117`'s constraints, M80 its
+  ragdolls) rule over decision 3L's "closed". §1's M69 row takes its landed note at the landing.
+- **Review** (a fresh reviewer on the wave's diff, `Docs/ReviewChecklist.md` §0 to §13): 1 blocker, 3 minors, 4 nits, all
+  fixed. (1, blocker) The record named FeatureTest regenerated before `Scaffold.py` had run: the commit follows the
+  regeneration, its check and the suites (runs below). (2) The runs, the proofs, Perf's measurement and the completion line
+  on `:117`. (3) `OnJointBreak`'s and `physics.jointInfo`'s descriptions named M37's four joints (decision 3F): reworded.
+  (4) The view's play checks ran at alpha 1 only: the case adds a view at alpha 0.5 (a coupling over gears on a falling frame
+  drawn at its joints' bodies' drawn poses, a path held by a falling rail drawn at the rail's) and a swing-twist joint in
+  force. (5) Stale comments (`PhysicsJointReport::Axis`, the `PhysicsJointInfo` error, `RegisterJoints`): reworded;
+  `PhysicsSystem::GetJointInfo`'s declaration comment, outside M69's region of M70's header, goes to the lead. (6) The
+  cone's rim lines worded as drawn. (7) A path joint's read allocates its draw points: said in `PhysicsJointReport`. (8) The
+  bail recipe follows the tested bail.
+- **The replays.** `Mechanisms.replay`: 935 ticks, `FinalStateHash` `704183d0f81d409a`; `Joints.replay` `72d2f99d6fa9d5a1` to
+  `db58bb9e709dff24` and `CharacterMoves.replay` `2d8021afbbd6da91` to `baae619e8f0c94ea`, recorded again by `Scaffold.py`
+  (M69's default fields of the four M37 joints in their scenes' canonical JSON); every other replay byte-identical.
+- **Runs** (logs in `bin/Reviews/P14/scratch/M69-builder/logs/`), on the final tree: the Debug and Release builds of every
+  project, 0 warnings (`build-w3-debug-final4.log`, `build-w3-release-final4.log`); the joint, registration, validator,
+  bindings, proxy, debug-draw, `PhysicsMethods`, `ScriptApi` and `DocExamples` cases in Debug, 341 of 341 before the review's
+  fixes (`unit-w3-debug-final.log`) and 143 of 143 after them (`unit-w3-debug-final2.log`), and in Release, 241 of 241
+  (`unit-w3-release2.log`), the committed hashes equal in both; the regression cases alone without their fixes, failing:
+  the review's fix 1(a) (51.8 degrees out of mesh, `unit-w3-proofA-returns2.log`), 1(b) (54.4, `unit-w3-proofB-returns.log`)
+  and 5 (`unit-w3-proofA-frame.log`), and the swing-twist frame (the reads' case before the fix, `unit-w3-a.log`), through
+  `proof_w3_patch.py` (never committed); the unfiltered Debug unit suite, sharded with `--test-timeout-scale 3`, 6262 of
+  6264 (`unit-w3-debug-full.log`: the play-copy case, green after `Scaffold.py`, `unit-w3-playcopy.log`, and `ScriptProxy`'s
+  completeness case, whose member list now holds the 22 reads, green in `unit-w3-debug-final2.log`); `Scaffold.py` with the
+  Release editor and `Scaffold.py --check` (`scaffold-w3.log`, `scaffold-check-w3.log`); the three replays verified with
+  `strictHash` and failing their input check in the Release and Debug editors (`replay-w3-*.log`); the feature suite in
+  Debug, the six editor-mode gates green and FeatureTest unchanged (`feature-debug-w3.log`); the automation run of
+  `test_joint_info_reads_a_gear_and_a_pulley_in_play` and the `test_perf.py` case, and Perf.py's `joints` part, are queued
+  for the GPU lock at this commit and follow in this record;
+  `GenerateDocs.py` (8, 3 and 4 references) and `--check`, `MakeValidationFixtures.py --check`, `Format.py --check` (after
+  `Format.py` rewrote two files) and `Lint.py` (0 findings) green (`gendocs-check-w3b.log`, `fixtures-check-w3.log`,
+  `format-check-w3b.log`, `lint-w3b.log`); `test_perf.py` alone, 64 tests. Not run here (the gate's): the export suite (the
+  `Mechanisms` suite in Release and Dist packages) and the unfiltered determinism suite.
 
 ## Before milestone completion
 
 - [x] W69.1 committed; [x] the lead's review pass taken and every finding fixed (in W69.2's commit).
-- [x] W69.2 committed, with `CommittedMachinesHash` re-committed and its reason; [ ] the lead's review pass taken and every finding fixed.
+- [x] W69.2 committed, with `CommittedMachinesHash` re-committed and its reason; [x] the lead's review pass taken and every finding fixed (in W69.3's commit).
 - [ ] W69.3 committed, with Perf's measurement; [ ] the lead's review pass taken and every finding fixed.
 - [ ] The landing: phase 14's batch, M69 fifth in ADR 0091's train, reviewed in the merge review; its appends after M68's; its joint state in M71's per-entity appender; the merge review's findings fixed; M70's `CI.py --require-clang-cl` green from the landing worktree; main fast-forwarded and pushed.
-- [ ] Architecture, the Roadmap, the skills, the Backlog (§1, §2 `:117` and `:118` closed, §6 `:514-517` amended) and the generated references describe what landed.
+- [ ] Architecture, the Roadmap, the skills, the Backlog (§1 at the landing, §2 `:118` closed and `:117`'s constraints delivered, §6 `:514-517` amended) and the generated references describe what landed.
 - [ ] N02's and U01 item 7's "How the game will check it" met in the cases, suite, replay and metric above, and reported to the Ninth Bell and Updraft sessions through the product owner, with corrections 1 to 8.

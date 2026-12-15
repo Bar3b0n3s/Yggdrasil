@@ -193,6 +193,9 @@ namespace Engine {
 			degeneratePath.AddComponent<PathJointComponent>(PathJointComponent{ .Points = { PathJointPoint{} } });
 			Entity crossedPulley = scene.CreateEntity("CrossedPulley", other);
 			crossedPulley.AddComponent<PulleyJointComponent>(PulleyJointComponent{ .ConnectedBody = body.GetUUID(), .MinLength = 3.0f, .MaxLength = 2.0f });
+			// The W69.2 review's finding 3: a MaxLength that is neither -1 nor at least 0.
+			Entity shortPulley = scene.CreateEntity("ShortPulley", other);
+			shortPulley.AddComponent<PulleyJointComponent>(PulleyJointComponent{ .ConnectedBody = body.GetUUID(), .MaxLength = -0.5f });
 			Entity hingeOnOther = scene.CreateEntity("HingeOnOther", other);
 			hingeOnOther.AddComponent<HingeJointComponent>(HingeJointComponent{ .Axis = glm::vec3(0.0f, 0.0f, 1.0f) });
 			Entity hingeOnBody = scene.CreateEntity("HingeOnBody", body);
@@ -247,6 +250,14 @@ namespace Engine {
 			expect(crossedTwist, "twist");
 			expect(degeneratePath, "path");
 			expect(crossedPulley, "pulley");
+			expect(shortPulley, "pulley");
+			const auto shortFound = std::find_if(composition.Diagnostics.begin(), composition.Diagnostics.end(), [&shortPulley](const PhysicsDiagnostic& diagnostic)
+			{
+				return diagnostic.Entity == shortPulley.GetUUID();
+			});
+			REQUIRE(shortFound != composition.Diagnostics.end());
+			CHECK(shortFound->Component == "PulleyJoint");
+			CHECK(shortFound->Field == "MaxLength");
 			expect(noHinge, "hinge");
 			expect(noConnectedHinge, "hinge");
 			expect(noSlider, "slider");
@@ -398,6 +409,128 @@ namespace Engine {
 			CHECK(gear->BreakForce == 0.0f);
 			WritePhysicsJointBroken(mesh, true);
 			CHECK(mesh.GetComponent<GearJointComponent>().Broken);
+
+			// The W69.2 review's finding 3: the four M37 joints' new fields, and the cone's, path's, pulley's and rack and pinion's
+			// mappings, each read and written broken.
+			Entity soft = scene.CreateEntity("Soft");
+			soft.AddComponent<HingeJointComponent>(HingeJointComponent{ .LimitFrequency = 3.0f,
+				.LimitDamping = 0.5f,
+				.MotorDirection = JointMotorDirection::Positive,
+				.VelocitySteps = 7,
+				.PositionSteps = 4 });
+			const std::optional<PhysicsJointFields> softHinge = ReadPhysicsJoint(soft);
+			REQUIRE(softHinge.has_value());
+			CHECK(softHinge->Settings.LimitFrequency == 3.0f);
+			CHECK(softHinge->Settings.LimitDamping == 0.5f);
+			CHECK(softHinge->Settings.MotorDirection == PhysicsJointMotorDirection::Positive);
+			CHECK(softHinge->Settings.VelocitySteps == 7);
+			CHECK(softHinge->Settings.PositionSteps == 4);
+			Entity piston = scene.CreateEntity("Piston");
+			piston.AddComponent<SliderJointComponent>(SliderJointComponent{ .LimitFrequency = 3.0f,
+				.LimitDamping = 0.5f,
+				.MotorDirection = JointMotorDirection::Negative,
+				.VelocitySteps = 7,
+				.PositionSteps = 4 });
+			const std::optional<PhysicsJointFields> softSlider = ReadPhysicsJoint(piston);
+			REQUIRE(softSlider.has_value());
+			CHECK(softSlider->Settings.LimitFrequency == 3.0f);
+			CHECK(softSlider->Settings.LimitDamping == 0.5f);
+			CHECK(softSlider->Settings.MotorDirection == PhysicsJointMotorDirection::Negative);
+			CHECK(softSlider->Settings.VelocitySteps == 7);
+			CHECK(softSlider->Settings.PositionSteps == 4);
+			Entity tether = scene.CreateEntity("Tether");
+			tether.AddComponent<DistanceJointComponent>(DistanceJointComponent{ .VelocitySteps = 9, .PositionSteps = 5 });
+			Entity weld = scene.CreateEntity("Weld");
+			weld.AddComponent<FixedJointComponent>(FixedJointComponent{ .VelocitySteps = 11, .PositionSteps = 6 });
+			const std::optional<PhysicsJointFields> tetherFields = ReadPhysicsJoint(tether);
+			const std::optional<PhysicsJointFields> weldFields = ReadPhysicsJoint(weld);
+			REQUIRE(tetherFields.has_value());
+			REQUIRE(weldFields.has_value());
+			CHECK(tetherFields->Settings.VelocitySteps == 9);
+			CHECK(tetherFields->Settings.PositionSteps == 5);
+			CHECK(weldFields->Settings.VelocitySteps == 11);
+			CHECK(weldFields->Settings.PositionSteps == 6);
+
+			Entity rod = scene.CreateEntity("Rod");
+			rod.AddComponent<ConeJointComponent>(ConeJointComponent{ .Axis = glm::vec3(0.0f, -1.0f, 0.0f), .HalfConeAngle = 30.0f });
+			const std::optional<PhysicsJointFields> cone = ReadPhysicsJoint(rod);
+			REQUIRE(cone.has_value());
+			CHECK(cone->Type == PhysicsJointType::Cone);
+			CHECK(cone->Axis == glm::vec3(0.0f, -1.0f, 0.0f));
+			CHECK(cone->Settings.Cone.HalfConeAngle == doctest::Approx(pi / 6.0f));
+
+			Entity cart = scene.CreateEntity("Cart");
+			PathJointComponent track{ .Looping = true,
+				.Rotation = PathJointRotation::ToPath,
+				.MaxFrictionForce = 4.0f,
+				.Motor = JointMotorMode::Position,
+				.MotorDirection = JointMotorDirection::Negative,
+				.MotorTargetVelocity = 1.5f,
+				.MotorTargetPosition = 2.5f,
+				.MotorMaxForce = 60.0f,
+				.MotorFrequency = 3.0f,
+				.MotorDamping = 0.75f };
+			track.Points = { PathJointPoint{ .Position = glm::vec3(0.0f), .Tangent = glm::vec3(1.0f, 0.0f, 0.0f), .Normal = glm::vec3(0.0f, 1.0f, 0.0f) },
+				PathJointPoint{ .Position = glm::vec3(2.0f, 0.0f, 0.0f), .Tangent = glm::vec3(0.0f, 0.0f, 1.0f), .Normal = glm::vec3(0.0f, 1.0f, 0.0f) },
+				PathJointPoint{ .Position = glm::vec3(1.0f, 0.0f, 2.0f), .Tangent = glm::vec3(-1.0f, 0.0f, 0.0f), .Normal = glm::vec3(0.0f, 0.0f, 1.0f) } };
+			cart.AddComponent<PathJointComponent>(track);
+			const std::optional<PhysicsJointFields> path = ReadPhysicsJoint(cart);
+			REQUIRE(path.has_value());
+			CHECK(path->Type == PhysicsJointType::Path);
+			REQUIRE(path->PathPoints.size() == 3);
+			CHECK(path->PathPoints[2].Position == glm::vec3(1.0f, 0.0f, 2.0f));
+			CHECK(path->PathPoints[1].Tangent == glm::vec3(0.0f, 0.0f, 1.0f));
+			CHECK(path->PathPoints[2].Normal == glm::vec3(0.0f, 0.0f, 1.0f));
+			CHECK(path->Looping);
+			CHECK(path->Settings.Path.Rotation == PhysicsJointPathRotation::ToPath);
+			CHECK(path->Settings.MaxFriction == 4.0f);
+			CHECK(path->Settings.Motor == PhysicsJointMotor::Position);
+			CHECK(path->Settings.MotorDirection == PhysicsJointMotorDirection::Negative);
+			CHECK(path->Settings.MotorTargetVelocity == 1.5f);
+			CHECK(path->Settings.MotorTargetPosition == 2.5f);
+			CHECK(path->Settings.MotorMaxForce == 60.0f);
+			CHECK(path->Settings.MotorFrequency == 3.0f);
+			CHECK(path->Settings.MotorDamping == 0.75f);
+
+			Entity load = scene.CreateEntity("Load");
+			load.AddComponent<PulleyJointComponent>(PulleyJointComponent{ .Anchor = glm::vec3(0.0f, 0.1f, 0.0f),
+				.ConnectedAnchor = glm::vec3(0.0f, 0.2f, 0.0f),
+				.FixedPoint = glm::vec3(0.0f, 3.0f, 0.0f),
+				.ConnectedFixedPoint = glm::vec3(2.0f, 3.0f, 0.0f),
+				.Ratio = 2.0f,
+				.MinLength = 1.0f,
+				.MaxLength = 6.0f });
+			const std::optional<PhysicsJointFields> pulley = ReadPhysicsJoint(load);
+			REQUIRE(pulley.has_value());
+			CHECK(pulley->Type == PhysicsJointType::Pulley);
+			CHECK(pulley->Anchor == glm::vec3(0.0f, 0.1f, 0.0f));
+			CHECK(pulley->ConnectedAnchor == glm::vec3(0.0f, 0.2f, 0.0f));
+			CHECK(pulley->FixedPoint == glm::vec3(0.0f, 3.0f, 0.0f));
+			CHECK(pulley->ConnectedFixedPoint == glm::vec3(2.0f, 3.0f, 0.0f));
+			CHECK(pulley->Settings.Pulley.Ratio == 2.0f);
+			CHECK(pulley->Settings.Pulley.MinLength == 1.0f);
+			CHECK(pulley->Settings.Pulley.MaxLength == 6.0f);
+
+			Entity winch = scene.CreateEntity("Winch");
+			winch.AddComponent<RackAndPinionJointComponent>(RackAndPinionJointComponent{ .Hinge = soft.GetUUID(), .Slider = piston.GetUUID(), .MetresPerTurn = 0.25f, .BreakForce = 30.0f });
+			const std::optional<PhysicsJointFields> rack = ReadPhysicsJoint(winch);
+			REQUIRE(rack.has_value());
+			CHECK(rack->Type == PhysicsJointType::RackAndPinion);
+			CHECK(rack->Coupled == std::array<UUID, 2>{ soft.GetUUID(), piston.GetUUID() });
+			CHECK(rack->Settings.Coupling.Ratio == 0.25f);
+			CHECK(rack->BreakForce == 30.0f);
+			CHECK(rack->BreakTorque == 0.0f);
+
+			// Written broken, each of them.
+			for (Entity entity : { soft, piston, tether, weld, rod, cart, load, winch, bail, drawer })
+			{
+				const std::string name(entity.GetName());
+				CAPTURE(name);
+				WritePhysicsJointBroken(entity, true);
+				const std::optional<PhysicsJointFields> broken = ReadPhysicsJoint(entity);
+				REQUIRE(broken.has_value());
+				CHECK(broken->Broken);
+			}
 		}
 
 		TEST_CASE("PhysicsJoints: a joint's world frame bakes in its entity's transform, and body frames convert both ways")
@@ -446,6 +579,11 @@ namespace Engine {
 				CHECK(std::abs(glm::dot(made->Axis, made->Normal)) < 1.0e-6f);
 				CHECK(glm::length(made->Normal) == doctest::Approx(1.0));
 				CHECK(made->Normal.y == doctest::Approx(1.0));
+				// The W69.2 review's finding 5: scaled down to 1e-5, the normal is still the entity's Y axis, not the fallback
+				// (world Z), which would swap the swing limits' axes.
+				const std::optional<PhysicsJointFrame> tiny = MakePhysicsJointWorldFrame(sheared * glm::scale(glm::mat4(1.0f), glm::vec3(1.0e-5f)), swing);
+				REQUIRE(tiny.has_value());
+				CHECK(tiny->Normal.y == doctest::Approx(1.0));
 			}
 			PhysicsJointFields gear;
 			gear.Type = PhysicsJointType::Gear;

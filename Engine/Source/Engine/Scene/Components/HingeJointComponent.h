@@ -29,11 +29,11 @@ namespace Engine {
 
 	// Registry name "HingeJoint" (M37, Architecture §5.3, §9.10; Docs/Decisions/0054-m37-joints.md decision 1): joins the body
 	// of the RigidBody at or above the entity to ConnectedBody's body (null: the world) so it only turns about Axis through
-	// Anchor. Requires Transform; excludes every other joint component. Anchor (m) and Axis in the entity's
+	// Anchor. Requires Transform; excludes the eleven other joint components. Anchor (m) and Axis in the entity's
 	// space; angles in degrees (the authored pose is angle 0); torques in N m. Broken is set by the system when the joint
 	// breaks, and writing false mends it. M69 (Docs/Decisions/0093-m69-joints-ii.md decision 3A) appends the joint tuning: a
 	// spring that softens the limits (LimitFrequency above 0 also makes equal limits valid, a spring holding a pose), a one-way
-	// motor, and the joint's solver steps (0: the world's 10 and 2). Excludes the eleven other joints.
+	// motor, and the joint's solver steps (0: the world's 10 and 2).
 	struct HingeJointComponent
 	{
 		UUID ConnectedBody{}; // EntityRef

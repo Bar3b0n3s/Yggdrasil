@@ -12,7 +12,7 @@
 // The Joints category (M37, Docs/Decisions/0054-m37-joints.md decision 1; ADR 0052's phase-6 ledger: a sixteenth category
 // after Navigation, in landing order): HingeJoint, SliderJoint, DistanceJoint and FixedJoint, each joining the body of the
 // RigidBody at or above its entity to another body or the world (Architecture §5.3, §9.10). One component per type, so each
-// has only the fields it uses; each excludes the other eleven (M69: twelve), so an entity holds at most one joint. Field bounds keep every
+// has only the fields it uses; each excludes the others (M37's four; M69's twelve, each excluding the other eleven), so an entity holds at most one joint. Field bounds keep every
 // value Jolt receives valid (§9.1): angles within a turn, non-negative frictions, forces and distances, a motor's
 // frequency above 0, and springs and targets bounded so the solver's constants stay finite (the world's bounds,
 // Physics/PhysicsJoint.h). What spans fields or entities (a zero Axis, equal limits, a MinDistance above MaxDistance, ends
@@ -257,7 +257,10 @@ namespace Engine {
 				.Field("ConnectedBody", &PathJointComponent::ConnectedBody,
 					"The entity whose body holds the path: the body of the RigidBody at or above it, else the static body its colliders belong to; null "
 					"fixes the path in the world.")
-				.Field("Anchor", &PathJointComponent::Anchor, "The point of this body that rides the path, in this entity's space, in metres (its scale applies).",
+				.Field("Anchor", &PathJointComponent::Anchor,
+					"The point of this body that rides the path, in this entity's space, in metres (its scale applies). The motor's spring forms from "
+					"the body's effective mass at this point, its rotation included, so an anchor far from the centre of a light body softens a "
+					"Position motor a lot: keep it near the centre.",
 					{ .Min = -MaxJointCoordinate, .Max = MaxJointCoordinate, .Unit = "m" })
 				.Field("Points", &PathJointComponent::Points,
 					"The path's points in this entity's space: at least 2, consecutive ones (and a looping path's ends) at least 1 mm apart, every "

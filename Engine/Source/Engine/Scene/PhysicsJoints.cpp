@@ -761,10 +761,13 @@ namespace Engine {
 		if (fields.Type == PhysicsJointType::SwingTwist || fields.Type == PhysicsJointType::SixDof)
 		{
 			// M69: the entity's Y axis, made perpendicular to the X axis (their swing limits differ by axis).
+			// Normalized first, so a small uniform scale (the axis down to MinJointAxisLength) keeps the entity's own Y axis rather
+			// than Orthonormalize's fallback (the W69.2 review's finding 5).
 			const glm::vec3 worldNormal = glm::mat3(entityWorld) * glm::vec3(0.0f, 1.0f, 0.0f);
-			if (!(glm::length(worldNormal) >= Utils::MinJointAxisLength) || !Utils::IsFiniteVector(worldNormal))
+			const float normalLength = glm::length(worldNormal);
+			if (!(normalLength >= Utils::MinJointAxisLength) || !Utils::IsFiniteVector(worldNormal))
 				return std::nullopt;
-			std::tie(frame.Axis, frame.Normal) = Utils::Orthonormalize(frame.Axis, worldNormal);
+			std::tie(frame.Axis, frame.Normal) = Utils::Orthonormalize(frame.Axis, worldNormal / normalLength);
 		}
 		if (!Utils::IsFiniteVector(frame.Axis) || !Utils::IsFiniteVector(frame.Normal))
 			return std::nullopt;

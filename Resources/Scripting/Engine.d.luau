@@ -615,7 +615,7 @@ declare extern type Behaviour with
 	OnFixedUpdate: (self: ScriptInstance, dt: number) -> ()
 	-- Called after the class is replaced while instance state survives. [EditorOnly; Runtime|Test; mutates]
 	OnHotReload: (self: ScriptInstance) -> ()
-	-- Called in the fixed step when this entity's HingeJoint, SliderJoint, DistanceJoint or FixedJoint breaks, after the physics step's collision and trigger callbacks, with the force (N) and torque (N m) of the last collision step that broke it; Broken is true by then. [All modes; Runtime|Test; mutates]
+	-- Called in the fixed step when this entity's joint (any of the twelve joint components; a GearJoint or RackAndPinionJoint that slips) breaks, after the physics step's collision and trigger callbacks, with the force (N) and torque (N m) of the last collision step that broke it; Broken is true by then. [All modes; Runtime|Test; mutates]
 	OnJointBreak: (self: ScriptInstance, force: number, torque: number) -> ()
 	-- Called for the current fixed, presentation or late presentation phase. [All modes; Runtime|Test; mutates]
 	OnLateUpdate: (self: ScriptInstance, dt: number) -> ()
@@ -878,6 +878,12 @@ declare extern type ConeJoint with
 	CollideConnected: boolean
 	-- The entity whose body this one is joined to: the body of the RigidBody at or above it, else the whole static body its own colliders belong to (an ancestor's, when the ancestor gathers them); null joins the body to the world. [All modes; Runtime|Test; pure/read; setter mutates]
 	ConnectedBody: Entity?
+	-- The angle in degrees between the joint's Axis and where the other body holds it, after the last physics step (at most HalfConeAngle, up to the solver's correction). [All modes; Runtime|Test; pure/read]
+	GetAngle: (self: ConeJoint) -> number
+	-- The force the joint applied over the last collision step of the last physics step, in newtons, as the break test measures it against BreakForce. [All modes; Runtime|Test; pure/read]
+	GetForce: (self: ConeJoint) -> number
+	-- The torque the joint applied over the last collision step of the last physics step, in newton metres, as the break test measures it against BreakTorque. [All modes; Runtime|Test; pure/read]
+	GetTorque: (self: ConeJoint) -> number
 	-- The most the axis swings from where the other body holds it, in degrees. [All modes; Runtime|Test; pure/read; setter mutates]
 	HalfConeAngle: number
 	-- The joint's solver position steps: 0 is the world's 2; more corrects its drift harder. [All modes; Runtime|Test; pure/read; setter mutates]
@@ -1432,6 +1438,10 @@ declare extern type GearJoint with
 	CollideConnected: boolean
 	-- The entity of the other gear's HingeJoint, on another body. [All modes; Runtime|Test; pure/read; setter mutates]
 	ConnectedHinge: Entity?
+	-- How far the gears are out of mesh after the last physics step, in degrees of Hinge's turn: its turn from where they meshed less Ratio times ConnectedHinge's (0 in mesh; the solver keeps it near 0). [All modes; Runtime|Test; pure/read]
+	GetError: (self: GearJoint) -> number
+	-- The torque the coupling applied to Hinge's gear over the last collision step of the last physics step, in newton metres, as the break test measures it against BreakTorque. [All modes; Runtime|Test; pure/read]
+	GetTorque: (self: GearJoint) -> number
 	-- The entity of this gear's HingeJoint. [All modes; Runtime|Test; pure/read; setter mutates]
 	Hinge: Entity?
 	-- The joint's solver position steps: 0 is the world's 2; more corrects its drift harder. [All modes; Runtime|Test; pure/read; setter mutates]
@@ -1738,7 +1748,7 @@ end
 
 -- Makes a point of the body ride a Hermite path held by another body or the world, like a mine cart on its track; the path is fixed where it stands when the joint is first made, and the body attaches at the path point nearest its anchor.
 declare extern type PathJoint with
-	-- The point of this body that rides the path, in this entity's space, in metres (its scale applies). [All modes; Runtime|Test; pure/read; setter mutates]
+	-- The point of this body that rides the path, in this entity's space, in metres (its scale applies). The motor's spring forms from the body's effective mass at this point, its rotation included, so an anchor far from the centre of a light body softens a Position motor a lot: keep it near the centre. [All modes; Runtime|Test; pure/read; setter mutates]
 	Anchor: vector
 	-- The force, in newtons, beyond which the joint breaks, measured over the last collision step after each physics step; 0 never breaks. [All modes; Runtime|Test; pure/read; setter mutates]
 	BreakForce: number
@@ -1750,6 +1760,14 @@ declare extern type PathJoint with
 	CollideConnected: boolean
 	-- The entity whose body holds the path: the body of the RigidBody at or above it, else the static body its colliders belong to; null fixes the path in the world. [All modes; Runtime|Test; pure/read; setter mutates]
 	ConnectedBody: Entity?
+	-- The force the joint applied over the last collision step of the last physics step, in newtons, as the break test measures it against BreakForce. [All modes; Runtime|Test; pure/read]
+	GetForce: (self: PathJoint) -> number
+	-- The path's length in metres (a looping path's back to its first point). [All modes; Runtime|Test; pure/read]
+	GetPathLength: (self: PathJoint) -> number
+	-- Where the body rides, in metres along the path from its first point, after the last physics step. [All modes; Runtime|Test; pure/read]
+	GetPathPosition: (self: PathJoint) -> number
+	-- The torque the joint applied over the last collision step of the last physics step, in newton metres, as the break test measures it against BreakTorque. It leaves out the turning the path does at each position step, so a body a ToPath track turns at a steady rate reads near 0. [All modes; Runtime|Test; pure/read]
+	GetTorque: (self: PathJoint) -> number
 	-- Whether the path closes from its last point back to its first. [All modes; Runtime|Test; pure/read; setter mutates]
 	Looping: boolean
 	-- The friction force, in newtons, that resists riding the path while the motor is Off. [All modes; Runtime|Test; pure/read; setter mutates]
@@ -1812,6 +1830,8 @@ declare extern type PointJoint with
 	CollideConnected: boolean
 	-- The entity whose body this one is joined to: the body of the RigidBody at or above it, else the whole static body its own colliders belong to (an ancestor's, when the ancestor gathers them); null joins the body to the world. [All modes; Runtime|Test; pure/read; setter mutates]
 	ConnectedBody: Entity?
+	-- The force the joint applied over the last collision step of the last physics step, in newtons, as the break test measures it against BreakForce. [All modes; Runtime|Test; pure/read]
+	GetForce: (self: PointJoint) -> number
 	-- The joint's solver position steps: 0 is the world's 2; more corrects its drift harder. [All modes; Runtime|Test; pure/read; setter mutates]
 	PositionSteps: number
 	-- The joint's solver velocity steps: 0 is the world's 10; more makes a long chain, a heavy load on a light link or a jammed gear train firmer, at a cost for its whole island (an island takes the largest of its joints'). [All modes; Runtime|Test; pure/read; setter mutates]
@@ -1908,6 +1928,10 @@ declare extern type PulleyJoint with
 	ConnectedFixedPoint: vector
 	-- The fixed point this body's segment runs to, in this entity's space, in metres; fixed in the world where it stands when the joint is first made. [All modes; Runtime|Test; pure/read; setter mutates]
 	FixedPoint: vector
+	-- The force the joint applied over the last collision step of the last physics step, in newtons, as the break test measures it against BreakForce. [All modes; Runtime|Test; pure/read]
+	GetForce: (self: PulleyJoint) -> number
+	-- The rope's length in metres after the last physics step: the connected side's segment plus Ratio times this body's. [All modes; Runtime|Test; pure/read]
+	GetLength: (self: PulleyJoint) -> number
 	-- The longest the rope's length gets, in metres; -1 is its length when the joint is first made. [All modes; Runtime|Test; pure/read; setter mutates]
 	MaxLength: number
 	-- The shortest the rope's length gets, in metres; above a MaxLength that is not -1 the joint is invalid. [All modes; Runtime|Test; pure/read; setter mutates]
@@ -1968,6 +1992,10 @@ declare extern type RackAndPinionJoint with
 	Broken: boolean
 	-- Whether the two joined bodies still collide with each other; false keeps them apart, with no contact or collision event between them, over all of each body: every collider of a static body an ancestor gathers the connected entity's colliders into. [All modes; Runtime|Test; pure/read; setter mutates]
 	CollideConnected: boolean
+	-- How far the rack is out of mesh after the last physics step, in metres: the pinion's turns times MetresPerTurn less the rack's travel, from where they meshed (0 in mesh). [All modes; Runtime|Test; pure/read]
+	GetError: (self: RackAndPinionJoint) -> number
+	-- The force the coupling applied along the rack over the last collision step of the last physics step, in newtons, as the break test measures it against BreakForce. [All modes; Runtime|Test; pure/read]
+	GetForce: (self: RackAndPinionJoint) -> number
 	-- The entity of the pinion's HingeJoint. [All modes; Runtime|Test; pure/read; setter mutates]
 	Hinge: Entity?
 	-- The rack's travel along its slider's Axis, in metres, for each turn of the pinion about its hinge's Axis: 2 pi R for a drum of radius R; negative turns it the other way. [All modes; Runtime|Test; pure/read; setter mutates]
@@ -2180,6 +2208,14 @@ declare extern type SixDofJoint with
 	CollideConnected: boolean
 	-- The entity whose body this one is joined to: the body of the RigidBody at or above it, else the whole static body its own colliders belong to (an ancestor's, when the ancestor gathers them); null joins the body to the world. [All modes; Runtime|Test; pure/read; setter mutates]
 	ConnectedBody: Entity?
+	-- The force the joint applied over the last collision step of the last physics step, in newtons, as the break test measures it against BreakForce. [All modes; Runtime|Test; pure/read]
+	GetForce: (self: SixDofJoint) -> number
+	-- The joint's rotation in degrees from the pose it was made in, after the last physics step: its twist about X and its swing about Y and Z. [All modes; Runtime|Test; pure/read]
+	GetRotation: (self: SixDofJoint) -> vector
+	-- The torque the joint applied over the last collision step of the last physics step, in newton metres, as the break test measures it against BreakTorque. [All modes; Runtime|Test; pure/read]
+	GetTorque: (self: SixDofJoint) -> number
+	-- The joint's translation in metres along its X, Y and Z axes from the pose it was made in, after the last physics step. [All modes; Runtime|Test; pure/read]
+	GetTranslation: (self: SixDofJoint) -> vector
 	-- The damping ratio of the Position motor's spring: 0 oscillates, 1 is critically damped. [All modes; Runtime|Test; pure/read; setter mutates]
 	MotorDamping: number
 	-- The frequency of the spring a Position motor drives with, in hertz: higher is stiffer (2 Hz is Jolt's default). [All modes; Runtime|Test; pure/read; setter mutates]
@@ -2424,6 +2460,14 @@ declare extern type SwingTwistJoint with
 	CollideConnected: boolean
 	-- The entity whose body this one is joined to: the body of the RigidBody at or above it, else the whole static body its own colliders belong to (an ancestor's, when the ancestor gathers them); null joins the body to the world. [All modes; Runtime|Test; pure/read; setter mutates]
 	ConnectedBody: Entity?
+	-- The force the joint applied over the last collision step of the last physics step, in newtons, as the break test measures it against BreakForce. [All modes; Runtime|Test; pure/read]
+	GetForce: (self: SwingTwistJoint) -> number
+	-- The joint's swing in degrees from the pose it was made in, after the last physics step: about the entity's Y axis (limited by PlaneHalfConeAngle) and about its Z axis (limited by NormalHalfConeAngle). [All modes; Runtime|Test; pure/read]
+	GetSwingAngles: (self: SwingTwistJoint) -> (number, number)
+	-- The torque the joint applied over the last collision step of the last physics step, in newton metres, as the break test measures it against BreakTorque. [All modes; Runtime|Test; pure/read]
+	GetTorque: (self: SwingTwistJoint) -> number
+	-- The joint's twist about its twist axis (the entity's X axis) in degrees from the pose it was made in, after the last physics step. [All modes; Runtime|Test; pure/read]
+	GetTwistAngle: (self: SwingTwistJoint) -> number
 	-- The friction torque, in newton metres, that resists turning while the motors are Off. [All modes; Runtime|Test; pure/read; setter mutates]
 	MaxFrictionTorque: number
 	-- The damping ratio of the Position motor's spring: 0 oscillates, 1 is critically damped. [All modes; Runtime|Test; pure/read; setter mutates]

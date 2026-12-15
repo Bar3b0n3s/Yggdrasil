@@ -680,11 +680,14 @@ namespace Engine {
 					JPH::SwingTwistConstraintSettings settings;
 					settings.mSpace = JPH::EConstraintSpace::LocalToBodyCOM;
 					settings.mPosition1 = point1;
+					// Jolt's constraint space is (twist, plane x twist, plane): its plane axis is the frame's Z, so the space is the
+					// frame (X, Y, Z), PlaneHalfConeAngle limits the swing about Y, NormalHalfConeAngle about Z, and the motor target
+					// and the readings are the frame's rotation.
 					settings.mTwistAxis1 = axis1;
-					settings.mPlaneAxis1 = normal1;
+					settings.mPlaneAxis1 = axis1.Cross(normal1);
 					settings.mPosition2 = point2;
 					settings.mTwistAxis2 = axis2;
-					settings.mPlaneAxis2 = normal2;
+					settings.mPlaneAxis2 = axis2.Cross(normal2);
 					settings.mSwingType = ToJoltSwingType(own.SwingTwist.SwingType);
 					settings.mNormalHalfConeAngle = own.SwingTwist.NormalHalfConeAngle;
 					settings.mPlaneHalfConeAngle = own.SwingTwist.PlaneHalfConeAngle;

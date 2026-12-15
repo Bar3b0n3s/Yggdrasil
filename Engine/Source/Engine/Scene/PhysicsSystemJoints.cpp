@@ -24,6 +24,7 @@
 #include <algorithm>
 #include <bit>
 #include <format>
+#include <map>
 #include <utility>
 #include <vector>
 
@@ -220,6 +221,17 @@ namespace Engine {
 			entry.HasFixedPoints = false;
 			entry.FormedLength.reset();
 			entry.Phase.reset();
+		}
+
+		// M69: marks every coupling of `joints` that names the joint entity `named` and keeps a phase to mesh again where its
+		// joints are at its next creation: what a plain joint's break leaves of its couplings.
+		static void MarkCouplingsToRemesh(std::map<UUID, PhysicsJointEntry>& joints, UUID named)
+		{
+			for (auto& [id, entry] : joints)
+			{
+				if (IsPhysicsJointCoupling(entry.Formation.Type) && entry.Phase.has_value() && (entry.Plan.Coupled[0] == named || entry.Plan.Coupled[1] == named))
+					entry.Phase->Remesh = true;
+			}
 		}
 
 		// Whether `entry` keeps any state (the hash's joint part holds it).
@@ -704,9 +716,6 @@ namespace Engine {
 	void PhysicsSystem::State::BreakJoints(uint64_t tick)
 	{
 		LastJointBreaks.clear();
-		// M69: the step that just ran moved each coupling's phase and each path joint's fraction: kept now, before a break
-		// destroys anything (decision 3D).
-		KeepJointStates();
 		Scene& scene = *Specification.RuntimeScene;
 		bool broke = false;
 		for (auto& [id, entry] : Joints)
@@ -724,12 +733,18 @@ namespace Engine {
 			if (!overForce && !overTorque)
 				continue;
 			DestroyJoint(entry);
-			// M69: a slipped gear meshes where its joints are when it is mended (decision 4.8).
+			// M69: a slipped gear meshes where its joints are when it is mended (decision 4.8); a coupling that went with a
+			// broken hinge or slider meshes where its joints are when that joint is mended (the W69.2 review's finding 1).
 			entry.Phase.reset();
+			if (!IsPhysicsJointCoupling(entry.Formation.Type))
+				Utils::MarkCouplingsToRemesh(Joints, id);
 			WritePhysicsJointBroken(entity, true);
 			LastJointBreaks.push_back(PhysicsJointBreak{ .Joint = id, .Force = reading.Force, .Torque = reading.Torque, .Tick = tick });
 			broke = true;
 		}
+		// M69: the step that just ran moved each coupling's phase and each path joint's fraction: kept after the break pass
+		// (decision 3D; a break above kept every state before it destroyed anything).
+		KeepJointStates();
 		if (broke)
 			RankConstraints();
 	}
@@ -768,9 +783,12 @@ namespace Engine {
 			PhysicsJointEntry& entry = found->second;
 			DestroyJoint(entry);
 			JointsChanged = true;
-			// A destroyed entity's joint goes with its frames; a disabled one keeps its frames for its return.
+			// A destroyed entity's joint goes with its frames; a disabled one keeps its frames for its return. M69: a disabled
+			// coupling meshes where its joints are when it returns (the W69.2 review's finding 1).
 			if (!scene.FindEntityByID(candidate).IsValid())
 				Joints.erase(found);
+			else if (entry.Phase.has_value())
+				entry.Phase->Remesh = true;
 		}
 	}
 
@@ -899,6 +917,28 @@ namespace Engine {
 		report.Point = reading.Point;
 		report.ConnectedPoint = reading.ConnectedPoint;
 		report.Axis = reading.Axis;
+		// M69: what the debug view draws of the new types, where the connected body (the world without one) holds them now.
+		const bool framed = fields->Type == PhysicsJointType::SwingTwist || fields->Type == PhysicsJointType::Cone || fields->Type == PhysicsJointType::SixDof;
+		const bool posed = (framed && entry.HasFrames) || (fields->Type == PhysicsJointType::Path && entry.HasPath);
+		const PhysicsPose connected = posed && entry.Connected.IsValid() ? state.World->GetPose(entry.Connected) : PhysicsPose{};
+		if (framed && entry.HasFrames)
+			report.Normal = connected.Rotation * entry.ConnectedFrame.Normal;
+		if (fields->Type == PhysicsJointType::Path && entry.HasPath)
+		{
+			report.PathLooping = entry.Path.Looping;
+			report.Path.reserve(entry.Path.Points.size());
+			for (const PhysicsJointPathPoint& point : entry.Path.Points)
+			{
+				report.Path.push_back(PhysicsJointPathPoint{ .Position = connected.Position + connected.Rotation * point.Position,
+					.Tangent = connected.Rotation * point.Tangent,
+					.Normal = connected.Rotation * point.Normal });
+			}
+		}
+		if (fields->Type == PhysicsJointType::Pulley && entry.HasFixedPoints)
+		{
+			report.FixedPoint = entry.FixedPoints[0];
+			report.ConnectedFixedPoint = entry.FixedPoints[1];
+		}
 		return report;
 	}
 
