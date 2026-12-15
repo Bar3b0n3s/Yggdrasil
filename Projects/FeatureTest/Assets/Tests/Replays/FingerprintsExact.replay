@@ -1,0 +1,255 @@
+{
+	"Format": "Replay",
+	"Version": 6,
+	"Scene": {
+		"Handle": "c591076325fc75df",
+		"Path": "Assets/Scenes/Fingerprints.scene"
+	},
+	"Parameters": {},
+	"Seed": 1414,
+	"FixedHz": 64,
+	"EngineVersion": "0.14.0",
+	"Config": "Editor",
+	"SaveData": {},
+	"Locale": "fr-CA",
+	"Game": {
+		"Version": "1.0.0",
+		"Label": "",
+		"Development": true,
+		"EngineVersion": "0.14.0"
+	},
+	"Fingerprint": {
+		"Entities": [
+			{
+				"Id": "072a39288933ad5a",
+				"Path": "/Hud",
+				"Hash": "9b2d62a3f1118d34",
+				"Components": {
+					"Transform": "82125f902860db21",
+					"UiCanvas": "a5af45cc50283b9c"
+				}
+			},
+			{
+				"Id": "13cce199c010c3af",
+				"Path": "/PileMiddle",
+				"Hash": "aedf6f29cc557a90",
+				"Components": {
+					"Transform": "9949e19bfaba4e2e",
+					"RigidBody": "0d8db2325a9ad74f",
+					"BoxCollider": "bd8059a94c083920"
+				}
+			},
+			{
+				"Id": "1e12de1a8eae2f62",
+				"Path": "/Citizen/Arm",
+				"Hash": "5385b00c8ee08164",
+				"Components": {
+					"Transform": "c313d1b910074548",
+					"MeshRenderer": "f3111dc3c6cae010",
+					"MaterialParameters": "e18c14803a142c6d"
+				}
+			},
+			{
+				"Id": "32b0435d30868d71",
+				"Path": "/PileTop",
+				"Hash": "83a326bf544fdf9a",
+				"Components": {
+					"Transform": "1c086ae1f73ac7b5",
+					"RigidBody": "0d8db2325a9ad74f",
+					"BoxCollider": "bd8059a94c083920"
+				}
+			},
+			{
+				"Id": "4327e198d354d123",
+				"Path": "/Twin/Head",
+				"Hash": "8b50d258e995163a",
+				"Components": {
+					"Transform": "5529c18b40c67e77",
+					"MeshRenderer": "f3111dc3c6cae010",
+					"MaterialParameters": "e18c14803a142c6d"
+				}
+			},
+			{
+				"Id": "504f04cb215166e6",
+				"Path": "/Citizen/Head",
+				"Hash": "6622f9c845d9bf41",
+				"Components": {
+					"Transform": "5529c18b40c67e77",
+					"MeshRenderer": "f3111dc3c6cae010",
+					"MaterialParameters": "e18c14803a142c6d"
+				}
+			},
+			{
+				"Id": "5860c0ead7d062eb",
+				"Path": "/PropB",
+				"Hash": "3fbe92d4183b543e",
+				"Components": {
+					"Transform": "321631af053bf54f",
+					"RigidBody": "0d8db2325a9ad74f",
+					"BoxCollider": "bd8059a94c083920"
+				}
+			},
+			{
+				"Id": "6e5c783fed081d3d",
+				"Path": "/Ground",
+				"Hash": "27e6fb46302553fc",
+				"Components": {
+					"Transform": "ea712709ea9d5e96",
+					"BoxCollider": "cc5870b463741279"
+				}
+			},
+			{
+				"Id": "70a456d3be6e43a3",
+				"Path": "/Rester",
+				"Hash": "0275a83097d9073f",
+				"Components": {
+					"Transform": "b2ebc676c014619f",
+					"RigidBody": "0d8db2325a9ad74f",
+					"BoxCollider": "bd8059a94c083920"
+				}
+			},
+			{
+				"Id": "81b3b090fd46a072",
+				"Path": "/PropA",
+				"Hash": "2a0405668a0934a7",
+				"Components": {
+					"Transform": "eaa5ec0ef0786979",
+					"RigidBody": "0d8db2325a9ad74f",
+					"BoxCollider": "bd8059a94c083920"
+				}
+			},
+			{
+				"Id": "9766ddbce9b5bc2b",
+				"Path": "/Twin",
+				"Hash": "764f85e559237b9c",
+				"Components": {
+					"Transform": "1fb17597ff552fc1",
+					"RigidBody": "c9a59017b40e7d52",
+					"BoxCollider": "e16961305442f044",
+					"Script": "3b74e96b6670d549"
+				}
+			},
+			{
+				"Id": "a071b11a8e1977bd",
+				"Path": "/PileBottom",
+				"Hash": "d64382da0a989733",
+				"Components": {
+					"Transform": "71658d277b83e794",
+					"RigidBody": "0d8db2325a9ad74f",
+					"BoxCollider": "bd8059a94c083920"
+				}
+			},
+			{
+				"Id": "be8e4d06e11cb09b",
+				"Path": "/Twin/Arm",
+				"Hash": "a165f997d03b82e3",
+				"Components": {
+					"Transform": "c313d1b910074548",
+					"MeshRenderer": "f3111dc3c6cae010",
+					"MaterialParameters": "e18c14803a142c6d"
+				}
+			},
+			{
+				"Id": "c649c196d011229b",
+				"Path": "/Lens",
+				"Hash": "7d0e8de16133329d",
+				"Components": {
+					"Transform": "82125f902860db21",
+					"Script": "f08c270fcba17d01"
+				}
+			},
+			{
+				"Id": "dd058d1830e747fc",
+				"Path": "/Camera",
+				"Hash": "567348ed68cd7439",
+				"Components": {
+					"Transform": "a8409904ccfaeae9",
+					"Camera": "280661e01a10689e"
+				}
+			},
+			{
+				"Id": "e42a3ccc7b743158",
+				"Path": "/Hud/Readout",
+				"Hash": "c5cf7115cb6c1a0a",
+				"Components": {
+					"Transform": "82125f902860db21",
+					"UiRect": "81a74051abfa60ac",
+					"UiText": "39c7b82e5a11227a"
+				}
+			},
+			{
+				"Id": "f5eaeef3169a2fc0",
+				"Path": "/Citizen",
+				"Hash": "d625ef8d77cc8c80",
+				"Components": {
+					"Transform": "c7d6d506622e9c85",
+					"RigidBody": "c9a59017b40e7d52",
+					"BoxCollider": "e16961305442f044",
+					"Script": "3b74e96b6670d549"
+				}
+			}
+		],
+		"Assets": [
+			{
+				"Handle": "02f53099597b13f0",
+				"Path": "Assets/Scripts/Fingerprints/Lens.luau",
+				"Type": "Script",
+				"Hash": "846eccc6278a9040"
+			},
+			{
+				"Handle": "e1f200f27b54766b",
+				"Path": "Assets/Scripts/Fingerprints/Walker.luau",
+				"Type": "Script",
+				"Hash": "eba46802844ba861"
+			}
+		]
+	},
+	"Divergence": "Exact",
+	"Events": [
+		{
+			"Tick": 11,
+			"Type": "Key",
+			"State": "Down",
+			"Key": "F"
+		},
+		{
+			"Tick": 12,
+			"Type": "Key",
+			"State": "Up",
+			"Key": "F"
+		},
+		{
+			"Tick": 51,
+			"Type": "Key",
+			"State": "Down",
+			"Key": "F"
+		},
+		{
+			"Tick": 52,
+			"Type": "Key",
+			"State": "Up",
+			"Key": "F"
+		}
+	],
+	"Expect": [
+		{
+			"Tick": 130,
+			"Luau": "return Scene.FindByName(\"Lens\"):GetScript().Nudges == 2"
+		}
+	],
+	"Checkpoints": [
+		{
+			"Tick": 60,
+			"StateHash": "514b83ae8c8e00a7",
+			"Changes": "CD1AvYrEzB4Iuxvbys1qyTQOzRbgcHWm9Znp2FE320bvmenYUTfbRu+Z6dhRN9tG75np2FE320bvmenYUTfbRu8RAPxH5zAYjQXd0k2yWcZf+uoAPR0I7T94XG6FNiKj4oVxLQDAL5oW8+7q9SVlZafMPipYAOZmUSHLBE9Q/n3n+XhY7A4AYi+ujhreEh63B/GbK5YwgAArvLXpvN1ml0boSpYcpMDtACPRVNOY4SdD8D7/bS6c+30Am7Ac4QZNjr4ZHUysqABEhwByoEb9kLCzgeBDiLEs8y1jAOti0NfqwGBYcjW15jnz+9sAvXcZjhqxcaDiiy8JfonNGQCvwxDAmeHME3kLbkWjOwvxAHGNhjBdQ7Ay6h27e779ua0Ao0NuvtNWpHAlKENQTj9AtgCbIhHQlsFJxn81bqbCh/CPAFqtM4koOSoHKC1NWax5nLkAWDF0e8w8KuRPykjg334QhwA="
+		},
+		{
+			"Tick": 120,
+			"StateHash": "9cda53dc954e00a6",
+			"Changes": "CD1AvYrEzB4Iuxvbys1qyTQOzRbgcHWm9Znp2FE320bvmenYUTfbRu+Z6dhRN9tG75np2FE320bvmenYUTfbRu8BCKf9AYb8qYVJAA=="
+		}
+	],
+	"FinalTick": 131,
+	"FinalStateHash": "74c1324efb71d5d3",
+	"FinalChanges": "CD1AvYrEzB4Iuxvbys1qyTQOzRbgcHWm9Znp2FE320bvmenYUTfbRu+Z6dhRN9tG75np2FE320bvmenYUTfbRu8AAA=="
+}
