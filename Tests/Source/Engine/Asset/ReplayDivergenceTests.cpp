@@ -57,6 +57,14 @@ namespace Engine {
 			return complete;
 		}
 
+		// The blob of `table` appended to `writer`, which accepts it.
+		std::vector<std::byte> AppendTable(ReplayDivergenceDeltaWriter& writer, const ReplayDivergenceTable& table)
+		{
+			Result<std::vector<std::byte>> blob = writer.Append(table);
+			REQUIRE_MESSAGE(blob.has_value(), blob.error().ToString());
+			return std::move(*blob);
+		}
+
 		std::map<uint64_t, uint64_t> ToMap(const ReplayDivergenceTable& table)
 		{
 			std::map<uint64_t, uint64_t> entries;
@@ -174,10 +182,10 @@ namespace Engine {
 			third.WorldParts[0] ^= 2;
 
 			ReplayDivergenceDeltaWriter writer;
-			const std::vector<std::byte> blob1 = writer.Append(first);
-			const std::vector<std::byte> blob2 = writer.Append(second);
-			const std::vector<std::byte> blob3 = writer.Append(third);
-			const std::vector<std::byte> blob4 = writer.Append(third);
+			const std::vector<std::byte> blob1 = AppendTable(writer, first);
+			const std::vector<std::byte> blob2 = AppendTable(writer, second);
+			const std::vector<std::byte> blob3 = AppendTable(writer, third);
+			const std::vector<std::byte> blob4 = AppendTable(writer, third);
 			constexpr size_t Parts = 1 + 8 * 8;
 			// The first table: three new entries, each a gap byte, its id and its fingerprint; no removal.
 			CHECK(blob1.size() == Parts + 1 + 3 * (1 + 8 + 8) + 1);
@@ -219,8 +227,50 @@ namespace Engine {
 			CHECK(ToMap(fresh.GetTable()) == ToMap(first));
 			// The writer's bytes depend on the tables alone.
 			ReplayDivergenceDeltaWriter again;
-			CHECK(again.Append(first) == blob1);
-			CHECK(again.Append(second) == blob2);
+			CHECK(AppendTable(again, first) == blob1);
+			CHECK(AppendTable(again, second) == blob2);
+		}
+
+		// The W71.4 review's finding 6: the dictionary never shrinks (every id the chain has seen keeps its entry), so a long
+		// exact recording of a game that spawns entities can reach MaxReplayDivergenceDictionaryEntries, which the reader
+		// refuses. The writer refuses the table that would pass its cap, unchanged, so no chain is written that the reader
+		// refuses (ReplayRecorder then refuses the recording). A cap of 4 stands in for 2^24.
+		TEST_CASE("ReplayDivergence: an exact chain's writer refuses a table that would pass its dictionary's cap and is unchanged")
+		{
+			const ReplayDivergenceTable first = MakeTable(31, 3);
+			ReplayDivergenceTable full = first;
+			full.Entities.push_back({ .Entity = UUID(0xA1), .Fingerprint = 1 });
+			ReplayDivergenceTable over = full;
+			over.Entities.push_back({ .Entity = UUID(0xA2), .Fingerprint = 2 });
+
+			ReplayDivergenceDeltaWriter capped(4);
+			const std::vector<std::byte> blob1 = AppendTable(capped, first);
+			// Two new entities would make five entries: refused, as Validation.
+			const Result<std::vector<std::byte>> refused = capped.Append(over);
+			REQUIRE_FALSE(refused.has_value());
+			CHECK(refused.error().GetCode() == ErrorCode::Validation);
+			// The writer is as it was: it goes on exactly as a writer that never saw the refused table.
+			ReplayDivergenceDeltaWriter twin(4);
+			REQUIRE(AppendTable(twin, first) == blob1);
+			const std::vector<std::byte> blob2 = AppendTable(capped, full);
+			CHECK(blob2 == AppendTable(twin, full));
+			// A full dictionary still takes its own entities again, changed, removed or returning; a fifth id is refused.
+			ReplayDivergenceTable changed = full;
+			changed.Entities[0].Fingerprint ^= 1;
+			changed.Entities.erase(changed.Entities.begin() + 1);
+			const std::vector<std::byte> blob3 = AppendTable(capped, changed);
+			const std::vector<std::byte> blob4 = AppendTable(capped, full);
+			ReplayDivergenceTable fifth = first;
+			fifth.Entities.push_back({ .Entity = UUID(0xA3), .Fingerprint = 3 });
+			CHECK_FALSE(capped.Append(fifth).has_value());
+			// Every accepted blob reads back as one chain.
+			ReplayDivergenceDeltaReader reader;
+			for (const std::vector<std::byte>* blob : { &blob1, &blob2, &blob3, &blob4 })
+				REQUIRE(reader.Apply(*blob));
+			CHECK(ToMap(reader.GetTable()) == ToMap(full));
+			// The default cap is the reader's, far above any test's table.
+			ReplayDivergenceDeltaWriter unbounded;
+			CHECK(unbounded.Append(over).has_value());
 		}
 	}
 

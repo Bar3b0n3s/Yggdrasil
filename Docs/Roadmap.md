@@ -832,7 +832,7 @@ Formerly M18; renumbered by `Docs/Decisions/0028-backlog-program.md` decision 14
 - "ScriptEngine: OnLocaleChanged reaches every started behaviour in execution order before SetLocale returns"
 - "PlaySession: the session's locale survives Scene.Load and Scene.Reload"
 - "PlaySession: the locale block is empty while the locale is the start locale"
-- "ReplayData: a version 4 replay reads as version 5 with a null locale"
+- "ReplayData: a version 4 replay reads as the current version with a null locale" (renamed at M71, `Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md`'s W71.4 record)
 - "ReplayPlayer: a session started in another locale than its header's is refused, naming both"
 - "FeatureTestRunner: a suite whose entry names a locale starts in it and is reported as its name and locale"
 - "TextMeasurement: Start and End align each paragraph by its own direction"

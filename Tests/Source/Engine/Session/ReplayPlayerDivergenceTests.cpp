@@ -22,6 +22,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <format>
 #include <functional>
 #include <string>
 #include <vector>
@@ -255,6 +256,56 @@ namespace Engine {
 			CHECK(rebuilt.Entities == final->Entities);
 			CHECK(ValidateReplayDocument(exact));
 			CHECK(ValidateReplayDocument(sketch));
+		}
+
+		// The W71.4 review's finding 6: an exact chain's dictionary never shrinks, so a long recording of a game that spawns
+		// entities can reach MaxReplayDivergenceDictionaryEntries, which the reader refuses. The recorder refuses such a
+		// recording, whether a checkpoint's table or the final one passes the cap, naming the reason and the sketch, and
+		// writes nothing; a cap of the scene's entity count stands in for 2^24.
+		TEST_CASE("ReplayRecorder: an exact recording whose dictionary would pass its cap is refused with the reason")
+		{
+			DivergenceFixture f;
+			for (int index = 0; index < 3; ++index)
+				static_cast<void>(f.Scene.GetScene().CreateEntity(std::format("E{}", index)));
+			size_t entities = 0;
+			{
+				auto session = f.Create(f.Specification());
+				const Result<ReplayDivergenceTable> table = session->ComputeDivergenceTable();
+				REQUIRE(table.has_value());
+				entities = table->Entities.size();
+				REQUIRE(entities >= 3);
+			}
+			const auto record = [&f](uint64_t ticks, ReplayDivergenceMode mode, size_t cap) -> Result<ReplayDocument>
+			{
+				auto session = f.Create(f.Specification());
+				ReplayRecorder recorder;
+				REQUIRE(recorder.Begin(f.Header, *session, mode, cap));
+				for (uint64_t tick = 0; tick < ticks; ++tick)
+				{
+					recorder.CaptureCheckpoint(*session);
+					session->Tick();
+					// After the refusal the recording is invalidated, and the input it would capture is refused too.
+					static_cast<void>(recorder.CaptureAppliedInput(tick, session->GetInput().GetLastAppliedEvents()));
+				}
+				Result<ReplayDocument> finished = recorder.Finish(*session);
+				CHECK_FALSE(recorder.IsRecording());
+				return finished;
+			};
+			// 130 ticks: the checkpoint at tick 60 passes the cap; 30 ticks: no checkpoint, so the final table does.
+			for (const uint64_t ticks : { uint64_t{ 130 }, uint64_t{ 30 } })
+			{
+				CAPTURE(ticks);
+				const Result<ReplayDocument> refused = record(ticks, ReplayDivergenceMode::Exact, entities - 1);
+				REQUIRE_FALSE(refused.has_value());
+				CHECK(refused.error().GetCode() == ErrorCode::InvalidState);
+				CHECK(refused.error().GetMessageText().contains(std::format("at tick {} ", ticks == 130 ? 60 : 30)));
+				CHECK(refused.error().GetMessageText().contains("record with divergence \"Sketch\" instead"));
+			}
+			// At the cap the same recording is written, and a sketch has no cap.
+			const Result<ReplayDocument> atCap = record(130, ReplayDivergenceMode::Exact, entities);
+			REQUIRE_MESSAGE(atCap.has_value(), atCap.error().ToString());
+			CHECK(ValidateReplayDocument(*atCap));
+			CHECK(record(130, ReplayDivergenceMode::Sketch, entities - 1).has_value());
 		}
 
 		TEST_CASE("ReplayPlayer: a failing checkpoint names the first entity that diverged")

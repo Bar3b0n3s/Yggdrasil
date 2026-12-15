@@ -44,9 +44,14 @@ return Script.Define("Director", Director)
 """
 DIRECTOR_EDITS = {
     "one": 'Scene.FindByName("Crate0").Transform:Translate(vector.create(0, 1, 0))',
-    "twenty": 'for index = 0, 19 do Scene.FindByName(`Crate{index}`).Transform:Translate(vector.create(0, 1, 0)) end',
+    "thirty": 'for index = 0, 29 do Scene.FindByName(`Crate{index}`).Transform:Translate(vector.create(0, 1, 0)) end',
     "random": 'local _ = Random.Integer(1, 6)',
 }
+# More crates than a sketch can ever name completely (the "thirty" edit; the W71.4 review's finding 1): each moved crate
+# is a pair the recording holds and a pair the playback holds, and a peel takes each pair from a cell that pair alone
+# holds, which it leaves empty, so a sketch of 48 cells (4 partitions of 12) peels at most 48 pairs; 30 crates make 60,
+# so the sketch never decodes completely, whatever ids the editor draws (a 32-bit check that matches by chance aside).
+MOVED_CRATES = 30
 
 
 # M71 (decision 3G): a Saver that saves the game's version once Space is pressed, as a game records the version that
@@ -573,15 +578,16 @@ class ReplayTests(AutomationTestCase):
     def test_replay_names_the_entities_and_the_world_part_that_diverged(self) -> None:
         # M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decisions 3E and 3F): a replay keeps a
         # sketch at every checkpoint by default and delta tables with divergence "Exact"; when its script changes after
-        # the recording so one crate, then twenty, move at tick 70, the failed replay names them at the next checkpoint:
-        # the sketch the one, and part of the twenty, saying so; the exact tables all twenty; a Random draw added names
-        # the world-level Random.
+        # the recording so one crate, then thirty, move at tick 70, the failed replay names them at the next checkpoint:
+        # the sketch the one, and part of the thirty, saying so; the exact tables all thirty; a Random draw added names
+        # the world-level Random. The editor draws its entity ids at random, so each sketch assertion follows from what
+        # that sketch decoded (MOVED_CRATES).
         client, root = self.open_editor_with_scene()
         add_key_mover(client)
         client.call("script.write", {"path": "Assets/Scripts/Director.luau", "source": DIRECTOR})
         director = {"Script": {"Scripts": [{"Script": "Assets/Scripts/Director.luau"}]}}
         client.call("entity.create", {"name": "Director", "components": director})
-        for index in range(20):
+        for index in range(MOVED_CRATES):
             client.call("entity.create", {"name": f"Crate{index}",
                                            "components": {"Transform": {"Translation": [index, 0, 0]}}})
         client.call("scene.save")
@@ -621,21 +627,30 @@ class ReplayTests(AutomationTestCase):
         for form in ("Sketch", "Exact"):
             with self.subTest(form=form, edit="one"):
                 outcome, detail = failed(form)
+                self.assertEqual((outcome["divergedTick"], outcome["divergedWorld"]), (120, []))
+                if form == "Sketch" and not outcome["divergedComplete"]:
+                    # The moved crate's recorded and played pairs fell in the same cell of every partition (a chance
+                    # of (1/12)^4 with the editor's random ids), so they cancel there: the sketch names nothing and
+                    # says so.
+                    self.assertEqual((outcome["diverged"], outcome["divergedCount"]), ([], 0))
+                    self.assertIn("more entities differ than the sketch names; it names 0", detail)
+                    continue
                 self.assertEqual([(row["path"], row["kind"]) for row in outcome["diverged"]], [("/Crate0", "Changed")])
-                self.assertEqual((outcome["divergedCount"], outcome["divergedComplete"], outcome["divergedTick"]),
-                                 (1, True, 120))
-                self.assertEqual(outcome["divergedWorld"], [])
+                self.assertEqual((outcome["divergedCount"], outcome["divergedComplete"]), (1, True))
                 self.assertIn("the first entity whose state differs from the recording's is /Crate0 (", detail)
-        edit("twenty")
-        crates = {f"/Crate{index}" for index in range(20)}
+        edit("thirty")
+        crates = {f"/Crate{index}" for index in range(MOVED_CRATES)}
         exact, _ = failed("Exact")
-        self.assertEqual((exact["divergedCount"], exact["divergedComplete"]), (20, True))
+        self.assertEqual((exact["divergedCount"], exact["divergedComplete"]), (MOVED_CRATES, True))
         self.assertEqual({row["path"] for row in exact["diverged"]}, crates)
         sketch, sketch_detail = failed("Sketch")
+        named = {row["path"] for row in sketch["diverged"]}
+        # Never complete (MOVED_CRATES), and what it names follows from its own peel: crates only, counted, and said to
+        # be part of the difference.
         self.assertFalse(sketch["divergedComplete"])
-        self.assertLess(sketch["divergedCount"], 20)
-        self.assertTrue({row["path"] for row in sketch["diverged"]} <= crates, sketch["diverged"])
-        self.assertIn("more entities differ than the sketch names", sketch_detail)
+        self.assertTrue(named <= crates, sketch["diverged"])
+        self.assertEqual(sketch["divergedCount"], len(named))
+        self.assertIn(f"more entities differ than the sketch names; it names {len(named)}", sketch_detail)
         edit("random")
         for form in ("Sketch", "Exact"):
             with self.subTest(form=form, edit="random"):

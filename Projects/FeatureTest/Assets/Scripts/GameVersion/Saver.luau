@@ -3,7 +3,10 @@
 -- GameVersionReplay.jsonl, IdSeed 6804): Fire saves the game's version (Application.GetGameVersion's Version, Label,
 -- Development and EngineVersion, never Build) into SaveData and shows it in the Readout's UiText, both hashed, as a game
 -- records the version that wrote a save. GameVersion.replay's playbacks present the recorded version, so the replay
--- verifies at one hash in the editor and in every export, and after an Export.Version bump.
+-- verifies at one hash in the editor and in every export, and after an Export.Version bump. Scaffold.py records it
+-- again with the editor's own engine version, which the save holds, so its hashes (the checkpoint at tick 60 and the
+-- final one) move when a version bump regenerates FeatureTest (0.15.0 at M70's landing, ADR 0091's merge train); a
+-- committed recording verifies across the bump, which is the pin's point.
 export type VersionSaver = ScriptInstance & {
 	Saves: number,
 	Readout: Entity?,

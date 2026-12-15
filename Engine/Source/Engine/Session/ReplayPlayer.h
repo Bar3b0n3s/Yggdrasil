@@ -79,11 +79,11 @@ namespace Engine {
 		std::string Failure{};
 	};
 
-	// The sentence a failed checkpoint's StopReason, input.replay's error and test.run's Checkpoint@<tick> and FinalStateHash
-	// rows add for `divergence`: "the first entity whose state differs from the recording's is <path> (<id>)" (the id alone
-	// without a path), "the world-level <part> differs" when no entity is named, "more entities differ than the sketch names;
-	// it names <n> (record with divergence "Exact" to name them all)" for an incomplete sketch, or why the playback's table
-	// could not be taken.
+	// The sentence a failed checkpoint's StopReason, input.replay's error, test.run's Checkpoint@<tick> and FinalStateHash
+	// rows and a recording's failed verification add for `divergence`: "the first entity whose state differs from the
+	// recording's is <path> (<id>)" (the id alone without a path); "; the world-level <part> differs" for the first world part
+	// that differs (alone when no entity is named); "; more entities differ than the sketch names; it names <n> (record with
+	// divergence "Exact" to name them all)" for an incomplete sketch; or why the playback's table could not be taken.
 	[[nodiscard]] std::string DescribeReplayDivergence(const ReplayPlaybackDivergence& divergence);
 
 	struct ReplayExpectationOutcome

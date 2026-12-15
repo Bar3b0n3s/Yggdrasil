@@ -21298,7 +21298,7 @@
 								"type": "string"
 							},
 							"kind": {
-								"description": "Changed, Added (only the playback holds it) or Removed (only the recording held it).",
+								"description": "Changed, Added (only the playback holds it; in an incomplete sketch, divergedComplete false, it may also be an entity whose recorded state the sketch could not pair) or Removed (only the recording held it).",
 								"enum": ["Changed", "Added", "Removed"]
 							}
 						},

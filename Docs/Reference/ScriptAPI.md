@@ -11006,7 +11006,7 @@ How an entity a failed replay names differs from its recording.
 
 - `Changed`: Its fingerprint differs.
 
-- `Added`: Only the playback holds it.
+- `Added`: Only the playback holds it (in an incomplete sketch, divergedComplete false, it may also be an entity whose recorded state the sketch could not pair).
 
 - `Removed`: Only the recording held it.
 

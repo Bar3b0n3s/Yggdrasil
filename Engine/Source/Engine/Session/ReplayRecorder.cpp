@@ -24,18 +24,28 @@ namespace Engine {
 		ReplayDivergenceDeltaWriter Chain{};
 
 		// The blob of `session`'s divergence table in the recording's form, continuing `chain` (Exact), or nullopt when the
-		// table cannot be taken.
-		std::optional<std::vector<std::byte>> TakeDivergence(const PlaySession& session, ReplayDivergenceDeltaWriter& chain) const
+		// table cannot be taken. An error when the exact chain refuses the table (its dictionary's cap), which invalidates the
+		// recording: a chain that went on past it would be one the reader refuses.
+		Result<std::optional<std::vector<std::byte>>> TakeDivergence(const PlaySession& session, ReplayDivergenceDeltaWriter& chain) const
 		{
 			Result<ReplayDivergenceTable> table = session.ComputeDivergenceTable();
 			if (!table)
 			{
 				ENGINE_CORE_WARN("The recording's divergence table at tick {} cannot be taken, so it holds none there: {}", session.GetTick(), table.error());
-				return std::nullopt;
+				return std::optional<std::vector<std::byte>>();
 			}
-			if (Document.Divergence == ReplayDivergenceMode::Exact)
-				return chain.Append(*table);
-			return EncodeReplayDivergenceSketch(*table);
+			if (Document.Divergence != ReplayDivergenceMode::Exact)
+				return std::optional<std::vector<std::byte>>(EncodeReplayDivergenceSketch(*table));
+			Result<std::vector<std::byte>> blob = chain.Append(*table);
+			if (!blob)
+				return std::unexpected(std::move(blob).error());
+			return std::optional<std::vector<std::byte>>(std::move(*blob));
+		}
+
+		// The invalidation reason of an exact chain that refused a table at `tick`.
+		static std::string DescribeChainRefusal(uint64_t tick, const Error& refusal)
+		{
+			return std::format("at tick {} {}; record with divergence \"Sketch\" instead", tick, refusal.GetMessageText());
 		}
 	};
 
@@ -45,7 +55,7 @@ namespace Engine {
 	}
 	ReplayRecorder::~ReplayRecorder() = default;
 
-	Status ReplayRecorder::Begin(const ReplayHeader& header, const PlaySession& session, ReplayDivergenceMode divergence)
+	Status ReplayRecorder::Begin(const ReplayHeader& header, const PlaySession& session, ReplayDivergenceMode divergence, size_t maxDivergenceEntities)
 	{
 		if (m_State->Recording || session.GetTick() != 0)
 			return MakeError(ErrorCode::InvalidState, "recording requires an idle recorder and a session at tick zero");
@@ -67,6 +77,7 @@ namespace Engine {
 		m_State->Recording = true;
 		m_State->Serial = session.GetSerial();
 		m_State->Document = std::move(document);
+		m_State->Chain = ReplayDivergenceDeltaWriter(maxDivergenceEntities);
 		return {};
 	}
 
@@ -100,7 +111,13 @@ namespace Engine {
 		const uint64_t tick = session.GetTick();
 		if (!m_State->Recording || !m_State->InvalidReason.empty() || tick != m_State->NextTick || tick == 0 || tick % ReplayCheckpointInterval != 0)
 			return;
-		m_State->Document.Checkpoints.push_back({ .Tick = tick, .StateHash = UUID(session.ComputeStateHash()).ToString(), .Divergence = m_State->TakeDivergence(session, m_State->Chain) });
+		Result<std::optional<std::vector<std::byte>>> divergence = m_State->TakeDivergence(session, m_State->Chain);
+		if (!divergence)
+		{
+			Invalidate(State::DescribeChainRefusal(tick, divergence.error()));
+			return;
+		}
+		m_State->Document.Checkpoints.push_back({ .Tick = tick, .StateHash = UUID(session.ComputeStateHash()).ToString(), .Divergence = std::move(*divergence) });
 	}
 
 	void ReplayRecorder::Invalidate(std::string_view reason)
@@ -115,6 +132,18 @@ namespace Engine {
 			return MakeError(ErrorCode::InvalidState, "no recording is active");
 		if (session.GetSerial() != m_State->Serial || session.GetTick() != m_State->NextTick)
 			Invalidate("session or applied input timeline changed");
+		// The final table on a copy of the chain: a Finish refused for its expectations keeps the recording, and a corrected
+		// one takes it again.
+		std::optional<std::vector<std::byte>> finalDivergence;
+		if (m_State->InvalidReason.empty())
+		{
+			ReplayDivergenceDeltaWriter chain = m_State->Chain;
+			Result<std::optional<std::vector<std::byte>>> taken = m_State->TakeDivergence(session, chain);
+			if (taken)
+				finalDivergence = std::move(*taken);
+			else
+				Invalidate(State::DescribeChainRefusal(session.GetTick(), taken.error()));
+		}
 		if (!m_State->InvalidReason.empty())
 		{
 			// An invalidated recording can never be finished: end it, so the owner can record again (§13.6 restart).
@@ -126,9 +155,7 @@ namespace Engine {
 		candidate.Expect.assign(expectations.begin(), expectations.end());
 		candidate.FinalTick = session.GetTick();
 		candidate.FinalStateHash = UUID(session.ComputeStateHash()).ToString();
-		// A copy of the chain: a Finish refused for its expectations keeps the recording, and a corrected one takes it again.
-		ReplayDivergenceDeltaWriter chain = m_State->Chain;
-		candidate.FinalDivergence = m_State->TakeDivergence(session, chain);
+		candidate.FinalDivergence = std::move(finalDivergence);
 		const auto valid = ValidateReplayDocument(candidate);
 		if (!valid)
 			return std::unexpected(Error(ErrorCode::InvalidArgument, valid.error().GetMessageText()).WithLocation(valid.error().GetLocation()));

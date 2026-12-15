@@ -802,24 +802,32 @@ namespace Engine {
 		}
 
 		// M71 (decision 3E): an exact segment's tables written again against the recording's chain so far, so the concatenated
-		// recording reads as one chain (its checkpoints', then the last segment's final table). A sketch needs nothing.
+		// recording reads as one chain (its checkpoints', then the last segment's final table). A sketch needs nothing. The
+		// chain's dictionary cap (ReplayDivergenceDeltaWriter::Append) refuses the recording, as the recorder refuses a segment.
 		[[nodiscard]] Status ChainSegmentDivergence(ReplayDocument& segment)
 		{
 			if (segment.Divergence != ReplayDivergenceMode::Exact)
 				return {};
+			const auto append = [](ReplayDivergenceDeltaWriter& chain, const ReplayDivergenceTable& table)
+			{
+				Result<std::vector<std::byte>> blob = chain.Append(table);
+				if (!blob)
+					return Result<std::vector<std::byte>>(std::unexpected(std::move(blob).error().WithHint("record with recordDivergence \"Sketch\" instead")));
+				return blob;
+			};
 			ReplayDivergenceDeltaReader read;
 			for (ReplayCheckpoint& checkpoint : segment.Checkpoints)
 			{
 				if (!checkpoint.Divergence.has_value())
 					continue;
 				ENGINE_TRY(read.Apply(*checkpoint.Divergence));
-				checkpoint.Divergence = RecordingChain.Append(read.GetTable());
+				ENGINE_TRY_ASSIGN(checkpoint.Divergence, append(RecordingChain, read.GetTable()));
 			}
 			if (segment.FinalDivergence.has_value())
 			{
 				ENGINE_TRY(read.Apply(*segment.FinalDivergence));
 				ReplayDivergenceDeltaWriter final = RecordingChain;
-				segment.FinalDivergence = final.Append(read.GetTable());
+				ENGINE_TRY_ASSIGN(segment.FinalDivergence, append(final, read.GetTable()));
 			}
 			return {};
 		}
@@ -1268,12 +1276,14 @@ namespace Engine {
 					return std::unexpected(std::move(*expectation));
 				if (scriptFailed)
 					return MakeError(ErrorCode::Validation, "recording ordinary-play verification reported script errors");
+				// M71 (decision 3F): what the recording's divergence record names where the verification first differed.
+				const std::string diverged = playback.Divergence.has_value() ? std::format("; {}", DescribeReplayDivergence(*playback.Divergence)) : std::string();
 				if (playback.CheckpointFailed)
-					return MakeError(ErrorCode::Validation, "recording cannot reproduce ordinary gameplay at checkpoint tick {}: expected {}, observed {}", playback.FinalTick, playback.ExpectedStateHash, playback.StateHash);
+					return MakeError(ErrorCode::Validation, "recording cannot reproduce ordinary gameplay at checkpoint tick {}: expected {}, observed {}{}", playback.FinalTick, playback.ExpectedStateHash, playback.StateHash, diverged);
 				if (!playback.StopReason.empty())
 					return MakeError(ErrorCode::Validation, "recording cannot reproduce ordinary gameplay: {}", playback.StopReason);
 				if (!playback.Passed)
-					return MakeError(ErrorCode::Validation, "recording cannot reproduce ordinary gameplay at tick {}: expected {}, observed {}", playback.FinalTick, playback.ExpectedStateHash, playback.StateHash);
+					return MakeError(ErrorCode::Validation, "recording cannot reproduce ordinary gameplay at tick {}: expected {}, observed {}{}", playback.FinalTick, playback.ExpectedStateHash, playback.StateHash, diverged);
 				// A recording with input events goes on to its input check; a pure determinism recording has none to check.
 				if (!Recording->Events.empty())
 				{

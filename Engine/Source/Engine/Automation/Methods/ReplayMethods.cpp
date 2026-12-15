@@ -652,7 +652,7 @@ namespace Engine {
 			.Entry(ReplayDivergenceMode::Exact, "Exact", "Delta tables of the entities whose fingerprints changed since the previous checkpoint, about 9 bytes each, which name every differing entity.");
 		registry.Enum<ReplayDivergenceKind>("ReplayDivergenceKind", "How an entity a failed replay names differs from its recording.")
 			.Entry(ReplayDivergenceKind::Changed, "Changed", "Its fingerprint differs.")
-			.Entry(ReplayDivergenceKind::Added, "Added", "Only the playback holds it.")
+			.Entry(ReplayDivergenceKind::Added, "Added", "Only the playback holds it (in an incomplete sketch, divergedComplete false, it may also be an entity whose recorded state the sketch could not pair).")
 			.Entry(ReplayDivergenceKind::Removed, "Removed", "Only the recording held it.");
 		registry.Struct<InputRecordExpectation>("InputRecordExpectation", "An authored replay assertion at a completed-tick boundary.")
 			.Field("tick", &InputRecordExpectation::Tick, "Completed ticks, including zero.")
@@ -690,7 +690,7 @@ namespace Engine {
 		registry.Struct<InputReplayResult::DivergedEntity>("InputReplayDivergedEntity", "An entity a failed replay names as diverged from its recording.")
 			.Field("entity", &InputReplayResult::DivergedEntity::Entity, "Its id, 16 lowercase hex digits.")
 			.Field("path", &InputReplayResult::DivergedEntity::Path, "Its path in the playback's scene, or the recording's start path for a removed entity; empty when neither holds it.")
-			.Field("kind", &InputReplayResult::DivergedEntity::Kind, "Changed, Added (only the playback holds it) or Removed (only the recording held it).");
+			.Field("kind", &InputReplayResult::DivergedEntity::Kind, "Changed, Added (only the playback holds it; in an incomplete sketch, divergedComplete false, it may also be an entity whose recorded state the sketch could not pair) or Removed (only the recording held it).");
 		registry.Struct<InputReplayResult::Expectation>("InputReplayExpectationResult", "One replay expectation and its authored location.")
 			.Field("tick", &InputReplayResult::Expectation::Tick, "Completed-tick boundary.")
 			.Field("evaluated", &InputReplayResult::Expectation::Evaluated, "The expectation executed.")

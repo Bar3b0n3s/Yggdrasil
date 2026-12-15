@@ -56,7 +56,7 @@ namespace Engine {
 	inline constexpr size_t MaxReplayDivergenceWorldParts = 32;
 	// The most diverged entities a playback lists (ReplayPlaybackResult::Divergence; its Count names every one).
 	inline constexpr size_t MaxReplayDivergedEntities = 64;
-	// The most entities an exact chain's dictionary holds.
+	// The most entities an exact chain's dictionary holds: the writer refuses a table past it, and the reader a chain.
 	inline constexpr size_t MaxReplayDivergenceDictionaryEntries = size_t{ 1 } << 24;
 
 	// The world parts in table order (PlaySession::ComputeDivergenceTable): Random (the session stream's words), Ids (the id
@@ -146,10 +146,19 @@ namespace Engine {
 	class ReplayDivergenceDeltaWriter
 	{
 	public:
-		[[nodiscard]] std::vector<std::byte> Append(const ReplayDivergenceTable& table);
+		ReplayDivergenceDeltaWriter() = default;
+		// A writer whose dictionary holds at most `maxEntries` entities (at most MaxReplayDivergenceDictionaryEntries,
+		// asserted): a test lowers the cap to reach it.
+		explicit ReplayDivergenceDeltaWriter(size_t maxEntries);
+
+		// Validation, the writer unchanged, when `table`'s new entities would take the dictionary past its cap (the reader's
+		// MaxReplayDivergenceDictionaryEntries by default): the dictionary never shrinks, and the entities a game spawns grow
+		// it, so a long recording of a spawning game can reach it (ReplayRecorder then refuses the recording).
+		[[nodiscard]] Result<std::vector<std::byte>> Append(const ReplayDivergenceTable& table);
 	private:
 		std::unordered_map<uint64_t, uint32_t> m_Indexes{};    // id -> dictionary index; looked up, never iterated
 		std::vector<std::optional<uint64_t>> m_Fingerprints{}; // by dictionary index: the last table's, nullopt when absent
+		size_t m_MaxEntries = MaxReplayDivergenceDictionaryEntries;
 	};
 
 	// Reads an exact chain: each Apply checks one blob against the chain read so far and makes its table current. Errors:

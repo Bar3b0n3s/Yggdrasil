@@ -5,6 +5,7 @@
 #include "Engine/Core/Result.h"
 #include "Engine/Session/PlayInput.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <span>
 #include <string_view>
@@ -34,8 +35,13 @@ namespace Engine {
 		// EngineVersion, never Build) as the header's Game, whatever `header` holds, and records the divergence record in
 		// `divergence`'s form (the sketch by default, delta tables for Exact): CaptureCheckpoint and Finish take the session's
 		// divergence table (PlaySession::ComputeDivergenceTable), a null blob when it cannot be taken (a non-finite value,
-		// which also zeroes the state hash with its error log).
-		[[nodiscard]] Status Begin(const ReplayHeader& header, const PlaySession& session, ReplayDivergenceMode divergence = ReplayDivergenceMode::Sketch);
+		// which also zeroes the state hash with its error log). An Exact chain whose dictionary would pass
+		// `maxDivergenceEntities` (every entity id the recording has seen keeps its entry, so a long recording of a game that
+		// spawns entities grows it) invalidates the recording with that reason and the advice to record the sketch, so no
+		// recording is written that the reader refuses; the cap is MaxReplayDivergenceDictionaryEntries, which a test lowers
+		// to reach it.
+		[[nodiscard]] Status Begin(const ReplayHeader& header, const PlaySession& session, ReplayDivergenceMode divergence = ReplayDivergenceMode::Sketch,
+			size_t maxDivergenceEntities = MaxReplayDivergenceDictionaryEntries);
 		[[nodiscard]] Status CaptureAppliedInput(uint64_t tick, std::span<const PlayInputEvent> events);
 		// The state-hash checkpoint of the completed-tick boundary `session` (this recorder's own session) is at: when its
 		// tick is a positive multiple of ReplayCheckpointInterval, the recording keeps {tick, ComputeStateHash()} and the

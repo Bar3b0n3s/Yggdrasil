@@ -355,22 +355,44 @@ namespace Engine {
 		return comparison;
 	}
 
-	std::vector<std::byte> ReplayDivergenceDeltaWriter::Append(const ReplayDivergenceTable& table)
+	ReplayDivergenceDeltaWriter::ReplayDivergenceDeltaWriter(size_t maxEntries)
+		: m_MaxEntries(maxEntries)
+	{
+		ENGINE_CORE_ASSERT(maxEntries <= MaxReplayDivergenceDictionaryEntries, "A divergence chain's cap is at most the reader's");
+	}
+
+	Result<std::vector<std::byte>> ReplayDivergenceDeltaWriter::Append(const ReplayDivergenceTable& table)
 	{
 		const size_t previousSize = m_Fingerprints.size();
-		std::vector<std::optional<uint64_t>> next(previousSize);
+		// The new entities' indexes follow the dictionary in the table's order (`added`, its ids in `addedIds`); nothing is kept
+		// until the table is accepted, so a refused one leaves the writer as it was.
+		std::unordered_map<uint64_t, uint32_t> added;
+		std::vector<uint64_t> addedIds;
+		std::vector<uint32_t> indexes;
+		indexes.reserve(table.Entities.size());
 		for (const ReplayDivergenceEntry& entry : table.Entities)
 		{
-			const auto [found, inserted] = m_Indexes.try_emplace(entry.Entity.GetValue(), static_cast<uint32_t>(next.size()));
+			const uint64_t id = entry.Entity.GetValue();
+			if (const auto known = m_Indexes.find(id); known != m_Indexes.end())
+			{
+				indexes.push_back(known->second);
+				continue;
+			}
+			const auto [found, inserted] = added.try_emplace(id, static_cast<uint32_t>(previousSize + addedIds.size()));
 			if (inserted)
-				next.emplace_back();
-			next[found->second] = entry.Fingerprint;
+			{
+				if (previousSize + addedIds.size() >= m_MaxEntries)
+				{
+					return std::unexpected(Utils::MakeDivergenceError(
+						std::format("the exact divergence record's dictionary would hold more than {} entities (every entity a recording has seen keeps its entry)", m_MaxEntries)));
+				}
+				addedIds.push_back(id);
+			}
+			indexes.push_back(found->second);
 		}
-		ENGINE_CORE_ASSERT(next.size() <= MaxReplayDivergenceDictionaryEntries, "A divergence chain's dictionary holds more than 2^24 entities");
-		// The dictionary in index order, for the new entities' ids.
-		std::vector<uint64_t> ids(next.size());
-		for (const ReplayDivergenceEntry& entry : table.Entities)
-			ids[m_Indexes.at(entry.Entity.GetValue())] = entry.Entity.GetValue();
+		std::vector<std::optional<uint64_t>> next(previousSize + addedIds.size());
+		for (size_t entry = 0; entry < table.Entities.size(); ++entry)
+			next[indexes[entry]] = table.Entities[entry].Fingerprint;
 
 		BinaryWriter writer;
 		Utils::WriteWorldParts(writer, table.WorldParts);
@@ -391,7 +413,7 @@ namespace Engine {
 			Utils::WriteVarint(writer, static_cast<uint64_t>(index - previous - 1));
 			previous = index;
 			if (index >= previousSize)
-				writer.WriteU64(ids[index]);
+				writer.WriteU64(addedIds[index - previousSize]);
 			writer.WriteU64(*next[index]);
 		}
 		Utils::WriteVarint(writer, removed.size());
@@ -401,9 +423,11 @@ namespace Engine {
 			Utils::WriteVarint(writer, static_cast<uint64_t>(index - previous - 1));
 			previous = index;
 		}
+		for (size_t index = 0; index < addedIds.size(); ++index)
+			m_Indexes.emplace(addedIds[index], static_cast<uint32_t>(previousSize + index));
 		m_Fingerprints = std::move(next);
 		const std::span<const std::byte> data = writer.GetData();
-		return { data.begin(), data.end() };
+		return std::vector<std::byte>(data.begin(), data.end());
 	}
 
 	Status ReplayDivergenceDeltaReader::Apply(std::span<const std::byte> blob)
