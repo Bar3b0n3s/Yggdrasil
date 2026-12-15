@@ -24,6 +24,7 @@
 #include <numeric>
 #include <optional>
 #include <set>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -76,8 +77,18 @@ namespace Engine {
 				m_Exempt = 0;
 			}
 
-			// M73: the passage the query's start lies in (0 none, else 1 + its entry), which its walk passes whatever its state
-			// and the access, so a start in a closed or avoided doorway leaves it either way.
+			// The W73.2 review, finding 6: forgets the options when the query returns (NavigationFilterScope), so the filter
+			// keeps no pointer to the caller's access beyond the call.
+			void ClearOptions()
+			{
+				m_MinY.reset();
+				m_Access = nullptr;
+				m_Locating = false;
+				m_Exempt = 0;
+			}
+
+			// M73: a passage the query's walk passes whatever its state and the access (0 none, else 1 + its entry): the start's,
+			// when no polygon the walk passes lies within reach on the start's side of the door (PrepareWalkStart).
 			void SetExempt(uint16_t passage) { m_Exempt = passage; }
 
 			// M73: whether passages are ignored (an end or a closest point being located), for the next Detour calls.
@@ -107,6 +118,12 @@ namespace Engine {
 				}
 				const std::vector<uint16_t>& passages = (*m_TilePassages)[tile.header->userId];
 				return passages.empty() ? uint16_t{ 0 } : passages[index];
+			}
+
+			// M73: whether the walk passes `poly`, as far as passages go (MinY aside): a locating query's tie-break.
+			[[nodiscard]] bool PassesWalk(const dtMeshTile& tile, const dtPoly& poly) const
+			{
+				return (poly.flags & NavPolyPassageFlag) == 0 || PassesPassage(GetPassage(tile, poly));
 			}
 
 			// M73: whether the walk passes passage `passage` (0 none, else 1 + its entry) under the access.
@@ -140,6 +157,25 @@ namespace Engine {
 			const NavigationPassageAccess* m_Access = nullptr;
 			bool m_Locating = false;
 			uint16_t m_Exempt = 0;
+		};
+
+		// The W73.2 review, finding 6: a query's options on its agent type's filter for the query's lifetime only.
+		class NavigationFilterScope
+		{
+		public:
+			NavigationFilterScope(NavigationQueryFilter& filter, const NavigationQueryOptions& options, size_t passages)
+				: m_Filter(filter)
+			{
+				filter.SetOptions(options, passages);
+			}
+			~NavigationFilterScope() { m_Filter.ClearOptions(); }
+
+			NavigationFilterScope(const NavigationFilterScope&) = delete;
+			NavigationFilterScope& operator=(const NavigationFilterScope&) = delete;
+			NavigationFilterScope(NavigationFilterScope&&) = delete;
+			NavigationFilterScope& operator=(NavigationFilterScope&&) = delete;
+		private:
+			NavigationQueryFilter& m_Filter;
 		};
 
 	}
@@ -244,17 +280,48 @@ namespace Engine {
 			return glm::vec3(values[0], values[1], values[2]);
 		}
 
+		// M73 (decision 3D as the W73.2 review amended it): a passage's door plane, through its baked box's centre in XZ across
+		// its thinner horizontal axis (its X axis when the two are equal), the axis unnormalized: a point's side is the sign
+		// of its offset from the centre along the axis, a point on the plane taking the axis' side.
+		struct NavigationDoorPlane
+		{
+			glm::vec2 Center{ 0.0f };
+			glm::vec2 Axis{ 1.0f, 0.0f };
+
+			[[nodiscard]] float GetSide(const glm::vec3& point) const
+			{
+				return glm::dot(glm::vec2(point.x, point.z) - Center, Axis) < 0.0f ? -1.0f : 1.0f;
+			}
+			// Whether `point` lies on `side` of the plane, or on the plane.
+			[[nodiscard]] bool IsOnSide(const glm::vec3& point, float side) const
+			{
+				return glm::dot(glm::vec2(point.x, point.z) - Center, Axis) * side >= 0.0f;
+			}
+		};
+
+		[[nodiscard]] static NavigationDoorPlane GetDoorPlane(const NavMeshPassage& passage)
+		{
+			// The corners go round +X +Z, +X -Z, -X -Z, -X +Z in the box's yawed axes (NavMeshPassage).
+			const std::array<glm::vec2, 4>& corners = passage.Corners;
+			const glm::vec2 alongX = corners[0] - corners[3];
+			const glm::vec2 alongZ = corners[0] - corners[1];
+			return NavigationDoorPlane{ .Center = (corners[0] + corners[1] + corners[2] + corners[3]) * 0.25f,
+				.Axis = glm::dot(alongZ, alongZ) < glm::dot(alongX, alongX) ? alongZ : alongX };
+		}
+
 		// Collects the polygon whose closest point (Detour's closestPointOnPoly, on the detail surface) is nearest to a
-		// position in 3D, the first one visited winning a tie.
+		// position in 3D, the first one visited winning a tie, but (M73) one the walk passes winning over one it does not
+		// (`filter`'s PassesWalk: a point on a closed passage's edge is located on the ground beside it; on a mesh without
+		// passages every polygon passes, so the first still wins).
 		class NearestPolygonQuery final : public dtPolyQuery
 		{
 		public:
-			NearestPolygonQuery(const dtNavMeshQuery& query, const glm::vec3& position)
-				: m_Query(query), m_Position(position)
+			NearestPolygonQuery(const dtNavMeshQuery& query, const glm::vec3& position, const NavigationQueryFilter& filter)
+				: m_Query(query), m_Filter(filter), m_Position(position)
 			{
 			}
 
-			void process(const dtMeshTile* /*tile*/, dtPoly** /*polys*/, dtPolyRef* refs, int count) override
+			void process(const dtMeshTile* tile, dtPoly** polys, dtPolyRef* refs, int count) override
 			{
 				for (int index = 0; index < count; ++index)
 				{
@@ -262,11 +329,14 @@ namespace Engine {
 					if (dtStatusFailed(m_Query.closestPointOnPoly(refs[index], &m_Position.x, closest, nullptr)))
 						continue;
 					const float distance = dtVdistSqr(&m_Position.x, closest);
-					if (distance < m_DistanceSquared)
-					{
-						m_DistanceSquared = distance;
-						m_Nearest = { .Ref = refs[index], .Point = ToVector(closest) };
-					}
+					if (distance > m_DistanceSquared)
+						continue;
+					const bool walkable = m_Filter.PassesWalk(*tile, *polys[index]);
+					if (distance == m_DistanceSquared && (m_NearestWalkable || !walkable))
+						continue;
+					m_DistanceSquared = distance;
+					m_Nearest = { .Ref = refs[index], .Point = ToVector(closest) };
+					m_NearestWalkable = walkable;
 				}
 			}
 
@@ -274,9 +344,11 @@ namespace Engine {
 			[[nodiscard]] const NavigationSurfacePoint& GetNearest() const { return m_Nearest; }
 		private:
 			const dtNavMeshQuery& m_Query;
+			const NavigationQueryFilter& m_Filter;
 			glm::vec3 m_Position{ 0.0f };
 			float m_DistanceSquared = FLT_MAX;
 			NavigationSurfacePoint m_Nearest{};
+			bool m_NearestWalkable = false;
 		};
 
 		// The polygon's area in XZ: its triangle fan (dtTriArea2D, positive for Recast's winding), never below zero, so a
@@ -869,18 +941,8 @@ namespace Engine {
 			CountReachabilityNodes(agent);
 		}
 
-		// M73: makes the passage of the polygon `start` (where a query starts) passable for the query's walk.
-		void ExemptStartPassage(NavigationWorld::Agent& agent, dtPolyRef start)
-		{
-			const dtMeshTile* tile = nullptr;
-			const dtPoly* poly = nullptr;
-			agent.Mesh->getTileAndPolyByRefUnsafe(start, &tile, &poly);
-			agent.Filter.SetExempt((poly->flags & NavPolyPassageFlag) != 0 ? agent.Filter.GetPassage(*tile, *poly) : uint16_t{ 0 });
-		}
-
 		// M73: whether a walk under `agent`'s filter (walking, its options set) gets from polygon `start` to polygon `goal` across
-		// Detour's links, breadth first (IsReachable with MinY, or from a start whose node the access does not pass): the start
-		// always entered, as Detour's search enters it.
+		// Detour's links, breadth first (IsReachable with MinY): the start always entered, as Detour's search enters it.
 		[[nodiscard]] bool WalkPolygons(const NavigationWorld::Agent& agent, dtPolyRef start, dtPolyRef goal)
 		{
 			std::set<dtPolyRef> visited{ start };
@@ -913,7 +975,8 @@ namespace Engine {
 
 		// The point of `agent`'s surface nearest to `position` within `maxDistance` (NavigationWorld::FindClosestPoint), with
 		// its polygon. The search box is clipped to the mesh's bounds before Detour sees it.
-		// M73 (decision 3D): an end is located, never walked, so passages are ignored (MinY still holds).
+		// M73 (decision 3D): an end is located, never walked, so passages are ignored (MinY still holds), but a tie goes to a
+		// polygon the walk passes (NearestPolygonQuery).
 		[[nodiscard]] std::optional<Utils::NavigationSurfacePoint> FindNearest(NavigationWorld::Agent& agent, const glm::vec3& position, float maxDistance)
 		{
 			if (agent.Query == nullptr)
@@ -924,7 +987,7 @@ namespace Engine {
 				return std::nullopt;
 			const glm::vec3 center = (low + high) * 0.5f;
 			const glm::vec3 halfExtents = (high - low) * 0.5f;
-			Utils::NearestPolygonQuery nearest(*agent.Query, position);
+			Utils::NearestPolygonQuery nearest(*agent.Query, position, agent.Filter);
 			const bool locating = agent.Filter.IsLocating();
 			agent.Filter.SetLocating(true);
 			const dtStatus queried = agent.Query->queryPolygons(&center.x, &halfExtents.x, &agent.Filter, &nearest);
@@ -934,6 +997,103 @@ namespace Engine {
 			if (nearest.GetNearest().Ref == 0 || nearest.GetDistanceSquared() > maxDistance * maxDistance)
 				return std::nullopt;
 			return nearest.GetNearest();
+		}
+
+		// M73 (decision 3D as the W73.2 review amended it): the exit of passage `passage` (1 + its entry) on `side` of `plane`
+		// for a start at `start`: the polygons of that passage joined to the start's across Detour's links, breadth first in
+		// link order, and of the polygons bordering them that the walk passes (the filter walking: MinY and every passage),
+		// never an off-mesh link, the one whose closest point to the start lies on `side` of the plane (or on it) and is
+		// nearest, within NavigationEndpointSearchDistance, the first visited winning a tie; nullopt without one.
+		[[nodiscard]] std::optional<Utils::NavigationSurfacePoint> FindPassageExit(NavigationWorld::Agent& agent, const Utils::NavigationSurfacePoint& start,
+			uint16_t passage, const Utils::NavigationDoorPlane& plane, float side)
+		{
+			std::vector<dtPolyRef> inside{ start.Ref };
+			std::set<dtPolyRef> seen{ start.Ref };
+			std::optional<Utils::NavigationSurfacePoint> exit;
+			float nearest = NavigationEndpointSearchDistance * NavigationEndpointSearchDistance;
+			for (size_t next = 0; next < inside.size(); ++next)
+			{
+				const dtMeshTile* tile = nullptr;
+				const dtPoly* poly = nullptr;
+				agent.Mesh->getTileAndPolyByRefUnsafe(inside[next], &tile, &poly);
+				for (unsigned int link = poly->firstLink; link != DT_NULL_LINK; link = tile->links[link].next)
+				{
+					const dtPolyRef neighbour = tile->links[link].ref;
+					if (neighbour == 0 || !seen.insert(neighbour).second)
+						continue;
+					const dtMeshTile* neighbourTile = nullptr;
+					const dtPoly* neighbourPoly = nullptr;
+					agent.Mesh->getTileAndPolyByRefUnsafe(neighbour, &neighbourTile, &neighbourPoly);
+					if (neighbourPoly->getType() == DT_POLYTYPE_OFFMESH_CONNECTION)
+						continue;
+					if ((neighbourPoly->flags & NavPolyPassageFlag) != 0 && agent.Filter.GetPassage(*neighbourTile, *neighbourPoly) == passage)
+					{
+						inside.push_back(neighbour);
+						continue;
+					}
+					if (!agent.Filter.passFilter(neighbour, neighbourTile, neighbourPoly))
+						continue;
+					float closest[3] = {};
+					if (dtStatusFailed(agent.Query->closestPointOnPoly(neighbour, &start.Point.x, closest, nullptr)))
+						continue;
+					const glm::vec3 point = Utils::ToVector(closest);
+					if (!plane.IsOnSide(point, side))
+						continue;
+					const float distance = dtVdistSqr(&start.Point.x, closest);
+					if (distance < nearest || (!exit.has_value() && distance == nearest))
+					{
+						nearest = distance;
+						exit = Utils::NavigationSurfacePoint{ .Ref = neighbour, .Point = point };
+					}
+				}
+			}
+			return exit;
+		}
+
+		// M73 (decision 3D as the W73.2 review amended it): where a walk begins.
+		struct NavigationWalkStart
+		{
+			Utils::NavigationSurfacePoint Point{}; // where the walk begins
+			uint16_t Passage = 0;                  // the passage the start lies in that the walk does not pass (0 none, else 1 + its entry)
+			bool Exempt = false;                   // no point to step out to: the walk passes Passage
+		};
+
+		// The walk of a query located at `start`: a start in a passage the walk does not pass (closed without its key, or
+		// avoided) begins at the passage's exit on the start's side of its door plane (FindPassageExit), the walk filtering
+		// every passage as usual; without such an exit it begins at the start and the filter passes the start's passage
+		// (Exempt), so the walk leaves it either way.
+		[[nodiscard]] NavigationWalkStart PrepareWalkStart(NavigationWorld::Agent& agent, std::span<const NavMeshPassage> passages,
+			const Utils::NavigationSurfacePoint& start)
+		{
+			NavigationWalkStart walk{ .Point = start };
+			const dtMeshTile* tile = nullptr;
+			const dtPoly* poly = nullptr;
+			agent.Mesh->getTileAndPolyByRefUnsafe(start.Ref, &tile, &poly);
+			if ((poly->flags & NavPolyPassageFlag) == 0)
+				return walk;
+			const uint16_t passage = agent.Filter.GetPassage(*tile, *poly);
+			if (agent.Filter.PassesPassage(passage))
+				return walk;
+			walk.Passage = passage;
+			const Utils::NavigationDoorPlane plane = Utils::GetDoorPlane(passages[passage - 1U]);
+			if (const std::optional<Utils::NavigationSurfacePoint> outside = FindPassageExit(agent, start, passage, plane, plane.GetSide(start.Point)))
+			{
+				walk.Point = *outside;
+				return walk;
+			}
+			walk.Exempt = true;
+			agent.Filter.SetExempt(passage);
+			return walk;
+		}
+
+		// FindPath's corners shifted after a first corner put before them: the crossings name the corners one later.
+		void PrependCorner(NavigationPath& path, const glm::vec3& corner)
+		{
+			path.Corners.insert(path.Corners.begin(), corner);
+			for (NavigationLinkCrossing& crossing : path.Crossings)
+				++crossing.Corner;
+			for (NavigationPassageCrossing& crossing : path.Passages)
+				++crossing.Corner;
 		}
 
 		// `polygon`'s point closest to `position`, on the detail surface (Detour's closestPointOnPoly); `position` itself
@@ -1163,7 +1323,8 @@ namespace Engine {
 	void NavigationWorld::DetourObstacles(size_t agentIndex, NavigationPath& path, size_t maxCorners, const NavigationQueryOptions& options)
 	{
 		const NavigationAgentType& type = m_Agents[agentIndex]->Type;
-		const NavigationQueryOptions walk{ .MinY = options.MinY };
+		// The W73.2 review, finding 2: each detour's corners and clearance under the query's MinY and passage access.
+		const NavigationQueryOptions walk{ .MinY = options.MinY, .Access = options.Access };
 		uint32_t detours = 0;
 		for (const NavigationObstacle& obstacle : options.Obstacles)
 		{
@@ -1356,6 +1517,11 @@ namespace Engine {
 		return m_Passages[passage];
 	}
 
+	std::span<const NavMeshPassage> NavigationWorld::GetPassages() const
+	{
+		return m_Passages;
+	}
+
 	std::optional<size_t> NavigationWorld::FindPassage(UUID entity) const
 	{
 		const auto found = std::lower_bound(m_Passages.begin(), m_Passages.end(), entity, [](const NavMeshPassage& passage, UUID value)
@@ -1382,43 +1548,58 @@ namespace Engine {
 	std::vector<size_t> NavigationWorld::SetPassageStates(std::span<const NavigationPassageState> states)
 	{
 		ENGINE_CORE_ASSERT(states.size() == m_Passages.size(), "SetPassageStates takes {} states for {} passages", states.size(), m_Passages.size());
+		std::vector<NavigationPassageUpdate> updates;
+		updates.reserve(states.size());
+		for (size_t passage = 0; passage < states.size(); ++passage)
+			updates.push_back(NavigationPassageUpdate{ .Passage = passage, .Open = states[passage].Open, .Key = states[passage].Key });
+		return UpdatePassageStates(updates);
+	}
+
+	std::vector<size_t> NavigationWorld::UpdatePassageStates(std::span<const NavigationPassageUpdate> updates)
+	{
 		std::vector<size_t> changes;
 		bool rekeyed = false;
-		for (size_t passage = 0; passage < states.size(); ++passage)
+		for (size_t index = 0; index < updates.size(); ++index)
 		{
-			const uint8_t open = states[passage].Open ? 1 : 0;
-			const bool keyChanged = states[passage].Key != m_PassageKeys[passage];
-			if (open == m_PassageOpen[passage] && !keyChanged)
+			const NavigationPassageUpdate& update = updates[index];
+			ENGINE_CORE_ASSERT(update.Passage < m_Passages.size() && (index == 0 || updates[index - 1].Passage < update.Passage),
+				"UpdatePassageStates takes entries of the table in increasing order");
+			const uint8_t open = update.Open ? 1 : 0;
+			const bool keyChanged = update.Key != m_PassageKeys[update.Passage];
+			if (open == m_PassageOpen[update.Passage] && !keyChanged)
 				continue;
-			changes.push_back(passage);
-			m_PassageOpen[passage] = open;
+			changes.push_back(update.Passage);
+			m_PassageOpen[update.Passage] = open;
 			if (keyChanged)
 			{
-				m_PassageKeys[passage] = states[passage].Key;
+				m_PassageKeys[update.Passage] = update.Key;
 				rekeyed = true;
 			}
 		}
 		if (rekeyed)
-		{
-			// The key index, rebuilt: each non-empty key with its entries in table order, sorted by key.
-			std::vector<size_t> order(m_Passages.size());
-			std::iota(order.begin(), order.end(), size_t{ 0 });
-			std::stable_sort(order.begin(), order.end(), [this](size_t a, size_t b)
-			{
-				return m_PassageKeys[a] < m_PassageKeys[b];
-			});
-			m_KeyIndex.clear();
-			for (const size_t passage : order)
-			{
-				const std::string& key = m_PassageKeys[passage];
-				if (key.empty())
-					continue;
-				if (m_KeyIndex.empty() || m_KeyIndex.back().first != key)
-					m_KeyIndex.emplace_back(key, std::vector<uint16_t>{});
-				m_KeyIndex.back().second.push_back(static_cast<uint16_t>(passage));
-			}
-		}
+			RebuildKeyIndex();
 		return changes;
+	}
+
+	void NavigationWorld::RebuildKeyIndex()
+	{
+		// Each non-empty key with its entries in table order, sorted by key.
+		std::vector<size_t> order(m_Passages.size());
+		std::iota(order.begin(), order.end(), size_t{ 0 });
+		std::stable_sort(order.begin(), order.end(), [this](size_t a, size_t b)
+		{
+			return m_PassageKeys[a] < m_PassageKeys[b];
+		});
+		m_KeyIndex.clear();
+		for (const size_t passage : order)
+		{
+			const std::string& key = m_PassageKeys[passage];
+			if (key.empty())
+				continue;
+			if (m_KeyIndex.empty() || m_KeyIndex.back().first != key)
+				m_KeyIndex.emplace_back(key, std::vector<uint16_t>{});
+			m_KeyIndex.back().second.push_back(static_cast<uint16_t>(passage));
+		}
 	}
 
 	NavigationPassageAccess NavigationWorld::MakePassageAccess(std::span<const std::string> keys, std::span<const std::string> avoidKeys,
@@ -1465,18 +1646,29 @@ namespace Engine {
 		ENGINE_CORE_ASSERT(maxCorners >= 1, "FindPath returns at least one corner");
 		ENGINE_CORE_ASSERT(Utils::IsQueryOptions(options), "FindPath's MinY is finite and in range");
 		Agent& agent = *m_Agents[agentIndex];
-		agent.Filter.SetOptions(options, m_Passages.size());
+		const Utils::NavigationFilterScope scope(agent.Filter, options, m_Passages.size());
 		const std::optional<Utils::NavigationSurfacePoint> start = FindNearest(agent, from, NavigationEndpointSearchDistance);
 		if (!start.has_value())
 			return std::nullopt;
 		const std::optional<Utils::NavigationSurfacePoint> goal = FindNearest(agent, to, NavigationEndpointSearchDistance);
 		if (!goal.has_value())
 			return std::nullopt;
-		ExemptStartPassage(agent, start->Ref);
+		// M73 (decision 3D as the W73.2 review amended it): a start in a passage the walk does not pass walks from the nearest
+		// point it may stand on, on its side of the door; the path's first corner stays the start's point, then that point.
+		const NavigationWalkStart walk = PrepareWalkStart(agent, m_Passages, *start);
+		const bool stepped = walk.Point.Point != start->Point;
+		if (stepped && maxCorners == 1)
+		{
+			NavigationPath path;
+			path.Corners.push_back(start->Point);
+			path.Cut = true;
+			return path;
+		}
+		const size_t walkCorners = stepped ? maxCorners - 1 : maxCorners;
 
 		int corridorSize = 0;
-		const dtStatus searched = agent.Query->findPath(start->Ref, goal->Ref, &start->Point.x, &goal->Point.x, &agent.Filter, agent.Corridor.data(), &corridorSize,
-			static_cast<int>(agent.Corridor.size()));
+		const dtStatus searched = agent.Query->findPath(walk.Point.Ref, goal->Ref, &walk.Point.Point.x, &goal->Point.x, &agent.Filter, agent.Corridor.data(),
+			&corridorSize, static_cast<int>(agent.Corridor.size()));
 		if (dtStatusFailed(searched) || corridorSize <= 0)
 			return std::nullopt;
 		bool complete = agent.Corridor[static_cast<size_t>(corridorSize) - 1] == goal->Ref && !dtStatusDetail(searched, DT_PARTIAL_RESULT);
@@ -1489,16 +1681,16 @@ namespace Engine {
 		// corner that filled it as the end when the end coincides with it (a goal at the start, under a cap of 1), so a path
 		// within the cap ends with the corner Detour flags as its end, and a longer one is cut at the cap below. The first
 		// corners are the same whatever the buffer (Detour only merges an equal point into the last one).
-		const size_t capacity = maxCorners + 1;
+		const size_t capacity = walkCorners + 1;
 		std::vector<float> corners(capacity * 3);
 		std::vector<unsigned char> flags(capacity);
 		std::vector<dtPolyRef> entered(capacity);
 		int found = 0;
-		const dtStatus straightened = agent.Query->findStraightPath(&start->Point.x, &end.x, agent.Corridor.data(), corridorSize, corners.data(), flags.data(),
-			entered.data(), &found, static_cast<int>(capacity), 0);
+		const dtStatus straightened = agent.Query->findStraightPath(&walk.Point.Point.x, &end.x, agent.Corridor.data(), corridorSize, corners.data(),
+			flags.data(), entered.data(), &found, static_cast<int>(capacity), 0);
 		if (dtStatusFailed(straightened) || found <= 0)
 			return std::nullopt;
-		const int cornerCount = std::min(found, static_cast<int>(maxCorners));
+		const int cornerCount = std::min(found, static_cast<int>(walkCorners));
 
 		NavigationPath path;
 		// M73 (decision 3D): the passages the corridor crosses, each once a run of its polygons (or its link), up to the last
@@ -1555,6 +1747,8 @@ namespace Engine {
 			// when its last corner is the goal's point as Detour returned it.
 			path.Complete = complete && path.Corners.back() == end;
 			path.Cut = !path.Complete && (searchCut || found > cornerCount);
+			if (stepped)
+				PrependCorner(path, start->Point);
 			if (!options.Obstacles.empty())
 				DetourObstacles(agentIndex, path, maxCorners, options);
 			return path;
@@ -1567,13 +1761,15 @@ namespace Engine {
 		// Detour as given, so their corners do not change; a crossing's corners (Detour flags a link's start as a link's) keep
 		// Detour's points.
 		if ((flags[0] & DT_STRAIGHTPATH_START) != 0)
-			path.Corners.front() = start->Point;
+			path.Corners.front() = walk.Point.Point;
 		const bool ended = (flags[static_cast<size_t>(cornerCount) - 1] & DT_STRAIGHTPATH_END) != 0;
 		if (ended)
 			path.Corners.back() = end;
 		path.Complete = complete && ended;
 		// M62: a cap cut it, the search's or the corners' (Detour found more corners than the cap keeps).
 		path.Cut = !path.Complete && (searchCut || found > cornerCount);
+		if (stepped)
+			PrependCorner(path, start->Point);
 		if (!options.Obstacles.empty())
 			DetourObstacles(agentIndex, path, maxCorners, options);
 		return path;
@@ -1586,7 +1782,7 @@ namespace Engine {
 		ENGINE_CORE_ASSERT(maxDistance > 0.0f && maxDistance <= MaxNavigationSearchDistance, "FindClosestPoint's distance is in range");
 		ENGINE_CORE_ASSERT(Utils::IsQueryOptions(options), "FindClosestPoint's MinY is finite and in range");
 		Agent& agent = *m_Agents[agentIndex];
-		agent.Filter.SetOptions(options, m_Passages.size());
+		const Utils::NavigationFilterScope scope(agent.Filter, options, m_Passages.size());
 		const std::optional<Utils::NavigationSurfacePoint> nearest = FindNearest(agent, position, maxDistance);
 		if (!nearest.has_value())
 			return std::nullopt;
@@ -1599,16 +1795,17 @@ namespace Engine {
 		ENGINE_CORE_ASSERT(Utils::IsNavigationQueryPosition(from) && Utils::IsNavigationQueryPosition(to), "Raycast's ends are finite and in range");
 		ENGINE_CORE_ASSERT(Utils::IsQueryOptions(options), "Raycast's MinY is finite and in range");
 		Agent& agent = *m_Agents[agentIndex];
-		agent.Filter.SetOptions(options, m_Passages.size());
+		const Utils::NavigationFilterScope scope(agent.Filter, options, m_Passages.size());
 		const std::optional<Utils::NavigationSurfacePoint> start = FindNearest(agent, from, NavigationEndpointSearchDistance);
 		if (!start.has_value())
 			return std::nullopt;
 
-		ExemptStartPassage(agent, start->Ref);
+		// M73 (decision 3D as the W73.2 review amended it): from where the walk begins.
+		const NavigationWalkStart walk = PrepareWalkStart(agent, m_Passages, *start);
 		// Detour's raycast walk (dtNavMeshQuery::raycast without costs), bounded: a line crosses a convex polygon once, so a
 		// walk that would visit more polygons than the mesh holds is a cycle in crafted data, ended as a blocked walk.
-		const glm::vec3 origin = start->Point;
-		dtPolyRef current = start->Ref;
+		const glm::vec3 origin = walk.Point.Point;
+		dtPolyRef current = walk.Point.Ref;
 		float farthest = 0.0f;
 		NavigationRaycast result;
 		for (int visited = 1;; ++visited)
@@ -1680,21 +1877,44 @@ namespace Engine {
 		ENGINE_CORE_ASSERT(Utils::IsNavigationQueryPosition(from) && Utils::IsNavigationQueryPosition(to), "MoveAlongSurface's ends are finite and in range");
 		ENGINE_CORE_ASSERT(Utils::IsQueryOptions(options), "MoveAlongSurface's MinY is finite and in range");
 		Agent& agent = *m_Agents[agentIndex];
-		agent.Filter.SetOptions(options, m_Passages.size());
+		const Utils::NavigationFilterScope scope(agent.Filter, options, m_Passages.size());
 		const std::optional<Utils::NavigationSurfacePoint> start = FindNearest(agent, from, NavigationEndpointSearchDistance);
 		if (!start.has_value())
 			return std::nullopt;
 
-		ExemptStartPassage(agent, start->Ref);
+		// M73 (decision 3D as the W73.2 review amended it): a start in a passage the walk does not pass steps out toward where
+		// its walk begins, on its side of the door, by at most the move's length in XZ and through that passage for this
+		// move only; what remains of the move goes on from there under the filter.
+		const NavigationWalkStart walk = PrepareWalkStart(agent, m_Passages, *start);
+		Utils::NavigationSurfacePoint origin = walk.Point;
+		glm::vec3 target = to;
+		if (!walk.Exempt && walk.Point.Point != start->Point)
+		{
+			const glm::vec2 move(to.x - from.x, to.z - from.z);
+			const float length = std::sqrt(glm::dot(move, move));
+			const glm::vec2 out(walk.Point.Point.x - start->Point.x, walk.Point.Point.z - start->Point.z);
+			const float distance = std::sqrt(glm::dot(out, out));
+			if (distance >= length)
+			{
+				agent.Filter.SetExempt(walk.Passage);
+				const float share = distance > 0.0f ? length / distance : 0.0f;
+				origin = *start;
+				target = start->Point + glm::vec3(out.x * share, 0.0f, out.y * share);
+			}
+			else
+			{
+				target = walk.Point.Point + (to - from) * ((length - distance) / length);
+			}
+		}
 		// Detour's walk keeps its polygons in its small node pool (64 nodes), so its path from the start's polygon to the end's
 		// holds at most 64 and never fills a buffer one longer: the last polygon it lists holds the end.
 		std::array<dtPolyRef, Utils::NavigationMoveVisitCapacity> visited{};
 		int visitedCount = 0;
 		float moved[3] = {};
-		const dtStatus status = agent.Query->moveAlongSurface(start->Ref, &start->Point.x, &to.x, &agent.Filter, moved, visited.data(), &visitedCount,
+		const dtStatus status = agent.Query->moveAlongSurface(origin.Ref, &origin.Point.x, &target.x, &agent.Filter, moved, visited.data(), &visitedCount,
 			static_cast<int>(visited.size()));
 		if (dtStatusFailed(status) || visitedCount <= 0)
-			return start->Point;
+			return origin.Point;
 		const dtPolyRef last = visited[static_cast<size_t>(visitedCount) - 1];
 		glm::vec3 end = Utils::ToVector(moved);
 		float height = 0.0f;
@@ -1712,7 +1932,7 @@ namespace Engine {
 		ENGINE_CORE_ASSERT(agentIndex < m_Agents.size(), "Navigation agent index {} of {}", agentIndex, m_Agents.size());
 		ENGINE_CORE_ASSERT(Utils::IsQueryOptions(options), "FindRandomPoint's MinY is finite and in range");
 		Agent& agent = *m_Agents[agentIndex];
-		agent.Filter.SetOptions(options, m_Passages.size());
+		const Utils::NavigationFilterScope scope(agent.Filter, options, m_Passages.size());
 		if (agent.Mesh == nullptr)
 			return std::nullopt;
 		if (!options.MinY.has_value())
@@ -1741,23 +1961,24 @@ namespace Engine {
 		ENGINE_CORE_ASSERT(radius > 0.0f && radius <= MaxNavigationSearchDistance, "FindRandomPointAround's radius is in range");
 		ENGINE_CORE_ASSERT(Utils::IsQueryOptions(options), "FindRandomPointAround's MinY is finite and in range");
 		Agent& agent = *m_Agents[agentIndex];
-		agent.Filter.SetOptions(options, m_Passages.size());
+		const Utils::NavigationFilterScope scope(agent.Filter, options, m_Passages.size());
 		const std::optional<Utils::NavigationSurfacePoint> start = FindNearest(agent, center, radius);
 		if (!start.has_value())
 			return std::nullopt;
 
-		ExemptStartPassage(agent, start->Ref);
+		// M73 (decision 3D as the W73.2 review amended it): the spread from where the walk begins.
+		const NavigationWalkStart walk = PrepareWalkStart(agent, m_Passages, *start);
 		// The polygons reached from the start's across an edge within the radius, breadth first in Detour's link order, as
 		// Detour's findRandomPointAroundCircle walks: never into an off-mesh link, and across a tile's border by the part of
 		// the edge its link covers.
 		const float radiusSquared = radius * radius;
 		std::vector<uint8_t>& reachedFlags = agent.Reached;
-		std::vector<dtPolyRef> reached{ start->Ref };
+		std::vector<dtPolyRef> reached{ walk.Point.Ref };
 		std::vector<size_t> reachedIndices;
 		{
 			const dtMeshTile* tile = nullptr;
 			const dtPoly* poly = nullptr;
-			agent.Mesh->getTileAndPolyByRefUnsafe(start->Ref, &tile, &poly);
+			agent.Mesh->getTileAndPolyByRefUnsafe(walk.Point.Ref, &tile, &poly);
 			reachedIndices.push_back(Utils::GetPolygonIndex(agent, *tile, *poly));
 			reachedFlags[reachedIndices.back()] = 1;
 		}
@@ -1827,16 +2048,17 @@ namespace Engine {
 		ENGINE_CORE_ASSERT(Utils::IsQueryOptions(options), "IsReachable's MinY is finite and in range");
 		ENGINE_CORE_ASSERT(options.Obstacles.empty(), "IsReachable takes no obstacles: they are FindPath's only");
 		Agent& agent = *m_Agents[agentIndex];
-		agent.Filter.SetOptions(options, m_Passages.size());
+		const Utils::NavigationFilterScope scope(agent.Filter, options, m_Passages.size());
 		const std::optional<Utils::NavigationSurfacePoint> start = FindNearest(agent, from, NavigationEndpointSearchDistance);
 		if (!start.has_value())
 			return std::nullopt;
 		const std::optional<Utils::NavigationSurfacePoint> goal = FindNearest(agent, to, NavigationEndpointSearchDistance);
 		if (!goal.has_value())
 			return std::nullopt;
-		if (start->Ref == goal->Ref)
+		// M73 (decision 3D as the W73.2 review amended it): from where the walk begins, as FindPath's search.
+		const NavigationWalkStart walk = PrepareWalkStart(agent, m_Passages, *start);
+		if (walk.Point.Ref == goal->Ref)
 			return true;
-		ExemptStartPassage(agent, start->Ref);
 		// The node of `ref`: its tile's user id and its node there.
 		const auto nodeOf = [&agent](dtPolyRef ref)
 		{
@@ -1850,11 +2072,11 @@ namespace Engine {
 		{
 			return agent.Filter.PassesPassage(agent.Reachability[tile].Nodes[node].Passage);
 		};
-		const std::pair<uint32_t, uint32_t> first = nodeOf(start->Ref);
+		const std::pair<uint32_t, uint32_t> first = nodeOf(walk.Point.Ref);
 		const std::pair<uint32_t, uint32_t> target = nodeOf(goal->Ref);
 		// The graph holds no heights: with MinY, polygon by polygon.
 		if (options.MinY.has_value())
-			return WalkPolygons(agent, start->Ref, goal->Ref);
+			return WalkPolygons(agent, walk.Point.Ref, goal->Ref);
 		std::vector<uint8_t> visited(agent.NodeBases.back(), 0);
 		std::deque<std::pair<uint32_t, uint32_t>> open{ first };
 		visited[agent.NodeBases[first.first] + first.second] = 1;

@@ -10915,6 +10915,22 @@
 			"TranscriptLine": null
 		},
 		{
+			"Path": "Assets/Tests/Record/NavigationPassages.test.luau",
+			"XXH64": "7f164cf2ef0a368b",
+			"Method": "script.write",
+			"RequestId": 1,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Tests/Record/NavigationPassages.test.luau.meta",
+			"XXH64": "a8c49cc91fb4e87b",
+			"Method": "script.write",
+			"RequestId": 1,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
 			"Path": "Assets/Tests/Record/Photos.test.luau",
 			"XXH64": "e33d5bdbfefc1ab2",
 			"Method": "script.write",
@@ -11391,6 +11407,22 @@
 			"XXH64": "d08485ecd4594956",
 			"Method": "input.record",
 			"RequestId": 8,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Tests/Replays/NavigationPassages.replay",
+			"XXH64": "a27fbf24016e5e9d",
+			"Method": "test.run",
+			"RequestId": 4,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Tests/Replays/NavigationPassages.replay.meta",
+			"XXH64": "7cdccebd09c8956f",
+			"Method": "test.run",
+			"RequestId": 4,
 			"Client": "batch",
 			"TranscriptLine": null
 		},
@@ -12788,7 +12820,7 @@
 		},
 		{
 			"Path": "FeatureTest.eproj",
-			"XXH64": "e3cd0c4dc81dd7b5",
+			"XXH64": "02e58c486d713465",
 			"Method": "project.setSettings",
 			"RequestId": 1,
 			"Client": "batch",

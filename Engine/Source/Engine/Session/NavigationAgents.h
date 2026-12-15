@@ -38,10 +38,13 @@ namespace Engine {
 	// AvoidPassages), so a closed passage stops it unless it holds the key.
 	void StepNavigationAgents(Scene& scene, NavigationWorld* navigation, PhysicsSystem& physics, float deltaTime);
 
-	// M73 (decision 3E): the sync of `navigation`'s passages from `scene` (Scene/NavigationPassages.h's EvaluateNavPassages, its
-	// visits counted in EntitiesVisited, then NavigationWorld::SetPassageStates), returning the changes (the passage's entity
-	// and its new open state) in the passage table's order. Nothing without a passage. The session's start and each scene
-	// replacement call it once without an event; the NavigationAgents phase each fixed step, before the crowd. Main thread.
-	std::vector<NavPassageChange> SyncNavigationPassages(Scene& scene, NavigationWorld& navigation);
+	// M73 (decision 3E): the sync of `navigation`'s passages from `scene`: every entry of the world's table evaluated in place
+	// (Scene/NavigationPassages.h's VisitNavPassageStates over NavigationWorld::GetPassages, its visits counted in
+	// EntitiesVisited; no copy of the table, keys compared as views of the components' strings), and only the entries whose
+	// state differs from the world's handed to NavigationWorld::UpdatePassageStates (the W73.2 review, finding 8). Returns the
+	// changes (the passage's entity and its new open state) in the passage table's order, which the scripts must hear.
+	// Nothing without a passage. The session's start and each scene replacement call it once without an event; the
+	// NavigationAgents phase each fixed step, before the crowd. Main thread.
+	[[nodiscard]] std::vector<NavPassageChange> SyncNavigationPassages(Scene& scene, NavigationWorld& navigation);
 
 }

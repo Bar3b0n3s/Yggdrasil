@@ -219,12 +219,22 @@ return true
 					 "Navigation.RandomPoint(vector.zero)",
 					 "Navigation.RandomPoint(nil, 3)",
 					 "Navigation.RandomPoint(nil, nil, 'Huge', Random.New(1))",
+					 // M73 (the W73.2 review, finding 3): the passage options' limits, in every walking query.
+					 "Navigation.FindPath(vector.zero, vector.zero, 'Small', {AvoidPassages = table.create(33, Scene.FindByName('Floor'))})",
+					 "Navigation.IsReachable(vector.zero, vector.zero, 'Small', {Avoid = table.create(33, 'Inn')})",
+					 "Navigation.Raycast(vector.zero, vector.create(1, 0, 1), 'Small', {Keys = {string.rep('k', 33)}})",
+					 "Navigation.RandomPoint(vector.zero, 3, 'Small', Random.New(1), {Avoid = {''}})",
+					 "Navigation.FindPath(vector.zero, vector.zero, 'Small', {Access = 'x'})",
 				 })
 			{
 				CAPTURE(call);
 				CHECK(Evaluate(setup, std::string("return (pcall(function() return ") + std::string(call) + " end))") == Json(false));
 			}
 			CHECK(Evaluate(setup, "return (pcall(function() return Navigation.FindPath(vector.zero, vector.zero, 'Small') end))") == Json(true));
+			// At the limits: 32 entries of each list, keys of 32 bytes.
+			CHECK(Evaluate(setup, "return (pcall(function() return Navigation.FindPath(vector.zero, vector.zero, 'Small', {Keys = table.create(32, "
+								  "string.rep('k', 32)), Avoid = table.create(32, 'Inn'), AvoidPassages = table.create(32, Scene.FindByName('Floor'))}) end))")
+				== Json(true));
 			CallOrFail(setup, "play.stop", Json::object());
 		}
 

@@ -17,10 +17,13 @@
 #include <glm/glm.hpp>
 
 #include <algorithm>
+#include <array>
+#include <cmath>
 #include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -115,6 +118,37 @@ namespace Engine {
 		const glm::vec3 West(-6.0f, 0.0f, 0.0f);
 		const glm::vec3 Middle(4.0f, 0.0f, 0.0f);
 		const glm::vec3 Inside(10.0f, 0.0f, 0.0f); // in the shed
+
+		// The W73.2 review's finding 1: a corridor 8 m long along Z between two walls 2 m apart (x = -1 and 1, z -4 to 4) in a
+		// hall (x -6 to 6), wholly a passage (Lane: half extents 1 by 4, so its door plane is the corridor's centre line x = 0),
+		// whose exits, its two ends, lie 4 m from its middle; the hall beyond its walls is 1.4 m from the middle but joined to
+		// the corridor only round its ends.
+		struct Corridor
+		{
+			NavMeshData Mesh{};
+			UUID Lane{};
+		};
+
+		Corridor BakeCorridor()
+		{
+			Test::AssetTestFixture assets;
+			assets.OpenProject();
+			Test::SceneTestFixture fixture;
+			Scene& scene = fixture.GetScene();
+			static_cast<void>(Test::AddNavigationHall(scene, -6.0f, 6.0f));
+			AddWallSegment(scene, "WestSide", -1.0f, -4.0f, 4.0f);
+			AddWallSegment(scene, "EastSide", 1.0f, -4.0f, 4.0f);
+			Corridor corridor;
+			corridor.Lane = Test::AddNavPassage(scene, "Lane", glm::vec3(0.0f), glm::vec3(1.0f, 1.25f, 4.0f)).GetUUID();
+			corridor.Mesh = Test::BakeNavigationScene(scene, assets.GetManager());
+			return corridor;
+		}
+
+		// Whether `point` lies in XZ inside the axis-aligned box at `center` with `halfExtents` (x, z).
+		[[nodiscard]] bool IsInBox(const glm::vec3& point, const glm::vec2& center, const glm::vec2& halfExtents)
+		{
+			return std::abs(point.x - center.x) < halfExtents.x && std::abs(point.z - center.y) < halfExtents.y;
+		}
 
 	}
 
@@ -229,30 +263,92 @@ namespace Engine {
 			CHECK_FALSE(world->IsReachable(Small, Middle, glm::vec3(4.0f, 9.0f, 0.0f)).has_value());
 		}
 
-		// A walk passes the passage its start lies in, whatever its state: an agent caught in a closing doorway leaves it
-		// either way, by FindPath, IsReachable, MoveAlongSurface and Raycast.
-		TEST_CASE("NavigationWorld: a start inside a closed passage leaves it either way")
+		// Decision 3D as the W73.2 review amended it (finding 1): a start in a passage its walk does not pass walks from the
+		// passage's exit on its side of the door plane. In front of the closed Front door (its box's aprons reach 0.45 m past
+		// the wall's faces), FindPath, IsReachable, MoveAlongSurface and Raycast stay on the start's side, which they still
+		// reach, the path's first corner the start and its second the exit; on the plane itself the walk leaves toward the
+		// box's +X side; a walk that holds the key passes as before; and a start deep in the closed corridor, whose exits lie
+		// beyond reach, leaves it either way through its ends, never through its walls.
+		TEST_CASE("NavigationWorld: a start inside a closed passage leaves it on the side it stands on")
 		{
 			const House house = BakeHouse();
 			Scope<NavigationWorld> world = CreateWorld(house.Mesh);
 			CloseAll(*world, house);
-			const glm::vec3 doorway(0.0f, 0.0f, -3.0f);
-			for (const glm::vec3& side : { glm::vec3(-3.0f, 0.0f, -3.0f), glm::vec3(3.0f, 0.0f, -3.0f) })
+			const glm::vec3 westRoom(-3.0f, 0.0f, -3.0f);
+			const glm::vec3 eastRoom(3.0f, 0.0f, -3.0f);
+			for (const auto& [start, own, other] :
+				{ std::tuple(glm::vec3(-0.5f, 0.0f, -3.0f), westRoom, eastRoom), std::tuple(glm::vec3(0.5f, 0.0f, -3.0f), eastRoom, westRoom) })
 			{
-				CAPTURE(side.x);
-				const std::optional<NavigationPath> path = world->FindPath(Small, doorway, side, AnyCorners);
-				REQUIRE(path.has_value());
-				CHECK(path->Complete);
-				CHECK(world->IsReachable(Small, doorway, side) == std::optional<bool>(true));
-				const std::optional<glm::vec3> moved = world->MoveAlongSurface(Small, doorway, side);
+				CAPTURE(start.x);
+				const float side = start.x < 0.0f ? -1.0f : 1.0f;
+				const std::optional<NavigationPath> home = world->FindPath(Small, start, own, AnyCorners);
+				REQUIRE(home.has_value());
+				CHECK(home->Complete);
+				CHECK(home->Passages.empty());
+				REQUIRE(home->Corners.size() >= 3);
+				CHECK(home->Corners[0].x == doctest::Approx(start.x));
+				CHECK(home->Corners[1].x * side > 0.55f);
+				CHECK(world->IsReachable(Small, start, own) == std::optional<bool>(true));
+
+				const std::optional<NavigationPath> across = world->FindPath(Small, start, other, AnyCorners);
+				REQUIRE(across.has_value());
+				CHECK_FALSE(across->Complete);
+				CHECK_FALSE(across->Cut);
+				for (const glm::vec3& corner : across->Corners)
+					CHECK(corner.x * side > 0.15f);
+				CHECK(world->IsReachable(Small, start, other) == std::optional<bool>(false));
+				const std::optional<glm::vec3> moved = world->MoveAlongSurface(Small, start, other);
 				REQUIRE(moved.has_value());
-				CHECK(std::abs(moved->x - side.x) < 0.05f);
-				CHECK(world->Raycast(Small, doorway, side)->Clear);
+				CHECK(moved->x * side > 0.15f);
+				const std::optional<NavigationRaycast> ray = world->Raycast(Small, start, other);
+				REQUIRE(ray.has_value());
+				CHECK_FALSE(ray->Clear);
+				CHECK(ray->Point.x * side > 0.15f);
+				Random draws(0x73);
+				for (int draw = 0; draw < 32; ++draw)
+				{
+					const std::optional<glm::vec3> point = world->FindRandomPointAround(Small, start, 2.0f, draws);
+					REQUIRE(point.has_value());
+					CHECK(point->x * side > 0.55f);
+				}
+				// The inn's key passes its door: the walk starts where it stands.
+				const std::vector<std::string> inn = { "Inn" };
+				const NavigationPassageAccess keyed = world->MakePassageAccess(inn, {}, {});
+				const std::optional<NavigationPath> keyedPath = world->FindPath(Small, start, other, AnyCorners, NavigationQueryOptions{ .Access = &keyed });
+				REQUIRE(keyedPath.has_value());
+				CHECK(keyedPath->Complete);
+				CHECK(world->IsReachable(Small, start, other, NavigationQueryOptions{ .Access = &keyed }) == std::optional<bool>(true));
 			}
-			// Beyond the doorway's own passage the other walls stand: the shed's closed door is not passed.
-			CHECK(world->IsReachable(Small, doorway, glm::vec3(-3.0f, 0.0f, 3.0f)) == std::optional<bool>(true));
-			CHECK(world->IsReachable(Small, doorway, glm::vec3(3.0f, 0.0f, 3.0f)) == std::optional<bool>(true));
-			CHECK(world->IsReachable(Small, doorway, Inside) == std::optional<bool>(false));
+			// On the door plane: the box's thinner axis is its X, so the start leaves toward +X.
+			const glm::vec3 threshold(0.0f, 0.0f, -3.0f);
+			CHECK(world->FindPath(Small, threshold, eastRoom, AnyCorners)->Complete);
+			CHECK(world->IsReachable(Small, threshold, eastRoom) == std::optional<bool>(true));
+			CHECK_FALSE(world->FindPath(Small, threshold, westRoom, AnyCorners)->Complete);
+			CHECK(world->IsReachable(Small, threshold, westRoom) == std::optional<bool>(false));
+			// Beyond the doorway the other walls stand: the shed's closed door is not passed.
+			CHECK(world->IsReachable(Small, glm::vec3(-0.5f, 0.0f, -3.0f), Inside) == std::optional<bool>(false));
+
+			// No exit within reach: with the corridor closed, its middle leaves through either end, the wall beside it never
+			// crossed.
+			const Corridor corridor = BakeCorridor();
+			Scope<NavigationWorld> lane = CreateWorld(corridor.Mesh);
+			REQUIRE(lane->GetPassageCount() == 1);
+			static_cast<void>(lane->SetPassageStates(std::vector<NavigationPassageState>{ NavigationPassageState{ .Open = false } }));
+			const glm::vec3 middle(-0.2f, 0.0f, 0.0f);
+			for (const glm::vec3& end : { glm::vec3(0.0f, 0.0f, -5.0f), glm::vec3(0.0f, 0.0f, 5.0f) })
+			{
+				CAPTURE(end.z);
+				CHECK(lane->FindPath(Small, middle, end, AnyCorners)->Complete);
+				CHECK(lane->IsReachable(Small, middle, end) == std::optional<bool>(true));
+			}
+			const std::optional<NavigationPath> beside = lane->FindPath(Small, middle, glm::vec3(-3.0f, 0.0f, 0.0f), AnyCorners);
+			REQUIRE(beside.has_value());
+			CHECK(beside->Complete);
+			CHECK(beside->Corners.front().x == doctest::Approx(middle.x));
+			CHECK(std::any_of(beside->Corners.begin(), beside->Corners.end(), [](const glm::vec3& corner)
+			{
+				return std::abs(corner.z) > 3.5f;
+			}));
 		}
 
 		// FindPath lists, in corridor order, each passage its corridor crosses (once a run), with the last corner before it and
@@ -309,8 +405,61 @@ namespace Engine {
 			CHECK(world->IsReachable(Small, Middle, Inside, NavigationQueryOptions{ .Access = &keyed }) == std::optional<bool>(true));
 		}
 
+		// The W73.2 review, finding 2: FindPath's detours round obstacles check their corners and segments under the query's
+		// access. In the middle room, a path along x = 0.9 in front of the doorway meets a box whose shorter way round (x = 0.3)
+		// lies in the open Front door's apron: with Front avoided the path goes the other way (x = 2.1), no corner in the
+		// door's box. Through the closed Front door with its key, a box just past it is gone round, its way round crossing the
+		// door the key opens.
+		TEST_CASE("NavigationWorld: FindPath's detours round obstacles keep the query's keys and avoidances")
+		{
+			const House house = BakeHouse();
+			Scope<NavigationWorld> world = CreateWorld(house.Mesh);
+			NavigationObstacle box;
+			box.Shape = NavigationObstacleShape::Box;
+			box.Center = glm::vec2(1.2f, -3.0f);
+			box.MinY = -1.0f;
+			box.MaxY = 1.0f;
+			box.HalfExtents = glm::vec2(0.5f, 0.01f);
+			const glm::vec3 north(0.9f, 0.0f, -3.7f);
+			const glm::vec3 south(0.9f, 0.0f, -2.3f);
+			const glm::vec2 frontCenter(0.0f, -3.0f);
+			const glm::vec2 frontHalf(0.6f, 1.0f);
+			NavigationQueryOptions options{ .Obstacles = std::span(&box, 1) };
+			const std::optional<NavigationPath> open = world->FindPath(Small, north, south, AnyCorners, options);
+			REQUIRE(open.has_value());
+			CHECK(open->Complete);
+			CHECK(std::any_of(open->Corners.begin(), open->Corners.end(), [&frontCenter, &frontHalf](const glm::vec3& corner)
+			{
+				return IsInBox(corner, frontCenter, frontHalf);
+			}));
+			const std::vector<UUID> front = { house.Front };
+			const NavigationPassageAccess avoidFront = world->MakePassageAccess({}, {}, front);
+			options.Access = &avoidFront;
+			const std::optional<NavigationPath> avoided = world->FindPath(Small, north, south, AnyCorners, options);
+			REQUIRE(avoided.has_value());
+			CHECK(avoided->Complete);
+			REQUIRE(avoided->Corners.size() > 2);
+			for (const glm::vec3& corner : avoided->Corners)
+				CHECK_FALSE(IsInBox(corner, frontCenter, frontHalf));
+
+			CloseAll(*world, house);
+			const std::vector<std::string> inn = { "Inn" };
+			const NavigationPassageAccess keyed = world->MakePassageAccess(inn, {}, {});
+			NavigationObstacle past = box;
+			past.Center = glm::vec2(2.0f, -3.0f);
+			past.HalfExtents = glm::vec2(0.3f, 0.3f);
+			const NavigationQueryOptions through{ .Obstacles = std::span(&past, 1), .Access = &keyed };
+			const std::optional<NavigationPath> round = world->FindPath(Small, glm::vec3(-3.0f, 0.0f, -3.0f), glm::vec3(3.0f, 0.0f, -3.0f), AnyCorners, through);
+			REQUIRE(round.has_value());
+			CHECK(round->Complete);
+			REQUIRE(round->Corners.size() > 2);
+			for (const glm::vec3& corner : round->Corners)
+				CHECK_FALSE(IsInBox(corner, past.Center, past.HalfExtents + glm::vec2(0.35f)));
+		}
+
 		// Seeded pairs: IsReachable (the graph, or with MinY a polygon walk) agrees with FindPath's Complete wherever no cap cut
-		// the search, under random passage states, keys, avoided keys and passages, the one-way chute and MinY on the ramp.
+		// the search, under random passage states, keys, avoided keys and passages, the one-way chute and MinY on the ramp, a
+		// quarter of the starts in a door's box.
 		TEST_CASE("NavigationWorld: IsReachable agrees with FindPath under keys, avoidances, one-way links and MinY")
 		{
 			const House house = BakeHouse();
@@ -320,7 +469,8 @@ namespace Engine {
 			Random random(0x7373);
 			size_t compared = 0;
 			size_t reachable = 0;
-			for (int pair = 0; pair < 400; ++pair)
+			size_t doorStarts = 0;
+			for (int pair = 0; pair < 450; ++pair)
 			{
 				CAPTURE(pair);
 				std::vector<NavigationPassageState> states;
@@ -346,7 +496,16 @@ namespace Engine {
 				NavigationQueryOptions options{ .Access = &access };
 				if (random.NextFloat() < 0.3f)
 					options.MinY = -0.1f + 1.2f * random.NextFloat();
-				const std::optional<glm::vec3> from = world->FindRandomPoint(Small, random);
+				// The W73.2 review, finding 1: a quarter of the starts lie in a door's box (its aprons and its threshold), where the
+				// walk may begin at the exit on the start's side.
+				std::optional<glm::vec3> from = world->FindRandomPoint(Small, random);
+				const bool inDoor = random.NextFloat() < 0.25f;
+				if (inDoor)
+				{
+					const std::array<glm::vec2, 3> doors = { glm::vec2(0.0f, -3.0f), glm::vec2(0.0f, 3.0f), glm::vec2(8.0f, 0.0f) };
+					const glm::vec2 door = doors[random.NextU32() % doors.size()];
+					from = glm::vec3(door.x - 0.55f + 1.1f * random.NextFloat(), 0.0f, door.y - 0.5f + random.NextFloat());
+				}
 				const std::optional<glm::vec3> to = world->FindRandomPoint(Small, random);
 				REQUIRE(from.has_value());
 				REQUIRE(to.has_value());
@@ -356,13 +515,15 @@ namespace Engine {
 				if (!path.has_value() || path->Cut)
 					continue;
 				++compared;
+				doorStarts += inDoor ? 1 : 0;
 				reachable += *answer ? 1 : 0;
 				CHECK(*answer == path->Complete);
 			}
-			// Both answers occur often enough for the agreement to mean something.
+			// Both answers occur often enough for the agreement to mean something, from doorways too.
 			CHECK(compared > 300);
 			CHECK(reachable > 50);
 			CHECK(compared - reachable > 50);
+			CHECK(doorStarts > 60);
 		}
 
 		// The graph's two levels (decision 3J item 6): rebuilding every tile's level with its top-level edges, one tile at a time
@@ -435,6 +596,22 @@ namespace Engine {
 			CHECK(world->GetPassageKey(3) == "Spare");
 			states[3].Key.clear();
 			CHECK(world->SetPassageStates(states) == std::vector<size_t>{ 3 });
+			// The W73.2 review, finding 8: UpdatePassageStates sets only the entries it names, keeps the others, returns those
+			// that changed, and keys the access as SetPassageStates does; the table is the one GetPassages spans.
+			CHECK(world->GetPassages().size() == 4);
+			CHECK(&world->GetPassages()[2] == &world->GetPassage(2));
+			const std::vector<NavigationPassageUpdate> updates = { NavigationPassageUpdate{ .Passage = 0, .Open = false, .Key = "Inn" },
+				NavigationPassageUpdate{ .Passage = 1, .Open = false }, NavigationPassageUpdate{ .Passage = 2, .Open = true, .Key = "Inn" } };
+			CHECK(world->UpdatePassageStates(updates) == std::vector<size_t>{ 0, 2 });
+			CHECK(world->UpdatePassageStates(updates).empty());
+			CHECK_FALSE(world->IsPassageOpen(0));
+			CHECK_FALSE(world->IsPassageOpen(1));
+			CHECK(world->IsPassageOpen(2));
+			CHECK(world->IsPassageOpen(3));
+			CHECK(world->GetPassageKey(2) == "Inn");
+			const std::vector<std::string> inn = { "Inn" };
+			const NavigationPassageAccess keyed = world->MakePassageAccess(inn, {}, {});
+			CHECK(keyed.Allowed == std::vector<uint8_t>{ 1, 0, 1, 0 });
 		}
 	}
 

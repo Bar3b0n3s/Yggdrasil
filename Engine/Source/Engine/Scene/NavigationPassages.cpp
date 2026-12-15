@@ -9,6 +9,12 @@
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
+#include <functional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
 
 // The run-time state of a scene's passages (NavigationPassages.h; Docs/Decisions/0097-m73-doors-that-change-paths.md
 // decision 3E).
@@ -38,33 +44,42 @@ namespace Engine {
 
 	}
 
-	size_t EvaluateNavPassages(const Scene& scene, std::span<const NavMeshPassage> passages, std::vector<NavPassageState>& states)
+	size_t VisitNavPassageStates(const Scene& scene, std::span<const NavMeshPassage> passages, const std::function<void(size_t entry, bool open, std::string_view key)>& visit)
 	{
-		states.assign(passages.size(), NavPassageState{});
 		size_t visited = passages.size();
-		std::vector<const NavPassageComponent*> components(passages.size(), nullptr);
-		bool obstructible = false;
+		std::vector<NavObstacleFootprint> obstacles;
+		bool collected = false;
 		for (size_t index = 0; index < passages.size(); ++index)
 		{
 			const ConstEntity entity = scene.FindEntityByID(passages[index].Entity);
-			if (!entity.IsValid() || !entity.IsActive())
-				continue;
-			components[index] = entity.TryGetComponent<NavPassageComponent>();
-			obstructible = obstructible || (components[index] != nullptr && components[index]->Open && components[index]->ClosedByObstacles);
-		}
-		std::vector<NavObstacleFootprint> obstacles;
-		if (obstructible)
-			visited += CollectNavObstacles(scene, obstacles);
-		for (size_t index = 0; index < passages.size(); ++index)
-		{
-			const NavPassageComponent* passage = components[index];
+			const NavPassageComponent* passage = entity.IsValid() && entity.IsActive() ? entity.TryGetComponent<NavPassageComponent>() : nullptr;
 			if (passage == nullptr)
+			{
+				visit(index, true, std::string_view{});
 				continue;
-			NavPassageState& state = states[index];
-			state.Key = passage->Key;
-			state.Open = passage->Open && !(passage->ClosedByObstacles && Utils::IsCovered(passages[index], obstacles));
+			}
+			bool open = passage->Open;
+			if (open && passage->ClosedByObstacles)
+			{
+				if (!collected)
+				{
+					visited += CollectNavObstacles(scene, obstacles);
+					collected = true;
+				}
+				open = !Utils::IsCovered(passages[index], obstacles);
+			}
+			visit(index, open, passage->Key);
 		}
 		return visited;
+	}
+
+	size_t EvaluateNavPassages(const Scene& scene, std::span<const NavMeshPassage> passages, std::vector<NavPassageState>& states)
+	{
+		states.assign(passages.size(), NavPassageState{});
+		return VisitNavPassageStates(scene, passages, [&states](size_t entry, bool open, std::string_view key)
+		{
+			states[entry] = NavPassageState{ .Open = open, .Key = std::string(key) };
+		});
 	}
 
 }

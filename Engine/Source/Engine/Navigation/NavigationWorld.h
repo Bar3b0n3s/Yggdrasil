@@ -49,9 +49,16 @@
 //     FindRandomPointAround's spread, IsReachable) passes a passage's polygon or link when it is open and not avoided, or
 //     closed, keyed and not avoided (the query's Access, MakePassageAccess). Locating (every end and closest point:
 //     FindPath's, Raycast's and MoveAlongSurface's starts, FindPath's goal, FindClosestPoint, FindRandomPoint's draw)
-//     ignores passages, so a goal behind a closed passage is found and is unreachable (Complete false, Cut false). A walk
-//     passes the passage its start lies in whatever its state and the access, so a start in a closed or avoided doorway
-//     leaves it either way, however many polygons the doorway holds. MinY holds in both.
+//     ignores passages, so a goal behind a closed passage is found and is unreachable (Complete false, Cut false); of two
+//     polygons equally near, one the walk passes wins over one it does not, so a point on a closed passage's edge is
+//     located on the ground beside it. A walk whose start lies in a passage it does not pass (decision 3D as the W73.2
+//     review amended it) begins at the passage's exit on the start's side: the nearest point, within
+//     NavigationEndpointSearchDistance, of a polygon the walk passes that borders the passage's polygons joined to the
+//     start's (across Detour's links), on the start's side of the passage's door plane (the plane through the box's centre
+//     across its thinner horizontal axis, its X axis when the two are equal; a start on the plane takes that axis' side); it
+//     walks from there with every passage filtered, so a start in front of a closed door never crosses it, and never leaves
+//     through a wall. Only without such an exit (a start deep in a long passage) does the walk pass the start's passage,
+//     leaving it either way. MinY holds in both modes.
 //   - The reachability graph (decision 3J item 6), per agent type and two-level, which IsReachable walks breadth first:
 //     per tile (by its user id, its payload index) the tile's nodes (each group of non-passage ground polygons joined by
 //     Detour's links within the tile, each passage's polygons joined within it, each off-mesh link stored in it) and the
@@ -129,6 +136,14 @@ namespace Engine {
 		std::string Key{}; // empty: no key passes it closed
 
 		bool operator==(const NavigationPassageState&) const = default;
+	};
+
+	// M73: one entry's new state (NavigationWorld::UpdatePassageStates): Key a view the caller keeps alive for the call.
+	struct NavigationPassageUpdate
+	{
+		size_t Passage = 0;
+		bool Open = true;
+		std::string_view Key{};
 	};
 
 	// A query's options (M51, Docs/Decisions/0070-m51-tiled-navigation.md decision 3G; the tide): MinY, when set, leaves out
@@ -313,6 +328,7 @@ namespace Engine {
 		// M73 (decision 3D): the mesh's passage table (in UUID order) and each entry's state.
 		[[nodiscard]] size_t GetPassageCount() const;
 		[[nodiscard]] const NavMeshPassage& GetPassage(size_t passage) const; // passage below GetPassageCount(), asserted
+		[[nodiscard]] std::span<const NavMeshPassage> GetPassages() const;    // the whole table, never resized after Create
 		// The entry of `entity`'s passage, or nullopt.
 		[[nodiscard]] std::optional<size_t> FindPassage(UUID entity) const;
 		[[nodiscard]] bool IsPassageOpen(size_t passage) const;             // asserted below GetPassageCount()
@@ -320,6 +336,10 @@ namespace Engine {
 		// Sets every entry's state (`states` holds GetPassageCount() entries, asserted) and returns the entries whose open state
 		// or key changed, in table order. The key index (which passages each key passes) follows the keys.
 		[[nodiscard]] std::vector<size_t> SetPassageStates(std::span<const NavigationPassageState> states);
+		// Sets the states `updates` name (their entries below GetPassageCount() and strictly increasing, asserted; the others
+		// kept) and returns the entries whose open state or key changed, in that order; the key index rebuilt once when a key
+		// changed. The session's sync hands it only the entries whose state it found changed.
+		[[nodiscard]] std::vector<size_t> UpdatePassageStates(std::span<const NavigationPassageUpdate> updates);
 		// The access of a query or an agent holding `keys`, avoiding the passages of the keys `avoidKeys` and the passages of
 		// `avoidPassages`' entities: Allowed the passages whose (non-empty) key is one of `keys`, Avoided those whose key is one
 		// of `avoidKeys` or whose entity is one of `avoidPassages`; entities the table lacks and unknown keys add nothing.
@@ -339,7 +359,9 @@ namespace Engine {
 		// engine 0.9.0 returned them (a goal Detour moved onto its polygon's coarse edge not Complete).
 		// The path lists each off-mesh link it crosses (Detour's straight path flags the corner that starts one). M62: Cut tells
 		// a path a cap cut (the node pool, the corridor, the corners) from one to an unreachable goal, and with the options'
-		// Obstacles the path goes round them (NavigationQueryOptions), within the corner cap.
+		// Obstacles the path goes round them (NavigationQueryOptions), within the corner cap. M73: a start in a passage the
+		// walk does not pass searches from where its walk begins (the file comment), the path's first corner the start's point
+		// and its second that point (under a cap of 1, the start's point alone, Cut); the crossings count both.
 		[[nodiscard]] std::optional<NavigationPath> FindPath(size_t agent, const glm::vec3& from, const glm::vec3& to, size_t maxCorners,
 			const NavigationQueryOptions& options = {});
 
@@ -352,6 +374,8 @@ namespace Engine {
 		// `from` has no point on the mesh; otherwise where it ends and what blocks it (NavigationRaycast).
 		[[nodiscard]] std::optional<NavigationRaycast> Raycast(size_t agent, const glm::vec3& from, const glm::vec3& to, const NavigationQueryOptions& options = {});
 
+		// M73: a start in a passage the walk does not pass first steps toward where its walk begins (the file comment), at
+		// most the move's length in XZ, through that passage for this move only; the rest of the move goes on from there.
 		// M62 (Docs/Decisions/0083-m62-wildlife-crowds.md decision 3C; the crowd's Engine move): a move along agent type
 		// `agent`'s surface from `from`'s point on the mesh (its polygon the nearest within NavigationEndpointSearchDistance
 		// that the options pass) toward `to`'s XZ, each a position within MaxNavigationCoordinate (asserted), as Detour's
@@ -380,10 +404,10 @@ namespace Engine {
 
 		// M73 (decision 3D): whether agent type `agent` can walk from `from`'s point on the mesh to `to`'s, each located as
 		// FindPath locates them (within NavigationEndpointSearchDistance, passages ignored): nullopt when either has no point;
-		// otherwise a breadth-first walk of the reachability graph under the options' Access (the start's own passage always
-		// passed, as every walk passes it), or with MinY (which the graph does not hold) of the polygons under the walking
-		// filter. It agrees with FindPath's Complete wherever no cap cuts the search. The options' Obstacles are FindPath's
-		// only (asserted empty).
+		// otherwise a breadth-first walk of the reachability graph under the options' Access from where the walk begins (a
+		// start in a passage the walk does not pass begins on its side of the door, as every walk does), or with MinY (which
+		// the graph does not hold) of the polygons under the walking filter. It agrees with FindPath's Complete wherever no
+		// cap cuts the search. The options' Obstacles are FindPath's only (asserted empty).
 		[[nodiscard]] std::optional<bool> IsReachable(size_t agent, const glm::vec3& from, const glm::vec3& to, const NavigationQueryOptions& options = {});
 
 		// M73 (decision 3J item 6): rebuilds tile (x, z)'s level of agent type `agent`'s reachability graph and the top level's
@@ -406,6 +430,9 @@ namespace Engine {
 		std::vector<std::string> m_PassageKeys{};
 		std::vector<uint16_t> m_LinkPassages{};
 		std::vector<std::pair<std::string, std::vector<uint16_t>>> m_KeyIndex{}; // sorted by key
+
+		// M73: the key index rebuilt from m_PassageKeys.
+		void RebuildKeyIndex();
 	};
 
 }

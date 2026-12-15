@@ -3,6 +3,7 @@
 
 #include "Engine/Asset/AssetManager.h"
 #include "Engine/Core/Assert.h"
+#include "Engine/Core/Profiler.h"
 #include "Engine/Core/Utf8.h"
 #include "Engine/Scene/Components/IDComponent.h"
 #include "Engine/Scene/Components/ScriptComponent.h"
@@ -792,6 +793,8 @@ namespace Engine {
 		m_State->AssertOwner();
 		if (changes.empty() || IsReadOnly() || IsStopped())
 			return;
+		// A zone only a tick that switched a passage holds: Perf.py's navigation/Town45/switchTickMs finds its ticks by it.
+		ENGINE_PROFILE_SCOPE("ScriptEngine::DispatchNavPassageChanges");
 		// The snapshot, as NotifyLocaleChanged's: the started, enabled instances in (ExecutionOrder, canonical entity, slot)
 		// order with their serials, so an instance a callback creates receives nothing.
 		std::vector<std::pair<State::InstanceKey, uint64_t>> snapshot;

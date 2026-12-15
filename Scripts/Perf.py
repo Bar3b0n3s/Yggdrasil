@@ -29,6 +29,22 @@ then a --renderer none editor measures:
     NavObstacle across them along +Z; in a lockstep session, the play.step time per tick of 8 calls of 30 ticks with
     render "None", after a warm-up, all 200 moving through the crowd's avoidance, separation and surface moves; budget
     3.0 ms;
+  - navigation/Town45/switchTickMs (M73, Docs/Decisions/0097-m73-doors-that-change-paths.md decision 3I; Ninth Bell's
+    brief N04, "the cost of switching a passage in a town of about 45 buildings, measured"): a generated town
+    (Assets/Perf/NavigationTown45.scene), 45 walled 10 m buildings on a 9 x 5 grid in a 300 m core, each with a 2 m
+    front doorway on its passage Door00 to Door44 (Key "House1" to "House45") and the first ten with a back doorway on
+    Door45 to Door54 (Key "Inn"), baked with navigation.bake for one 0.3 m agent type at 0.2 m cells; 25 Engine
+    NavAgents, one in each of the first 25 buildings, each with a NavAccess holding its own building's key ("Inn" too
+    for the first ten) and FeatureTest's Errand behaviour (Assets/Scripts/NavigationPassages/Errand.luau: IsReachable,
+    then FindPath under its NavAccess, planning again in OnNavPassageChanged) to the building 20 along; and a
+    NavigationTownDoors behaviour (Assets/Perf/NavigationTownDoors.luau) toggling the next three of the 55 passages
+    every 30 fixed steps. The town plays in real time while a profiler.capture of NAVIGATION_TOWN_PROFILE_FRAMES
+    frames runs: over every switching tick, the PlaySession::FixedStep zones that hold a
+    ScriptEngine::DispatchNavPassageChanges zone (the whole tick: the scripts' switch, the sync, the events, the
+    errands' reachability and paths, the crowd), each one's duration; a one-tick play.step's round trip is many times
+    the tick, so the profiler times it, as subScenes/Activate1500/tickMs's. The median of the other ticks' fixed steps
+    is printed beside it. The metric is captured only when the capture holds at least NAVIGATION_TOWN_SWITCHES
+    switching ticks and an errand planned again at one; budget 1.5 ms;
   - replay/Determinism/tickMs: Assets/Tests/Replays/Determinism.replay replayed 3 times;
 and (M32, Docs/Decisions/0047-m32-fog-ssr.md Acceptance 5 and 6; the "look" part) a --headless-game-view editor whose
 game view renders at 1920 x 1080 measures, over LOOK_SAMPLES samples each (a GPU sample: below), the GPU time fog adds
@@ -377,6 +393,80 @@ NAVIGATION_CROWD_SPACING = 0.7  # metres between two neighbours of a group, more
 NAVIGATION_CROWD_GAP = 4.0  # metres between the two groups' fronts along X
 NAVIGATION_CROWD_SPEED = 2.0  # metres per second, each group toward the other
 NAVIGATION_CROWD_CARTOGRAPHER = [0.0, 0.05, -10.0]  # its start: MoveY walks it along +Z through the crossing
+# M73 (Docs/Decisions/0097-m73-doors-that-change-paths.md decision 3I): the switching tick of a generated town of 45
+# buildings, 55 door passages and 25 errands (module docstring).
+NAVIGATION_TOWN_METRIC = "navigation/Town45/switchTickMs"
+NAVIGATION_TOWN_SCENE = "Assets/Perf/NavigationTown45.scene"
+NAVIGATION_TOWN_ERRAND = "Assets/Scripts/NavigationPassages/Errand.luau"  # FeatureTest's
+NAVIGATION_TOWN_COLUMNS = 9
+NAVIGATION_TOWN_ROWS = 5
+NAVIGATION_TOWN_PITCH = (30.0, 60.0)  # metres between two buildings' centres along X and along Z
+NAVIGATION_TOWN_HALF_SIDE = 5.0  # a building's half side, metres
+NAVIGATION_TOWN_BACK_DOORS = 10  # the first ten buildings have a back door
+NAVIGATION_TOWN_AGENTS = 25
+NAVIGATION_TOWN_ERRAND_OFFSET = 20  # an errand's building: its own index plus this, modulo the buildings
+NAVIGATION_TOWN_SWITCH_TICKS = 30
+NAVIGATION_TOWN_SWITCHED = 3  # passages a switch toggles
+NAVIGATION_TOWN_DOOR_COUNT = NAVIGATION_TOWN_COLUMNS * NAVIGATION_TOWN_ROWS + NAVIGATION_TOWN_BACK_DOORS  # 55
+NAVIGATION_TOWN_PROFILE_FRAMES = 600
+NAVIGATION_TOWN_SWITCHES = 8  # the switching ticks a capture must hold
+NAVIGATION_TOWN_MARKER_ZONE = "ScriptEngine::DispatchNavPassageChanges"
+NAVIGATION_TOWN_DOORS = "Assets/Perf/NavigationTownDoors.luau"
+NAVIGATION_TOWN_DOORS_SOURCE = """--!strict
+-- Switches the perf town's door passages (Scripts/Perf.py's navigation/Town45/switchTickMs): every CycleTicks fixed
+-- steps it toggles the Open of the next SWITCHED of the DOORS passages Door00 on, in turn, and counts its switches.
+export type NavigationTownDoors = ScriptInstance & {
+\tCycleTicks: number,
+\tTicks: number,
+\tSwitches: number,
+\tNext: number,
+\tDoors: { Entity },
+}
+
+local DOORS = @DOORS@
+local SWITCHED = @SWITCHED@
+
+local NavigationTownDoors = {}
+
+NavigationTownDoors.Fields = {
+\tCycleTicks = Field.Integer(30, { Min = 1, Max = 100000, Tooltip = "Fixed steps between two switches" }),
+}
+
+function NavigationTownDoors.OnCreate(self: NavigationTownDoors)
+\tself.Ticks = 0
+\tself.Switches = 0
+\tself.Next = 0
+\tself.Doors = {}
+end
+
+function NavigationTownDoors.OnStart(self: NavigationTownDoors)
+\tfor index = 0, DOORS - 1 do
+\t\tlocal door = Scene.FindByName(string.format("Door%02d", index))
+\t\tassert(door ~= nil and door.NavPassage ~= nil, "the town holds its door passages")
+\t\ttable.insert(self.Doors, door :: Entity)
+\tend
+end
+
+function NavigationTownDoors.OnFixedUpdate(self: NavigationTownDoors, _dt: number)
+\tself.Ticks += 1
+\tif self.Ticks % self.CycleTicks ~= 0 then
+\t\treturn
+\tend
+\tfor _ = 1, SWITCHED do
+\t\tlocal passage = self.Doors[self.Next + 1].NavPassage :: NavPassage
+\t\tpassage.Open = not passage.Open
+\t\tself.Next = (self.Next + 1) % DOORS
+\tend
+\tself.Switches += 1
+end
+
+return Script.Define("NavigationTownDoors", NavigationTownDoors)
+""".replace("@DOORS@", str(NAVIGATION_TOWN_DOOR_COUNT)).replace("@SWITCHED@", str(NAVIGATION_TOWN_SWITCHED))
+NAVIGATION_TOWN_REPLANS_CODE = f"""local replans = 0
+for index = 0, {NAVIGATION_TOWN_AGENTS - 1} do
+    replans += Scene.FindByName(string.format("PerfCitizen%02d", index)):GetScript("Errand").Replans
+end
+return replans"""
 CAPTURE_PARTS = ("playCopy", "scenes", "navigation", "replay", "look", "staticScenery", "water", "subScenes", "foliage",
                  "audio", "animation", "terrain", "photo", "decals", "weather", "volumetric")
 # M57 (Docs/Decisions/0077-m57-ik-and-additive-layers.md decision 3L; phase 10's ledger: the part animation, after the
@@ -2434,6 +2524,54 @@ class Capture:
         self.metrics.append(metric)
         self.console.print(f"  {NAVIGATION_CROWD_METRIC}: median {metric.median:.3f} ms per tick")
 
+    def navigation_town(self, client: Any) -> None:
+        """navigation/Town45/switchTickMs (module docstring); an engine error, a bake that left a passage empty, a
+        capture with too few switching ticks or a run in which no errand planned again makes it a warning."""
+        playing = False
+        try:
+            self.call(client, "script.write", {"path": NAVIGATION_TOWN_DOORS, "source": NAVIGATION_TOWN_DOORS_SOURCE})
+            self.call(client, "scene.new", {"path": NAVIGATION_TOWN_SCENE, "template": "Empty", "discardChanges": True},
+                      timeout=STEP_TIMEOUT_SECONDS)
+            for ops in batches(navigation_town_ops()):
+                self.call(client, "edit.batch", {"label": "Perf: a town of 45 buildings", "ops": ops},
+                          timeout=STEP_TIMEOUT_SECONDS)
+            self.call(client, "scene.save", {})
+            baked = self.call(client, "navigation.bake", {}, timeout=NAVIGATION_BAKE_TIMEOUT_SECONDS)
+            if baked.get("emptyPassages"):
+                raise ValueError(f"the bake left {len(baked['emptyPassages'])} passage(s) empty")
+            self.call(client, "scene.save", {})
+            self.call(client, "play.start", {"lockstep": False}, timeout=STEP_TIMEOUT_SECONDS)
+            playing = True
+            trace = self.call(client, "profiler.capture", {"frames": NAVIGATION_TOWN_PROFILE_FRAMES},
+                              timeout=STEP_TIMEOUT_SECONDS)
+            replans = int(self.call(client, "script.eval",
+                                    {"context": "play", "code": NAVIGATION_TOWN_REPLANS_CODE})["value"])
+            switching, other = marked_step_durations_ms(read_trace_events(Path(trace["path"])),
+                                                        NAVIGATION_TOWN_MARKER_ZONE)
+        except (self.engine_client.EngineError, ValueError) as error:
+            engine_error = isinstance(error, self.engine_client.EngineError)
+            detail = f"{error.method}: {error.detail}" if engine_error else str(error)
+            self.warnings.append(f"{NAVIGATION_TOWN_METRIC}: {detail}; not captured")
+            return
+        finally:
+            if playing:
+                try:
+                    self.call(client, "play.stop", {})
+                except self.engine_client.EngineError as error:
+                    self.warnings.append(f"{NAVIGATION_TOWN_METRIC}: play.stop failed: {error.detail}")
+        if len(switching) < NAVIGATION_TOWN_SWITCHES:
+            self.warnings.append(f"{NAVIGATION_TOWN_METRIC}: the capture held {len(switching)} switching tick(s), "
+                                 f"fewer than {NAVIGATION_TOWN_SWITCHES}; not captured")
+            return
+        if replans <= 0:
+            self.warnings.append(f"{NAVIGATION_TOWN_METRIC}: no errand planned again at a switch; not captured")
+            return
+        metric = perf.summarize(NAVIGATION_TOWN_METRIC, "ms", switching)
+        self.metrics.append(metric)
+        plain = f", another tick's {perf.summarize('other', 'ms', other).median:.3f} ms" if other else ""
+        self.console.print(f"  {NAVIGATION_TOWN_METRIC}: median {metric.median:.3f} ms over {metric.samples} switching "
+                           f"ticks (p95 {metric.p95:.3f} ms){plain}; {replans} errand re-plan(s) since the start")
+
     def water(self, client: Any) -> None:
         """water/Buoyancy64/tickMs (module docstring); an engine error makes it a warning."""
         ops = water_buoyancy_ops()
@@ -2972,6 +3110,18 @@ def sub_scene_ticks(events: list[dict[str, Any]], marker: str | None) -> list[di
     return ticks
 
 
+def marked_step_durations_ms(events: list[dict[str, Any]], marker: str) -> tuple[list[float], list[float]]:
+    """The durations, in ms and time order, of a profiler trace's SUB_SCENES_STEP_ZONE zones (each fixed step) that hold
+    a `marker` zone on their thread, and of those that do not."""
+    spans = TraceSpans(events)
+    marked: list[float] = []
+    other: list[float] = []
+    for step in spans.named(SUB_SCENES_STEP_ZONE):
+        held = any(event.get("name") == marker for event in spans.inside(step))
+        (marked if held else other).append(step["dur"] / 1000.0)
+    return marked, other
+
+
 def sub_scene_rest_ms(tick: dict[str, float]) -> float:
     """What a sub_scene_ticks tick holds beside SUB_SCENES_PARTS and the canonical copies (the fixed step's other phases
     and the frame phase's other work), in ms: the parts, the canonical copies and the rest add up to the tick."""
@@ -3402,6 +3552,68 @@ def navigation_crowd_ops() -> list[dict[str, Any]]:
                             "params": {"name": f"Perf{group}{column}{row}",
                                        "components": {"Transform": {"Translation": [round(x, 4), 0.0, round(z, 4)]},
                                                       "NavAgent": agent}}})
+    return ops
+
+
+def navigation_town_ops() -> list[dict[str, Any]]:
+    """navigation/Town45/switchTickMs's scene (module docstring): the ground, each building's walls (static boxes 3 m
+    tall and 0.3 m thick, a 2 m doorway in its +Z wall and, for the first NAVIGATION_TOWN_BACK_DOORS, in its -Z wall),
+    the 55 door passages, the Navigation, PerfDoors and the NAVIGATION_TOWN_AGENTS citizens."""
+    def box(name: str, translation: list[float], scale: list[float]) -> dict[str, Any]:
+        return {"method": "entity.create",
+                "params": {"name": name, "components": {"Transform": {"Translation": translation, "Scale": scale},
+                                                        "BoxCollider": {}}}}
+
+    def door(name: str, translation: list[float], key: str) -> dict[str, Any]:
+        return {"method": "entity.create",
+                "params": {"name": name, "components": {"Transform": {"Translation": translation},
+                                                        "NavPassage": {"HalfExtents": [1.0, 1.25, 0.6], "Key": key}}}}
+
+    buildings = NAVIGATION_TOWN_COLUMNS * NAVIGATION_TOWN_ROWS
+    half = NAVIGATION_TOWN_HALF_SIDE
+
+    def center(index: int) -> tuple[float, float]:
+        column, row = index % NAVIGATION_TOWN_COLUMNS, index // NAVIGATION_TOWN_COLUMNS
+        return (NAVIGATION_TOWN_PITCH[0] * (column - (NAVIGATION_TOWN_COLUMNS - 1) / 2.0),
+                NAVIGATION_TOWN_PITCH[1] * (row - (NAVIGATION_TOWN_ROWS - 1) / 2.0))
+
+    ops = [box("Ground", [0.0, -0.5, 0.0], [320.0, 1.0, 320.0])]
+    fronts: list[dict[str, Any]] = []
+    backs: list[dict[str, Any]] = []
+    for index in range(buildings):
+        x, z = center(index)
+        name = f"House{index + 1:02}"
+        ops.append(box(f"{name}West", [x - half, 1.5, z], [0.3, 3.0, 2.0 * half]))
+        ops.append(box(f"{name}East", [x + half, 1.5, z], [0.3, 3.0, 2.0 * half]))
+        walls = [("South", z + half, True), ("North", z - half, index < NAVIGATION_TOWN_BACK_DOORS)]
+        for wall, wall_z, doorway in walls:
+            if not doorway:
+                ops.append(box(f"{name}{wall}", [x, 1.5, wall_z], [2.0 * half, 3.0, 0.3]))
+                continue
+            for side, label in ((-1.0, "West"), (1.0, "East")):
+                ops.append(box(f"{name}{wall}{label}", [x + side * (1.0 + (half - 1.0) / 2.0), 1.5, wall_z],
+                               [half - 1.0, 3.0, 0.3]))
+        fronts.append(door(f"Door{index:02}", [x, 0.0, z + half], f"House{index + 1}"))
+        if index < NAVIGATION_TOWN_BACK_DOORS:
+            backs.append(door(f"Door{buildings + index:02}", [x, 0.0, z - half], "Inn"))
+    ops.extend(fronts + backs)
+    agent_type = {"Name": "Citizen", "Radius": 0.3, "Height": 1.8, "MaxSlope": 45, "MaxStep": 0.4}
+    ops.append({"method": "entity.create",
+                "params": {"name": "Navigation", "components": {
+                    "Navigation": {"AgentTypes": [agent_type], "CellSize": 0.2, "CellHeight": 0.1}}}})
+    ops.append({"method": "entity.create",
+                "params": {"name": "PerfDoors", "components": {"Script": {"Scripts": [
+                    {"Script": NAVIGATION_TOWN_DOORS, "Fields": {"CycleTicks": NAVIGATION_TOWN_SWITCH_TICKS}}]}}}})
+    for index in range(NAVIGATION_TOWN_AGENTS):
+        x, z = center(index)
+        goal_x, goal_z = center((index + NAVIGATION_TOWN_ERRAND_OFFSET) % buildings)
+        keys = [f"House{index + 1}"] + (["Inn"] if index < NAVIGATION_TOWN_BACK_DOORS else [])
+        errand = {"Script": NAVIGATION_TOWN_ERRAND, "Fields": {"Goal": [goal_x, 0.0, goal_z], "StartTick": 1}}
+        ops.append({"method": "entity.create",
+                    "params": {"name": f"PerfCitizen{index:02}", "components": {
+                        "Transform": {"Translation": [x, 0.0, z]},
+                        "NavAgent": {"AgentType": "Citizen", "MaxSpeed": 2, "MaxAcceleration": 20},
+                        "NavAccess": {"Keys": keys}, "Script": {"Scripts": [errand]}}}})
     return ops
 
 
@@ -4144,6 +4356,7 @@ def capture_perf(config: str, output: Path, gpu_optional: bool, console: Console
                     capture.navigation(client)
                     capture.navigation_bake(client)
                     capture.navigation_crowd(client)
+                    capture.navigation_town(client)
                 if "replay" in parts:
                     capture.replay(client)
                 if "water" in parts:

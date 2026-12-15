@@ -1,0 +1,655 @@
+{
+	"Format": "Replay",
+	"Version": 5,
+	"Scene": {
+		"Handle": "0e71b474990c7a33",
+		"Path": "Assets/Scenes/NavigationPassages.scene"
+	},
+	"Parameters": {},
+	"Seed": 1414,
+	"FixedHz": 64,
+	"EngineVersion": "0.14.0",
+	"Config": "Editor",
+	"SaveData": {},
+	"Locale": "fr-CA",
+	"Fingerprint": {
+		"Entities": [
+			{
+				"Id": "003349268b2a562a",
+				"Path": "/Stream/FenceEast",
+				"Hash": "20b2af82cf420918",
+				"Components": {
+					"Transform": "5b43c402df31d07b",
+					"MeshRenderer": "f3111dc3c6cae010",
+					"BoxCollider": "5c8184944c7a623b"
+				}
+			},
+			{
+				"Id": "052a39260d461883",
+				"Path": "/Inn/InnerWallSouth",
+				"Hash": "35914797fa933ef6",
+				"Components": {
+					"Transform": "9d8d2da5e9b15c24",
+					"MeshRenderer": "f3111dc3c6cae010",
+					"BoxCollider": "5c8184944c7a623b"
+				}
+			},
+			{
+				"Id": "05d48c07822a973a",
+				"Path": "/Housekeeper/Body",
+				"Hash": "db202ab1d50eb064",
+				"Components": {
+					"Transform": "b66a5b33a7dce8ec",
+					"MeshRenderer": "68e2f227aeb86fce"
+				}
+			},
+			{
+				"Id": "0e4f8af5a120cf65",
+				"Path": "/Shed",
+				"Hash": "322b9fb19d6a5fd9",
+				"Components": {
+					"Transform": "82125f902860db21"
+				}
+			},
+			{
+				"Id": "102c0a0365667167",
+				"Path": "/Shed/SouthWallWest",
+				"Hash": "2aa47eba974012ae",
+				"Components": {
+					"Transform": "f7e5a6929817733d",
+					"MeshRenderer": "f3111dc3c6cae010",
+					"BoxCollider": "5c8184944c7a623b"
+				}
+			},
+			{
+				"Id": "12adc93ad988cb53",
+				"Path": "/Town",
+				"Hash": "2320709a5e5774a2",
+				"Components": {
+					"Transform": "82125f902860db21",
+					"Script": "05a492741d2f1be6"
+				}
+			},
+			{
+				"Id": "18ace09676e2b2a1",
+				"Path": "/Inn/FrontDoor",
+				"Hash": "938815fa8dbb9637",
+				"Components": {
+					"Transform": "1932f71e873a0abe",
+					"NavPassage": "f10d7bd451ffa52b"
+				}
+			},
+			{
+				"Id": "19627169e2e55d58",
+				"Path": "/Inn",
+				"Hash": "31be9979ac578493",
+				"Components": {
+					"Transform": "82125f902860db21"
+				}
+			},
+			{
+				"Id": "1c553513c7096f05",
+				"Path": "/Workshop/WestWall",
+				"Hash": "c54905aed7a3159c",
+				"Components": {
+					"Transform": "85bfa43dcfd96574",
+					"MeshRenderer": "f3111dc3c6cae010",
+					"BoxCollider": "5c8184944c7a623b"
+				}
+			},
+			{
+				"Id": "2081bb8168251929",
+				"Path": "/Innkeeper/Body",
+				"Hash": "e3c6a79f142adddd",
+				"Components": {
+					"Transform": "b66a5b33a7dce8ec",
+					"MeshRenderer": "68e2f227aeb86fce"
+				}
+			},
+			{
+				"Id": "218956ec15100ef6",
+				"Path": "/Workshop/Door",
+				"Hash": "e2c53bbc3a7fd981",
+				"Components": {
+					"Transform": "60b06600e0c8e486",
+					"NavPassage": "8f2a9a9f2c119d4a"
+				}
+			},
+			{
+				"Id": "2948b0def8ec8579",
+				"Path": "/Stream",
+				"Hash": "fce7d799993c5859",
+				"Components": {
+					"Transform": "82125f902860db21"
+				}
+			},
+			{
+				"Id": "2a93584198cbb604",
+				"Path": "/Handcart",
+				"Hash": "09fa12f617f86aa2",
+				"Components": {
+					"Transform": "be028a05d0b2aafd",
+					"RigidBody": "d98c4ceb815e6a8c",
+					"BoxCollider": "5ecb9a5c884b6fe0",
+					"NavObstacle": "27c7648ef83f4d29"
+				}
+			},
+			{
+				"Id": "2db9e8459a0daff3",
+				"Path": "/Stream/Footbridge",
+				"Hash": "43f877edc8946bbb",
+				"Components": {
+					"Transform": "2ce2d101c813949b",
+					"NavPassage": "afdfc8d8e9f0edfe"
+				}
+			},
+			{
+				"Id": "31665365b7914b82",
+				"Path": "/Ground/East",
+				"Hash": "e27a54e269d6c5b9",
+				"Components": {
+					"Transform": "49b7b1c87a52a03d",
+					"MeshRenderer": "f3111dc3c6cae010",
+					"BoxCollider": "5c8184944c7a623b"
+				}
+			},
+			{
+				"Id": "326c383fa24801ac",
+				"Path": "/Shed/EastWall",
+				"Hash": "e54c05296bb37105",
+				"Components": {
+					"Transform": "0bc8d25c11bd7e9e",
+					"MeshRenderer": "f3111dc3c6cae010",
+					"BoxCollider": "5c8184944c7a623b"
+				}
+			},
+			{
+				"Id": "3efcf87d86ebb957",
+				"Path": "/Inn/InnerWallNorth",
+				"Hash": "5ee80149e851b449",
+				"Components": {
+					"Transform": "7d7db59e8dd0e3fa",
+					"MeshRenderer": "f3111dc3c6cae010",
+					"BoxCollider": "5c8184944c7a623b"
+				}
+			},
+			{
+				"Id": "4aba886831952d39",
+				"Path": "/Inn/EastWallSouth",
+				"Hash": "3e465e1858825c4b",
+				"Components": {
+					"Transform": "cfa884c1f605764b",
+					"MeshRenderer": "f3111dc3c6cae010",
+					"BoxCollider": "5c8184944c7a623b"
+				}
+			},
+			{
+				"Id": "4e80ae58c7b1243a",
+				"Path": "/Ground/North",
+				"Hash": "206e3fb3d4cab199",
+				"Components": {
+					"Transform": "181becdc3add0dbe",
+					"MeshRenderer": "f3111dc3c6cae010",
+					"BoxCollider": "5c8184944c7a623b"
+				}
+			},
+			{
+				"Id": "557ee3998f5c4055",
+				"Path": "/Sun",
+				"Hash": "bcb4db137d0c359e",
+				"Components": {
+					"Transform": "9833a5c0e51a20c1",
+					"DirectionalLight": "8121abd1da7e7bfd"
+				}
+			},
+			{
+				"Id": "580d32c768ddf4a6",
+				"Path": "/Ground",
+				"Hash": "e6e84671b8a12071",
+				"Components": {
+					"Transform": "82125f902860db21"
+				}
+			},
+			{
+				"Id": "63cb5dab4a91e8ce",
+				"Path": "/Workshop",
+				"Hash": "11b1bc05ea44635c",
+				"Components": {
+					"Transform": "82125f902860db21"
+				}
+			},
+			{
+				"Id": "6421c409d8c128c1",
+				"Path": "/Workshop/SouthWallEast",
+				"Hash": "f6f782ec9cf3e2ea",
+				"Components": {
+					"Transform": "8a159fc026e66420",
+					"MeshRenderer": "f3111dc3c6cae010",
+					"BoxCollider": "5c8184944c7a623b"
+				}
+			},
+			{
+				"Id": "691e3d5f6a21e183",
+				"Path": "/Shed/SouthWallEast",
+				"Hash": "5c7b6e94d85ee0ee",
+				"Components": {
+					"Transform": "eeb5b181f35c9d38",
+					"MeshRenderer": "f3111dc3c6cae010",
+					"BoxCollider": "5c8184944c7a623b"
+				}
+			},
+			{
+				"Id": "6f95dc341cded8a4",
+				"Path": "/Ground/South",
+				"Hash": "3a18b0ed0615e2c3",
+				"Components": {
+					"Transform": "1017e0ff01121dff",
+					"MeshRenderer": "f3111dc3c6cae010",
+					"BoxCollider": "5c8184944c7a623b"
+				}
+			},
+			{
+				"Id": "6fcac874259492fd",
+				"Path": "/Shed/Door",
+				"Hash": "05c6fd95a8e145c5",
+				"Components": {
+					"Transform": "7238e4b80c509471",
+					"NavPassage": "433686bece60741d"
+				}
+			},
+			{
+				"Id": "700b55a78120f53c",
+				"Path": "/Inn/SouthWallEast",
+				"Hash": "e294afde1651476a",
+				"Components": {
+					"Transform": "8352903a67f4edf5",
+					"MeshRenderer": "f3111dc3c6cae010",
+					"BoxCollider": "5c8184944c7a623b"
+				}
+			},
+			{
+				"Id": "7b9b2f8683144ce7",
+				"Path": "/Ladder",
+				"Hash": "2eb27628e767ce4f",
+				"Components": {
+					"Transform": "d6b04fae81dacd5e",
+					"NavLink": "c474c27f864998dc",
+					"NavPassage": "cc1ebf38d6fae326"
+				}
+			},
+			{
+				"Id": "8a2cbdeede232a1b",
+				"Path": "/Navigation",
+				"Hash": "d92888ea296fbddb",
+				"Components": {
+					"Transform": "82125f902860db21",
+					"Navigation": "911c7ed72fec25ca"
+				}
+			},
+			{
+				"Id": "8b93f4c0134354f1",
+				"Path": "/Inn/WestWall",
+				"Hash": "713098e037233280",
+				"Components": {
+					"Transform": "f346200349b42146",
+					"MeshRenderer": "f3111dc3c6cae010",
+					"BoxCollider": "5c8184944c7a623b"
+				}
+			},
+			{
+				"Id": "96600b1574b2f356",
+				"Path": "/Shed/NorthWall",
+				"Hash": "9c0f8934a9af0e54",
+				"Components": {
+					"Transform": "a48a79d0772c25b9",
+					"MeshRenderer": "f3111dc3c6cae010",
+					"BoxCollider": "5c8184944c7a623b"
+				}
+			},
+			{
+				"Id": "9664ef381e3902a1",
+				"Path": "/Stationmaster/Body",
+				"Hash": "13019861ced9d57b",
+				"Components": {
+					"Transform": "b66a5b33a7dce8ec",
+					"MeshRenderer": "68e2f227aeb86fce"
+				}
+			},
+			{
+				"Id": "98b1416b7e615c26",
+				"Path": "/Handcart/Body",
+				"Hash": "0f6aaf0fcb73ad4b",
+				"Components": {
+					"Transform": "06e12e8353f53bdd",
+					"MeshRenderer": "f3111dc3c6cae010"
+				}
+			},
+			{
+				"Id": "9b879ce730aca1ba",
+				"Path": "/Workshop/SouthWallWest",
+				"Hash": "1f3596eba133fd9c",
+				"Components": {
+					"Transform": "318f6abdaaafd36f",
+					"MeshRenderer": "f3111dc3c6cae010",
+					"BoxCollider": "5c8184944c7a623b"
+				}
+			},
+			{
+				"Id": "9d5fc219ae904ced",
+				"Path": "/Workshop/NorthWall",
+				"Hash": "51ced41e4b052a17",
+				"Components": {
+					"Transform": "5b7d44d979570c28",
+					"MeshRenderer": "f3111dc3c6cae010",
+					"BoxCollider": "5c8184944c7a623b"
+				}
+			},
+			{
+				"Id": "a6cb009b1241be56",
+				"Path": "/Inn/SouthWallWest",
+				"Hash": "1d1c3b981b103f4b",
+				"Components": {
+					"Transform": "0bfb751c59669448",
+					"MeshRenderer": "f3111dc3c6cae010",
+					"BoxCollider": "5c8184944c7a623b"
+				}
+			},
+			{
+				"Id": "a872d678615650fe",
+				"Path": "/Housekeeper",
+				"Hash": "0226f3e3cca34a76",
+				"Components": {
+					"Transform": "af06022434878eb9",
+					"Script": "fdb4fdae34f12d18",
+					"NavAgent": "451809b2cd535969",
+					"NavAccess": "9715c0cc1efe5712"
+				}
+			},
+			{
+				"Id": "ac95368ba0922b0e",
+				"Path": "/Inn/BackDoor",
+				"Hash": "d51626d6e28c0817",
+				"Components": {
+					"Transform": "49bcc73f047bc9cc",
+					"NavPassage": "b6cf98d42152936f"
+				}
+			},
+			{
+				"Id": "b4ab4c0653ad2e8b",
+				"Path": "/Camera",
+				"Hash": "2c3f1e07175e5f2f",
+				"Components": {
+					"Transform": "9c1304c8709c7d46",
+					"Camera": "84c398ea3485659b"
+				}
+			},
+			{
+				"Id": "b648058e09ab9827",
+				"Path": "/Shed/WestWall",
+				"Hash": "a88039390403e7eb",
+				"Components": {
+					"Transform": "33535e6667c170fc",
+					"MeshRenderer": "f3111dc3c6cae010",
+					"BoxCollider": "5c8184944c7a623b"
+				}
+			},
+			{
+				"Id": "b65886a14605baef",
+				"Path": "/Inn/NorthWall",
+				"Hash": "d65397fc61ff41ab",
+				"Components": {
+					"Transform": "e781356cb2cc39f9",
+					"MeshRenderer": "f3111dc3c6cae010",
+					"BoxCollider": "5c8184944c7a623b"
+				}
+			},
+			{
+				"Id": "c7c395b109629178",
+				"Path": "/Innkeeper",
+				"Hash": "c9de36b9b3ab0ad7",
+				"Components": {
+					"Transform": "855f6789825565b6",
+					"Script": "31312ae65894bf26",
+					"NavAgent": "451809b2cd535969"
+				}
+			},
+			{
+				"Id": "c9166984afea54a4",
+				"Path": "/Ground/Cellar",
+				"Hash": "81212095c85f9f7b",
+				"Components": {
+					"Transform": "02578b4928b46961",
+					"MeshRenderer": "f3111dc3c6cae010",
+					"BoxCollider": "5c8184944c7a623b"
+				}
+			},
+			{
+				"Id": "cf6153b0dcdf09ad",
+				"Path": "/Stream/FenceWest",
+				"Hash": "2a980b1b5f0c96ef",
+				"Components": {
+					"Transform": "9dbfde5fd3ac388b",
+					"MeshRenderer": "f3111dc3c6cae010",
+					"BoxCollider": "5c8184944c7a623b"
+				}
+			},
+			{
+				"Id": "e3246ea51863a6b0",
+				"Path": "/Inn/EastWallNorth",
+				"Hash": "ab9c55425afc786f",
+				"Components": {
+					"Transform": "87ee75af0e570398",
+					"MeshRenderer": "f3111dc3c6cae010",
+					"BoxCollider": "5c8184944c7a623b"
+				}
+			},
+			{
+				"Id": "f89a7550287e0e3d",
+				"Path": "/Ground/West",
+				"Hash": "26ca663aade50cc5",
+				"Components": {
+					"Transform": "21208b2f0d801223",
+					"MeshRenderer": "f3111dc3c6cae010",
+					"BoxCollider": "5c8184944c7a623b"
+				}
+			},
+			{
+				"Id": "fb6d271462ce1984",
+				"Path": "/Workshop/EastWall",
+				"Hash": "e41279fcfc1e23ac",
+				"Components": {
+					"Transform": "420b9ae73e4693fb",
+					"MeshRenderer": "f3111dc3c6cae010",
+					"BoxCollider": "5c8184944c7a623b"
+				}
+			},
+			{
+				"Id": "fec6d54c27385ed2",
+				"Path": "/Stationmaster",
+				"Hash": "cdec808085502351",
+				"Components": {
+					"Transform": "8dc099a20b27331a",
+					"Script": "fba4fad60dae5dfc",
+					"NavAgent": "451809b2cd535969",
+					"NavAccess": "69d10d052161f271"
+				}
+			}
+		],
+		"Assets": [
+			{
+				"Handle": "08a537d1a0813671",
+				"Path": "Assets/Scripts/NavigationPassages/Doors.luau",
+				"Type": "Script",
+				"Hash": "30385c566c225eaf"
+			},
+			{
+				"Handle": "35b5ca9f4a1309bf",
+				"Path": "Assets/Scripts/NavigationPassages/PassageLog.luau",
+				"Type": "Script",
+				"Hash": "de275dd15753f5f1"
+			},
+			{
+				"Handle": "3622e77a2aac1d21",
+				"Path": "Assets/Scripts/NavigationPassages/Walker.luau",
+				"Type": "Script",
+				"Hash": "f9d6e37c3ace569c"
+			},
+			{
+				"Handle": "706166e3c2845f47",
+				"Path": "Assets/Navigation/Scenes/NavigationPassages.navmesh",
+				"Type": "NavMesh",
+				"Hash": "63c2e345d5319f99"
+			},
+			{
+				"Handle": "cf646670f2e95f34",
+				"Path": "Assets/Scripts/NavigationPassages/Errand.luau",
+				"Type": "Script",
+				"Hash": "9282ff482a123553"
+			}
+		]
+	},
+	"Events": [
+		{
+			"Tick": 1,
+			"Type": "Action",
+			"Name": "Fire",
+			"State": "Down"
+		},
+		{
+			"Tick": 2,
+			"Type": "Action",
+			"Name": "Fire",
+			"State": "Up"
+		},
+		{
+			"Tick": 111,
+			"Type": "Action",
+			"Name": "Jump",
+			"State": "Down"
+		},
+		{
+			"Tick": 112,
+			"Type": "Action",
+			"Name": "Jump",
+			"State": "Up"
+		},
+		{
+			"Tick": 201,
+			"Type": "Action",
+			"Name": "Fire",
+			"State": "Down"
+		},
+		{
+			"Tick": 202,
+			"Type": "Action",
+			"Name": "Fire",
+			"State": "Up"
+		},
+		{
+			"Tick": 401,
+			"Type": "Action",
+			"Name": "Jump",
+			"State": "Down"
+		},
+		{
+			"Tick": 402,
+			"Type": "Action",
+			"Name": "Jump",
+			"State": "Up"
+		},
+		{
+			"Tick": 621,
+			"Type": "Action",
+			"Name": "Attack",
+			"State": "Down"
+		},
+		{
+			"Tick": 622,
+			"Type": "Action",
+			"Name": "Attack",
+			"State": "Up"
+		},
+		{
+			"Tick": 801,
+			"Type": "Action",
+			"Name": "Attack",
+			"State": "Down"
+		},
+		{
+			"Tick": 802,
+			"Type": "Action",
+			"Name": "Attack",
+			"State": "Up"
+		}
+	],
+	"Expect": [
+		{
+			"Tick": 890,
+			"Luau": "local errand = Scene.FindByPath(\"/Innkeeper\"):GetScript(\"Errand\")\nlocal stationmaster = Scene.FindByPath(\"/Stationmaster\").Transform.WorldPosition\nlocal function open(path: string): boolean\n\treturn Scene.FindByPath(path).NavPassage.Open\nend\nreturn errand.Arrived and errand.Replans == 2 and stationmaster.z < -7 and open(\"/Inn/FrontDoor\") and open(\"/Inn/BackDoor\") and not open(\"/Workshop/Door\") and not open(\"/Shed/Door\")"
+		}
+	],
+	"Checkpoints": [
+		{
+			"Tick": 60,
+			"StateHash": "c8d6d32b118f5c71"
+		},
+		{
+			"Tick": 120,
+			"StateHash": "c357ff78a5f156f7"
+		},
+		{
+			"Tick": 180,
+			"StateHash": "625aa174de019815"
+		},
+		{
+			"Tick": 240,
+			"StateHash": "d02957b351e82129"
+		},
+		{
+			"Tick": 300,
+			"StateHash": "f41ddea3555d5385"
+		},
+		{
+			"Tick": 360,
+			"StateHash": "0e2e922134652377"
+		},
+		{
+			"Tick": 420,
+			"StateHash": "a3a73fdd3b71ceb1"
+		},
+		{
+			"Tick": 480,
+			"StateHash": "409c65c6967d6ac5"
+		},
+		{
+			"Tick": 540,
+			"StateHash": "eeea5d5ff2a5c4f1"
+		},
+		{
+			"Tick": 600,
+			"StateHash": "09fc252f8d1093bb"
+		},
+		{
+			"Tick": 660,
+			"StateHash": "9744ad6f8343f8a0"
+		},
+		{
+			"Tick": 720,
+			"StateHash": "d5295f4f137739ee"
+		},
+		{
+			"Tick": 780,
+			"StateHash": "c6a61cdc6d201a3c"
+		},
+		{
+			"Tick": 840,
+			"StateHash": "7d1b231e493c719b"
+		},
+		{
+			"Tick": 900,
+			"StateHash": "44efe78958a32a97"
+		}
+	],
+	"FinalTick": 901,
+	"FinalStateHash": "e09197d88ac12f1c"
+}

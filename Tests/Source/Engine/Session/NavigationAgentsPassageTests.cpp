@@ -2,7 +2,9 @@
 #include "Engine/Session/NavigationAgents.h"
 
 #include "Engine/Asset/NavMeshData.h"
+#include "Engine/Core/Profiler.h"
 #include "Engine/Navigation/NavigationWorld.h"
+#include "Engine/Scene/Components/BoxColliderComponent.h"
 #include "Engine/Scene/Components/NavAccessComponent.h"
 #include "Engine/Scene/Components/NavAgentComponent.h"
 #include "Engine/Scene/Components/NavPassageComponent.h"
@@ -22,6 +24,8 @@
 
 #include <glm/glm.hpp>
 
+#include <algorithm>
+#include <cstddef>
 #include <functional>
 #include <string>
 #include <string_view>
@@ -40,6 +44,7 @@ namespace Engine {
 		const AssetHandle HallMesh(0x7300a001);
 		const AssetHandle LoggerScript(0x7300a002);
 		const AssetHandle QuietScript(0x7300a003);
+		const AssetHandle CrossMesh(0x7300a004);
 
 		// The hall, baked into HallMesh and assigned to its Navigation component. Returns the Door's and the Gate's entities.
 		std::pair<Entity, Entity> BuildHall(Test::ScriptTestFixture& fixture)
@@ -56,6 +61,30 @@ namespace Engine {
 				component.NavMesh.SetHandle(HallMesh);
 			});
 			return { door, gate };
+		}
+
+		// The W73.2 review, finding 1: a hall (x -12 to 12) split at z = 0 by a wall along X whose doorway (x -1 to 1) holds the
+		// closed passage Door (half extents 1 by 0.6, so its door plane is z = 0), baked into CrossMesh. Returns the Door.
+		Entity BuildCrossHall(Test::ScriptTestFixture& fixture)
+		{
+			Scene& scene = fixture.GetScene();
+			Entity navigation = Test::AddNavigationHall(scene, -12.0f, 12.0f);
+			for (const float side : { -1.0f, 1.0f })
+			{
+				Entity wall = scene.CreateEntity(side < 0.0f ? "WallWest" : "WallEast");
+				wall.Patch<TransformComponent>([side](TransformComponent& transform)
+				{
+					transform.Translation = glm::vec3(side * 6.5f, 1.5f, 0.0f);
+				});
+				wall.AddComponent<BoxColliderComponent>(BoxColliderComponent{ .HalfExtents = glm::vec3(5.5f, 1.5f, 0.15f) });
+			}
+			const Entity door = Test::AddNavPassage(scene, "Door", glm::vec3(0.0f), glm::vec3(1.0f, 1.25f, 0.6f), NavPassageComponent{ .Open = false, .Key = "Inn" });
+			fixture.GetAssetManager().Publish(CrossMesh, CreateRef<NavMeshData>(Test::BakeNavigationScene(scene, fixture.GetAssetManager())), "Assets/Navigation/Cross.navmesh");
+			navigation.Patch<NavigationComponent>([](NavigationComponent& component)
+			{
+				component.NavMesh.SetHandle(CrossMesh);
+			});
+			return door;
 		}
 
 		// A session of the fixture's scene; `mode` and `testMode` for a coverage scenario (the Test API on, its calls counted).
@@ -323,6 +352,93 @@ return Script.Define("Quiet", Q)
 					CHECK(x < -0.5f);
 				}
 			}
+		}
+
+		// The W73.2 review, finding 1: an Engine agent walking at a closed door, from either side of a wall along Z and of a wall
+		// along X, or standing in the box's apron (0.45 m past the wall's face) as it walks at the door, stays on its own side at
+		// every tick: its move begins at the passage's exit on its side, and a position on the passage's edge is located on the
+		// ground beside it. The walkers from afar stop at the door.
+		TEST_CASE("NavigationAgents: an Engine agent at a closed passage stays on its own side, from each side of the door")
+		{
+			for (const bool alongX : { false, true })
+			{
+				CAPTURE(alongX);
+				Test::ScriptTestFixture fixture;
+				if (alongX)
+				{
+					static_cast<void>(BuildCrossHall(fixture));
+				}
+				else
+				{
+					const Entity door = BuildHall(fixture).first;
+					fixture.GetScene().FindEntityByID(door.GetUUID()).Patch<NavPassageComponent>([](NavPassageComponent& component)
+					{
+						component.Open = false;
+					});
+				}
+				// The coordinate across the door (x for the wall along Z, z for the wall along X), each walk's start along it and its
+				// velocity toward the door.
+				const auto across = [alongX](const glm::vec3& position)
+				{
+					return alongX ? position.z : position.x;
+				};
+				for (const float start : { -3.0f, 3.0f, -0.5f, 0.5f })
+				{
+					CAPTURE(start);
+					const float side = start < 0.0f ? -1.0f : 1.0f;
+					const glm::vec3 position = alongX ? glm::vec3(0.0f, 0.0f, start) : glm::vec3(start, 0.0f, 0.0f);
+					const glm::vec3 velocity = alongX ? glm::vec3(0.0f, 0.0f, -2.0f * side) : glm::vec3(-2.0f * side, 0.0f, 0.0f);
+					Entity walker = AddAgent(fixture.GetScene(), "Walker", position, velocity);
+					Scope<PlaySession> session = Start(fixture);
+					const Entity played = session->GetScene().FindEntityByPath("/Walker");
+					bool stayed = true;
+					for (int tick = 0; tick < 240; ++tick)
+					{
+						session->FixedStep();
+						stayed = stayed && across(TransformSystem::GetWorldPosition(played)) * side > 0.15f;
+					}
+					CHECK(stayed);
+					const float distance = across(TransformSystem::GetWorldPosition(played)) * side;
+					CHECK(distance < 1.0f);
+					CHECK(distance > 0.5f);
+					session.reset();
+					fixture.GetScene().DestroyEntity(walker);
+				}
+			}
+		}
+
+		// Perf.py's navigation/Town45/switchTickMs finds the switching ticks of a profiler capture by the dispatch's zone (the W73.3
+		// record): a tick whose sync found a change holds one ScriptEngine::DispatchNavPassageChanges zone, every other none.
+		TEST_CASE("NavigationAgents: only a tick whose sync found a change holds the dispatch's profiler zone")
+		{
+			Test::ScriptTestFixture fixture;
+			REQUIRE(fixture.AddScript(LoggerScript, "Assets/Scripts/Listener.luau", R"(
+local L = {}
+function L:OnNavPassageChanged(passage, open) end
+return Script.Define("Listener", L)
+)"));
+			const Entity door = BuildHall(fixture).first;
+			ScriptSlot slot{};
+			slot.Script.SetHandle(LoggerScript);
+			fixture.GetScene().CreateEntity("Listener").AddComponent<ScriptComponent>(ScriptComponent{ { slot } });
+			Scope<PlaySession> session = Start(fixture);
+			REQUIRE(Profiler::IsInitialized());
+			for (int tick = 0; tick < 6; ++tick)
+			{
+				CAPTURE(tick);
+				const bool switching = tick == 2 || tick == 4;
+				if (switching)
+					SetOpen(*session, door, tick == 4);
+				const uint64_t since = Profiler::GetTimeNs();
+				session->FixedStep();
+				const std::vector<ProfileZone> zones = Profiler::CollectZones(since);
+				const auto dispatches = std::ranges::count_if(zones, [](const ProfileZone& zone)
+				{
+					return zone.Name == "ScriptEngine::DispatchNavPassageChanges";
+				});
+				CHECK(dispatches == (switching ? 1 : 0));
+			}
+			REQUIRE_MESSAGE(session->GetScriptErrors().GetErrors().empty(), "a behaviour failed");
 		}
 
 		// The session's start and a scene replacement sync the passages once, without an event: the world starts with the

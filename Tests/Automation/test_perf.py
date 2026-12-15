@@ -610,6 +610,116 @@ class PerfTests(unittest.TestCase):
         self.assertIn("not captured", failed.warnings[0])
         self.assertEqual([method for method, _ in failing.calls][-1], "play.stop")
 
+    def test_the_navigation_town_part_builds_45_buildings_with_55_door_passages_and_25_errands(self) -> None:
+        """M73 (Docs/Decisions/0097-m73-doors-that-change-paths.md decision 3I): navigation/Town45/switchTickMs's town
+        and budget. 45 walled buildings in a 300 m core, a front doorway's passage each (Door00 to Door44, keys House1
+        to House45) and a back one for the first ten (Door45 to Door54, Key "Inn"); 25 citizens, each in its own
+        building with its key and an Errand to the building 20 along, and the doors' switcher every 30 fixed steps."""
+        self.assertEqual(perf.BUDGETS[Perf.NAVIGATION_TOWN_METRIC], 1.5)
+        # Phase 14's first budget: right after phase 13's last (M66's volumetric/StormUltra/gpuCostMs).
+        budgets = list(perf.BUDGETS)
+        self.assertEqual(budgets[budgets.index(Perf.VOLUMETRIC_ULTRA_METRIC) + 1], Perf.NAVIGATION_TOWN_METRIC)
+        self.assertEqual(len(Perf.CAPTURE_PARTS), 16)
+        ops = Perf.navigation_town_ops()
+        self.assertEqual(len(Perf.batches(ops)), 1)
+        created = {op["params"]["name"]: op["params"]["components"] for op in ops}
+        self.assertEqual(len(created), len(ops), "every entity has a name of its own")
+        doors = {name: components for name, components in created.items() if "NavPassage" in components}
+        self.assertEqual(sorted(doors), [f"Door{index:02}" for index in range(55)])
+        self.assertEqual([doors[f"Door{index:02}"]["NavPassage"]["Key"] for index in range(45)],
+                         [f"House{index + 1}" for index in range(45)])
+        self.assertEqual({doors[f"Door{index:02}"]["NavPassage"]["Key"] for index in range(45, 55)}, {"Inn"})
+        houses = {name[:7] for name in created if name.startswith("House")}
+        self.assertEqual(len(houses), 45)
+        for name, components in doors.items():
+            x, _, z = components["Transform"]["Translation"]
+            self.assertLessEqual(max(abs(x), abs(z)), 150.0, name)
+        citizens = [components for name, components in created.items() if name.startswith("PerfCitizen")]
+        self.assertEqual(len(citizens), 25)
+        for index, citizen in enumerate(citizens):
+            self.assertEqual(citizen["NavAgent"]["AgentType"], "Citizen")
+            self.assertIn(f"House{index + 1}", citizen["NavAccess"]["Keys"])
+            errand = citizen["Script"]["Scripts"][0]
+            self.assertEqual(errand["Script"], "Assets/Scripts/NavigationPassages/Errand.luau")
+            self.assertNotEqual(errand["Fields"]["Goal"], citizen["Transform"]["Translation"])
+        switcher = created["PerfDoors"]["Script"]["Scripts"][0]
+        self.assertEqual((switcher["Script"], switcher["Fields"]["CycleTicks"]), (Perf.NAVIGATION_TOWN_DOORS, 30))
+        # The switcher's and the re-plan count's Luau take the town's counts: 55 doors, three a switch, 25 citizens.
+        self.assertEqual(Perf.NAVIGATION_TOWN_DOOR_COUNT, len(doors))
+        self.assertIn("local DOORS = 55\nlocal SWITCHED = 3\n", Perf.NAVIGATION_TOWN_DOORS_SOURCE)
+        self.assertNotIn("@", Perf.NAVIGATION_TOWN_DOORS_SOURCE)
+        self.assertIn("for index = 0, 24 do", Perf.NAVIGATION_TOWN_REPLANS_CODE)
+        navigation = created["Navigation"]["Navigation"]
+        self.assertEqual([agent["Name"] for agent in navigation["AgentTypes"]], ["Citizen"])
+
+    def test_the_navigation_town_part_times_the_switching_ticks_fixed_steps_and_stops_its_session(self) -> None:
+        # M73 decision 3I and the W73.3 record: the town plays in real time under a profiler.capture; the metric is the
+        # durations of the fixed steps (PlaySession::FixedStep) that hold the passage events' zone, the others printed;
+        # a capture with fewer than NAVIGATION_TOWN_SWITCHES of them, a run without a re-plan, a bake that left a
+        # passage empty or an engine error leaves it uncaptured with one warning, and the session is stopped either way.
+        def step(start: float, duration: float, switching: bool) -> list[dict[str, Any]]:
+            events = [{"ph": "X", "name": Perf.SUB_SCENES_STEP_ZONE, "ts": start, "dur": duration, "tid": 1}]
+            if switching:
+                events.append({"ph": "X", "name": Perf.NAVIGATION_TOWN_MARKER_ZONE, "ts": start + 10.0, "dur": 100.0,
+                               "tid": 1})
+            return events
+
+        events = []
+        for index in range(30):
+            switching = index % 3 == 0
+            events += step(10000.0 * index, 1200.0 if switching else 400.0, switching)
+        self.assertEqual(Perf.marked_step_durations_ms(events, Perf.NAVIGATION_TOWN_MARKER_ZONE),
+                         ([1.2] * 10, [0.4] * 20))
+
+        class FakeEditor:
+            def __init__(self, directory: Path, failing: str = "", switches: int = 10, replans: int = 4,
+                         empty: bool = False) -> None:
+                self.calls: list[tuple[str, dict[str, Any]]] = []
+                self.failing = failing
+                self.replans = replans
+                self.empty = empty
+                self.trace = directory / "trace.json"
+                trace_events = []
+                for index in range(30):
+                    trace_events += step(10000.0 * index, 1200.0 if index < switches else 400.0, index < switches)
+                self.trace.write_text(json.dumps({"traceEvents": trace_events}), encoding="utf-8")
+
+            def call(self, method: str, params: dict[str, Any], timeout: float) -> dict[str, Any]:
+                self.calls.append((method, params))
+                if method == self.failing:
+                    raise engine_client.EngineError(method, -32000, "the editor is busy", {})
+                if method == "navigation.bake":
+                    return {"emptyPassages": [{"name": "Door07"}] if self.empty else []}
+                if method == "profiler.capture":
+                    return {"path": str(self.trace)}
+                if method == "script.eval":
+                    return {"value": self.replans}
+                return {}
+
+        with tempfile.TemporaryDirectory(prefix="Perf-") as directory:
+            capture = Perf.Capture(Console(json_mode=True), engine_client, "none")
+            editor = FakeEditor(Path(directory))
+            capture.navigation_town(editor)
+            self.assertEqual(capture.warnings, [])
+            self.assertEqual([metric.name for metric in capture.metrics], [Perf.NAVIGATION_TOWN_METRIC])
+            self.assertEqual((capture.metrics[0].samples, capture.metrics[0].median), (10, 1.2))
+            methods = [method for method, _ in editor.calls]
+            self.assertEqual(methods, ["script.write", "scene.new", "edit.batch", "scene.save", "navigation.bake",
+                                       "scene.save", "play.start", "profiler.capture", "script.eval", "play.stop"])
+            self.assertEqual(editor.calls[6][1], {"lockstep": False})
+            self.assertEqual(editor.calls[7][1], {"frames": Perf.NAVIGATION_TOWN_PROFILE_FRAMES})
+            for failing, kwargs in (("profiler.capture", {}), ("", {"switches": Perf.NAVIGATION_TOWN_SWITCHES - 1}),
+                                    ("", {"replans": 0}), ("", {"empty": True})):
+                failed = Perf.Capture(Console(json_mode=True), engine_client, "none")
+                broken = FakeEditor(Path(directory), failing, **kwargs)
+                failed.navigation_town(broken)
+                self.assertEqual(failed.metrics, [], (failing, kwargs))
+                self.assertEqual(len(failed.warnings), 1, (failing, kwargs))
+                self.assertIn(Perf.NAVIGATION_TOWN_METRIC, failed.warnings[0])
+                self.assertIn("not captured", failed.warnings[0])
+                calls = [method for method, _ in broken.calls]
+                self.assertEqual("play.start" in calls, calls[-1] == "play.stop", (failing, kwargs))
+
     def test_the_water_look_sums_the_surfaces_rows_and_the_underwater_row_of_a_generated_sea(self) -> None:
         """M47 (Docs/Decisions/0065-m47-water.md decision 3): water/Ocean/gpuMs sums the WaterRefraction and Water rows,
         water/Underwater/gpuMs is the Underwater row; budgets 1.0 and 0.3 ms."""

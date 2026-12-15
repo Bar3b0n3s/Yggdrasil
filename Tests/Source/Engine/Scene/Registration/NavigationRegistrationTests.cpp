@@ -78,6 +78,10 @@ namespace Engine {
 			CHECK(ValidatePassage(*registry, *passage, &door).empty());
 			door.Key.push_back('k');
 			CHECK(ValidatePassage(*registry, *passage, &door) == std::vector<std::string>{ "/Key" });
+			Random random(1);
+			passage->Generate(&door, random);
+			CHECK(door.Key.empty());
+			CHECK(ValidatePassage(*registry, *passage, &door).empty());
 
 			const ComponentInfo* access = registry->FindComponent("NavAccess");
 			REQUIRE(access != nullptr);
@@ -90,11 +94,22 @@ namespace Engine {
 			keys.Keys.push_back("");
 			keys.Avoid.push_back(std::string(MaxNavPassageKeyLength + 1, 'a'));
 			CHECK(ValidatePassage(*registry, *access, &keys) == std::vector<std::string>{ "/Keys", "/Avoid" });
+			// Generate drops the empty and the long keys, keeping the others in order.
+			access->Generate(&keys, random);
+			CHECK(keys.Keys == std::vector<std::string>{ "Workshop" });
+			CHECK(keys.Avoid == std::vector<std::string>{ "Cellar" });
+			CHECK(ValidatePassage(*registry, *access, &keys).empty());
 			NavAccessComponent many;
 			many.Keys.assign(MaxNavAccessEntries + 1, "Inn");
 			many.Avoid.assign(MaxNavAccessEntries, "Inn");
 			many.AvoidPassages.assign(MaxNavAccessEntries + 1, UUID(0x2));
 			CHECK(ValidatePassage(*registry, *access, &many) == std::vector<std::string>{ "/Keys", "/AvoidPassages" });
+			// Generate cuts each list to its 32 entries.
+			access->Generate(&many, random);
+			CHECK(many.Keys.size() == MaxNavAccessEntries);
+			CHECK(many.Avoid.size() == MaxNavAccessEntries);
+			CHECK(many.AvoidPassages.size() == MaxNavAccessEntries);
+			CHECK(ValidatePassage(*registry, *access, &many).empty());
 		}
 	}
 
