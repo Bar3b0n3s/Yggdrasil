@@ -50,10 +50,10 @@ namespace Engine {
 
 	// M72 (Docs/Decisions/0096-m72-sound-through-walls-and-group-pitch.md decision 3C): a one-shot's options
 	// (AudioSystem::PlayOneShot; Audio.PlayOneShot's OneShotOptions). Pitch: a multiplier of the clip's speed (finite, at
-	// least MinAudioPitch; played at most MaxAudioPitch, times its group's pitch, as an AudioSource's Pitch; nullopt is 1).
-	// Filter: the voice's own filter (cutoffs 0 or MinAudioFilterHz to MaxAudioFilterHz). Send: its reverb send, a multiplier
-	// of its group's (0 to MaxAudioReverbSend). The defaults play a one-shot as before M72: at pitch 1, unfiltered, at its
-	// group's send.
+	// least MinAudioPitch; nullopt is 1); the voice plays at its pitch times its group's, the product clamped to MinAudioPitch
+	// to MaxAudioPitch, as an AudioSource's Pitch. Filter: the voice's own filter (cutoffs 0 or MinAudioFilterHz to
+	// MaxAudioFilterHz). Send: its reverb send, a multiplier of its group's (0 to MaxAudioReverbSend). The defaults play a
+	// one-shot as before M72: at pitch 1, unfiltered, at its group's send.
 	struct AudioOneShotOptions
 	{
 		std::optional<float> Pitch{};

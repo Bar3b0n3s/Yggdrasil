@@ -452,10 +452,10 @@ namespace Engine {
 				"The session's music as scripts last asked for it with Audio.PlayMusic: its clip, intro, Volume, Loop and Pitch."));
 			// M72 (Docs/Decisions/0096-m72-sound-through-walls-and-group-pitch.md decision 3I): a one-shot's options.
 			ENGINE_TRY(api.RegisterAlias("OneShotOptions", "{Pitch: number?, LowPass: number?, HighPass: number?, Send: number?}",
-				std::format("Audio.PlayOneShot's options: Pitch, a multiplier of the clip's speed (at least {}; default 1; played at most {} "
-							"times its group's pitch, as an AudioSource's Pitch); LowPass and HighPass, the one-shot's own filter cutoffs in Hz "
-							"({} to {}; nil or 0 is off); Send, its reverb send, a multiplier of its group's (0 to {}; default 1). No other key "
-							"is accepted.",
+				std::format("Audio.PlayOneShot's options: Pitch, a multiplier of the clip's speed (at least {}; default 1; played at its pitch "
+							"times its group's, at most {}, as an AudioSource's Pitch); LowPass and HighPass, the one-shot's own filter cutoffs "
+							"in Hz ({} to {}; nil or 0 is off); Send, its reverb send, a multiplier of its group's (0 to {}; default 1). No other "
+							"key is accepted.",
 					MinAudioPitch, MaxAudioPitch, MinAudioFilterHz, MaxAudioFilterHz, MaxAudioReverbSend)));
 			// M56 (Docs/Decisions/0076-m56-audio-effects-and-ambience.md decision 3H): the group filters.
 			ENGINE_TRY(api.RegisterAlias("AudioFilterOptions", "{LowPass: number?, HighPass: number?, Seconds: number?}",

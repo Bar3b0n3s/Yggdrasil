@@ -156,26 +156,27 @@
 // born with an effect node (Audio/Private/AudioEffectNodes.h) attached before its sound starts, so a voice is never re-wired
 // while it plays: the node filters the voice (AudioVoiceSettings::Filter), scales it by its gain (M72's
 // AudioVoiceSettings::Gain, the occlusion's level drop, before the split so the reverb send is occluded with the dry
-// signal) and splits it, output 0 to its group, output 1 to its group's send bus at the voice's ReverbSend. Each group is its ma_sound_group (the volume) -> its filter -> Master, and
-// its send bus (an ma_sound_group at the group's volume times its send) -> a second filter of the same settings -> the
-// reverb; the engine's one reverb (verblib's Freeverb) mixes into Master, whose volume covers it. A filter is a low-pass and
-// a high-pass RBJ section at Q = 1/sqrt(2), its coefficients from Core/DetMath; a section that is off copies exactly and the
-// reverb writes exact silence at wet 0, so voices without effects mix bit-identically to an engine without effects (the
-// master mixes Ui, Sfx and Music in the order it always did, then Ambience and the reverb; a sum with their silence keeps
-// every sample but the sign of a zero). A cutoff moves geometrically per 32-frame block over its ramp; a section turned on
-// or off ramps from or to its edge (MinAudioFilterHz, MaxAudioFilterHz), and the reverb's settings ramp linearly per block.
-// Ramps count the node's processed frames: exact while the engine pulls its own frames, within a device period while the
-// device reads.
+// signal) and splits it, output 0 to its group, output 1 to its group's send bus at the voice's ReverbSend. Each group
+// is its ma_sound_group (the volume) -> its filter -> Master, and its send bus (an ma_sound_group at the group's volume
+// times its send) -> a second filter of the same settings -> the reverb; the engine's one reverb (verblib's Freeverb)
+// mixes into Master, whose volume covers it. A filter is a low-pass and a high-pass RBJ section at Q = 1/sqrt(2), its
+// coefficients from Core/DetMath; a section that is off copies exactly and the reverb writes exact silence at wet 0, so
+// voices without effects mix bit-identically to an engine without effects (the master mixes Ui, Sfx and Music in the
+// order it always did, then Ambience and the reverb; a sum with their silence keeps every sample but the sign of a
+// zero). A cutoff moves geometrically per 32-frame block over its ramp; a section turned on or off ramps from or to its
+// edge (MinAudioFilterHz, MaxAudioFilterHz), and the reverb's settings ramp linearly per block. Ramps count the node's
+// processed frames: exact while the engine pulls its own frames, within a device period while the device reads.
 //   - The hand-off (M40's rule for every node): the main thread keeps each node's wanted setting, and every pull and every
 //     Update hands at most one setting per node to the mixing thread, the last one winning, through a triple buffer the node
 //     reads whole at the start of its process call, so a device thread never mixes with a half-written coefficient set.
 //     Volumes and send levels are single atomics, set at once.
-//   - A voice's filter change ramps over AudioEffectRampFrames; a group's filter and the reverb over the frames their setter
-//     names. M72: a voice's gain change ramps linearly per frame over AudioEffectRampFrames, carried in the voice node's
-//     command with its filter; a gain of 1 with no ramp in progress copies exactly, so a voice never occluded mixes bit for
-//     bit as before M72, and a ramp ends exactly at its target. A gain is not a fade: the fader stays the music's and the
-//     one-shots' level (see "Fades"). A voice starts at its description's gain, unramped. SetMix takes its filters at once and clears every group filter's and the reverb's state, so a capture after it
-//     is bit-identical across runs.
+//   - A voice's filter change ramps over AudioEffectRampFrames; a group's filter and the reverb over the frames their
+//     setter names. M72: a voice's gain change ramps linearly per frame over AudioEffectRampFrames, carried in the
+//     voice node's command with its filter; a gain of 1 with no ramp in progress copies exactly, so a voice never
+//     occluded mixes bit for bit as before M72, and a ramp ends exactly at its target. A gain is not a fade: the fader
+//     stays the music's and the one-shots' level (see "Fades"). A voice starts at its description's gain, unramped.
+//     SetMix takes its filters at once and clears every group filter's and the reverb's state, so a capture after it is
+//     bit-identical across runs.
 //   - A node whose output holds a non-finite sample clears its state and writes silence for that call (EffectResets).
 //   - Start frames: a voice starts at AudioVoiceDescription::StartFrame of its clip's own frames, seeked before it starts, so
 //     no frame plays from 0: it mixes as a voice started at frame 0 mixes, shifted by its start frame (every voice's first

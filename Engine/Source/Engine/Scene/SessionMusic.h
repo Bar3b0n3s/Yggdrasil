@@ -92,14 +92,15 @@ namespace Engine {
 	// restarting it: its level fades from where it is to Volume (which also ducks) and Loop is applied. Play with another clip
 	// crossfades: the current voice fades from its level to 0 over FadeSeconds and is released at the fade's end (at once for
 	// 0), while the new clip's voice fades in; a voice of the new clip that is still fading out is reclaimed and fades back up
-	// to Volume instead of a new one starting. M72: a voice that starts plays at the request's Pitch, a kept or reclaimed
-	// voice takes it at once (ramps are the Music group's pitch, Audio.SetGroupPitch), and a voice fading out keeps its own. Play of the current request's clip whose voice ended (a clip played once) or
-	// could not start starts it again. A voice that starts with an Intro plays the intro once, then the clip from the first
-	// frame after the intro's last (an engine chained voice, AudioEngine.h "Chained voices"), Loop looping the clip; the
-	// intro matters only when a voice starts, and a missing intro or clip (a placeholder) plays the clip, or its placeholder,
-	// alone. Stop fades the current voice out the same way and ends the request. The voices the engine fails to start (a
-	// pool of higher-priority voices, a clip that cannot be registered) are logged, never returned, so no script's flow
-	// depends on which voices the device has finished; the request stands all the same.
+	// to Volume instead of a new one starting. M72: a voice that starts plays at the request's Pitch, a kept or
+	// reclaimed voice takes it at once (ramps are the Music group's pitch, Audio.SetGroupPitch), and a voice fading out
+	// keeps its own. Play of the current request's clip whose voice ended (a clip played once) or could not start
+	// starts it again. A voice that starts with an Intro plays the intro once, then the clip from the first frame after
+	// the intro's last (an engine chained voice, AudioEngine.h "Chained voices"), Loop looping the clip; the intro
+	// matters only when a voice starts, and a missing intro or clip (a placeholder) plays the clip, or its placeholder,
+	// alone. Stop fades the current voice out the same way and ends the request. The voices the engine fails to start
+	// (a pool of higher-priority voices, a clip that cannot be registered) are logged, never returned, so no script's
+	// flow depends on which voices the device has finished; the request stands all the same.
 	//
 	// Holds. SetPaused pauses every voice of the music (and makes new ones start paused) or resumes them; a paused voice's
 	// fade, and so its release, holds. The play session pauses it from its activation to its first AudioUpdate phase and

@@ -699,6 +699,9 @@ return Test.GetReverb() == nil and Test.GetAudioSource(Scene.FindByName("Source"
 			AudioBindingFixture fixture;
 			REQUIRE(fixture.Start());
 			CheckAudioBinding(fixture.Script, R"(
+local source = Scene.FindByName("Source")
+source.AudioSource.Group = "Ambience"
+source.AudioSource:Play()
 Audio.SetGroupPitch("Ambience", 0.25, 3)
 Audio.SetGroupPitch("Sfx", 2)
 -- The request, never the ramp's progress.
@@ -707,10 +710,18 @@ return true
 )");
 			CHECK(fixture.Audio->GetGroupPitch(AudioGroup::Ambience) == 0.25f);
 			CHECK(fixture.Audio->GetGroupPitch(AudioGroup::Sfx) == 2.0f);
-			// The ramp is the engine's: three seconds of frames (a third of it after one second).
+			// The ramp is the engine's: three seconds of frames, so a third of it after one second. The looping Ambience source's
+			// voice plays at the ramp's pitch at the last chunk's first frame (47,520 of 144,000 frames).
 			std::vector<float> samples(static_cast<size_t>(48000) * AudioChannelCount);
 			REQUIRE(fixture.Audio->ReadFrames(samples));
 			CHECK(fixture.Audio->GetMix().Pitches[std::to_underlying(AudioGroup::Ambience)] == 0.25f);
+			const std::vector<AudioVoiceInfo> voices = fixture.Audio->GetVoices();
+			const auto ambience = std::ranges::find_if(voices, [](const AudioVoiceInfo& voice)
+			{
+				return voice.Settings.Group == AudioGroup::Ambience;
+			});
+			REQUIRE(ambience != voices.end());
+			CHECK(ambience->EffectivePitch == doctest::Approx(1.0 - 0.75 * (47520.0 / 144000.0)).epsilon(1.0e-6));
 			for (const std::string_view call : {
 					 "Audio.SetGroupPitch('Wind', 1)",
 					 "Audio.SetGroupPitch('Sfx', 0)",

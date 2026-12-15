@@ -860,6 +860,24 @@ namespace Engine {
 			CHECK(engine->GetVoiceInfo(plain)->EffectivePitch == 0.25f);
 			CHECK(engine->GetVoiceInfo(fast)->EffectivePitch == 0.375f);
 			CHECK(engine->GetVoiceInfo(plain)->Settings.Pitch == 1.0f);
+
+			// A change during a ramp starts from the pitch reached and counts its own frames from the call: back up to 1 over
+			// 48,000 frames, then, 24,000 frames in (at 0.625), to 0.5 over 9,600.
+			REQUIRE(engine->SetGroupPitch(AudioGroup::Sfx, 1.0f, 48000).has_value());
+			for (int tick = 0; tick < 30; ++tick)
+				PullFresh(*engine, 800);
+			REQUIRE(engine->SetGroupPitch(AudioGroup::Sfx, 0.5f, 9600).has_value());
+			PullFresh(*engine, 480);
+			// The first chunk after the call plays at the pitch reached, never a jump to the earlier target or back to its start.
+			const float reached = static_cast<float>(0.25 + 0.75 * (24000.0 / 48000.0));
+			CHECK(engine->GetVoiceInfo(plain)->EffectivePitch == reached);
+			CHECK(engine->GetVoiceInfo(fast)->EffectivePitch == doctest::Approx(1.5 * reached).epsilon(1.0e-6));
+			// Mid-way through the new ramp (4,800 of its 9,600 frames at the last chunk's first frame), then exactly at its target.
+			PullFresh(*engine, 4800);
+			CHECK(engine->GetVoiceInfo(plain)->EffectivePitch == doctest::Approx(reached + (0.5 - reached) * (4800.0 / 9600.0)).epsilon(1.0e-6));
+			PullFresh(*engine, 4800);
+			CHECK(engine->GetVoiceInfo(plain)->EffectivePitch == 0.5f);
+			CHECK(engine->GetVoiceInfo(fast)->EffectivePitch == 0.75f);
 		}
 
 		TEST_CASE("AudioEngine: a voice plays at its pitch times its group's, between MinAudioPitch and MaxAudioPitch")
@@ -1017,7 +1035,7 @@ namespace Engine {
 			{
 				return 1.0 - 0.5 * static_cast<double>(std::min<uint64_t>(frames, 48000)) / 48000.0;
 			};
-			std::vector<float> seen;
+			float previous = 2.0f;
 			double now = 0.0;
 			const bool ended = Test::WaitUntil([&]()
 			{
@@ -1029,14 +1047,14 @@ namespace Engine {
 				// Stepped by the frames read since the ramp began, as of this Update (once per voice per Update).
 				CHECK(pitch >= static_cast<float>(2.0 * groupPitch(after - markLow)) * 0.99999f);
 				CHECK(pitch <= static_cast<float>(2.0 * groupPitch(before - std::min(before, markHigh))) * 1.00001f);
-				if (seen.empty() || seen.back() != pitch)
-					seen.push_back(pitch);
+				// Never back up: each Update's pitch is at most the one before, whatever the scheduling.
+				CHECK(pitch <= previous);
+				previous = pitch;
 				return pitch == 1.0f;
 			});
 			REQUIRE(ended);
-			// It stepped through values between its ends, at the Updates, and ended exactly at the target.
-			CHECK(seen.size() >= 3);
-			CHECK(seen.back() == 1.0f);
+			// It ended exactly at the target.
+			CHECK(previous == 1.0f);
 			CHECK(engine->GetGroupPitch(AudioGroup::Sfx) == 0.5f);
 		}
 
@@ -1094,6 +1112,71 @@ namespace Engine {
 			const std::vector<float> quieter = Subtract(capture(0.25f, std::nullopt, 1.0f), capture(0.25f, std::nullopt));
 			REQUIRE(MeasureLeftRms(share, 0) > 0.001f);
 			CHECK(MeasureLeftRms(quieter, 0) / MeasureLeftRms(share, 0) == doctest::Approx(0.25f).epsilon(0.001));
+
+			// A change during a ramp starts from the gain reached: 1 to 0.3 at frame 4,800, then to 0.6 at frame 6,000, 1,200
+			// frames into the first ramp.
+			const std::vector<float> retargeted = [&]()
+			{
+				VirtualFileSystem vfs;
+				const EffectsTestEngine engine = CreateEffectsEngine(vfs);
+				const AudioClipHandle clip = RegisterWavClip(*engine, "00000000000000d9", MakeEffectsTone(1000.0, 1.0));
+				const AudioVoiceHandle voice = PlayEffectsVoice(*engine, { .Clip = clip });
+				std::vector<float> samples;
+				PullInto(*engine, 4800, samples);
+				REQUIRE(engine->SetVoiceSettings(voice, { .Gain = 0.3f }).has_value());
+				PullInto(*engine, 1200, samples);
+				REQUIRE(engine->SetVoiceSettings(voice, { .Gain = 0.6f }).has_value());
+				PullInto(*engine, 8400, samples);
+				return samples;
+			}();
+			REQUIRE(retargeted.size() <= unity.size());
+			const double reached = static_cast<double>(ramp(1.0, low, 1200));
+			for (size_t index = static_cast<size_t>(6000) * AudioChannelCount; index < retargeted.size(); ++index)
+			{
+				const uint64_t frame = index / AudioChannelCount;
+				const float gain = frame < 6000 + AudioEffectRampFrames ? ramp(reached, static_cast<double>(0.6f), frame - 6000 + 1) : 0.6f;
+				if (retargeted[index] != unity[index] * gain)
+				{
+					FAIL_CHECK("retargeted frame " << frame << ": " << retargeted[index] << " != " << unity[index] * gain);
+					break;
+				}
+			}
+
+			// A gain-only command leaves a filter's ramp alone: a low-pass to 800 Hz from frame 4,800 and a gain to 0.5 at frame
+			// 5,280, mid-way through the filter's ramp, sound as the filter alone times the gain's ramp, bit for bit.
+			const auto filtered = [](bool gainChange)
+			{
+				VirtualFileSystem vfs;
+				const EffectsTestEngine engine = CreateEffectsEngine(vfs);
+				const AudioClipHandle clip = RegisterWavClip(*engine, "00000000000000d9", MakeEffectsTone(1000.0, 1.0));
+				const AudioVoiceHandle voice = PlayEffectsVoice(*engine, { .Clip = clip });
+				std::vector<float> samples;
+				PullInto(*engine, 4800, samples);
+				REQUIRE(engine->SetVoiceSettings(voice, { .Filter = { .LowPass = 800.0f } }).has_value());
+				PullInto(*engine, 480, samples);
+				if (gainChange)
+					REQUIRE(engine->SetVoiceSettings(voice, { .Filter = { .LowPass = 800.0f }, .Gain = 0.5f }).has_value());
+				PullInto(*engine, 9600, samples);
+				return samples;
+			};
+			const std::vector<float> filterOnly = filtered(false);
+			const std::vector<float> filterAndGain = filtered(true);
+			REQUIRE(filterOnly.size() == filterAndGain.size());
+			for (size_t index = 0; index < filterOnly.size(); ++index)
+			{
+				const uint64_t frame = index / AudioChannelCount;
+				float expected = filterOnly[index];
+				if (frame >= 5280 && frame < 5280 + AudioEffectRampFrames)
+					expected = filterOnly[index] * ramp(1.0, static_cast<double>(0.5f), frame - 5280 + 1);
+				else if (frame >= 5280 + AudioEffectRampFrames)
+					expected = filterOnly[index] * 0.5f;
+				if (filterAndGain[index] != expected)
+				{
+					FAIL_CHECK("filtered frame " << frame << ": " << filterAndGain[index] << " != " << expected);
+					break;
+				}
+			}
+
 			// Out of range: InvalidArgument.
 			VirtualFileSystem vfs;
 			const EffectsTestEngine engine = CreateEffectsEngine(vfs);

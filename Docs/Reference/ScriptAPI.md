@@ -11546,7 +11546,7 @@ A walk along the navigation surface: Clear when nothing blocks it, Point where i
 
 `{Pitch: number?, LowPass: number?, HighPass: number?, Send: number?}`
 
-Audio.PlayOneShot's options: Pitch, a multiplier of the clip's speed (at least 0.01; default 1; played at most 16 times its group's pitch, as an AudioSource's Pitch); LowPass and HighPass, the one-shot's own filter cutoffs in Hz (10 to 20000; nil or 0 is off); Send, its reverb send, a multiplier of its group's (0 to 4; default 1). No other key is accepted.
+Audio.PlayOneShot's options: Pitch, a multiplier of the clip's speed (at least 0.01; default 1; played at its pitch times its group's, at most 16, as an AudioSource's Pitch); LowPass and HighPass, the one-shot's own filter cutoffs in Hz (10 to 20000; nil or 0 is off); Send, its reverb send, a multiplier of its group's (0 to 4; default 1). No other key is accepted.
 
 ## PerformanceStats
 
