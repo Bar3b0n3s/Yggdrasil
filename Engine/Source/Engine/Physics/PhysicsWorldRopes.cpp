@@ -36,6 +36,7 @@
 #include <cstddef>
 #include <limits>
 #include <numbers>
+#include <numeric>
 #include <optional>
 #include <span>
 #include <tuple>
@@ -269,6 +270,10 @@ namespace Engine {
 		// The shortest mean of a run's contacts' normals (unit) that takes the load path's pull (PullRopeRuns, the lead's rule at
 		// W70.4): a wrap under about 130 degrees.
 		constexpr float RopeRunPullCone = 0.75f;
+
+		// Two bodies' contacts at one cable point hold it from opposite sides (it is squashed between them) when their normals lie
+		// more than 120 degrees apart (GatherRopeContacts, the W70.4 pinch fixes).
+		constexpr float RopePinchNormalDot = -0.5f;
 
 		// The depth below which an end's attachment lies on its body's surface, not inside it (the fold rule's attachedInside, the
 		// lead's rule for the W70.4 physics review's finding 8): 0.1 mm, Jolt's collision tolerance.
@@ -1545,6 +1550,52 @@ namespace Engine {
 			record.ContactColliders.insert(record.ContactColliders.end(), keptColliders.begin(), keptColliders.end());
 			if (kept.empty() && target != UINT32_MAX && target + 1 == record.ContactBodies.size())
 				record.ContactBodies.pop_back();
+		}
+
+		// A cable squashed between two bodies (the W70.4 pinch fixes, the lead's rule): where two bodies' contacts hold the same
+		// point from opposite sides (their normals more than 120 degrees apart), each touching it (its point less than 0.1 mm off
+		// the surface, or in it), neither pushes: each allows the depth its point lies at now (RopeBodyContact::Squash), so the
+		// point stays where it lies and gives neither body an impulse. Pushed out by each in turn, the points under a box resting
+		// across a cable on a floor were pressed 2 cm into the floor and kinked every tick, the kinks made runs on the floor, and
+		// the rope never slept. A body resting on a pinched cable so settles through it onto what lies beneath, its underside
+		// overlapping the cable by up to its diameter (decision 3D).
+		const auto heldPoint = [](const Detail::RopeBodyContact& contact)
+		{
+			return contact.Link + (contact.Along > 0.5f ? 1u : 0u);
+		};
+		const auto depthNow = [&points, radius, deltaTime](const Detail::RopeBodyContact& contact)
+		{
+			const glm::vec3 at = points[contact.Link] * (1.0f - contact.Along) + points[contact.Link + 1] * contact.Along;
+			return glm::dot(at - (contact.Point + contact.SurfaceVelocity * deltaTime), contact.Normal) - radius;
+		};
+		std::vector<uint32_t> byPoint(record.Contacts.size());
+		std::iota(byPoint.begin(), byPoint.end(), 0u);
+		std::stable_sort(byPoint.begin(), byPoint.end(), [&record, &heldPoint](uint32_t a, uint32_t b)
+		{
+			return heldPoint(record.Contacts[a]) < heldPoint(record.Contacts[b]);
+		});
+		for (size_t first = 0; first < byPoint.size();)
+		{
+			size_t last = first + 1;
+			while (last < byPoint.size() && heldPoint(record.Contacts[byPoint[last]]) == heldPoint(record.Contacts[byPoint[first]]))
+				++last;
+			for (size_t one = first; one < last; ++one)
+			{
+				for (size_t other = one + 1; other < last; ++other)
+				{
+					Detail::RopeBodyContact& a = record.Contacts[byPoint[one]];
+					Detail::RopeBodyContact& b = record.Contacts[byPoint[other]];
+					if (a.Target == b.Target || glm::dot(a.Normal, b.Normal) >= RopePinchNormalDot)
+						continue;
+					const float depthA = depthNow(a);
+					const float depthB = depthNow(b);
+					if (depthA >= RopeAttachedInsideDepth || depthB >= RopeAttachedInsideDepth)
+						continue;
+					a.Squash = std::max(a.Squash, -depthA);
+					b.Squash = std::max(b.Squash, -depthB);
+				}
+			}
+			first = last;
 		}
 	}
 

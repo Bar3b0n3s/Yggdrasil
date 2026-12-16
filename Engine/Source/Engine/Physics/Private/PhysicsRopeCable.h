@@ -120,6 +120,9 @@ namespace Engine::Detail {
 		// review's finding 2).
 		bool TouchesA = false;
 		bool TouchesB = false;
+		// The depth (m, >= 0) the contact allows its point (GatherRopeContacts): a cable squashed between two bodies, held from
+		// opposite sides, keeps the depth it lies at in each, so neither pushes it (the W70.4 pinch fixes); 0 otherwise.
+		float Squash = 0.0f;
 		// Results: the impulse (N s, world space) the cable gave the surface over the step, whether the cable pressed on it in any
 		// substep, the held point's distance from the plane (moved with the surface) less the radius after the step, and the
 		// cable's mass (kg) whose weight it held: the free points it pressed (a link's nearer one), each point counted once, for

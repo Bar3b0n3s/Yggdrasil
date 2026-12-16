@@ -4488,6 +4488,50 @@ namespace Engine {
 			CHECK(highest < 0.02f);
 			CHECK(tickGain < 0.5);
 		}
+
+		TEST_CASE("PhysicsWorldRopes: a cable pinched under a resting box never pushes it")
+		{
+			// The W70.4 pinch fixes' squash (ADR 0094). A 2.02 m cable (radius 1 cm, spacing 0.1 m) lies asleep on a static floor
+			// between a small static sphere and a world point 2 m apart; then a 10 kg box (0.3 m) is created resting on the floor
+			// across its middle, its underside 2 cm through the cable. The box's and the floor's contacts hold the points under it
+			// from opposite sides, so neither pushes: the cable stays where it lies, squashed, and over 600 ticks the box moves under
+			// a millimetre and the rope sleeps again within 300 ticks. Pushed out by each in turn, the pinched points were pressed
+			// 2 cm into the floor and kinked every tick, the kinks made runs on the floor whose path read longer than the cable, and
+			// the rope never slept.
+			Scope<PhysicsWorld> world = CreateWorld();
+			CreateBody(*world, glm::vec3(0.0f, -0.5f, 0.0f), PhysicsMotionType::Static, 1.0f, BoxShapeGeometry{ .HalfExtents = glm::vec3(50.0f, 0.5f, 50.0f) });
+			const BodyHandle start = CreateBody(*world, glm::vec3(-1.0f, 0.01f, 0.0f), PhysicsMotionType::Static, 1.0f, SphereShapeGeometry{ .Radius = 0.005f });
+			PhysicsRopeSettings settings = MakeSettings(2.02f);
+			settings.Radius = 0.01f;
+			settings.SegmentLength = 0.1f;
+			PhysicsRopeDescription description = MakeRope(start, BodyHandle(), settings, glm::vec3(1.0f, 0.01f, 0.0f));
+			description.Points = { glm::dvec3(-1.0, 0.01, 0.0), glm::dvec3(1.0, 0.01, 0.0) };
+			const RopeHandle rope = CreateRope(*world, description);
+			StepWorld(*world, 60);
+			REQUIRE(world->GetRopeState(rope).Sleeping);
+			BodyDescription box;
+			box.Shape = CreateShape(BoxShapeGeometry{ .HalfExtents = glm::vec3(0.15f) });
+			box.Pose.Position = glm::vec3(0.0f, 0.15f, 0.0f);
+			box.Mass = 10.0f;
+			Result<BodyHandle> created = world->CreateBody(box);
+			REQUIRE_MESSAGE(created.has_value(), created.error().ToString());
+			const glm::vec3 rested = world->GetPose(*created).Position;
+			float moved = 0.0f;
+			int32_t asleepAt = -1;
+			for (uint32_t tick = 0; tick < 600; ++tick)
+			{
+				REQUIRE(world->Step(FixedDelta, 1).has_value());
+				moved = std::max(moved, GetDistance(world->GetPose(*created).Position, rested));
+				if (asleepAt < 0 && world->GetRopeState(rope).Sleeping)
+					asleepAt = static_cast<int32_t>(tick);
+			}
+			CAPTURE(moved);
+			CAPTURE(asleepAt);
+			CHECK(moved < 1.0e-3f);
+			CHECK(asleepAt >= 0);
+			CHECK(asleepAt < 300);
+			CHECK(world->GetRopeState(rope).Sleeping);
+		}
 	}
 
 }

@@ -801,7 +801,8 @@ namespace Engine::Detail {
 				const float pinnedDepth = glm::dot(points[pinned] - at, contact.Normal) - m_Radius;
 				return (pinnedA ? 1.0f - t : t) * std::min(pinnedDepth, 0.0f);
 			};
-			const float depth = glm::dot(point - surface, contact.Normal) - m_Radius - pinnedShare(m_Points, surface);
+			// A squashed contact allows the depth its point lay at (Squash), so a cable pinched between two bodies stays where it lies.
+			const float depth = glm::dot(point - surface, contact.Normal) - m_Radius - pinnedShare(m_Points, surface) + contact.Squash;
 			// A contact a sticking run presses holds across the cable while its point lies within a radius of the surface: the load
 			// path presses the body there even where the cable's own shape lifts a hair off it.
 			const bool pressed = contact.Press > 0.0f && depth < m_Radius;
@@ -822,7 +823,7 @@ namespace Engine::Detail {
 			// nothing (the W70.4 physics review's finding 1: restored by its lift, into the surface, it threw the point off).
 			const glm::vec3 surfaceBefore = surface - contact.SurfaceVelocity * step;
 			const float depthBefore = glm::dot(m_Before[a] * (1.0f - t) + m_Before[b] * t - surfaceBefore, contact.Normal) - m_Radius
-				- pinnedShare(m_Before, surfaceBefore);
+				- pinnedShare(m_Before, surfaceBefore) + contact.Squash;
 			const glm::vec3 restore = depth < 0.0f && depthBefore < 0.0f ? std::min(-depthBefore, -depth) * contact.Normal : glm::vec3(0.0f);
 			const glm::vec3 moved = (m_Points[a] - m_Before[a]) * (1.0f - t) + (m_Points[b] - m_Before[b]) * t + correction;
 			const glm::vec3 relative = moved - contact.SurfaceVelocity * step;
