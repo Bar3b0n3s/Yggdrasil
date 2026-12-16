@@ -213,6 +213,10 @@ namespace Engine::Detail {
 		// The material (m, unstretched) from point `index` to the end: (last - index) spacings, the whole Length at the start.
 		// A winch's change at the start and its split or merged first link keep every other point's.
 		[[nodiscard]] float GetMaterialFromEnd(size_t index) const;
+		// The long-range attachments' reaches at the material (m): the farthest point `index` lies from the start (its material
+		// from the start) and from a pinned end (its material from the end, and the end attachment's slack).
+		[[nodiscard]] float GetStartReach(size_t index) const;
+		[[nodiscard]] float GetEndReach(size_t index) const;
 		// The material of the first link (the winch's), and the spacing of the others.
 		[[nodiscard]] float GetFirstMaterial() const { return m_FirstMaterial; }
 		[[nodiscard]] float GetSpacing() const { return m_Spacing; }

@@ -4429,6 +4429,44 @@ namespace Engine {
 			CHECK(asleep);
 		}
 
+		TEST_CASE("PhysicsWorldRopes: a cable from a post's centre with its first point on the post's underside comes to rest and sleeps")
+		{
+			// A 3 m cable (radius 1 cm, spacing 0.1 m) from a static 0.2 m post's centre, 1 m above a static floor, to the floor's
+			// top 2 m away, and its mirror beside it, from the floor's top to a second post's centre. The first link's outer point
+			// (the last link's inner one) is never farther from the post's centre than the post's half width, so it never lies a
+			// radius clear of the post: the post touches neither it nor the links from the centre to it. Read from Jolt's contacts,
+			// the link from that point read clear of the post's underside on a third of the steps, the post's contact there pushed
+			// the point a radius below the face, and the first link pulled it back every substep: the cable jittered 2 cm a tick and
+			// never slept. Both cables come to rest, their hanging spans' swing decaying at the slack ring's rate (decision 3D), and
+			// sleep within 1,500 ticks.
+			Scope<PhysicsWorld> world = CreateWorld();
+			const BodyHandle floor = CreateBody(*world, glm::vec3(0.0f, -0.5f, 0.0f), PhysicsMotionType::Static, 1.0f, BoxShapeGeometry{ .HalfExtents = glm::vec3(50.0f, 0.5f, 50.0f) });
+			const BodyHandle post = CreateBody(*world, glm::vec3(0.0f, 1.0f, 0.0f), PhysicsMotionType::Static, 1.0f, BoxShapeGeometry{ .HalfExtents = glm::vec3(0.1f) });
+			const BodyHandle mirrorPost = CreateBody(*world, glm::vec3(0.0f, 1.0f, 1.0f), PhysicsMotionType::Static, 1.0f, BoxShapeGeometry{ .HalfExtents = glm::vec3(0.1f) });
+			PhysicsRopeSettings settings = MakeSettings(3.0f);
+			settings.Radius = 0.01f;
+			settings.SegmentLength = 0.1f;
+			settings.Friction = 0.5f;
+			const RopeHandle rope = CreateRope(*world, MakeRope(post, BodyHandle(), settings, glm::vec3(2.0f, 0.0f, 0.0f)));
+			PhysicsRopeDescription mirror = MakeRope(floor, mirrorPost, settings);
+			mirror.Anchor = glm::vec3(2.0f, 0.5f, 1.0f);
+			const RopeHandle mirrored = CreateRope(*world, mirror);
+			int32_t asleepAt = -1;
+			int32_t mirrorAsleepAt = -1;
+			for (uint32_t tick = 0; tick < 1500; ++tick)
+			{
+				REQUIRE(world->Step(FixedDelta, 1).has_value());
+				if (asleepAt < 0 && world->GetRopeState(rope).Sleeping)
+					asleepAt = static_cast<int32_t>(tick);
+				if (mirrorAsleepAt < 0 && world->GetRopeState(mirrored).Sleeping)
+					mirrorAsleepAt = static_cast<int32_t>(tick);
+			}
+			CAPTURE(asleepAt);
+			CAPTURE(mirrorAsleepAt);
+			CHECK(world->GetRopeState(rope).Sleeping);
+			CHECK(world->GetRopeState(mirrored).Sleeping);
+		}
+
 		TEST_CASE("PhysicsWorldRopes: a cable landing on a floor beside Dynamic loads never throws them")
 		{
 			// The W70.4 pinch fixes' backstop (ADR 0094). The floor case's scene with its loads Dynamic (10 kg boxes, linear damping 1) and their

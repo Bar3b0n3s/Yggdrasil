@@ -1566,6 +1566,30 @@ namespace Engine {
 			// whose body was destroyed (the W70.4 physics review's finding 7: held by any body, a ground anchor below a floor's top
 			// or a let-go end pressed into a floor sank through it as the end-held one did).
 			const bool holdsEnd = end != nullptr ? isEnd : (!record.ReleasedFrom.IsInvalid() && candidate.Body == record.ReleasedFrom);
+			// How many points from a pinned end lying `depth` inside the body (the end itself the first) its attachment keeps within a
+			// radius of the body's surface: the ball of that radius round the end lies inside the body, so a point whose reach from
+			// the end along the cable (`reachOf(k)` for the k-th point from the end, its long-range attachment's) is under depth
+			// plus the radius never lies clear of the body. Those points, and the links from the end to the last of them, never
+			// touch the body: a contact there would push its point where its links and the attachment never let it be, the two
+			// fighting every substep (a cable from a post's centre, its first point on the post's underside 0.1 m below: on a
+			// third of the steps Jolt read the link from that point clear of the face, so the post's contact there was kept, pushed
+			// the point a radius below the face, where the next step read the link just touching and kept it again, while the
+			// first link pulled the point back; the cable jittered 2 cm a tick and never slept).
+			const auto heldNear = [links, radius](float depth, const auto& reachOf)
+			{
+				size_t count = 1;
+				while (count <= links && reachOf(count) < depth + radius)
+					++count;
+				return count;
+			};
+			const auto startReach = [&cable](size_t fromStart)
+			{
+				return cable.GetStartReach(fromStart);
+			};
+			const auto endReach = [&cable, links](size_t fromEnd)
+			{
+				return cable.GetEndReach(links - fromEnd);
+			};
 			size_t keepFrom = 0;
 			if (links > 0 && isStart && depths[0] > inside && holdsInside(0))
 			{
@@ -1573,6 +1597,7 @@ namespace Engine {
 					++keepFrom;
 				if (keepFrom < links && depths[keepFrom] > 0.0f)
 					++keepFrom;
+				keepFrom = std::max(keepFrom, heldNear(GetRopePointDepth(body, glm::vec3(start - center), radius), startReach));
 			}
 			size_t keepTo = links;
 			if (links > 0 && holdsEnd && depths[links - 1] > inside && holdsInside(links))
@@ -1581,6 +1606,9 @@ namespace Engine {
 					--keepTo;
 				if (keepTo > keepFrom && depths[keepTo - 1] > 0.0f)
 					--keepTo;
+				// Only a pinned end's attachment holds its neighbours: a free end let go of inside a body moves out of it with them.
+				if (end != nullptr)
+					keepTo = std::min(keepTo, links - std::min(heldNear(GetRopePointDepth(body, glm::vec3(*end - center), radius), endReach), links));
 			}
 			// Whether a point's own sphere touches the body: its contact's depth, or the body's shape holding the point. A sphere
 			// centred on a face reads its depth from either side at Jolt's whim (a world-point end on a floor's top read 1 cm in on

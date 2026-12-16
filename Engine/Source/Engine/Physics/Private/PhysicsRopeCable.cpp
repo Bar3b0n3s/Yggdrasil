@@ -448,6 +448,16 @@ namespace Engine::Detail {
 		return static_cast<float>(last - std::min(index, last)) * m_Spacing;
 	}
 
+	float RopeCable::GetStartReach(size_t index) const
+	{
+		return m_Length - GetMaterialFromEnd(index);
+	}
+
+	float RopeCable::GetEndReach(size_t index) const
+	{
+		return GetMaterialFromEnd(index) + EndReachSlack * m_Length;
+	}
+
 	void RopeCable::React(size_t pinned, size_t point, const glm::vec3& move)
 	{
 		glm::vec3& impulse = pinned == 0 ? m_StartImpulse : m_EndImpulse;
