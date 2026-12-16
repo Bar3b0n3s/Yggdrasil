@@ -950,6 +950,15 @@
 			]
 		},
 		{
+			"File": "GoldenRopeTube.jsonl",
+			"IdSeed": 6703,
+			"Renderer": "none",
+			"GoldenDirectories": [
+				"Assets/Materials/GoldenRopeTube",
+				"Assets/Scenes/GoldenRopeTube"
+			]
+		},
+		{
 			"File": "Suites.jsonl",
 			"IdSeed": 1515,
 			"Renderer": "none"

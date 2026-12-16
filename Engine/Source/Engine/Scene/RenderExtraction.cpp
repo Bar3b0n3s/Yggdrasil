@@ -31,6 +31,7 @@
 #include "Engine/Scene/Components/PostProcessComponent.h"
 #include "Engine/Scene/Components/ReflectionProbeComponent.h"
 #include "Engine/Scene/Components/RenderDistanceComponent.h"
+#include "Engine/Scene/Components/RopeRendererComponent.h"
 #include "Engine/Scene/Components/RuntimeComponents.h"
 #include "Engine/Scene/Components/SkinnedMeshComponent.h"
 #include "Engine/Scene/Components/SpotLightComponent.h"
@@ -54,6 +55,7 @@
 #include "Engine/Scene/Private/TilemapDrawing.h"
 #include "Engine/Scene/RenderLayers.h"
 #include "Engine/Scene/RenderStaticCache.h"
+#include "Engine/Scene/RopeExtraction.h"
 #include "Engine/Scene/Scene.h"
 #include "Engine/Scene/SkyExtraction.h"
 #include "Engine/Scene/TrailSystem.h"
@@ -701,6 +703,7 @@ namespace Engine {
 			AppendHolders<PlanarReflectionComponent>(registry, entities);
 			AppendHolders<TerrainComponent>(registry, entities);
 			AppendHolders<WaterComponent>(registry, entities);
+			AppendHolders<RopeRendererComponent>(registry, entities); // M70
 			std::ranges::sort(entities);
 			entities.erase(std::unique(entities.begin(), entities.end()), entities.end());
 			scene.SortCanonical(entities);
@@ -1293,6 +1296,9 @@ namespace Engine {
 				item.PickId = static_cast<uint32_t>(snapshot.PickTable.size());
 				snapshot.Meshes.push_back(std::move(item));
 			}
+			// M70 (Docs/Decisions/0094-m70-ropes.md decision 3J): a RopeRenderer's tube, right after the entity's own mesh item.
+			if (entity.HasComponent<RopeRendererComponent>())
+				AppendRopeDrawItem(entity, request.Alpha, getLayer(), !decaled || ResolveReceiveDecals(entity), snapshot);
 			if (const DirectionalLightComponent* light = entity.TryGetComponent<DirectionalLightComponent>())
 			{
 				Utils::AddLight(snapshot,
