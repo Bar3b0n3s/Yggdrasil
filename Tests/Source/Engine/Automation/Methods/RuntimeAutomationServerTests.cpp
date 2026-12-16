@@ -672,13 +672,24 @@ namespace Engine {
 
 		TEST_CASE("RuntimeAutomationServer: session.info reports the game, its play state and its clients")
 		{
-			RuntimeServerFixture fixture({ .GameName = "Tiny", .Headless = true, .RendererName = "none", .ScenePath = "Assets/Scenes/Main.scene" });
+			RuntimeServerFixture fixture({ .GameName = "Tiny",
+				.GameVersion = "0.3.0",
+				.GameLabel = "demo",
+				.Headless = true,
+				.RendererName = "none",
+				.ScenePath = "Assets/Scenes/Main.scene" });
 			const Json info = fixture.Call("session.info");
 			REQUIRE_MESSAGE(RuntimeServerFixture::GetErrorCode(info) == 0, info.dump());
 			const Json& result = info["result"];
 			CHECK(result["project"]["open"] == Json(true));
 			CHECK(result["project"]["name"] == Json("Tiny"));
 			CHECK(result["project"]["projectFile"] == Json(""));
+			// M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decision 3I): the manifest's version and
+			// label, never a development build ("SessionMethods: session.info's project names its version, label and
+			// development flag").
+			CHECK(result["project"]["version"] == Json("0.3.0"));
+			CHECK(result["project"]["label"] == Json("demo"));
+			CHECK(result["project"]["development"] == Json(false));
 			// The game's scene, its only one, which it never saves (M16 friction S2-03).
 			CHECK(result["scene"]["path"] == Json("Assets/Scenes/Main.scene"));
 			CHECK(result["scene"]["dirty"] == Json(false));

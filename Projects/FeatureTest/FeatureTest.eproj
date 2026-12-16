@@ -2450,6 +2450,66 @@
 				"ExpectQuit": -1,
 				"Modes": ["Editor", "Release", "Dist"],
 				"Locale": ""
+			},
+			{
+				"Script": "Assets/Tests/Fingerprints/Fingerprints.test.luau",
+				"Scene": "Assets/Scenes/Fingerprints.scene",
+				"Parameters": null,
+				"Isolation": "Suite",
+				"Clock": [],
+				"Overrides": {
+					"CallbackBudgetMs": 0,
+					"MemoryLimitMB": 0,
+					"PauseOnError": "Inherit"
+				},
+				"ExpectQuit": -1,
+				"Modes": ["Editor", "Release", "Dist"],
+				"Locale": ""
+			},
+			{
+				"Script": "Assets/Tests/GameVersion/GameVersion.test.luau",
+				"Scene": "Assets/Scenes/GameVersion.scene",
+				"Parameters": null,
+				"Isolation": "Suite",
+				"Clock": [],
+				"Overrides": {
+					"CallbackBudgetMs": 0,
+					"MemoryLimitMB": 0,
+					"PauseOnError": "Inherit"
+				},
+				"ExpectQuit": -1,
+				"Modes": ["Editor", "Release", "Dist"],
+				"Locale": ""
+			},
+			{
+				"Script": "Assets/Tests/Record/Fingerprints.test.luau",
+				"Scene": "Assets/Scenes/Fingerprints.scene",
+				"Parameters": null,
+				"Isolation": "Suite",
+				"Clock": [],
+				"Overrides": {
+					"CallbackBudgetMs": 0,
+					"MemoryLimitMB": 0,
+					"PauseOnError": "Inherit"
+				},
+				"ExpectQuit": -1,
+				"Modes": ["Editor"],
+				"Locale": ""
+			},
+			{
+				"Script": "Assets/Tests/Record/GameVersion.test.luau",
+				"Scene": "Assets/Scenes/GameVersion.scene",
+				"Parameters": null,
+				"Isolation": "Suite",
+				"Clock": [],
+				"Overrides": {
+					"CallbackBudgetMs": 0,
+					"MemoryLimitMB": 0,
+					"PauseOnError": "Inherit"
+				},
+				"ExpectQuit": -1,
+				"Modes": ["Editor"],
+				"Locale": ""
 			}
 		],
 		"Replays": ["Assets/Tests/Replays/*.replay"],

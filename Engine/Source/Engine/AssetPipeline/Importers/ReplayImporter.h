@@ -22,8 +22,10 @@ namespace Engine {
 		// cache key, so artifacts cooked by an older version are rebuilt instead of failing to load. 3 (the phase 1 ledger's,
 		// Docs/Decisions/0030-m19-contract.md decision 2): the cooked replay carries the start fingerprint
 		// (ReplayData::FormatVersion 3). 4 (M28): the header's SaveData. 5 (M38, Docs/Decisions/0055-m38-runtime-locale.md
-		// decision 5): the header's Locale (ReplayData::FormatVersion 5).
-		static constexpr uint32_t Version = 5;
+		// decision 5): the header's Locale (ReplayData::FormatVersion 5). 6 (M71,
+		// Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decisions 3E and 3G): the header's Game and the
+		// divergence record (ReplayData::FormatVersion 6).
+		static constexpr uint32_t Version = 6;
 
 		[[nodiscard]] std::string_view GetId() const override { return Id; }
 		[[nodiscard]] uint32_t GetVersion() const override { return Version; }

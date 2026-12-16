@@ -88,6 +88,11 @@ namespace Engine {
 		// enumerator (the callers validate against the EnumInfo first).
 		Value (*Read)(const void* object) = nullptr;
 		void (*Write)(void* object, const Value& value) = nullptr;
+		// M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md, the W71.2 review): Enum and AssetRef read in
+		// place, without a Value, for the hash plans (StructInfo::AppendHashBytes): an enum's underlying value widened to
+		// int64_t, as Read gives it; an asset reference's handle.
+		int64_t (*ReadEnumValue)(const void* object) = nullptr;
+		UUID (*ReadAssetHandle)(const void* object) = nullptr;
 
 		// Array and Map.
 		size_t (*GetCount)(const void* container) = nullptr;
@@ -334,6 +339,20 @@ namespace Engine {
 			{
 				ops.Read = &ReadScalar<T, Kind>;
 				ops.Write = &WriteScalar<T, Kind>;
+				if constexpr (Kind == FieldType::Enum)
+				{
+					ops.ReadEnumValue = [](const void* object) -> int64_t
+					{
+						return static_cast<int64_t>(std::to_underlying(*static_cast<const T*>(object)));
+					};
+				}
+				else if constexpr (Kind == FieldType::AssetRef)
+				{
+					ops.ReadAssetHandle = [](const void* object) -> UUID
+					{
+						return AssetFieldTraits<T>::GetHandle(*static_cast<const T*>(object));
+					};
+				}
 			}
 			else if constexpr (Kind == FieldType::Array)
 			{

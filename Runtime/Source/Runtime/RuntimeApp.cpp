@@ -255,6 +255,9 @@ namespace Engine {
 		RuntimeApp& App; // Borrowed owning application, outliving all sessions and the runner.
 		RuntimeOptions Options{};
 		GameManifest Manifest{};
+		// M71 (decision 3G): the game's version as the manifest stamped it, with this Runtime's build, read once (the W71.3
+		// review): every script environment copies it.
+		ScriptGameVersion GameVersion{};
 		Ref<const PakReader> GamePak;
 		// M67 (Docs/Decisions/0090-m67-island-frames-and-release.md decision 3A): the island-asset owner record every session over
 		// the Runtime's asset manager shares (PrepareSession); declared before the sessions' owners (Session, Runner, Player), so
@@ -421,6 +424,9 @@ namespace Engine {
 		environment.IsHeadless = App.GetSpecification().Window == WindowMode::Headless;
 		environment.IsFocused = window.IsFocused();
 		environment.Version = Manifest.EngineVersion;
+		// M71 (decision 3G): what the export stamped, never a development build; the build is this Runtime's own. A play
+		// session presents its project's Export.Version (Game.pak's, written from the settings Game.json's came from).
+		environment.Game = GameVersion;
 		// The game view (PlaySession.h, view coordinates): the framebuffer the game renders into, which a session also
 		// reports itself; never the window's screen-coordinate size, which differs on scaled (Retina) displays.
 		const auto [viewWidth, viewHeight] = Utils::GetViewSize(window);
@@ -540,6 +546,9 @@ namespace Engine {
 			replay->Checkpoints = document.Checkpoints;
 			replay->FinalTick = document.FinalTick;
 			replay->FinalStateHash = document.FinalStateHash;
+			// M71 (decision 3E): the divergence record, so a failed playback names what diverged.
+			replay->Divergence = document.Divergence;
+			replay->FinalDivergence = document.FinalDivergence;
 			for (size_t i = 0; i < document.Expect.size(); ++i)
 			{
 				const auto& source = document.Expect[i];
@@ -632,6 +641,8 @@ namespace Engine {
 		spec.ScriptSchemas = Schemas;
 		spec.Native = Native;
 		spec.Project = std::move(project);
+		// M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decision 3G): a replay's recorded game version.
+		spec.GameVersion = options.GameVersion;
 		spec.Serial = NextSerial++;
 		spec.Seed = options.Seed.value_or(PlaySession::ComputeSessionSeed(spec.Project.Simulation.Seed, sceneSeed));
 		spec.Parameters = options.Parameters;
@@ -747,6 +758,8 @@ namespace Engine {
 		// M38 (Docs/Decisions/0055-m38-runtime-locale.md decision 5): the header's start locale, or the project's for a header
 		// without one; never --locale.
 		options.Locale = header.Locale.value_or(project.Localization.Locale);
+		// M71 (decision 3G): the header's game version, or the Runtime's for a header without one.
+		options.GameVersion = header.Game;
 		ResetTestCursor();
 		return PrepareSession(header.Scene.Handle, std::move(project), options, true, nullptr, nullptr, false, false, true);
 	}
@@ -962,6 +975,12 @@ namespace Engine {
 	{
 		m_State->Options = std::move(options);
 		m_State->Manifest = std::move(manifest);
+		ScriptGameVersion& game = m_State->GameVersion;
+		game.SetVersion(m_State->Manifest.GameVersion);
+		game.Label = m_State->Manifest.Label;
+		game.Development = false;
+		game.EngineVersion = m_State->Manifest.EngineVersion;
+		game.Build = FormatBuildId(GetBuildId());
 	}
 
 	// OnShutdown released the manager and the session while the engine context existed.
@@ -1108,6 +1127,8 @@ namespace Engine {
 			server.Listen = true;
 			server.Port = state.Options.AutomationPort;
 			server.GameName = manifest.Name;
+			server.GameVersion = manifest.GameVersion; // M71 (decision 3I): session.info's project
+			server.GameLabel = manifest.Label;
 			server.Headless = GetSpecification().Window == WindowMode::Headless;
 			server.RendererName = std::string(RendererModeToCommandLine(GetSpecification().Renderer));
 			server.SessionsDirectory = GetProcessContext().GetUserDataPaths().Root / "Automation" / "Sessions";
@@ -1164,6 +1185,8 @@ namespace Engine {
 				options.Paused = true;
 				// M38 (decision 5): the header's start locale, or the project's for a header without one.
 				options.Locale = header.Locale.value_or(m_State->Project.Localization.Locale);
+				// M71 (decision 3G): the header's game version, or the Runtime's for a header without one.
+				options.GameVersion = header.Game;
 				return m_State->Restart(header, options, true);
 			};
 			server.ScenePath = m_Assets->GetReferencePath(manifest.StartScene);
@@ -1766,6 +1789,10 @@ namespace Engine {
 		}
 
 		ApplyGameSettings(specification, manifest->Name, manifest->Window, manifest->Simulation);
+		// M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decision 3I): the log's start line and crash
+		// reports name the game's version and label, "0.3.0 (demo)"; a manifest from before version 3 has none.
+		if (!manifest->GameVersion.empty())
+			specification.AppVersion = manifest->Label.empty() ? manifest->GameVersion : std::format("{} ({})", manifest->GameVersion, manifest->Label);
 		// M28 (Docs/Decisions/0043-m28-game-services.md decision 3): a live windowed run restores the display settings the game
 		// chose (user://Display.json) before its window first shows; FeatureTest and replay runs keep the project's window.
 		runtime.DisplaySettingsProblem = RestoreStartupDisplaySettings(specification, manifest->Name, runtime.FeatureTest || !runtime.Replay.empty());

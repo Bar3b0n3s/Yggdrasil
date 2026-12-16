@@ -9,10 +9,12 @@
 #include "Engine/Physics/PhysicsDiagnostics.h"
 #include "Engine/Physics/PhysicsLayers.h"
 #include "Engine/Physics/PhysicsTypes.h"
+#include "Engine/Scene/PhysicsStateSink.h"
 #include "Engine/Scene/PhysicsSystem.h"
 
 #include <glm/glm.hpp>
 
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <span>
@@ -251,8 +253,13 @@ namespace Engine {
 		// Appends the 2D block to the session's state hash: for every created 2D body in canonical order of its owner (an
 		// owner's solid body before its sensor body), the owner's UUID, its position (x, y), angle, linear velocity (x, y) and
 		// angular velocity as the little-endian bit patterns of their floats, and its sleeping flag. Without a 2D body it
-		// appends nothing.
+		// appends nothing. M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decision 3B): per owner
+		// through the appender AppendEntityState calls too (Scene/PhysicsStateSink.h).
 		void AppendStateHash(XXH64Hasher& hasher) const;
+		// M71 (decision 3B): appends `entity`'s 2D bodies' parts to `bytes` (an entity fingerprint's body part) through the
+		// appender the hash uses, in the sink mode of `body` (Full: every byte but the entity's own id; Pose: position and
+		// angle only). Nothing for FingerprintBody::None, an entity without a 2D body or before the world exists. Pure.
+		void AppendEntityState(UUID entity, FingerprintBody body, std::vector<std::byte>& bytes) const;
 	private:
 		// The world, the body table, the pairs, the events and the diagnostics (Scene/Physics2DSystem.cpp).
 		struct State;

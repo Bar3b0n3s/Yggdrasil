@@ -415,6 +415,93 @@ return true
 				CHECK(value.Count == (used ? 1u : 0u));
 			}
 		}
+		TEST_CASE("ScriptApiRegistry: a keyed enum slot reads, validates and counts a table argument's member")
+		{
+			// M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md, the W71.2 record): ScriptEnumParameter::Key, as
+			// FingerprintOptions' Body uses it.
+			TypeRegistry types;
+			types.Freeze();
+			EnumInfo shapes("ProbeShape", "Probe shapes.");
+			shapes.AddEntry({ "Round", 0, "A round shape." });
+			shapes.AddEntry({ "Square", 1, "A square shape." });
+			const auto registerProbe = [&shapes](ScriptApiRegistry& api, std::vector<ScriptEnumParameter> parameters)
+			{
+				REQUIRE(api.RegisterEnum(shapes));
+				api.Module("Probe", "Keyed probe.").Function("Keyed", RegistryProbe, "(options: {Shape: ProbeShape?}?) -> number", "Reads a keyed enum.", { .Mutates = false, .EnumParameters = std::move(parameters) });
+			};
+			{
+				ScriptApiRegistry api;
+				registerProbe(api, { { .ArgumentIndex = 1, .EnumName = "ProbeShape", .Optional = true, .DefaultValue = "Round", .Key = "Shape" } });
+				REQUIRE(api.Freeze(types));
+				const auto coverage = api.GetCoverage(RunModes::Editor);
+				REQUIRE(coverage);
+				REQUIRE(coverage->Members.size() == 1);
+				CHECK(coverage->Members[0].EnumValues.size() == 2);
+				const auto documentation = api.GenerateDocumentation();
+				REQUIRE(documentation);
+				CHECK(documentation->find("Argument 1's Shape: ProbeShape (optional); default Round.") != std::string::npos);
+			}
+			// Two slots of one argument and enum that differ only in their key, or one key twice, are registration errors: a
+			// counter's id names the argument and the enum, never the key.
+			for (const auto& invalid : std::vector<std::vector<ScriptEnumParameter>>{
+					 { { .ArgumentIndex = 1, .EnumName = "ProbeShape", .Key = "Shape" }, { .ArgumentIndex = 1, .EnumName = "ProbeShape", .Key = "Form" } },
+					 { { .ArgumentIndex = 1, .EnumName = "ProbeShape", .Key = "Shape" }, { .ArgumentIndex = 1, .EnumName = "ProbeShape", .Key = "Shape" } },
+					 { { .ArgumentIndex = 1, .EnumName = "ProbeShape" }, { .ArgumentIndex = 1, .EnumName = "ProbeShape", .Key = "Shape" } },
+				 })
+			{
+				ScriptApiRegistry api;
+				registerProbe(api, invalid);
+				CHECK_FALSE(api.Freeze(types));
+			}
+			// Dispatch: absent, nil and a table without the key take the default; a raw read (no metamethod runs); a present
+			// argument that is no table, a value that is no string and an unknown name raise naming the argument and the key; a
+			// slot without a default raises for a missing value.
+			Test::ScriptTestFixture fixture({ .TestMode = true, .ConfigureApi = [&shapes](ScriptApiRegistry& api) -> Status
+			{
+				ENGINE_TRY(api.RegisterEnum(shapes));
+				api.Module("Probe", "Keyed probe.")
+					.Function("Keyed", RegistryProbe, "(options: {Shape: ProbeShape?}?) -> number", "Reads a keyed enum.",
+						{ .Mutates = false, .EnumParameters = { { .ArgumentIndex = 1, .EnumName = "ProbeShape", .Optional = true, .DefaultValue = "Round", .Key = "Shape" } } })
+					.Function("Required", RegistryProbe, "(options: {Shape: ProbeShape}) -> number", "Needs a keyed enum.",
+						{ .Mutates = false, .EnumParameters = { { .ArgumentIndex = 1, .EnumName = "ProbeShape", .Key = "Shape" } } });
+				return {};
+			} });
+			REQUIRE(fixture.Start());
+			CheckRegistryScript(fixture, R"(
+local function message(call: () -> ()): string
+	local ok, text = pcall(call)
+	assert(not ok)
+	return tostring(text)
+end
+assert(Probe.Keyed() == 7 and Probe.Keyed(nil) == 7 and Probe.Keyed({}) == 7 and Probe.Keyed({ Shape = "square" }) == 7)
+local guarded = setmetatable({}, { __index = function() error("a metamethod ran") end })
+assert(Probe.Keyed(guarded) == 7)
+local notTable = message(function() Probe.Keyed(5 :: any) end)
+assert(string.find(notTable, "argument #1 expected table, got number", 1, true), notTable)
+local notString = message(function() Probe.Keyed({ Shape = 3 } :: any) end)
+assert(string.find(notString, "argument #1 field 'Shape' expected string, got number", 1, true), notString)
+local unknown = message(function() Probe.Keyed({ Shape = "Hexagon" } :: any) end)
+assert(string.find(unknown, "unknown ProbeShape 'Hexagon' in argument #1 field 'Shape'; expected one of Round, Square", 1, true), unknown)
+local missing = message(function() Probe.Required({} :: any) end)
+assert(string.find(missing, "argument #1 field 'Shape' expected string, got nil", 1, true), missing)
+assert(Probe.Required({ Shape = "Round" }) == 7)
+return true
+)");
+			const auto coverage = fixture.GetApi().GetCoverage(RunModes::Editor);
+			REQUIRE(coverage);
+			const auto keyed = std::ranges::find_if(coverage->Members, [](const ScriptApiCounter& counter)
+			{
+				return counter.Owner == "Probe" && counter.Member == "Keyed";
+			});
+			REQUIRE(keyed != coverage->Members.end());
+			for (const auto& value : keyed->EnumValues)
+			{
+				CAPTURE(value.ValueName);
+				CHECK(value.ArgumentIndex == 1);
+				CHECK(value.Count == (value.ValueName == "Round" ? 4u : 1u));
+			}
+		}
+
 		TEST_CASE("ScriptApiRegistry: a binding enum identical to a reflected enum is one enum and a different one conflicts")
 		{
 			for (const bool identical : { true, false })

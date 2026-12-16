@@ -19,14 +19,16 @@
 //   Editor [--project <path>] [--read-only] [--strict] [--automation[=port]] [--automation-test-hooks] [--batch <file.jsonl>
 //          [--id-seed <n>]] [--upgrade] [--dump-reference <dir>] [--bake-engine-assets] [--engine-cache-dir <dir>]
 //          [--check-scripts] [--run-tests [--filter <pattern>] [--junit <file.xml>]]
-//          [--export <dir> --config Debug|Release|Dist [--testing] [--smoke-test] [--export-report <file.json>]]
+//          [--export <dir> --config Debug|Release|Dist [--testing] [--smoke-test] [--export-report <file.json>]
+//          [--export-label <label>]]
 //          [--export-root <dir>] [--headless-game-view]
 // plus the engine options every application takes (GetEngineCommandLineOptions: --headless, --frames N,
 // --user-data-dir, --renderer vulkan|none and the graphics options) and the Editor executable's screenshot options
 // (Editor/EditorApp.h). --renderer is an engine option because the Runtime takes it too (§13.9; ADR 0009 decision 3:
 // one definition after the M4/M5 merge, decision 33). M15 adds --export with --config, --testing, --smoke-test and
 // --export-report, and --export-root (Docs/Decisions/0024-m15-contract.md decision 3; stream A parses them, EditorApp
-// applies them). Parsed in EditorCore so the rules are unit-tested; EditorApp applies them.
+// applies them); M71 adds --export-label (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decision 3H).
+// Parsed in EditorCore so the rules are unit-tested; EditorApp applies them.
 
 namespace Engine {
 
@@ -116,6 +118,10 @@ namespace Engine {
 		// {"success": true, "result": <project.export's result>} or {"success": false, "error": <the error as the automation
 		// protocol reports it: code, message, issues>}; parent directories are created.
 		std::optional<std::filesystem::path> ExportReportPath{};
+		// M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decision 3H): --export-label <label>, only with
+		// --export: the export's build label (ExportSpecification::Label), 1 to MaxBuildLabelBytes ASCII letters, digits, '-' and
+		// '.'; empty without the option.
+		std::string ExportLabel{};
 		// --export-root <dir>, not with --export: the directory project.export writes under instead of <Project>/Build/
 		// (§13.4; AutomationServerSpecification::ExportRoot, ExportSpecification::ExportRoot); made absolute against the
 		// working directory.
@@ -147,8 +153,9 @@ namespace Engine {
 	// else is checked. Errors: InvalidArgument naming the option for: an --automation port that is not 1 to 65535; --read-only or --upgrade without --project; --upgrade with --read-only; more than one of --batch, --upgrade,
 	// --dump-reference, --bake-engine-assets, --check-scripts, --run-tests and --export; --automation or --automation-test-hooks together with --dump-reference,
 	// --upgrade, --bake-engine-assets, --check-scripts, --run-tests or --export; --automation-test-hooks without --automation or --batch; --config other
-	// than Debug, Release or Dist; --config, --testing, --smoke-test or --export-report without --export; --export without --config or --project, or with
-	// --read-only, --export-root or --frames; and an --export-root that cannot be made absolute.
+	// than Debug, Release or Dist; --config, --testing, --smoke-test, --export-report or --export-label without --export; --export without --config or
+	// --project, or with --read-only, --export-root or --frames; an --export-label that is no build label (M71); and an --export-root that cannot be
+	// made absolute.
 	[[nodiscard]] Result<EditorLaunchOptions> ParseEditorLaunchOptions(const CommandLine& commandLine);
 
 }

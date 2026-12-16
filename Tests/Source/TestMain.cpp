@@ -95,6 +95,8 @@ namespace Engine {
 				.VulkanLoader = VulkanLoaderPolicy::IfAvailable,
 				// Recast's hooks, for the navigation bake's tests (M30, Docs/Decisions/0045-m30-navigation.md decision 2).
 				.NavMeshBuildHooks = { .Install = &InstallNavMeshBuildHooks, .Remove = &RemoveNavMeshBuildHooks },
+				// M71: --app-version, for the cases that check the start line and the crash report's App line.
+				.AppVersion = options->AppVersion,
 			});
 			if (!created.has_value())
 			{

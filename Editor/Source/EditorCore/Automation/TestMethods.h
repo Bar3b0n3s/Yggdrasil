@@ -39,6 +39,10 @@ namespace Engine {
 		// whose Testing.Suites entry names none (FeatureTestRunOptions::Locale); replays keep their headers'. Absent: each such
 		// suite starts in the project's Localization.Locale. "" is refused at /locale (empty means inherit: name the tag).
 		std::string Locale{};
+		// M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decision 3E): with record only, the form of the
+		// recording's divergence record (FeatureTestRunOptions::RecordDivergence): Sketch, the default, or Exact. InvalidArgument
+		// at /recordDivergence without record.
+		ReplayDivergenceMode RecordDivergence = ReplayDivergenceMode::Sketch;
 	};
 
 	// The RPC returns the runner's exact schema (§11.10), without nesting it in a second result envelope. The alias

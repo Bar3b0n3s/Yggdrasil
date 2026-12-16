@@ -54,6 +54,11 @@ class ReadReplayTests(AutomationTestCase):
         self.assertEqual(len(read["checkpoints"]), 2)
         self.assertEqual(read["header"]["Scene"]["Path"], "Assets/Scenes/Main.scene")
         self.assertTrue(read["hasFingerprint"])
+        # M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decisions 3E and 3G): the divergence form
+        # and the header's Game, the game's version every playback presents.
+        self.assertEqual(read["divergence"], "Sketch")
+        self.assertEqual(sorted(read["header"]["Game"]), ["Development", "EngineVersion", "Label", "Version"])
+        self.assertTrue(read["header"]["Game"]["Development"])
         client.call("input.record", {"action": "start"})
         client.call("play.step", {"ticks": read["finalTick"], "render": "none", "input": read["events"]})
         again = client.call("input.record", {"action": "stop", "path": "Assets/Tests/Again.replay",
@@ -83,6 +88,9 @@ class ReadReplayTests(AutomationTestCase):
         self.assertEqual(first["path"], "Assets/Tests/Old.replay")
         self.assertEqual(first["formatVersion"], 2)
         self.assertFalse(first["hasFingerprint"])
+        # M71: a replay migrated from version 1 to 5 has no divergence record and no Game.
+        self.assertIsNone(first["divergence"])
+        self.assertIsNone(first["header"]["Game"])
         self.assertEqual(first["header"]["Seed"], 7)
         self.assertEqual(first["eventCount"], 5)
         self.assertEqual([event["tick"] for event in first["events"]], [0, 1])

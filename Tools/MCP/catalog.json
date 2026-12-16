@@ -1761,6 +1761,10 @@
 						"description": "Start only: the locale the recording starts in, such as de or ar (\"\" the empty locale), which its header records and every replay of it starts in; absent: the project's Localization.Locale in the editor, the launch locale (--locale) in the Runtime.",
 						"type": "string"
 					},
+					"divergence": {
+						"description": "Start only: the form of the replay's divergence record, which names the entities that diverged when a replay's state hash differs: Sketch (the default, 1,217 bytes a checkpoint, about a dozen entities named) or Exact (delta tables, about 9 bytes a changed entity a checkpoint, every differing entity named).",
+						"enum": ["Sketch", "Exact"]
+					},
 					"ifRevision": {
 						"description": "Optimistic concurrency: fail with Conflict unless the revision (_meta.revision) of the scene the request addresses (in the editor, the open scene its scene target names, else the active one) still equals this value.",
 						"type": "integer",
@@ -2577,6 +2581,10 @@
 					"featureTest": {
 						"description": "With testing: run the staged game's --feature-test before it replaces the output directory and report its replays' state hashes in featureTest, the hashes the games suite's Dist half compares with the editors'. A failing run does not fail the export; the report says so.",
 						"type": "boolean"
+					},
+					"label": {
+						"description": "The export's build label, such as \"demo\": 1 to 32 ASCII letters, digits, '-' and '.', written into Game.json's Label and read by the game's Application.GetGameVersion(); none by default.",
+						"type": "string"
 					},
 					"ifRevision": {
 						"description": "Optimistic concurrency: fail with Conflict unless the revision (_meta.revision) of the scene the request addresses (in the editor, the open scene its scene target names, else the active one) still equals this value.",
@@ -3578,6 +3586,10 @@
 					"locale": {
 						"description": "The locale, such as de or ar, every selected suite whose Testing.Suites entry names no Locale starts in; absent: the project's Localization.Locale. Replays start in their headers' locales.",
 						"type": "string"
+					},
+					"recordDivergence": {
+						"description": "With record only: the form of the recorded replay's divergence record, which names the entities that diverged when a replay's state hash differs: Sketch (the default, 1,217 bytes a checkpoint, about a dozen entities named) or Exact (delta tables, every differing entity named).",
+						"enum": ["Sketch", "Exact"]
 					},
 					"ifRevision": {
 						"description": "Optimistic concurrency: fail with Conflict unless the revision (_meta.revision) of the scene the request addresses (in the editor, the open scene its scene target names, else the active one) still equals this value.",

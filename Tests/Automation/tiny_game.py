@@ -43,10 +43,13 @@ def build_tiny_game(client: engine_client.EngineClient) -> None:
 
 
 def export_tiny_game(client: engine_client.EngineClient, config: str | None = None,
-                     smoke_test: bool = False) -> dict[str, Any]:
+                     smoke_test: bool = False, label: str = "") -> dict[str, Any]:
     """project.export of the open tiny game for `config` (default: harness.automation_config(), the configuration the
-    suite's editor was built in); returns the export report."""
-    return client.call("project.export", {"config": config or automation_config(), "smokeTest": smoke_test})
+    suite's editor was built in), with the build label `label` when it is not empty; returns the export report."""
+    params: dict[str, Any] = {"config": config or automation_config(), "smokeTest": smoke_test}
+    if label:
+        params["label"] = label
+    return client.call("project.export", params)
 
 
 def exported_executable(report: dict[str, Any]) -> Path:

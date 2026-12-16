@@ -13,7 +13,6 @@
 #include <glm/gtc/matrix_inverse.hpp>
 
 #include <algorithm>
-#include <bit>
 #include <format>
 #include <map>
 #include <optional>
@@ -55,35 +54,6 @@ namespace Engine {
 			{
 				return left.LeftWheel == right.LeftWheel && left.RightWheel == right.RightWheel;
 			});
-		}
-
-		static void AppendVehicleFloat(std::vector<std::byte>& bytes, float value)
-		{
-			const auto bits = std::bit_cast<uint32_t>(value);
-			for (uint32_t shift = 0; shift < 32; shift += 8)
-				bytes.push_back(static_cast<std::byte>((bits >> shift) & 0xffu));
-		}
-
-		static void AppendVehicleVector(std::vector<std::byte>& bytes, const glm::vec3& value)
-		{
-			AppendVehicleFloat(bytes, value.x);
-			AppendVehicleFloat(bytes, value.y);
-			AppendVehicleFloat(bytes, value.z);
-		}
-
-		static void AppendVehicleQuat(std::vector<std::byte>& bytes, const glm::quat& value)
-		{
-			AppendVehicleFloat(bytes, value.x);
-			AppendVehicleFloat(bytes, value.y);
-			AppendVehicleFloat(bytes, value.z);
-			AppendVehicleFloat(bytes, value.w);
-		}
-
-		static void AppendVehicleUUID(std::vector<std::byte>& bytes, UUID id)
-		{
-			const uint64_t value = id.GetValue();
-			for (uint32_t shift = 0; shift < 64; shift += 8)
-				bytes.push_back(static_cast<std::byte>((value >> shift) & 0xffu));
 		}
 
 		// The motion `carried` had on the wheels `carriedWheels`, mapped onto the wheels `wheels` by entity (a wheel it did not
@@ -552,7 +522,7 @@ namespace Engine {
 		});
 	}
 
-	void PhysicsSystem::State::AppendVehicleHash(std::vector<std::byte>& bytes) const
+	void PhysicsSystem::State::AppendVehicleHash(PhysicsStateSink& sink) const
 	{
 		if (!HasKeptVehicleFrames())
 			return;
@@ -560,31 +530,46 @@ namespace Engine {
 		std::vector<entt::entity> owners;
 		CollectVehicleOwners(owners);
 		for (const entt::entity owner : owners)
-		{
-			const UUID id = scene.GetRegistry().get<IDComponent>(owner).ID;
-			const auto found = Vehicles.find(id);
-			if (found == Vehicles.end() || found->second.Frames.empty())
-				continue;
-			const PhysicsVehicleEntry& entry = found->second;
-			Utils::AppendVehicleUUID(bytes, id);
-			for (const auto& [wheel, frame] : entry.Frames)
-			{
-				Utils::AppendVehicleUUID(bytes, wheel);
-				Utils::AppendVehicleVector(bytes, frame.Center);
-				Utils::AppendVehicleVector(bytes, frame.Up);
-				Utils::AppendVehicleVector(bytes, frame.Forward);
-			}
-			// While in force: the engine's, the transmission's and the wheels' state (PhysicsWorld::AppendVehicleState).
-			if (entry.Handle.IsValid())
-				World->AppendVehicleState(entry.Handle, bytes);
-		}
+			AppendVehiclePart(scene.GetRegistry().get<IDComponent>(owner).ID, sink);
 		// Then each placed wheel's authored pose, in UUID order of its wheel: what a frame of it formed later comes from.
 		for (const auto& [wheel, pose] : AuthoredWheelPoses)
 		{
-			Utils::AppendVehicleUUID(bytes, wheel);
-			Utils::AppendVehicleVector(bytes, pose.Translation);
-			Utils::AppendVehicleQuat(bytes, pose.Rotation);
+			static_cast<void>(pose);
+			AppendWheelPosePart(wheel, sink);
 		}
+	}
+
+	void PhysicsSystem::State::AppendVehiclePart(UUID owner, PhysicsStateSink& sink) const
+	{
+		const auto found = Vehicles.find(owner);
+		if (found == Vehicles.end() || found->second.Frames.empty())
+			return;
+		const PhysicsVehicleEntry& entry = found->second;
+		sink.Owner(owner);
+		for (const auto& [wheel, frame] : entry.Frames)
+		{
+			sink.StateId(wheel);
+			sink.StateVector(frame.Center);
+			sink.StateVector(frame.Up);
+			sink.StateVector(frame.Forward);
+		}
+		// While in force: the engine's, the transmission's and the wheels' state (PhysicsWorld::AppendVehicleState).
+		if (entry.Handle.IsValid())
+		{
+			std::vector<std::byte> state;
+			World->AppendVehicleState(entry.Handle, state);
+			sink.StateBytes(state);
+		}
+	}
+
+	void PhysicsSystem::State::AppendWheelPosePart(UUID wheel, PhysicsStateSink& sink) const
+	{
+		const auto found = AuthoredWheelPoses.find(wheel);
+		if (found == AuthoredWheelPoses.end())
+			return;
+		sink.Owner(wheel);
+		sink.PoseVector(found->second.Translation);
+		sink.PoseQuat(found->second.Rotation);
 	}
 
 	// --- Reads ----------------------------------------------------------------------------------------------------------

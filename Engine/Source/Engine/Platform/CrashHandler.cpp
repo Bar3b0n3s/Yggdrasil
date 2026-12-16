@@ -229,7 +229,8 @@ namespace Engine {
 				}
 			}
 
-			s_AppName = specification.AppName;
+			// M71 (decision 3I): the App line names the app's version after its name when it has one.
+			s_AppName = specification.AppVersion.empty() ? specification.AppName : specification.AppName + " " + specification.AppVersion;
 			s_BuildInfo = specification.BuildInfo;
 			s_ReportDirectory = specification.ReportDirectory;
 			if (!s_ReportDirectory.empty())

@@ -1322,7 +1322,7 @@ Reads a replay back: its header, its input events a page at a time in play.step'
 |---|---|---|
 | `path` | `String` | Canonical project-relative path. |
 | `formatVersion` | `UInt32` | The file's own format version, before migration. |
-| `header` | `Variant` | The header as the file writes it: Scene {Handle, Path}, Parameters, Seed, FixedHz, EngineVersion, Config and (version 5) Locale, the locale the recording started in (null for a replay migrated from version 1 to 4, which plays in the project's). |
+| `header` | `Variant` | The header as the file writes it: Scene {Handle, Path}, Parameters, Seed, FixedHz, EngineVersion, Config, (version 5) Locale, the locale the recording started in (null for a replay migrated from version 1 to 4, which plays in the project's), and (version 6) Game {Version, Label, Development, EngineVersion}, the game's version every playback presents to its scripts (null for a replay migrated from version 1 to 5). |
 | `finalTick` | `UInt32` | Completed ticks the replay runs. |
 | `finalStateHash` | `String` | The recorded state hash at finalTick. |
 | `eventCount` | `UInt32` | Every input event of the replay. |
@@ -1331,6 +1331,7 @@ Reads a replay back: its header, its input events a page at a time in play.step'
 | `expect` | `Array<InputRecordExpectation>` | The replay's expectations, in the form input.record's and test.run's expect take. |
 | `checkpoints` | `Array<InputReadReplayCheckpoint>` | The replay's state-hash checkpoints. |
 | `hasFingerprint` | `Bool` | The replay carries a start fingerprint, so a failed replay names what changed since its recording. |
+| `divergence` | `Variant` | The form of the replay's divergence record, Sketch or Exact, which names what diverged when its state hash differs; null for a replay migrated from version 1 to 5. |
 
 Example: Read the first page of a replay.
 
@@ -1356,6 +1357,7 @@ Starts a tick-zero recording or saves its validated applied inputs, expectations
 | `path` | `String` |  | `""` | Stop only, required: confined replay destination (Runtime relative paths are below user://Replays). |
 | `expect` | `Array<InputRecordExpectation>` |  | `[]` | Stop only: ordered expectations, compiled before consuming the recording. |
 | `locale` | `String` |  | `""` | Start only: the locale the recording starts in, such as de or ar ("" the empty locale), which its header records and every replay of it starts in; absent: the project's Localization.Locale in the editor, the launch locale (--locale) in the Runtime. |
+| `divergence` | `ReplayDivergence` |  | `"Sketch"` | Start only: the form of the replay's divergence record, which names the entities that diverged when a replay's state hash differs: Sketch (the default, 1,217 bytes a checkpoint, about a dozen entities named) or Exact (delta tables, about 9 bytes a changed entity a checkpoint, every differing entity named). |
 
 | Result | Type | Description |
 |---|---|---|
@@ -1412,6 +1414,11 @@ Replays recorded inputs in a fresh session; verification failures retain every e
 | `checkpointsFailed` | `UInt32` | The checkpoints whose hash differed: with continuePastCheckpoint every one, without it 1 when the first that differed stopped playback; 0 when none differed. |
 | `firstFailedCheckpointTick` | `UInt32` | The tick of the first checkpoint whose hash differed (without continuePastCheckpoint the one where playback stopped, finalTick); 0 when none differed. |
 | `changes` | `Array<String>` | When a hash differed in a playback with the replay's input: what changed since the recording, by the replay's start fingerprint (an entity, a component of an entity, a script, a material or another referenced asset), one line each; empty for a replay recorded without a fingerprint. |
+| `diverged` | `Array<InputReplayDivergedEntity>` | When a hash differed in a playback with the replay's input of a replay with a divergence record (format 6): the entities whose state differs from the recording's at divergedTick, by its sketch or exact tables, in the playback's scene order (removed ones after, by id), at most 64; the first is the one the error names. |
+| `divergedCount` | `UInt32` | Every entity the divergence record names, listed or not. |
+| `divergedComplete` | `Bool` | diverged names every differing entity (always for a replay recorded with divergence Exact; a sketch names about a dozen); false when no divergence record was compared. |
+| `divergedWorld` | `Array<String>` | The world-level parts that differ at divergedTick (Random, Ids, Structure, Native, Ui, SaveData, WorldPause, Locale). |
+| `divergedTick` | `UInt32` | The tick the divergence was taken at: the failing checkpoint's, the first one continuePastCheckpoint went past, or the final tick; 0 when none was compared. |
 | `expect` | `Array<InputReplayExpectationResult>` | Every expectation outcome in authored order. |
 
 Example: Verify a replay.
@@ -1943,6 +1950,7 @@ Param: none.
 | `worldTick` | `UInt32` | The world's clock: the ticks the world ran (tick less the ticks the world pause held), what Time.GetTick reads. |
 | `locale` | `String` | The session's locale, which Loc.Get reads: the one it started in (play.start's locale, the project's Localization.Locale) or the last Loc.SetLocale's; empty in Edit and for the empty locale. |
 | `subScenes` | `Array<PlaySubSceneSummary>` | The play scene's SubScene anchors in canonical order, each with its island's scene, state and activation tick; empty in Edit. |
+| `fingerprints` | `Array<PlayStateFingerprint>` | play.state {fingerprints}'s entities with their fingerprints, in request order; empty without the parameter and in the results of play.start, pause, resume and setTimeScale. |
 
 Example: Pause.
 
@@ -1981,6 +1989,7 @@ Param: none.
 | `worldTick` | `UInt32` | The world's clock: the ticks the world ran (tick less the ticks the world pause held), what Time.GetTick reads. |
 | `locale` | `String` | The session's locale, which Loc.Get reads: the one it started in (play.start's locale, the project's Localization.Locale) or the last Loc.SetLocale's; empty in Edit and for the empty locale. |
 | `subScenes` | `Array<PlaySubSceneSummary>` | The play scene's SubScene anchors in canonical order, each with its island's scene, state and activation tick; empty in Edit. |
+| `fingerprints` | `Array<PlayStateFingerprint>` | play.state {fingerprints}'s entities with their fingerprints, in request order; empty without the parameter and in the results of play.start, pause, resume and setTimeScale. |
 
 Example: Resume.
 
@@ -2022,6 +2031,7 @@ Sets the time scale of the play session (0 to 100, 1 is real time). Returns the 
 | `worldTick` | `UInt32` | The world's clock: the ticks the world ran (tick less the ticks the world pause held), what Time.GetTick reads. |
 | `locale` | `String` | The session's locale, which Loc.Get reads: the one it started in (play.start's locale, the project's Localization.Locale) or the last Loc.SetLocale's; empty in Edit and for the empty locale. |
 | `subScenes` | `Array<PlaySubSceneSummary>` | The play scene's SubScene anchors in canonical order, each with its island's scene, state and activation tick; empty in Edit. |
+| `fingerprints` | `Array<PlayStateFingerprint>` | play.state {fingerprints}'s entities with their fingerprints, in request order; empty without the parameter and in the results of play.start, pause, resume and setTimeScale. |
 
 Example: Half speed.
 
@@ -2064,6 +2074,7 @@ Pauses or resumes the play session's world from its next tick on, as Time.PauseW
 | `worldTick` | `UInt32` | The world's clock: the ticks the world ran (tick less the ticks the world pause held), what Time.GetTick reads. |
 | `locale` | `String` | The session's locale, which Loc.Get reads: the one it started in (play.start's locale, the project's Localization.Locale) or the last Loc.SetLocale's; empty in Edit and for the empty locale. |
 | `subScenes` | `Array<PlaySubSceneSummary>` | The play scene's SubScene anchors in canonical order, each with its island's scene, state and activation tick; empty in Edit. |
+| `fingerprints` | `Array<PlayStateFingerprint>` | play.state {fingerprints}'s entities with their fingerprints, in request order; empty without the parameter and in the results of play.start, pause, resume and setTimeScale. |
 
 Example: Pause the world, holding its sounds.
 
@@ -2112,6 +2123,7 @@ Starts a play session of the open scene (or of scene) through the serializer cop
 | `worldTick` | `UInt32` | The world's clock: the ticks the world ran (tick less the ticks the world pause held), what Time.GetTick reads. |
 | `locale` | `String` | The session's locale, which Loc.Get reads: the one it started in (play.start's locale, the project's Localization.Locale) or the last Loc.SetLocale's; empty in Edit and for the empty locale. |
 | `subScenes` | `Array<PlaySubSceneSummary>` | The play scene's SubScene anchors in canonical order, each with its island's scene, state and activation tick; empty in Edit. |
+| `fingerprints` | `Array<PlayStateFingerprint>` | play.state {fingerprints}'s entities with their fingerprints, in request order; empty without the parameter and in the results of play.start, pause, resume and setTimeScale. |
 
 Example: Play in lockstep with seed 42.
 
@@ -2121,12 +2133,14 @@ Example: Play in lockstep with seed 42.
 
 ### play.state
 
-The play state (Edit without a session), with the tick, the state hash, lockstep and the input the last tick saw.
+The play state (Edit without a session), with the tick, the state hash, lockstep and the input the last tick saw, and with fingerprints the named entities' fingerprints (a play session only).
 
 - Flags: runtime
 - Timeout: 60 s
 
-Param: none.
+| Param | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `fingerprints` | `PlayStateFingerprintsRequest` |  | `{"entities":[],"subtree":false,"include":[],"exclude":[],"members":true,"body":"Full"}` | Named entities whose fingerprints the result lists (fingerprints), as gameplay reads them with Entity:GetFingerprint; refused in Edit. Absent: none. |
 
 | Result | Type | Description |
 |---|---|---|
@@ -2150,6 +2164,7 @@ Param: none.
 | `worldTick` | `UInt32` | The world's clock: the ticks the world ran (tick less the ticks the world pause held), what Time.GetTick reads. |
 | `locale` | `String` | The session's locale, which Loc.Get reads: the one it started in (play.start's locale, the project's Localization.Locale) or the last Loc.SetLocale's; empty in Edit and for the empty locale. |
 | `subScenes` | `Array<PlaySubSceneSummary>` | The play scene's SubScene anchors in canonical order, each with its island's scene, state and activation tick; empty in Edit. |
+| `fingerprints` | `Array<PlayStateFingerprint>` | play.state {fingerprints}'s entities with their fingerprints, in request order; empty without the parameter and in the results of play.start, pause, resume and setTimeScale. |
 
 Example: Read the play state.
 
@@ -2451,6 +2466,7 @@ Exports the open project as a standalone game below Build/: the configuration's 
 | `smokeTest` | `Bool` |  | `false` | Run the exported game headless for 300 frames with --expect-no-errors before it replaces the output directory, and require exit code 0. |
 | `testing` | `Bool` |  | `false` | A testing export: Game.json says Testing true, so the exported game runs --feature-test; Assets/Tests/** and every Testing.Suites script and scene and Testing.Replays match are packaged whatever Export.Exclude says; invalid suites (TEST_SUITE_INVALID) and replays that do not import fail validation. Its default output directory is Build/\<Platform>-\<Config>-Testing/\<Name>. |
 | `featureTest` | `Bool` |  | `false` | With testing: run the staged game's --feature-test before it replaces the output directory and report its replays' state hashes in featureTest, the hashes the games suite's Dist half compares with the editors'. A failing run does not fail the export; the report says so. |
+| `label` | `String` |  | `""` | The export's build label, such as "demo": 1 to 32 ASCII letters, digits, '-' and '.', written into Game.json's Label and read by the game's Application.GetGameVersion(); none by default. |
 
 | Result | Type | Description |
 |---|---|---|
@@ -2472,6 +2488,8 @@ Exports the open project as a standalone game below Build/: the configuration's 
 | `featureTest` | `ExportFeatureTestSummary` | The featureTest run of a testing export; ran false without featureTest. |
 | `reachability` | `ExportReachability` | What the paks hold and why: the built-ins Data/Engine.pak kept and left out, the scripts' computed Assets.Load calls, and with Export.PruneUnreferenced the assets Data/Game.pak kept and left out. |
 | `nativeModule` | `Bool` | Whether the executable links the project's native module: true for a game with a Native/ folder, whose Runtime the export built. |
+| `gameVersion` | `String` | The game's version Game.json carries: the project's Export.Version at the export. |
+| `label` | `String` | The build label Game.json carries; empty without one. |
 
 Example: Export a Release build and smoke-test it.
 
@@ -3494,6 +3512,7 @@ Runs configured tests and returns every outcome (counts, failedCases and the cas
 | `coverage` | `Bool` |  | `false` | Return coverage.counters in the result; without it they are left out unless the project sets Testing.CoverageGates. The JSON report at jsonPath always holds them. |
 | `expect` | `Array<InputRecordExpectation>` |  | `[]` | With record only: expectations ({tick, luau}, as input.record's stop takes them) written into the recorded replay; each must hold when the recording is verified with its input, before anything is written. |
 | `locale` | `String` |  | `""` | The locale, such as de or ar, every selected suite whose Testing.Suites entry names no Locale starts in; absent: the project's Localization.Locale. Replays start in their headers' locales. |
+| `recordDivergence` | `ReplayDivergence` |  | `"Sketch"` | With record only: the form of the recorded replay's divergence record, which names the entities that diverged when a replay's state hash differs: Sketch (the default, 1,217 bytes a checkpoint, about a dozen entities named) or Exact (delta tables, every differing entity named). |
 
 | Result | Type | Description |
 |---|---|---|

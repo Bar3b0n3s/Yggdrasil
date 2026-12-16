@@ -765,6 +765,61 @@ namespace Engine {
 			CHECK((*reportDocument)["recording"] == recording);
 		}
 
+		// M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decision 3E; the W71.4 review's finding 4):
+		// test.run {record} writes the sketch by default and, with recordDivergence "Exact", delta tables; the file's
+		// Divergence and its checkpoint and final members follow the form, and the recording block names it.
+		TEST_CASE("TestMethods: test.run {record, recordDivergence} writes the divergence record in that form and its recording block names it")
+		{
+			Test::AutomationFixture fixture("TestRecordDivergence");
+			CallTestMethod(fixture, "script.write", Json{ { "path", "Assets/Scripts/Paddle.luau" }, { "source", "local Paddle = {}\n"
+																												"function Paddle.OnFixedUpdate(self: any, dt: number)\n"
+																												"\tif Input.IsKeyDown(\"Space\") then self.Entity.Transform:Translate(vector.create(1, 0, 0)) end\n"
+																												"end\n"
+																												"return Script.Define(\"Paddle\", Paddle)\n" } });
+			CallTestMethod(fixture, "entity.create", Json{ { "name", "Paddle" }, { "components", Json{ { "Script", Json{ { "Scripts", Json::array({ Json{ { "Script", "Assets/Scripts/Paddle.luau" } } }) } } } } } });
+			CallTestMethod(fixture, "scene.save", Json::object());
+			WriteSuite(fixture, "return Test.Suite('Autopilot', function()\n"
+								"Test.Case('play across a checkpoint', function()\n"
+								"Test.InjectKey('Space', 'Down'); Test.WaitTicks(70)\n"
+								"Test.InjectKey('Space', 'Up'); Test.WaitTicks(9)\n"
+								"end)\nend)");
+			CallTestMethod(fixture, "project.setSettings", Json{ { "patch", Json{ { "Testing", Json{ { "Suites", Json::array({ Json{ { "Script", "Assets/Tests/Contract.test.luau" }, { "Scene", "Assets/Scenes/Main.scene" } } }) } } } } } });
+			struct Form
+			{
+				std::string_view Name{};
+				std::string_view Checkpoint{};
+				std::string_view Final{};
+				std::string Path{};
+				Json Params{};
+			};
+			const std::array<Form, 2> forms = {
+				Form{ "Sketch", "Sketch", "FinalSketch", "Assets/Tests/Replays/Sketch.replay", Json::object() },
+				Form{ "Exact", "Changes", "FinalChanges", "Assets/Tests/Replays/Exact.replay", Json{ { "recordDivergence", "Exact" } } },
+			};
+			for (const Form& form : forms)
+			{
+				CAPTURE(form.Name);
+				Json params = form.Params;
+				params["record"] = form.Path;
+				// Non-const, so a missing member reads as null and fails its check.
+				Json result = CallTestMethod(fixture, "test.run", params);
+				REQUIRE(result["passed"] == Json(true));
+				const auto text = FileSystem::ReadText(fixture.GetEditorFixture().GetProjectRoot() / form.Path);
+				REQUIRE_MESSAGE(text.has_value(), (text ? "" : text.error().ToString()));
+				auto document = JsonReader::Parse(*text);
+				REQUIRE(document.has_value());
+				CHECK((*document)["Divergence"] == Json(std::string(form.Name)));
+				REQUIRE((*document)["Checkpoints"].size() == 1);
+				CHECK((*document)["Checkpoints"][0][std::string(form.Checkpoint)].is_string());
+				CHECK((*document)[std::string(form.Final)].is_string());
+				CHECK(result["recording"]["divergence"] == Json(std::string(form.Name)));
+				// It verifies again with its record.
+				Json replay = CallTestMethod(fixture, "input.replay", Json{ { "path", form.Path }, { "verify", true }, { "strictHash", true } });
+				CHECK(replay["passed"] == Json(true));
+				CallTestMethod(fixture, "play.stop", Json::object());
+			}
+		}
+
 		// Skerries' brief S20: a long recording ran past the MCP bridge's fixed timeout with nothing to show it still worked. Its
 		// client now hears the suite, the tick and which of the recording's three runs it is in; each run begins in a frame of
 		// its own, so every client hears all three, at whatever interval the server sends progress.

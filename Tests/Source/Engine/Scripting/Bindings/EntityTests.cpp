@@ -3,12 +3,14 @@
 
 #include "Engine/Scene/Components/ScriptComponent.h"
 #include "Engine/Scene/Entity.h"
+#include "Engine/Scene/EntityFingerprint.h"
 #include "Engine/Scripting/ScriptLimits.h"
 #include "Support/ScriptTestFixture.h"
 
 #include <doctest/doctest.h>
 #include <nlohmann/json.hpp>
 
+#include <cstdint>
 #include <format>
 #include <string>
 #include <string_view>
@@ -62,6 +64,8 @@ assert(not child:IsActive() and child:IsActiveSelf())
 parent:SetActive(true)
 assert(child:IsActive())
 assert(#parent:GetChildren() == 1 and parent:GetChildren()[1] == child)
+assert(#parent:GetFingerprint() == 16 and parent:GetFingerprint({ Body = "Full" }) == parent:GetFingerprint())
+assert(parent:GetFingerprint({ Subtree = true, Body = "Pose" }) ~= parent:GetFingerprint({ Subtree = true, Body = "None" }))
 local grandchild = Scene.CreateEntity("Grandchild", child)
 assert(parent:FindChild("Grandchild") == nil and parent:FindChild("Grandchild", true) == grandchild)
 assert(parent:FindChild("Renamed") == child)
@@ -211,6 +215,43 @@ assert(rawequal(a.Transform, Scene.FindByName("A"):GetComponent("Transform")))
 return true
 )");
 			CHECK(fixture.Errors.empty());
+		}
+
+		TEST_CASE("EntityBindings: GetFingerprint reads the entity's or its subtree's fingerprint with the options")
+		{
+			Test::ScriptTestFixture fixture({ .TestMode = true });
+			const Entity root = fixture.GetScene().CreateEntity("Root");
+			const Entity child = fixture.GetScene().CreateEntity("Child", root);
+			REQUIRE(fixture.Start());
+			// The values are the engine's (ComputeEntityFingerprints over the scene), as 16 lowercase hex digits.
+			const auto expected = [&fixture](UUID entity, const EntityFingerprintOptions& options)
+			{
+				const Result<EntityFingerprintFilter> filter = ResolveEntityFingerprintFilter(fixture.GetTypes(), {}, options);
+				REQUIRE(filter.has_value());
+				const UUID entities[] = { entity };
+				const Result<std::vector<uint64_t>> fingerprints = ComputeEntityFingerprints({ .RuntimeScene = &fixture.GetScene() }, entities, *filter);
+				REQUIRE(fingerprints.has_value());
+				return FormatEntityFingerprint(fingerprints->front());
+			};
+			fixture.Parameters = { { "Root", expected(root.GetUUID(), {}) }, { "Subtree", expected(root.GetUUID(), { .Subtree = true }) },
+				{ "Bare", expected(child.GetUUID(), { .Include = std::vector<std::string>{ "Transform" }, .Members = false, .Body = FingerprintBody::None }) } };
+			CheckEntityScript(fixture, R"(
+local root = Scene.FindByName("Root")
+local child = Scene.FindByName("Child")
+local parameters = Scene.GetLoadParameters()
+assert(root:GetFingerprint() == parameters.Root, root:GetFingerprint())
+assert(root:GetFingerprint({ Body = "Full" }) == parameters.Root)
+assert(root:GetFingerprint({ Subtree = true }) == parameters.Subtree)
+assert(child:GetFingerprint({ Include = { "Transform" }, Members = false, Body = "None" }) == parameters.Bare)
+-- A component the options keep moves the value; an excluded one does not.
+local before = root:GetFingerprint({ Subtree = true, Exclude = { "Transform" } })
+child.Transform.Translation = vector.create(1, 2, 3)
+assert(root:GetFingerprint({ Subtree = true }) ~= parameters.Subtree)
+assert(root:GetFingerprint({ Subtree = true, Exclude = { "Transform" } }) == before)
+-- Body names its value without case, as every enum argument does.
+assert(root:GetFingerprint({ Body = "pose" }) == root:GetFingerprint({ Body = "Pose" }))
+return true
+)");
 		}
 	}
 

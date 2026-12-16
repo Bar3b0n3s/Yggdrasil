@@ -1,6 +1,6 @@
 # Game services in scripts
 
-A reference page of the `luau-gameplay` skill (`skills/luau-gameplay`): display settings, save data, the session's audio mix and music, the performance readout, presentation text and frame-time signals, the services a game's HUD, options menu and stress modes use. The signatures are in `reference/ScriptAPI` (sections `Application`, `SaveData`, `Audio`, `UiText` and `Input`).
+A reference page of the `luau-gameplay` skill (`skills/luau-gameplay`): display settings, save data, the session's audio mix and music, the performance readout, presentation text, frame-time signals and entity fingerprints, the services a game's HUD, options menu and stress modes use. The signatures are in `reference/ScriptAPI` (sections `Application`, `SaveData`, `Audio`, `UiText`, `Input`, `Entity` (`GetFingerprint`) and `Scene` (`GetFingerprints`)).
 
 **Display settings.** An options menu lists `Application.GetDisplayModes()` (the monitor's video modes, `{Width, Height, RefreshRate}`, sorted) and shows `Application.GetDisplaySettings()` (`WindowMode` `"Windowed"`, `"Borderless"` or `"Exclusive"`, `Width`, `Height`, `RefreshRate`, `VSync`). `Application.SetDisplaySettings(settings)` requests a change for the next frame boundary; a member left out keeps its current value, the one in force, so a later request in the same frame replaces an earlier one: give every member you change in one request. `Windowed` takes `Width` x `Height`, `Borderless` covers the monitor at its current mode, and `Exclusive` switches the monitor to one of the listed modes. The Runtime keeps the choice in `user://Display.json` and restores it at the next start, before its window shows, so the game needs no save of its own for it. The calls take effect only in a live, windowed Runtime on Windows. In the editor, headless runs, test runs, replays, recordings and lockstep sessions, and on Linux and macOS, the mode list is empty, the settings are the session's view as a `Windowed` window, and `SetDisplaySettings` returns `false` and the reason, so an options menu still populates and never reaches the state hash. A request outside the ranges (a `Width` or `Height` outside 1 to 16384, a `RefreshRate` over 1000, an unknown mode) raises everywhere, and in the Runtime so does an `Exclusive` mode the monitor does not list.
 
@@ -231,4 +231,51 @@ function Shutter.OnUpdate(self: Shutter)
 end
 
 return Script.Define("Shutter", Shutter)
+```
+
+**Entity fingerprints** (M71). `Entity:GetFingerprint(options?)` returns 16 hex digits, a 64-bit value of the entity's simulated state: its members (name, parent, active flag, tags), the components the options keep, field by field, and its physics state; `Scene.GetFingerprints(entities, options?)` gives up to 4,096 of them in one call, in order. A fingerprint holds no tick, no world-level state and not the entity's own id, so equal state gives an equal value at any tick and in every configuration (a Release editor's recording equals a Dist export's), and equal content under another id compares equal. `FingerprintOptions`: `Subtree` (the entity and its descendants, and their shape), `Include` and `Exclude` (registry names, at most 64 each), `Members` (default true; false leaves the name, parent, flag and tags out) and `Body` (`"Full"` every byte of the bodies' state, `"Pose"` positions and rotations only, `"None"` no physics). Fingerprints read a play session (an edit evaluation raises) and are never hashed; script state (`self`, module locals) is in none, and a script writing a `Script`'s `Fields` at run time changes no serialized field. Exact means bit-exact:
+- **A lens over citizens** fingerprints with the components it writes left out, so its own tint never shows: `{ Subtree = true, Body = "Pose", Exclude = { "NavAgent", "MaterialParameters", "RenderLayer" } }` (`NavAgent`'s solved `Velocity` is serialized state too).
+- **Skipping equals living**, compared one tick after the placement (a placement read in the same tick sees the body's old pose): a rail-driven (Kinematic) citizen compares with `Body = "None"`, its `Transform` holding the pose, `Animator` and `AnimatorIk` excluded (a layer's `Time` accumulates tick by tick) and attached parts (`BoneAttachment` children) left out of its subtree. A Dynamic prop that neither loop touches rests from the same start in both, so it compares equal with any `Body`. A placement (a Transform write or `RigidBody:Teleport`) wakes a resting Dynamic body, which settles again under gravity and contact from a state the living body never had, so a prop the game re-places (on resume, say) is never bit-equal to one that came to rest by simulation: compare such a prop by position within a tolerance (its `Transform`), not by fingerprint. A root body that falls asleep also keeps the Transform of the step before (a parented one is written back asleep).
+- **Spawned entities get new ids every loop**: compare the entities a scene file places, or find spawned ones by path. A prop in contact can wake or nudge its neighbours, whose fingerprints then change too.
+- **A fingerprint is stable for one engine version and one content:** an engine version that adds a serialized field to a component you hold moves those fingerprints, as it moves the world hash; regenerate a recorded day when you adopt one.
+
+**The game's version** (M71). `Application.GetGameVersion()` returns `{Version, Major, Minor, Patch, Label, Development, EngineVersion, Build}`: the project's `Export.Version` (three decimal parts of 0 to 65535, the one rule the project, the exporter and `Game.json` share) and its parts, the export's build label (`""` without one and in the editor; `project_export {label: "demo"}`, `skills/game-building/exports`), `Development` (true in editor play, Simulate, test runs and edit evaluations, false in every exported game), `EngineVersion` (what `Application.GetVersion()` returns) and `Build` (the running binary's build id, the build that would crash). A title screen shows `"Ninth Bell " .. game.Version .. (game.Development and " (dev)" or (game.Label ~= "" and " (" .. game.Label .. ")" or ""))` through `UiText:SetPresentationText` in `OnUpdate` (a `UiText`'s `Text` is hashed). A save that records `Version` (with `Major`, `Minor` and `Patch` to compare) lets a later version recognise and migrate it; the migration is the game's. Saving it is safe for replays: a recording pins the version, label, development flag and engine version its scripts read, and every playback presents them (`Application.GetVersion()` too), so the replay verifies after an `Export.Version` bump and in an export. Never keep `Build` in hashed state or a save: it changes with every commit and is never pinned.
+
+```luau path=Assets/Scripts/DivergenceLens.luau
+--!strict
+-- The divergence lens: an entity glows when its fingerprint differs from the one the original day recorded at this time.
+local LENS: FingerprintOptions = { Subtree = true, Body = "Pose", Exclude = { "NavAgent", "MaterialParameters", "RenderLayer" } }
+
+export type DivergenceLens = ScriptInstance & {
+	Original: { [string]: string },
+}
+
+local DivergenceLens = {}
+
+function DivergenceLens.OnCreate(self: DivergenceLens)
+	self.Original = {}
+end
+
+-- The original day's values, recorded by the game's build step for the entities the lens watches.
+function DivergenceLens.Record(self: DivergenceLens, watched: { Entity })
+	local values = Scene.GetFingerprints(watched, LENS)
+	for index, entity in watched do
+		self.Original[entity.ID] = values[index]
+	end
+end
+
+-- The entities whose state now differs from the original day's.
+function DivergenceLens.Diverged(self: DivergenceLens, watched: { Entity }): { Entity }
+	local values = Scene.GetFingerprints(watched, LENS)
+	local diverged: { Entity } = {}
+	for index, entity in watched do
+		local original = self.Original[entity.ID]
+		if original ~= nil and original ~= values[index] then
+			table.insert(diverged, entity)
+		end
+	end
+	return diverged
+end
+
+return Script.Define("DivergenceLens", DivergenceLens)
 ```

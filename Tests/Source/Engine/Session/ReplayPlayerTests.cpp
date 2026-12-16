@@ -694,6 +694,10 @@ namespace Engine {
 			replay->FinalStateHash = recorded->FinalStateHash;
 			replay->Checkpoints = recorded->Checkpoints;
 			replay->Fingerprint = recorded->Fingerprint;
+			// M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decision 3E): the checkpoints carry the
+			// recording's divergence tables, so the replay keeps their form.
+			replay->Divergence = recorded->Divergence;
+			replay->FinalDivergence = recorded->FinalDivergence;
 
 			const auto equal = f.Run(replay);
 			CHECK(equal.Passed);

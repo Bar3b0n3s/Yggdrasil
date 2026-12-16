@@ -471,6 +471,28 @@ namespace Engine {
 			CHECK(report->contains("Process context: CrashHandler initialized"));
 		}
 
+		// M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decision 3I): CrashHandlerSpecification::
+		// AppVersion, which ProcessContext passes from its specification (the Runtime's "<GameVersion>[ (<Label>)]"), follows the
+		// app's name on the App line; without one the line names the app alone.
+		TEST_CASE("CrashHandler: a report's App line names the game's version and label")
+		{
+			Test::TempDirectory directory("CrashChildVersion");
+			const Result<ProcessResult> child = RunCrashChild(directory, { "--app-version=0.3.0 (demo)" });
+			REQUIRE(child.has_value());
+			CHECK(child->ExitCode == ExitCode::Crash);
+			const Result<std::string> report = Test::ReadOnlyCrashReport(directory.GetPath());
+			REQUIRE_MESSAGE(report.has_value(), report.error().ToString());
+			INFO("report: ", *report);
+			CHECK(report->contains(std::format("\nApp: {} 0.3.0 (demo)\n", ENGINE_PRODUCT_NAME)));
+
+			Test::TempDirectory plainDirectory("CrashChildNoVersion");
+			const Result<ProcessResult> plain = RunCrashChild(plainDirectory);
+			REQUIRE(plain.has_value());
+			const Result<std::string> plainReport = Test::ReadOnlyCrashReport(plainDirectory.GetPath());
+			REQUIRE_MESSAGE(plainReport.has_value(), plainReport.error().ToString());
+			CHECK(plainReport->contains(std::format("\nApp: {}\n", ENGINE_PRODUCT_NAME)));
+		}
+
 		TEST_CASE("CrashHandler: a fatal error in a child writes a report naming its kind")
 		{
 			Test::TempDirectory directory("FatalChild");

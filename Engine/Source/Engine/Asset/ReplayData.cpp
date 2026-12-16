@@ -9,6 +9,7 @@
 #include "Engine/Core/Json/JsonReader.h"
 #include "Engine/Core/Json/JsonWriter.h"
 #include "Engine/Core/Utf8.h"
+#include "Engine/Core/VersionText.h"
 #include "Engine/Platform/Input/InputState.h"
 
 #include <nlohmann/json.hpp>
@@ -562,6 +563,120 @@ namespace Engine {
 			return std::optional<ReplayFingerprint>(std::move(fingerprint));
 		}
 
+		// --- The game's version and the divergence record (version 6; Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md
+		// decisions 3E and 3G) -----------------------------------------------------------------------------------------------
+
+		Status ValidateGame(const ReplayGameVersion& game)
+		{
+			if (!ParseVersionTriple(game.Version).has_value())
+				return std::unexpected(Invalid("/Game/Version", "the game's version must be three decimal parts of at most 65535 without signs or leading zeros"));
+			if (!IsBuildLabel(game.Label))
+				return std::unexpected(Invalid("/Game/Label", std::format("a build label is empty or 1 to {} ASCII letters, digits, '-' and '.'", MaxBuildLabelBytes)));
+			ENGINE_TRY(Text(game.EngineVersion, "/Game/EngineVersion"));
+			return {};
+		}
+
+		// The checkpoint member and the final member of a document's divergence form.
+		std::string_view GetCheckpointMember(ReplayDivergenceMode mode)
+		{
+			return mode == ReplayDivergenceMode::Exact ? "Changes" : "Sketch";
+		}
+
+		std::string_view GetFinalMember(ReplayDivergenceMode mode)
+		{
+			return mode == ReplayDivergenceMode::Exact ? "FinalChanges" : "FinalSketch";
+		}
+
+		Status ValidateDivergence(const ReplayDocument& d)
+		{
+			if (!d.Divergence.has_value())
+			{
+				for (size_t i = 0; i < d.Checkpoints.size(); ++i)
+				{
+					if (d.Checkpoints[i].Divergence.has_value())
+						return std::unexpected(Invalid(std::format("/Checkpoints/{}", i), "a checkpoint holds a divergence table, but the replay's Divergence is null"));
+				}
+				if (d.FinalDivergence.has_value())
+					return std::unexpected(Invalid("/Divergence", "the final tick holds a divergence table, but the replay's Divergence is null"));
+				return {};
+			}
+			const ReplayDivergenceMode mode = *d.Divergence;
+			ReplayDivergenceDeltaReader chain;
+			const auto check = [mode, &chain](const std::vector<std::byte>& blob, std::string pointer) -> Status
+			{
+				if (blob.size() > std::numeric_limits<uint32_t>::max())
+					return std::unexpected(Invalid(std::move(pointer), "a divergence table exceeds the format's length limit"));
+				Status valid = mode == ReplayDivergenceMode::Sketch ? ValidateReplayDivergenceSketch(blob) : chain.Apply(blob);
+				if (!valid)
+					return std::unexpected(Invalid(std::move(pointer), valid.error().GetMessageText()));
+				return {};
+			};
+			for (size_t i = 0; i < d.Checkpoints.size(); ++i)
+			{
+				if (d.Checkpoints[i].Divergence.has_value())
+					ENGINE_TRY(check(*d.Checkpoints[i].Divergence, std::format("/Checkpoints/{}/{}", i, GetCheckpointMember(mode))));
+			}
+			if (d.FinalDivergence.has_value())
+				ENGINE_TRY(check(*d.FinalDivergence, std::format("/{}", GetFinalMember(mode))));
+			return {};
+		}
+
+		Json BlobJson(const std::optional<std::vector<std::byte>>& blob)
+		{
+			return blob.has_value() ? Json(EncodeReplayDivergenceText(*blob)) : Json(nullptr);
+		}
+
+		Result<std::optional<std::vector<std::byte>>> ReadBlob(const JsonReader& reader)
+		{
+			if (reader.IsNull())
+				return std::optional<std::vector<std::byte>>();
+			ENGINE_TRY_ASSIGN(const std::string text, reader.ReadString());
+			std::optional<std::vector<std::byte>> blob = DecodeReplayDivergenceText(text);
+			if (!blob.has_value())
+				return std::unexpected(Invalid(reader.GetPointer(), "expected a divergence table as canonical base64 (RFC 4648, with padding) or null"));
+			return blob;
+		}
+
+		Json GameJson(const std::optional<ReplayGameVersion>& game)
+		{
+			if (!game.has_value())
+				return Json(nullptr);
+			return { { "Version", game->Version }, { "Label", game->Label }, { "Development", game->Development }, { "EngineVersion", game->EngineVersion } };
+		}
+
+		Result<std::optional<ReplayGameVersion>> ReadGame(const JsonReader& reader, ReplayLoadReport& report, bool strict)
+		{
+			if (reader.IsNull())
+				return std::optional<ReplayGameVersion>();
+			ENGINE_TRY(reader.ExpectType(JsonType::Object));
+			constexpr std::array<std::string_view, 4> Keys = { "Version", "Label", "Development", "EngineVersion" };
+			ENGINE_TRY(Unknown(reader, Keys, report, strict));
+			ReplayGameVersion game;
+			ENGINE_TRY_ASSIGN(game.Version, reader.ReadMember<std::string>("Version"));
+			ENGINE_TRY_ASSIGN(game.Label, reader.ReadMember<std::string>("Label"));
+			ENGINE_TRY_ASSIGN(game.Development, reader.ReadMember<bool>("Development"));
+			ENGINE_TRY_ASSIGN(game.EngineVersion, reader.ReadMember<std::string>("EngineVersion"));
+			return std::optional<ReplayGameVersion>(std::move(game));
+		}
+
+		void WriteBlob(BinaryWriter& w, const std::optional<std::vector<std::byte>>& blob)
+		{
+			w.WriteU32(blob.has_value() ? static_cast<uint32_t>(blob->size()) : 0U);
+			if (blob.has_value())
+				w.WriteBytes(*blob);
+		}
+
+		Result<std::optional<std::vector<std::byte>>> ReadBlob(BinaryReader& r, std::string_view pointer)
+		{
+			ENGINE_TRY_ASSIGN(const uint32_t length, r.ReadU32());
+			if (length == 0)
+				return std::optional<std::vector<std::byte>>();
+			if (length > r.GetRemaining())
+				return std::unexpected(Invalid(std::string(pointer), "divergence table length exceeds remaining payload"));
+			ENGINE_TRY_ASSIGN(const std::span<const std::byte> bytes, r.ReadBytes(length));
+			return std::optional<std::vector<std::byte>>(std::vector<std::byte>(bytes.begin(), bytes.end()));
+		}
+
 	}
 
 	ReplayData::ReplayData()
@@ -634,6 +749,10 @@ namespace Engine {
 		}
 		if (d.Fingerprint)
 			ENGINE_TRY(ValidateFingerprint(*d.Fingerprint));
+		// M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decisions 3E and 3G).
+		if (d.Header.Game.has_value())
+			ENGINE_TRY(ValidateGame(*d.Header.Game));
+		ENGINE_TRY(ValidateDivergence(d));
 		return {};
 	}
 
@@ -651,16 +770,19 @@ namespace Engine {
 		const bool hasFingerprint = fileVersion >= ReplayFingerprintFormatVersion;
 		const bool hasSaveData = fileVersion >= ReplaySaveDataFormatVersion;
 		const bool hasLocale = fileVersion >= ReplayLocaleFormatVersion;
-		constexpr std::array<std::string_view, 16> Keys = { "Format", "Version", "Scene", "Parameters", "Seed", "FixedHz", "EngineVersion", "Config", "SaveData", "Locale", "Fingerprint", "Events", "Expect", "Checkpoints", "FinalTick", "FinalStateHash" };
+		const bool hasGame = fileVersion >= ReplayGameFormatVersion;
+		constexpr std::array<std::string_view, 20> Keys = { "Format", "Version", "Scene", "Parameters", "Seed", "FixedHz", "EngineVersion", "Config", "SaveData", "Locale", "Game", "Fingerprint", "Divergence", "Events", "Expect", "Checkpoints", "FinalTick", "FinalStateHash", "FinalSketch", "FinalChanges" };
+		constexpr std::array<std::string_view, 16> KeysVersion5 = { "Format", "Version", "Scene", "Parameters", "Seed", "FixedHz", "EngineVersion", "Config", "SaveData", "Locale", "Fingerprint", "Events", "Expect", "Checkpoints", "FinalTick", "FinalStateHash" };
 		constexpr std::array<std::string_view, 15> KeysVersion4 = { "Format", "Version", "Scene", "Parameters", "Seed", "FixedHz", "EngineVersion", "Config", "SaveData", "Fingerprint", "Events", "Expect", "Checkpoints", "FinalTick", "FinalStateHash" };
 		constexpr std::array<std::string_view, 14> KeysVersion3 = { "Format", "Version", "Scene", "Parameters", "Seed", "FixedHz", "EngineVersion", "Config", "Fingerprint", "Events", "Expect", "Checkpoints", "FinalTick", "FinalStateHash" };
 		constexpr std::array<std::string_view, 13> KeysVersion2 = { "Format", "Version", "Scene", "Parameters", "Seed", "FixedHz", "EngineVersion", "Config", "Events", "Expect", "Checkpoints", "FinalTick", "FinalStateHash" };
 		constexpr std::array<std::string_view, 12> KeysVersion1 = { "Format", "Version", "Scene", "Parameters", "Seed", "FixedHz", "EngineVersion", "Config", "Events", "Expect", "FinalTick", "FinalStateHash" };
-		const std::span<const std::string_view> known = hasLocale ? std::span<const std::string_view>(Keys)
-			: hasSaveData                                         ? std::span<const std::string_view>(KeysVersion4)
-			: hasFingerprint                                      ? std::span<const std::string_view>(KeysVersion3)
-			: hasCheckpoints                                      ? std::span<const std::string_view>(KeysVersion2)
-																  : std::span<const std::string_view>(KeysVersion1);
+		const std::span<const std::string_view> known = hasGame ? std::span<const std::string_view>(Keys)
+			: hasLocale                                         ? std::span<const std::string_view>(KeysVersion5)
+			: hasSaveData                                       ? std::span<const std::string_view>(KeysVersion4)
+			: hasFingerprint                                    ? std::span<const std::string_view>(KeysVersion3)
+			: hasCheckpoints                                    ? std::span<const std::string_view>(KeysVersion2)
+																: std::span<const std::string_view>(KeysVersion1);
 		ENGINE_TRY(Unknown(root, known, report, strictUnknowns));
 		ENGINE_TRY_ASSIGN(auto scene, root.GetMember("Scene"));
 		constexpr std::array<std::string_view, 2> SceneKeys = { "Handle", "Path" };
@@ -698,6 +820,37 @@ namespace Engine {
 			ENGINE_TRY_ASSIGN(const JsonReader fingerprint, root.GetMember("Fingerprint"));
 			ENGINE_TRY_ASSIGN(d.Fingerprint, ReadFingerprint(fingerprint, report, strictUnknowns));
 		}
+		// M71 (decisions 3E and 3G): version 6's Game and divergence form, each an object or string, or null; versions 1 to 5
+		// migrate with null ones and no blobs.
+		std::string_view checkpointMember;
+		if (hasGame)
+		{
+			ENGINE_TRY_ASSIGN(const JsonReader game, root.GetMember("Game"));
+			ENGINE_TRY_ASSIGN(d.Header.Game, ReadGame(game, report, strictUnknowns));
+			ENGINE_TRY_ASSIGN(const JsonReader divergence, root.GetMember("Divergence"));
+			if (!divergence.IsNull())
+			{
+				ENGINE_TRY_ASSIGN(const std::string mode, divergence.ReadString());
+				d.Divergence = ReplayDivergenceModeFromString(mode);
+				if (!d.Divergence.has_value())
+					return std::unexpected(Invalid("/Divergence", "expected Sketch, Exact or null"));
+			}
+			for (const ReplayDivergenceMode mode : { ReplayDivergenceMode::Sketch, ReplayDivergenceMode::Exact })
+			{
+				const std::string_view member = GetFinalMember(mode);
+				const bool expected = d.Divergence == mode;
+				if (root.HasMember(member) != expected)
+				{
+					return std::unexpected(Invalid(std::format("/{}", member), expected ? std::format("a replay whose Divergence is {} needs {}", ReplayDivergenceModeToString(mode), member) : std::format("{} is valid only in a replay whose Divergence is {}", member, ReplayDivergenceModeToString(mode))));
+				}
+			}
+			if (d.Divergence.has_value())
+			{
+				checkpointMember = GetCheckpointMember(*d.Divergence);
+				ENGINE_TRY_ASSIGN(const JsonReader final, root.GetMember(GetFinalMember(*d.Divergence)));
+				ENGINE_TRY_ASSIGN(d.FinalDivergence, ReadBlob(final));
+			}
+		}
 		ENGINE_TRY_ASSIGN(d.FinalTick, root.ReadMember<uint64_t>("FinalTick"));
 		ENGINE_TRY_ASSIGN(d.FinalStateHash, root.ReadMember<std::string>("FinalStateHash"));
 		ENGINE_TRY_ASSIGN(auto events, root.GetMember("Events"));
@@ -726,14 +879,20 @@ namespace Engine {
 		{
 			ENGINE_TRY_ASSIGN(auto checkpoints, root.GetMember("Checkpoints"));
 			ENGINE_TRY_ASSIGN(size_t checkpointCount, checkpoints.GetArraySize());
-			constexpr std::array<std::string_view, 2> CheckpointKeys = { "Tick", "StateHash" };
+			const std::array<std::string_view, 3> checkpointKeyList = { "Tick", "StateHash", checkpointMember };
+			const std::span<const std::string_view> checkpointKeys(checkpointKeyList.data(), checkpointMember.empty() ? 2 : 3);
 			for (size_t i = 0; i < checkpointCount; ++i)
 			{
 				ENGINE_TRY_ASSIGN(auto item, checkpoints.GetElement(i));
-				ENGINE_TRY(Unknown(item, CheckpointKeys, report, strictUnknowns));
+				ENGINE_TRY(Unknown(item, checkpointKeys, report, strictUnknowns));
 				ReplayCheckpoint checkpoint;
 				ENGINE_TRY_ASSIGN(checkpoint.Tick, item.ReadMember<uint64_t>("Tick"));
 				ENGINE_TRY_ASSIGN(checkpoint.StateHash, item.ReadMember<std::string>("StateHash"));
+				if (!checkpointMember.empty())
+				{
+					ENGINE_TRY_ASSIGN(const JsonReader blob, item.GetMember(checkpointMember));
+					ENGINE_TRY_ASSIGN(checkpoint.Divergence, ReadBlob(blob));
+				}
 				d.Checkpoints.push_back(std::move(checkpoint));
 			}
 		}
@@ -751,13 +910,20 @@ namespace Engine {
 	Result<Json> ReplayToJson(const ReplayDocument& d)
 	{
 		ENGINE_TRY(ValidateReplayDocument(d));
-		Json j = { { "Format", ReplayFormatName }, { "Version", d.Version }, { "Scene", { { "Handle", d.Header.Scene.Handle.ToString() }, { "Path", d.Header.Scene.Path } } }, { "Parameters", d.Header.Parameters.IsNull() ? Json::object() : d.Header.Parameters.Get() }, { "Seed", d.Header.Seed }, { "FixedHz", d.Header.FixedHz }, { "EngineVersion", d.Header.EngineVersion }, { "Config", d.Header.Config }, { "SaveData", d.Header.SaveData.IsNull() ? Json::object() : d.Header.SaveData.Get() }, { "Locale", d.Header.Locale.has_value() ? Json(*d.Header.Locale) : Json(nullptr) }, { "Fingerprint", d.Fingerprint ? FingerprintJson(*d.Fingerprint) : Json(nullptr) }, { "Events", Json::array() }, { "Expect", Json::array() }, { "Checkpoints", Json::array() }, { "FinalTick", d.FinalTick }, { "FinalStateHash", d.FinalStateHash } };
+		Json j = { { "Format", ReplayFormatName }, { "Version", d.Version }, { "Scene", { { "Handle", d.Header.Scene.Handle.ToString() }, { "Path", d.Header.Scene.Path } } }, { "Parameters", d.Header.Parameters.IsNull() ? Json::object() : d.Header.Parameters.Get() }, { "Seed", d.Header.Seed }, { "FixedHz", d.Header.FixedHz }, { "EngineVersion", d.Header.EngineVersion }, { "Config", d.Header.Config }, { "SaveData", d.Header.SaveData.IsNull() ? Json::object() : d.Header.SaveData.Get() }, { "Locale", d.Header.Locale.has_value() ? Json(*d.Header.Locale) : Json(nullptr) }, { "Game", GameJson(d.Header.Game) }, { "Fingerprint", d.Fingerprint ? FingerprintJson(*d.Fingerprint) : Json(nullptr) }, { "Divergence", d.Divergence.has_value() ? Json(ReplayDivergenceModeToString(*d.Divergence)) : Json(nullptr) }, { "Events", Json::array() }, { "Expect", Json::array() }, { "Checkpoints", Json::array() }, { "FinalTick", d.FinalTick }, { "FinalStateHash", d.FinalStateHash } };
+		if (d.Divergence.has_value())
+			j[std::string(GetFinalMember(*d.Divergence))] = BlobJson(d.FinalDivergence);
 		for (const auto& e : d.Events)
 			j["Events"].push_back(EventJson(e));
 		for (const auto& e : d.Expect)
 			j["Expect"].push_back({ { "Tick", e.Tick }, { "Luau", e.Luau } });
 		for (const auto& checkpoint : d.Checkpoints)
-			j["Checkpoints"].push_back({ { "Tick", checkpoint.Tick }, { "StateHash", checkpoint.StateHash } });
+		{
+			Json item = { { "Tick", checkpoint.Tick }, { "StateHash", checkpoint.StateHash } };
+			if (d.Divergence.has_value())
+				item[std::string(GetCheckpointMember(*d.Divergence))] = BlobJson(checkpoint.Divergence);
+			j["Checkpoints"].push_back(std::move(item));
+		}
 		return j;
 	}
 
@@ -834,6 +1000,23 @@ namespace Engine {
 		w.WriteU64(d.FinalTick);
 		w.WriteU64(UUID::FromString(d.FinalStateHash)->GetValue());
 		WriteFingerprint(w, d.Fingerprint);
+		// M71 (decisions 3E and 3G): the Game header, the divergence form and its blobs.
+		w.WriteU8(static_cast<uint8_t>(d.Header.Game.has_value() ? 1 : 0));
+		if (d.Header.Game.has_value())
+		{
+			w.WriteString(d.Header.Game->Version);
+			w.WriteString(d.Header.Game->Label);
+			w.WriteBool(d.Header.Game->Development);
+			w.WriteString(d.Header.Game->EngineVersion);
+		}
+		w.WriteU8(!d.Divergence.has_value() ? 0 : *d.Divergence == ReplayDivergenceMode::Sketch ? 1
+																								: 2);
+		if (d.Divergence.has_value())
+		{
+			for (const auto& checkpoint : d.Checkpoints)
+				WriteBlob(w, checkpoint.Divergence);
+			WriteBlob(w, d.FinalDivergence);
+		}
 		return WriteCookedArtifact(ReplayData::StaticType, ReplayData::FormatVersion, importerVersion, w.GetData());
 	}
 
@@ -903,6 +1086,33 @@ namespace Engine {
 		ENGINE_TRY_ASSIGN(uint64_t hash, r.ReadU64());
 		d.FinalStateHash = UUID(hash).ToString();
 		ENGINE_TRY_ASSIGN(d.Fingerprint, ReadFingerprint(r));
+		ENGINE_TRY_ASSIGN(const uint8_t hasGame, r.ReadU8());
+		if (hasGame > 1)
+			return std::unexpected(Invalid("/Game", "invalid game header presence flag"));
+		if (hasGame == 1)
+		{
+			ReplayGameVersion game;
+			ENGINE_TRY_ASSIGN(game.Version, r.ReadString());
+			ENGINE_TRY_ASSIGN(game.Label, r.ReadString());
+			ENGINE_TRY_ASSIGN(const uint8_t development, r.ReadU8());
+			if (development > 1)
+				return std::unexpected(Invalid("/Game/Development", "invalid development flag"));
+			game.Development = development == 1;
+			ENGINE_TRY_ASSIGN(game.EngineVersion, r.ReadString());
+			d.Header.Game = std::move(game);
+		}
+		ENGINE_TRY_ASSIGN(const uint8_t divergence, r.ReadU8());
+		if (divergence > 2)
+			return std::unexpected(Invalid("/Divergence", "invalid divergence form"));
+		if (divergence != 0)
+		{
+			d.Divergence = divergence == 1 ? ReplayDivergenceMode::Sketch : ReplayDivergenceMode::Exact;
+			for (size_t i = 0; i < d.Checkpoints.size(); ++i)
+			{
+				ENGINE_TRY_ASSIGN(d.Checkpoints[i].Divergence, ReadBlob(r, std::format("/Checkpoints/{}", i)));
+			}
+			ENGINE_TRY_ASSIGN(d.FinalDivergence, ReadBlob(r, std::format("/{}", GetFinalMember(*d.Divergence))));
+		}
 		if (!r.IsAtEnd())
 			return std::unexpected(Invalid("", "trailing replay payload bytes"));
 		ENGINE_TRY(ValidateReplayDocument(d));
@@ -912,6 +1122,8 @@ namespace Engine {
 		result->FinalTick = d.FinalTick;
 		result->FinalStateHash = std::move(d.FinalStateHash);
 		result->Fingerprint = std::move(d.Fingerprint);
+		result->Divergence = d.Divergence;
+		result->FinalDivergence = std::move(d.FinalDivergence);
 		return AssetRef<ReplayData>(std::move(result));
 	}
 

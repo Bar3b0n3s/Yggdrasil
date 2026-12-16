@@ -80,6 +80,9 @@ export type ExposureMode = "Manual" | "Auto"
 -- The underlying reflected value kind.
 export type FieldType = "Bool" | "Int32" | "UInt32" | "Float" | "Vec2" | "Vec3" | "Vec4" | "Quat" | "Color3" | "Color4" | "Bool3" | "String" | "EntityRef" | "AssetRef" | "Enum" | "Array" | "Struct" | "Map" | "Variant"
 
+-- What physics state an entity fingerprint holds (Entity:GetFingerprint, Scene.GetFingerprints).
+export type FingerprintBody = "Full" | "Pose" | "None"
+
 -- The static collider each instance of a foliage layer gives its Foliage's physics bodies.
 export type FoliageCollider = "None" | "Capsule" | "Box" | "Mesh"
 
@@ -205,6 +208,12 @@ export type ProjectionType = "Perspective" | "Orthographic"
 
 -- What a view renders instead of the lit image (a debug view).
 export type RenderDebugView = "Lit" | "Albedo" | "Normals" | "Roughness" | "Metallic" | "Emissive" | "AO" | "ShadowCascades" | "Overdraw" | "LightCount"
+
+-- The form of a recording's divergence record, which names what diverged when a replay's state hash differs.
+export type ReplayDivergence = "Sketch" | "Exact"
+
+-- How an entity a failed replay names differs from its recording.
+export type ReplayDivergenceKind = "Changed" | "Added" | "Removed"
 
 -- Which save-data store savedata.get reads.
 export type SaveDataTarget = "Editor" | "Play"
@@ -376,6 +385,12 @@ export type DisplaySettingsRequest = {WindowMode: ("Windowed" | "Borderless" | "
 
 -- Editor metadata and numeric validation bounds for a field.
 export type FieldOptions = {Min: number?, Max: number?, Step: number?, Tooltip: string?}
+
+-- What a fingerprint covers: Subtree the entity and its descendants (default false: the entity alone); Include only these components and Exclude these, by registry name, at most 64 each (default: every component, unknown preserved ones included); Members its name, parent, active flag and tags (default true); Body its physics state, Full (the default), Pose or None.
+export type FingerprintOptions = {Subtree: boolean?, Include: {string}?, Exclude: {string}?, Members: boolean?, Body: FingerprintBody?}
+
+-- The game's version (Application.GetGameVersion): the project's Export.Version and its three parts, the export's build label ("" without one and in the editor), Development (true in the editor, false in an exported game), the engine version Application.GetVersion returns and the running binary's build id.
+export type GameVersion = {Version: string, Major: number, Minor: number, Patch: number, Label: string, Development: boolean, EngineVersion: string, Build: string}
 
 -- A gamepad's running rumble request (Input.GetGamepadRumble): the low-frequency (left) and high-frequency (right) motor speeds from 0 to 1, and the seconds left at the fixed rate.
 export type GamepadRumble = {Low: number, High: number, Remaining: number}
@@ -1184,6 +1199,8 @@ declare extern type Entity with
 	function GetComponent(self, name: "Decal"): Decal?
 	function GetComponent(self, name: "DecalSet"): DecalSet?
 	function GetComponent(self, name: "Weather"): Weather?
+	-- Returns the entity's fingerprint, or its subtree's with Subtree, as 16 lowercase hex digits: a 64-bit value of its simulated state (its members, the components the options keep, field by field, and its physics state as Body says), without the tick, the world's other state or its own id, so equal state gives an equal value at any tick, in every configuration. Script tables are in no fingerprint. Reads a play session only: an edit evaluation raises, as do an unknown component name, a list over the limit and a non-finite value; an entity pending destruction is read until the flush, with its subtree. [All modes; Runtime|Test; pure/read]
+	GetFingerprint: (self: Entity, options: FingerprintOptions?) -> string
 	-- Get the parent, or nil for a root. [All modes; Runtime|Test; pure/read]
 	GetParent: (self: Entity) -> Entity?
 	-- Get the instance of the first script slot whose behaviour has this name, or of the first slot without a name; nil when there is none. [All modes; Runtime|Test; pure/read]
@@ -2884,11 +2901,13 @@ declare Application: {
 	GetDisplayModes: () -> {DisplayMode},
 	-- Returns the display settings in force: the window mode, the window's size in screen units (the video mode's in the full-screen modes; its last size while the window is minimized), the refresh rate of a full-screen mode (0 windowed) and VSync. Where display settings do nothing it returns the session's view as a Windowed window with the project's Window.VSync. [All modes; Runtime|Test; pure/read]
 	GetDisplaySettings: () -> DisplaySettings,
+	-- Returns the game's version: the project's Export.Version in the editor (Development true, Label ""), what the export stamped in an exported game (its label, Development false), with the engine version and the running binary's build id. A pure read in every phase. It is never in the state hash; Build changes with every commit, so never keep it in hashed state. Show the version through UiText:SetPresentationText (a UiText's Text is hashed). A replay (format 6) pins Version, Label, Development and EngineVersion to its recording's in every playback, never Build, so saving the version is safe: the replay verifies after an Export.Version bump and in every export. [All modes; Runtime|Test; pure/read]
+	GetGameVersion: () -> GameVersion,
 	-- Returns the host platform name. [All modes; Runtime|Test; pure/read]
 	GetPlatform: () -> string,
 	-- Returns the performance readout, in every configuration, Dist included: the frame loop's Fps and CPU frame time in milliseconds; the game view's last rendered frame (RenderAvailable; its GPU time summed over the passes with a GPU sample, GpuAvailable; the lights it shaded, VisibleLights at most MaxShadedLights, the cap it rendered with, DroppedLights beyond it, ShadowedLights the shadowed spot and point lights, CachedPointShadows and CachedSpotShadows those whose shadow maps it reused; its DrawCalls and Triangles; SkinnedMeshes, the meshes with a skin it deformed; and the area the SSR trace covered in the last completed frame that traced, SsrTiles, SsrTracedTiles and SsrTracedPixels; and PlanarReflections, the planar reflections it drew, DroppedPlanarReflections those past the cap of 4 or whose GPU objects, or the view's probe constants, could not be created; SkyUpdates, 1 when it regenerated its Sky's image-based light, else 0; LodCrossFades, the mesh items it drew cross-fading two levels of detail, DistanceCulledMeshes those beyond their RenderDistance's CullDistance; WaterSurfaces, the water surfaces it drew; FoliageInstances, the scatter's instances in its frame, FoliageInstancesVisible those it drew; and TextureViews, the texture views (cameras with a CameraTarget a drawn UiRawImage shows) it rendered, DroppedTextureViews those it could not render, past the cap of 4 or whose renderer or image could not be created (a texture view waiting for its UpdateInterval is in neither)), all 0 without a renderer; and the session's live Particles, its physics Bodies and ActiveBodies (both worlds), its Entities and the script heap in bytes; and the static scenery's counters: TransformsUpdated, the world matrices the last tick recomputed (the subtrees of the transforms written, physics' write-back of awake or parented dynamic bodies and of characters included; 0 for a tick that writes no transform), EntitiesVisited, the entities its per-tick passes visited (body owners, characters, scripted entities, audio sources, animators, emitters and UI trees, never static scenery), StaticCellRebuilds, the static cells its frame phase's extraction rebuilt (an editor view's extraction never counts), StaticItems, the static items of the last extraction's set (these four in every mode), and StaticCellsVisible, the static cells the game view's camera did not cull whole (0 without a renderer); and the sub-scenes' SubScenesLoaded, the SubScene anchors whose island is Loaded, and SubSceneEntities, the entities those islands' placements created (both in every mode); and the process's memory and audio as stats.get reads them, in every host: ProcessHeapBytes, the committed bytes of the heap the C runtime allocates from (stats.get's processHeapCommittedBytes), ProcessHeapAvailable false and the bytes 0 where the platform has no measure (Linux and macOS) or the query fails, and Voices, the audio engine's live voices, playing or paused (stats.get's voices; 0 without an audio engine); and the island streaming's PhysicsCompositions, the physics compositions the session's scene caused since it started, the setup's included (an entity turned off and on within a tick, or a physics field written with its own value, composes none; deterministic), SubScenesPreparing, the SubScene anchors Preparing (deterministic), SubSceneStalls, the activations of the current scene that waited for their preparation (0 when ActivationDelayTicks covers it), SubSceneStallMilliseconds, the longest such wait in milliseconds, and ReleasedAssets, the assets the session released since it started (those only unloaded islands loaded, released between frames: wait for it frame by frame, never by time). Frame-paced, like ParticleEmitter:GetParticleCount: a fixed-step gameplay callback (OnFixedUpdate, a task, a physics, animation or UI event) raises an error; read it in OnUpdate, OnLateUpdate or a test case, and never keep it in hashed state. An edit-scene evaluation, which has no play session, raises. [All modes; Runtime|Test; pure/read]
 	GetStats: () -> PerformanceStats,
-	-- Returns the running engine version. [All modes; Runtime|Test; pure/read]
+	-- Returns the running engine version; in a replay's playback (format 6) the engine version its recording presented, which GetGameVersion().EngineVersion always equals. [All modes; Runtime|Test; pure/read]
 	GetVersion: () -> string,
 	-- Returns the size of the session's view in view coordinates as vector(width, height, 0): the game view's image in ordinary play, the project's Window.Width x Window.Height in lockstep, recording, replay and test sessions. [All modes; Runtime|Test; pure/read]
 	GetWindowSize: () -> vector,
@@ -3264,6 +3283,8 @@ declare Scene: {
 	GetCurrent: () -> AssetRef?,
 	-- Returns the number of live entities, excluding pending destruction. [All modes; Runtime|Test; pure/read]
 	GetEntityCount: () -> number,
+	-- Returns the fingerprints of up to 4096 entities under one FingerprintOptions, in order, as Entity:GetFingerprint gives each: one filter resolution and one call for a town's citizens and props. Raises as GetFingerprint does, naming the entity's index; the entities must be live (one pending destruction is refused). [All modes; Runtime|Test; pure/read]
+	GetFingerprints: (entities: {Entity}, options: FingerprintOptions?) -> {string},
 	-- Returns a detached copy of the parameters passed to the current scene. [All modes; Runtime|Test; pure/read]
 	GetLoadParameters: () -> {[string]: any},
 	-- Returns the scene name. [All modes; Runtime|Test; pure/read]

@@ -284,7 +284,7 @@
 					"type": "string"
 				},
 				"Version": {
-					"description": "Version of the exported game, in the form major.minor.patch.",
+					"description": "Version of the exported game, in the form major.minor.patch: three decimal parts of at most 65535 without signs or leading zeros (Game.json's GameVersion, Application.GetGameVersion).",
 					"type": "string"
 				},
 				"Company": {

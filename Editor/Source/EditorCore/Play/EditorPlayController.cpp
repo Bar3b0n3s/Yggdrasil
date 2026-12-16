@@ -20,6 +20,7 @@
 #include "Engine/Automation/Methods/SharedMethodSupport.h"
 #include "Engine/Automation/Protocol/Watchdog.h"
 #include "Engine/Core/Assert.h"
+#include "Engine/Core/BuildId.h"
 #include "Engine/Core/EventLog.h"
 #include "Engine/Core/Json/JsonReader.h"
 #include "Engine/Core/Log.h"
@@ -195,6 +196,8 @@ namespace Engine {
 		uint64_t ImportEventCursor = 0;
 		ScriptErrorStream Errors{};
 		ScriptEnvironment Environment{ .IsEditor = true, .Version = std::string(EngineVersionString) };
+		// M71 (decision 3G): this editor's build as scripts read it, formatted once (the W71.3 review).
+		std::string BuildText = FormatBuildId(GetBuildId());
 		uint64_t ReplayInputSerial = 0;
 		ClientId RecordingOwner = NoClient;
 		EditorFeatureTestHost* TestOwner = nullptr; // borrowed exclusive lease, released before controller destruction
@@ -231,6 +234,15 @@ namespace Engine {
 			// this with its own view: the Game panel's image for ordinary play (SyncGameView), the fixed deterministic view
 			// otherwise.
 			result.WindowSize = glm::vec2(GetGameViewSize(Editor->HasProject() ? Editor->GetProject().GetSettings().Window : WindowSettings{}));
+			// M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decision 3G): editor play, Simulate, test runs
+			// and edit evaluations are development builds without a label; the version is the open project's (a play session
+			// presents its own copy's), the build this editor's.
+			ScriptGameVersion& game = result.Game;
+			game.Label.clear();
+			game.Development = true;
+			game.EngineVersion = result.Version;
+			game.Build = BuildText;
+			game.SetVersion(Editor->HasProject() ? std::string_view(Editor->GetProject().GetSettings().Export.Version) : std::string_view());
 			return result;
 		}
 		// The editor's game view: the Game panel's rendered image when it is available, otherwise the project's window
@@ -542,6 +554,8 @@ namespace Engine {
 		specification.Mode = options.Mode;
 		specification.Seed = options.Seed.value_or(PlaySession::ComputeSessionSeed(project.Simulation.Seed, Utils::ReadSceneSeed(document)));
 		specification.Project = project;
+		// M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decision 3G): a replay's recorded game version.
+		specification.GameVersion = options.GameVersion;
 		// A deterministic session (a test run's suites and replays, recording, replay, lockstep) keeps the project's window
 		// size for its whole life, as the Runtime's do and as test screenshots are taken, so its results and hashes never
 		// depend on the panel; ordinary live play starts with the Game view's image, which SyncGameView keeps it at.
@@ -1370,6 +1384,9 @@ namespace Engine {
 		// M38 (Docs/Decisions/0055-m38-runtime-locale.md decision 5): always the header's start locale; a header without one
 		// (versions 1 to 4) plays in the project's, given explicitly.
 		options.Locale = header.Locale.value_or(project.Localization.Locale);
+		// M71 (decision 3G): the header's game version, which the session presents; a header without one (versions 1 to 5)
+		// plays with the editor's.
+		options.GameVersion = header.Game;
 		ENGINE_TRY(ValidatePlayRequest(options));
 		ENGINE_TRY(CheckPlayScripts(project));
 		// Every RPC path into play cancels the active gestures and saves the recovery copy first (EditorApp::BeforePlay).

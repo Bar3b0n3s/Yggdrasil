@@ -4,6 +4,7 @@
 #include "Engine/Asset/DocumentData.h"
 #include "Engine/Scene/Components/RuntimeComponents.h"
 #include "Engine/Scene/Entity.h"
+#include "Engine/Scene/EntityFingerprint.h"
 #include "Engine/Scene/PrefabAsset.h"
 #include "Engine/Scene/TransformSystem.h"
 #include "Engine/Scripting/LoadTimeVm.h"
@@ -110,6 +111,15 @@ namespace Engine {
 		const TypeRegistry& ScriptTestFixture::GetTypes() const
 		{
 			return m_Scene.GetRegistry();
+		}
+
+		Result<std::vector<uint64_t>> ScriptTestFixture::ComputeEntityFingerprints(std::span<const UUID> entities,
+			const EntityFingerprintOptions& options) const
+		{
+			if (!Fingerprints)
+				return IScriptHost::ComputeEntityFingerprints(entities, options);
+			ENGINE_TRY_ASSIGN(const EntityFingerprintFilter filter, ResolveEntityFingerprintFilter(GetTypes(), {}, options));
+			return Engine::ComputeEntityFingerprints({ .RuntimeScene = &m_Scene.GetScene(), .Physics = Physics, .Physics2D = Physics2D }, entities, filter);
 		}
 
 		Result<ScriptActionState> ScriptTestFixture::GetAction(std::string_view name) const

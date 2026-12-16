@@ -130,7 +130,9 @@ namespace Engine {
 					.OutputLevel = m_Specification.LogOutputLevel,
 				}));
 				m_LogFilePath = std::move(logFile);
-				ENGINE_CORE_INFO("Starting {} ({}): user data in '{}', log file '{}'", m_Specification.AppName, GetBuildDescription(),
+				// M71 (decision 3I): the app's version, when it has one, follows its name.
+				const std::string version = m_Specification.AppVersion.empty() ? std::string() : " " + m_Specification.AppVersion;
+				ENGINE_CORE_INFO("Starting {}{} ({}): user data in '{}', log file '{}'", m_Specification.AppName, version, GetBuildDescription(),
 					FileSystem::PathToUtf8(m_UserDataPaths.Root), m_LogFilePath.empty() ? "none" : FileSystem::PathToUtf8(m_LogFilePath));
 				break;
 			}
@@ -147,6 +149,7 @@ namespace Engine {
 					.ReportDirectory = m_Specification.WriteCrashReports ? m_UserDataPaths.Crashes : std::filesystem::path(),
 					.AppName = m_Specification.AppName,
 					.BuildInfo = std::string(GetBuildDescription()),
+					.AppVersion = m_Specification.AppVersion,
 				}));
 				m_PreviousFatalErrorHandler = SetFatalErrorHandler(&ProcessContext::HandleFatalError);
 				break;

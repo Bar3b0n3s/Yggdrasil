@@ -3,6 +3,7 @@
 #include "EditorCore/EditorCommandLine.h"
 
 #include "Engine/App/Application.h"
+#include "Engine/Core/VersionText.h"
 
 #include <algorithm>
 #include <format>
@@ -85,7 +86,7 @@ namespace Engine {
 			}
 			const std::vector<std::string_view> expected = { "--help", "--project", "--read-only", "--automation", "--automation-test-hooks", "--batch",
 				"--upgrade", "--dump-reference", "--bake-engine-assets", "--engine-cache-dir", "--check-scripts", "--run-tests", "--filter", "--id-seed", "--junit",
-				"--export", "--config", "--testing", "--smoke-test", "--export-report", "--export-root", "--strict", "--headless-game-view" };
+				"--export", "--config", "--testing", "--smoke-test", "--export-report", "--export-label", "--export-root", "--strict", "--headless-game-view" };
 			CHECK(names == expected);
 		}
 
@@ -306,6 +307,39 @@ namespace Engine {
 				const Result<EditorLaunchOptions> options = ParseEditorArguments(refused);
 				REQUIRE_FALSE(options.has_value());
 				CHECK(options.error().GetCode() == ErrorCode::InvalidArgument);
+			}
+		}
+
+		// M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decision 3H): the export's build label, per
+		// export only.
+		TEST_CASE("EditorCommandLine: --export-label needs --export and a valid label")
+		{
+			const Result<EditorLaunchOptions> labelled =
+				ParseEditorArguments({ "--headless", "--project", "Game", "--export", "Out", "--config", "Dist", "--export-label", "demo" });
+			REQUIRE_MESSAGE(labelled.has_value(), labelled.error().ToString());
+			CHECK(labelled->ExportLabel == "demo");
+			const Result<EditorLaunchOptions> joined = ParseEditorArguments({ "--project", "Game", "--export", "Out", "--config", "Release", "--export-label=rc.1" });
+			REQUIRE_MESSAGE(joined.has_value(), joined.error().ToString());
+			CHECK(joined->ExportLabel == "rc.1");
+			const Result<EditorLaunchOptions> plain = ParseEditorArguments({ "--project", "Game", "--export", "Out", "--config", "Release" });
+			REQUIRE(plain.has_value());
+			CHECK(plain->ExportLabel.empty());
+
+			for (const std::vector<std::string>& refused : std::vector<std::vector<std::string>>{
+					 { "--project", "Game", "--export-label", "demo" }, // without --export
+					 { "--project", "Game", "--export", "Out", "--config", "Release", "--export-label", "demo build" },
+					 { "--project", "Game", "--export", "Out", "--config", "Release", "--export-label", "demo_1" },
+					 { "--project", "Game", "--export", "Out", "--config", "Release", "--export-label", std::string(MaxBuildLabelBytes + 1, 'a') },
+					 { "--project", "Game", "--export", "Out", "--config", "Release", "--export-label=" } })
+			{
+				std::string joinedArguments;
+				for (const std::string& argument : refused)
+					joinedArguments += argument + " ";
+				CAPTURE(joinedArguments);
+				const Result<EditorLaunchOptions> options = ParseEditorArguments(refused);
+				REQUIRE_FALSE(options.has_value());
+				CHECK(options.error().GetCode() == ErrorCode::InvalidArgument);
+				CHECK(options.error().GetMessageText().contains("--export-label"));
 			}
 		}
 

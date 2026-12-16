@@ -3,15 +3,15 @@
 Docs/Decisions/0024-m15-contract.md decision 3).
 
 Runs bin/<editor config>/Editor/Editor --headless --project P --export D --config C [--testing] [--smoke-test]
---export-report <temporary file> with --renderer (vulkan by default), and --user-data-dir and --engine-cache-dir when
-given (tests pass both, so nothing is written to the profile or the checkout's bin/EngineCache), then prints the
-outcome: the package directory and its files, or the error and its issues. The editor exports from the checkout's bin
-directory, so the Runtime of the target configuration must be built (python Scripts/Build.py --config C --project
-Runtime); a missing build output, the BuildId.txt that Build.py writes beside the Runtime included, is the editor's exit
-code 3, and a Runtime of another engine version than the editor's is refused with exit code 1 (Docs/Decisions/
-0079-phase-11-setup-follow-ups.md, the p11s-tools record). With --json the report document is printed with an
-"exitCode" member added: {"success": true, "result": <project.export's result>, "exitCode": 0} or {"success": false,
-"error": {"code", "message", "issues", ...}, "exitCode": 1}.
+[--export-label=<label>] --export-report <temporary file> with --renderer (vulkan by default), and --user-data-dir and
+--engine-cache-dir when given (tests pass both, so nothing is written to the profile or the checkout's bin/EngineCache),
+then prints the outcome: the package directory and its files, or the error and its issues. The editor exports from the
+checkout's bin directory, so the Runtime of the target configuration must be built (python Scripts/Build.py --config C
+--project Runtime); a missing build output, the BuildId.txt that Build.py writes beside the Runtime included, is the
+editor's exit code 3, and a Runtime of another engine version than the editor's is refused with exit code 1
+(Docs/Decisions/0079-phase-11-setup-follow-ups.md, the p11s-tools record). With --json the report document is printed
+with an "exitCode" member added: {"success": true, "result": <project.export's result>, "exitCode": 0} or {"success":
+false, "error": {"code", "message", "issues", ...}, "exitCode": 1}.
 
 An export that runs the GPU (--renderer vulkan, the default, or --smoke-test, which runs the exported game) holds the
 machine-wide GPU lock (Scripts/Lib/locks.py; Docs/Architecture.md §2.3, ADR 0028 decision 16), shared by every checkout
@@ -80,6 +80,11 @@ def parse_arguments(argv: list[str]) -> argparse.Namespace:
                         help="the package directory: new, empty or holding an earlier export, which is replaced")
     parser.add_argument("--testing", action="store_true", help="a testing export (FeatureTest suites and replays)")
     parser.add_argument("--smoke-test", action="store_true", help="run the exported game headless before completing")
+    parser.add_argument("--label", default="",
+                        help="the export's build label (Game.json's Label, Application.GetGameVersion's): 1 to 32 "
+                             "ASCII letters, digits, '-' and '.', such as demo (Docs/Decisions/"
+                             "0095-m71-entity-fingerprints-and-game-version.md decision 3H); the editor refuses "
+                             "another")
     parser.add_argument("--editor-config", default="Release", choices=EDITOR_CONFIGURATIONS,
                         help="the configuration of the editor that exports (default: Release)")
     parser.add_argument("--renderer", default="vulkan", choices=("vulkan", "none"),
@@ -109,6 +114,8 @@ def editor_command(arguments: argparse.Namespace, editor: Path, report: Path) ->
         command.append("--testing")
     if arguments.smoke_test:
         command.append("--smoke-test")
+    if arguments.label:
+        command.append(f"--export-label={arguments.label}")
     if arguments.user_data_dir is not None:
         command.append(f"--user-data-dir={arguments.user_data_dir.resolve()}")
     if arguments.engine_cache_dir is not None:

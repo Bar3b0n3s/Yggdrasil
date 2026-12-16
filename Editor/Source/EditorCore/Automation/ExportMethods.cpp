@@ -10,6 +10,7 @@
 #include "Engine/Automation/Protocol/MethodRegistry.h"
 #include "Engine/Automation/Protocol/PendingOperation.h"
 #include "Engine/Core/FileSystem.h"
+#include "Engine/Core/VersionText.h"
 #include "Engine/Reflection/TypeRegistry.h"
 
 #include <nlohmann/json.hpp>
@@ -61,6 +62,8 @@ namespace Engine {
 			result.FeatureTest.Replays.push_back({ .Path = replay.Path, .StateHash = replay.StateHash, .Passed = replay.Passed });
 		result.Reachability = report.Reachability;
 		result.NativeModule = report.NativeModule;
+		result.GameVersion = report.GameVersion;
+		result.Label = report.Label;
 		return result;
 	}
 
@@ -110,6 +113,13 @@ namespace Engine {
 				return std::unexpected(
 					Utils::MakeParamError(ErrorCode::InvalidArgument, "/outDir", directory.error().GetMessageText(), directory.error().GetHint()));
 			}
+			// M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decision 3H): the label's rule is a param check.
+			if (!IsBuildLabel(params.Label))
+			{
+				return std::unexpected(Utils::MakeParamError(ErrorCode::InvalidArgument, "/label",
+					std::format("the build label '{}' is not 1 to {} ASCII letters, digits, '-' and '.'", params.Label, MaxBuildLabelBytes),
+					"name the export with a short label such as \"demo\", or leave label out"));
+			}
 			const std::filesystem::path& binaryRoot = context.GetServer().GetSpecification().ExportBinaryRoot;
 			if (binaryRoot.empty())
 				return MakeError(ErrorCode::Unsupported, "this editor exports nothing: it was started without the directory of the build outputs");
@@ -127,6 +137,7 @@ namespace Engine {
 			specification.SmokeTest = params.SmokeTest;
 			specification.Testing = params.Testing;
 			specification.FeatureTest = params.FeatureTest;
+			specification.Label = params.Label;
 			ENGINE_TRY_ASSIGN(Scope<Exporter> exporter, Exporter::Start(context.GetEditor(), specification));
 			return Scope<PendingOperation>(CreateScope<ProjectExportOperation>(std::move(exporter)));
 		}
@@ -170,7 +181,10 @@ namespace Engine {
 			.Field("featureTest", &ProjectExportParams::FeatureTest,
 				"With testing: run the staged game's --feature-test before it replaces the output directory and report its replays' state "
 				"hashes in featureTest, the hashes the games suite's Dist half compares with the editors'. A failing run does not fail the "
-				"export; the report says so.");
+				"export; the report says so.")
+			.Field("label", &ProjectExportParams::Label,
+				"The export's build label, such as \"demo\": 1 to 32 ASCII letters, digits, '-' and '.', written into Game.json's Label "
+				"and read by the game's Application.GetGameVersion(); none by default.");
 
 		registry.Struct<ExportFeatureTestReplaySummary>("ExportFeatureTestReplaySummary", "One replay of an exported game's --feature-test run.")
 			.Field("path", &ExportFeatureTestReplaySummary::Path, "The replay's project-relative path.")
@@ -265,7 +279,9 @@ namespace Engine {
 				"What the paks hold and why: the built-ins Data/Engine.pak kept and left out, the scripts' computed Assets.Load calls, and with "
 				"Export.PruneUnreferenced the assets Data/Game.pak kept and left out.")
 			.Field("nativeModule", &ProjectExportResult::NativeModule,
-				"Whether the executable links the project's native module: true for a game with a Native/ folder, whose Runtime the export built.");
+				"Whether the executable links the project's native module: true for a game with a Native/ folder, whose Runtime the export built.")
+			.Field("gameVersion", &ProjectExportResult::GameVersion, "The game's version Game.json carries: the project's Export.Version at the export.")
+			.Field("label", &ProjectExportResult::Label, "The build label Game.json carries; empty without one.");
 	}
 
 	void RegisterExportMethods(MethodRegistry& methods)

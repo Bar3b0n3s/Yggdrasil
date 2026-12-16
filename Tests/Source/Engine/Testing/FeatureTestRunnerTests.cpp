@@ -73,6 +73,8 @@ namespace Engine {
 			uint32_t CoverageReads = 0;
 			uint32_t ReplaySessions = 0;
 			bool DivergentReplay = false;
+			// The Name of an entity the replay sessions' scene raises by 5 along Y, as an edit made after the recording.
+			std::string DivergentEntity{};
 			bool OwnAudioTime = true;                          // false: a host that forgets PlaySessionSpecification::OwnsAudioTime
 			ScriptApiRegistry* ScriptApi = nullptr;            // a frozen registry the suite sessions share (null: each session owns one)
 			AssetManager* ObservedAssets = nullptr;            // GetAssetManager: the manager a coverage run observes (null: none)
@@ -276,6 +278,14 @@ return Script.Define("Driver",Driver))");
 				Json document = SceneDocument;
 				if (DivergentReplay)
 					document["Name"] = "Divergent";
+				if (!DivergentEntity.empty())
+				{
+					for (Json& entity : document["Entities"])
+					{
+						if (entity["Name"] == Json(DivergentEntity))
+							entity["Components"]["Transform"]["Translation"][1] = 5.0f;
+					}
+				}
 				ENGINE_TRY_ASSIGN(auto session, PlaySession::Create(spec, document));
 				session->SetLockstep(true);
 				return session;
@@ -1858,6 +1868,99 @@ end))")
 			CHECK_FALSE(runner.TakeRecording());
 		}
 
+		// The W71.4 review's finding 2: a recording's verification that fails names what its divergence record says diverged
+		// there, at a checkpoint and at the final tick alike (the recording is played with its record, MakeRecordingReplay).
+		TEST_CASE("FeatureTestRunner: a recording that does not reproduce itself names the first entity that diverged")
+		{
+			const std::vector<std::pair<std::string, std::string>> suites = {
+				{ "at tick ", InputSuite },
+				{ "at checkpoint tick 60:", R"(return Test.Suite("Long", function()
+					Test.Case("drive past a checkpoint", function()
+						Test.InjectKey("Space", "Down"); Test.WaitTicks(70)
+						Test.InjectKey("Space", "Up"); Test.WaitTicks(2)
+					end)
+				end))" },
+			};
+			for (const auto& [where, suite] : suites)
+			{
+				CAPTURE(where);
+				RunnerHost host;
+				host.InputDriven();
+				host.Suite(suite);
+				// The scene changes between the recording and its verification: the Driver starts higher up.
+				host.DivergentEntity = "Driver";
+				const UUID driver = host.Compiler.GetScene().FindEntityByPath("/Driver").GetUUID();
+				FeatureTestRunner runner;
+				REQUIRE(runner.Begin(host, { .Record = true }));
+				const std::optional<Error> error = host.RunToEnd(runner);
+				REQUIRE(error.has_value());
+				CHECK(error->GetCode() == ErrorCode::Validation);
+				const std::string message = error->GetMessageText();
+				CHECK(message.contains(std::format("recording cannot reproduce ordinary gameplay {}", where)));
+				CHECK(message.ends_with(std::format("; the first entity whose state differs from the recording's is /Driver ({})", driver.ToString())));
+				CHECK_FALSE(runner.TakeRecording());
+			}
+		}
+
+		// The W71.4 review's finding 4: a recording concatenated from several sessions keeps one exact chain, each later
+		// segment's tables written again against the chain before it (ChainSegmentDivergence), its final on a copy. Such a
+		// recording never verifies, since its later segments' hashes were taken in fresh sessions at their own ticks, so the
+		// chain shows in what the failed verification names: the playback's table where it first differs (the second segment's
+		// checkpoint, or with a short second segment the final tick) compared with the chain rebuilt there. The first segment
+		// drives the Driver and puts it back, and draws from the session's stream; the second spawns an entity (a new id in
+		// the chain) and drives the Mover. So the continuous playback differs from the fresh second session only in its stream:
+		// a chain read wrongly would name an entity (a final kept on the chain would leave the Driver driven; an id written
+		// as new again would fail the replay's validation), and only the world-level Random is named.
+		TEST_CASE("FeatureTestRunner: an Exact recording concatenated from two sessions keeps one exact chain")
+		{
+			for (const int second : { 70, 10 })
+			{
+				CAPTURE(second);
+				RunnerHost host;
+				static_cast<void>(host.Compiler.GetScene().CreateEntity("Mover"));
+				host.Behaviour(R"(local Driver={}
+function Driver.OnFixedUpdate(self)
+	if Input.IsKeyDown("A") then self.Entity.Transform:Translate(vector.create(1, 0, 0)) end
+	if Input.IsKeyPressed("R") then self.Entity.Transform.Translation = vector.zero end
+	if Input.IsKeyPressed("D") then local _ = Random.Integer(1, 6) end
+	if Input.IsKeyPressed("N") then Scene.CreateEntity("Spawned") end
+	if Input.IsKeyDown("B") then Scene.FindByName("Mover").Transform:Translate(vector.create(0, 1, 0)) end
+end
+return Script.Define("Driver",Driver))");
+				host.Suite(std::format(R"(return Test.Suite("Segments", function()
+					Test.Case("a", function()
+						Test.InjectKey("A", "Down"); Test.WaitTicks(65)
+						Test.InjectKey("A", "Up"); Test.InjectKey("D", "Tap"); Test.InjectKey("R", "Tap"); Test.WaitTicks(3)
+					end)
+					Test.Case("b", function()
+						Test.InjectKey("N", "Tap"); Test.InjectKey("B", "Down"); Test.WaitTicks({})
+					end)
+				end))",
+							   second))
+					.Isolation = TestSuiteSettings::IsolationMode::Case;
+				FeatureTestRunner runner;
+				REQUIRE(runner.Begin(host, { .Record = true, .RecordDivergence = ReplayDivergenceMode::Exact }));
+				const std::optional<Error> error = host.RunToEnd(runner);
+				REQUIRE(error.has_value());
+				CHECK(error->GetCode() == ErrorCode::Validation);
+				const std::string message = error->GetMessageText();
+				CAPTURE(message);
+				// The chain validated (the verification began) and its first checkpoint, the first session's own, reproduced.
+				CHECK(message.contains(second == 70 ? "recording cannot reproduce ordinary gameplay at checkpoint tick " : "recording cannot reproduce ordinary gameplay at tick "));
+				CHECK_FALSE(message.contains("at checkpoint tick 60:"));
+				CHECK(message.ends_with("; the world-level Random differs"));
+				CHECK_FALSE(message.contains("the first entity whose state differs"));
+				CHECK_FALSE(runner.TakeRecording());
+				const auto result = runner.GetResult();
+				REQUIRE(result);
+				CHECK(result->Cases.size() == 2);
+				CHECK(std::ranges::all_of(result->Cases, [](const TestCaseResult& row)
+				{
+					return row.Status == "passed";
+				}));
+			}
+		}
+
 		TEST_CASE("TestRunner: a single selected isolated case records when normal playback reproduces it")
 		{
 			RunnerHost host;
@@ -2562,6 +2665,64 @@ end))");
 			CHECK(result.Cases[0].Message.ends_with(named));
 			CHECK(result.Cases[1].Case == "FinalStateHash");
 			CHECK(result.Cases[1].Message.ends_with(named));
+		}
+
+		// M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decision 3F): a replay with a divergence record
+		// names the first entity that diverged in its failed Checkpoint row, before its divergence hint.
+		TEST_CASE("FeatureTestRunner: a failed Checkpoint row names the first entity that diverged")
+		{
+			RunnerHost host;
+			static_cast<void>(host.Compiler.GetScene().CreateEntity("Lamp"));
+			static_cast<void>(host.Compiler.GetScene().CreateEntity("Desk"));
+			host.RefreshScene();
+			ReplayHeader header;
+			header.Scene = { UUID(401), "Assets/Scenes/Start.scene" };
+			header.Seed = host.Settings.Simulation.Seed;
+			header.EngineVersion = "1";
+			header.Config = "Debug";
+			auto reference = host.CreateReplaySession(header, TestSuiteSettings::Mode::Editor);
+			REQUIRE(reference);
+			std::string at60;
+			ReplayDivergenceTable table;
+			for (uint64_t tick = 1; tick <= 70; ++tick)
+			{
+				(*reference)->Tick();
+				if (tick != 60)
+					continue;
+				at60 = UUID((*reference)->ComputeStateHash()).ToString();
+				Result<ReplayDivergenceTable> taken = (*reference)->ComputeDivergenceTable();
+				REQUIRE(taken.has_value());
+				table = std::move(*taken);
+			}
+			const std::string at70 = UUID((*reference)->ComputeStateHash()).ToString();
+			const Scene& scene = (*reference)->GetScene();
+			const ConstEntity desk = scene.FindEntityByPath("/Desk");
+			REQUIRE(desk.IsValid());
+			const UUID deskId = desk.GetUUID();
+			const std::string named = std::format("the first entity whose state differs from the recording's is /Desk ({})", deskId.ToString());
+			reference->reset();
+			// The recording saw /Desk otherwise at tick 60.
+			ReplayDivergenceTable recorded = table;
+			for (ReplayDivergenceEntry& entry : recorded.Entities)
+			{
+				if (entry.Entity == deskId)
+					entry.Fingerprint ^= 1;
+			}
+			auto replay = CreateRef<ReplayData>();
+			replay->Header = header;
+			replay->FinalTick = 70;
+			replay->Divergence = ReplayDivergenceMode::Sketch;
+			replay->Checkpoints = { { .Tick = 60, .StateHash = at60 == "0000000000000000" ? "0000000000000001" : "0000000000000000", .Divergence = EncodeReplayDivergenceSketch(recorded) } };
+			replay->FinalStateHash = at70;
+			replay->FinalDivergence = std::nullopt;
+			host.ReplayAssets["Assets/Diverged.replay"] = replay;
+			host.ReplayGlobs = { "Assets/Diverged.replay" };
+			const auto result = host.Run();
+			CHECK_FALSE(result.Passed);
+			REQUIRE(result.Cases.size() == 1);
+			CHECK(result.Cases[0].Case == "Checkpoint@60");
+			CHECK(result.Cases[0].Message.contains(std::format("; {}; ", named)));
+			CHECK(result.Cases[0].Message.ends_with(GetReplayDivergenceHint()));
 		}
 
 		// Docs/Decisions/0027-m17-contract.md decision 3, A3 (M17 map GTF-07): a recording refused because a selected row did

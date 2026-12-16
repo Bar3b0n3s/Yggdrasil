@@ -31,7 +31,7 @@
 // (<UserData>/<AppName>/Crashes, §4.4), with these sections in order:
 //     Crash report
 //     Reason: <the signal or exception, or "Fatal error (<FatalErrorKind>): <message>">
-//     App: <AppName>
+//     App: <AppName>[ <AppVersion>]  (M71: the application's version when CrashHandlerSpecification::AppVersion is set)
 //     Build: <BuildInfo>
 //     Process: <pid>
 //     Breadcrumbs:          one "  <CrashBreadcrumb>: <value>" line per breadcrumb, "(none)" when unset
@@ -65,6 +65,9 @@ namespace Engine {
 		std::string AppName{};
 		// One line describing the build, written into reports, such as "Debug windows-x86_64".
 		std::string BuildInfo{};
+		// M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decision 3I): the application's version, such
+		// as the Runtime's "0.3.0 (demo)"; when set, the report's line reads "App: <AppName> <AppVersion>". Empty: none.
+		std::string AppVersion{};
 	};
 
 	// Static access to the process's crash handler.

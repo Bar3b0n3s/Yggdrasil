@@ -171,6 +171,10 @@ namespace Engine {
 		void RefreshOwnerLists();
 		// M43: `owners` set to the live, distinct handles of `ids`, in canonical order.
 		void CollectOwnerHandles(const std::vector<UUID>& ids, std::vector<entt::entity>& owners) const;
+		// M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decision 3B): the 2D part of `owner` through
+		// `sink` (Scene/PhysicsStateSink.h): each of its 2D bodies in Body2DOrigins order (Owner, Pose position x, y and angle,
+		// State linear velocity x, y, angular velocity and sleep byte); nothing for an owner without one.
+		void Append2DBodiesPart(UUID owner, PhysicsStateSink& sink) const;
 		[[nodiscard]] std::vector<PhysicsShapeInput> CaptureShapeInputs(const Physics2DBodyPlan& plan) const;
 		// The TilemapInputs of `composition`'s creatable plans as the asset manager holds them now.
 		[[nodiscard]] std::vector<Physics2DTilemapInput> CaptureTilemapInputs(const Physics2DComposition& composition) const;

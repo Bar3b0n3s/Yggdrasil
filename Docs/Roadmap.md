@@ -832,7 +832,7 @@ Formerly M18; renumbered by `Docs/Decisions/0028-backlog-program.md` decision 14
 - "ScriptEngine: OnLocaleChanged reaches every started behaviour in execution order before SetLocale returns"
 - "PlaySession: the session's locale survives Scene.Load and Scene.Reload"
 - "PlaySession: the locale block is empty while the locale is the start locale"
-- "ReplayData: a version 4 replay reads as version 5 with a null locale"
+- "ReplayData: a version 4 replay reads as the current version with a null locale" (renamed at M71, `Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md`'s W71.4 record)
 - "ReplayPlayer: a session started in another locale than its header's is refused, naming both"
 - "FeatureTestRunner: a suite whose entry names a locale starts in it and is reported as its name and locale"
 - "TextMeasurement: Start and End align each paragraph by its own direction"
@@ -2795,7 +2795,7 @@ Its milestone end is phase 14's batch gate: `CI.py --require-clang-cl` (no harde
 - **The game's version.** `Application.GetGameVersion()`: `Version` and its parts, `Label`, `Development` (true in the editor), `EngineVersion`, `Build` (the running binary's). A replay records `{Version, Label, Development, EngineVersion}` and every playback presents them, `Application.GetVersion` included, so a replay that saves the version verifies after a bump and in every mode; `Build` is never pinned.
 - **`Game.json` v3** with `GameVersion` and `Label`; the label per export; `Export.Version` under the exporter's rule everywhere (three parts 0 to 65535, no leading zeros); `session.info`'s `version`, `label`, `development`; the Runtime's log line and crash report name the game's version.
 - **No new** component, field, validation code, settings section, method, MCP tool, callback, pass, golden, fuzz target or library; no committed hash moves.
-- **Perf.** `fingerprint/Town275/tickMs` (0.5 ms), `fingerprint/Lens12/tickMs` (0.05 ms) and `replay/Town35MinExact/MiB` (8.0), warning-only.
+- **Perf.** `fingerprint/Town275/tickMs` (0.5 ms), `fingerprint/Lens12/tickMs` (0.1 ms) and `replay/Town35MinExact/MiB` (8.0), warning-only.
 - **FeatureTest.** `Fingerprints.jsonl` (6801), `GameVersion.jsonl` (6802), `FingerprintsReplay.jsonl` (6803) and `GameVersionReplay.jsonl` (6804): two suites in every mode, `Fingerprints.replay` (sketch), `FingerprintsExact.replay` and `GameVersion.replay`; every replay at format 6 at its kept hash. The demos' replays move to format 6 by the last lander's recorded upgrades.
 
 **Acceptance**

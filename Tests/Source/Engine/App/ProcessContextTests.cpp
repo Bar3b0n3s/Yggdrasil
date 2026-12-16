@@ -15,6 +15,11 @@
 #include "Support/Utf8Path.h"
 #include "Support/WindowedChild.h"
 
+#include <chrono>
+#include <format>
+#include <string>
+#include <vector>
+
 namespace Engine {
 
 	// The Tests main already created this process's context, so a second one is API misuse.
@@ -182,6 +187,26 @@ namespace Engine {
 			const Result<ProcessResult> redirectedChild = Process::Run(redirected, std::chrono::seconds(60));
 			REQUIRE(redirectedChild.has_value());
 			CHECK(redirectedChild->StandardError.contains("Child files: log file false, crash reports true"));
+		}
+
+		// M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decision 3I): the Runtime's
+		// ProcessContextSpecification::AppVersion ("<GameVersion>[ (<Label>)]") follows the app's name in the log's first line;
+		// without one the line is as before. A Tests child takes it from --app-version and logs to the console.
+		TEST_CASE("ProcessContext: the log's start line names the app's version")
+		{
+			const auto run = [](std::vector<std::string> extra)
+			{
+				std::vector<std::string> arguments = { "--death-test=App/ReportsChildProcessFiles" };
+				arguments.insert(arguments.end(), extra.begin(), extra.end());
+				return Process::Run(Test::MakeTestsChildSpecification(std::move(arguments)), std::chrono::seconds(60));
+			};
+			const Result<ProcessResult> versioned = run({ "--app-version=0.3.0 (demo)" });
+			REQUIRE_MESSAGE(versioned.has_value(), versioned.error().ToString());
+			INFO("stderr: ", versioned->StandardError);
+			CHECK(versioned->StandardError.contains(std::format("Starting {} 0.3.0 (demo) ({}):", ENGINE_PRODUCT_NAME, GetBuildDescription())));
+			const Result<ProcessResult> plain = run({});
+			REQUIRE_MESSAGE(plain.has_value(), plain.error().ToString());
+			CHECK(plain->StandardError.contains(std::format("Starting {} ({}):", ENGINE_PRODUCT_NAME, GetBuildDescription())));
 		}
 
 		TEST_CASE("ProcessContext: the fatal-error hook runs before the crash report is written")

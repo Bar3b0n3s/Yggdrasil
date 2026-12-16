@@ -16,8 +16,8 @@
 // Runtime reads it before anything else, because its Name is the application name (the user-data folder of logs, crash
 // reports and user://, §4.4) and its Window and Simulation set up the process.
 //
-//     { "Format": "GameManifest", "Version": 2, "Name": "Tetris", "EngineVersion": "0.1.0",
-//       "Build": "0.1.0+3f2a9c1d4e5b", "StartScene": "8a61c0d2e4f31b77",
+//     { "Format": "GameManifest", "Version": 3, "Name": "Tetris", "EngineVersion": "0.1.0",
+//       "Build": "0.1.0+3f2a9c1d4e5b", "GameVersion": "1.2.0", "Label": "demo", "StartScene": "8a61c0d2e4f31b77",
 //       "Paks": [ { "Path": "Data/Engine.pak", "XXH64": "<16 hex>" }, { "Path": "Data/Game.pak", "XXH64": "<16 hex>" } ],
 //       "Window": { "Title": "Tetris", "Width": 720, "Height": 900, "VSync": true, "Fullscreen": false, "Resizable": true },
 //       "Simulation": { "FixedHz": 60, "MaxStepsPerFrame": 5, "Seed": 1, "MaxEntities": 65536 },
@@ -36,12 +36,21 @@
 // phase 1 ledger) adds "Build" after "EngineVersion": the exporting build's id as FormatBuildId writes it
 // ("0.14.0+3f2a9c1d4e5b.dirty", Core/BuildId.h), which ParseBuildId must read back and whose version must equal
 // EngineVersion. The readers accept versions 1 and 2: a version 1 manifest has no Build (one is an unknown key there) and
-// reads with an empty Build; SaveToString always writes version 2 and needs a valid Build.
+// reads with an empty Build.
+//
+// Version 3 (M71, Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decision 3H; GameManifestGameVersionVersion,
+// phase 14's ledger) adds "GameVersion" and "Label" after "Build": the project's Export.Version at the export, three decimal
+// parts of 0 to 65535 without signs or leading zeros (ParseVersionTriple, Core/VersionText.h), and the export's build label,
+// empty or 1 to MaxBuildLabelBytes letters, digits, '-' and '.' (IsBuildLabel). The readers accept versions 1 to 3: versions 1
+// and 2 read with an empty GameVersion and Label (either is an unknown key there); SaveToString always writes version 3 and
+// needs a valid Build, GameVersion and Label.
 
 namespace Engine {
 
-	// The first manifest version with Build (decision 18), GameManifest::CurrentVersion.
+	// The first manifest version with Build (decision 18).
 	inline constexpr uint32_t GameManifestBuildVersion = 2;
+	// M71: the first manifest version with GameVersion and Label, GameManifest::CurrentVersion.
+	inline constexpr uint32_t GameManifestGameVersionVersion = 3;
 
 	// One pak the game mounts, with the XXH64 (seed 0) of its whole file.
 	struct GameManifestPak
@@ -55,7 +64,7 @@ namespace Engine {
 	struct GameManifest
 	{
 		static constexpr std::string_view FormatName = "GameManifest";
-		static constexpr uint32_t CurrentVersion = GameManifestBuildVersion;
+		static constexpr uint32_t CurrentVersion = GameManifestGameVersionVersion;
 		// The manifest's file name next to the executable (§14.1).
 		static constexpr std::string_view FileName = "Game.json";
 
@@ -63,6 +72,10 @@ namespace Engine {
 		std::string EngineVersion{}; // the exporting engine's version (EngineVersionString)
 		// Version 2 (decision 18): the exporting build's id, FormatBuildId(GetBuildId()); empty when read from version 1.
 		std::string Build{};
+		// Version 3 (M71): the project's Export.Version at the export, and the export's build label (empty for none); both
+		// empty when read from versions 1 and 2.
+		std::string GameVersion{};
+		std::string Label{};
 		UUID StartScene{}; // the Scene asset the game starts with (in Game.pak)
 		std::vector<GameManifestPak> Paks{};
 		WindowSettings Window{};
@@ -78,15 +91,17 @@ namespace Engine {
 	public:
 		// The canonical text, always the current version. Errors: Validation for a manifest that LoadFromString would reject
 		// (located at its JSON pointer), so a written manifest always reads back equal: an empty or invalid Build, or one
-		// whose version differs from EngineVersion, is Validation at /Build (decision 18).
+		// whose version differs from EngineVersion, is Validation at /Build (decision 18); a GameVersion that is no version,
+		// at /GameVersion, and a Label that is no build label, at /Label (M71).
 		[[nodiscard]] static Result<std::string> SaveToString(const GameManifest& manifest);
 
 		// Reads a manifest strictly: unknown keys, wrong types and out-of-range values are Validation errors located at their
 		// JSON pointer ("/Simulation/FixedHz"); a wrong Format, a Version below 1, an empty or invalid Name, an invalid
 		// StartScene, a Paks array that does not hold exactly two entries (located at /Paks), an invalid pak path or hash, and
-		// in version 2 a missing, empty or invalid Build or one of another version than EngineVersion (located at /Build)
-		// are Validation errors; Testing accepts only a boolean (both true and false); a newer Version is
-		// UnsupportedVersion naming both versions; invalid JSON is Parse (line and column).
+		// in version 2 a missing, empty or invalid Build or one of another version than EngineVersion (located at /Build),
+		// and in version 3 a missing or invalid GameVersion or Label (located at /GameVersion, /Label), are Validation
+		// errors; Testing accepts only a boolean (both true and false); a newer Version is UnsupportedVersion naming both
+		// versions; invalid JSON is Parse (line and column).
 		[[nodiscard]] static Result<GameManifest> LoadFromString(std::string_view text);
 
 		// Reads `path` (a native path; UTF-8 validated) and LoadFromString. Errors: NotFound naming the path when the file is

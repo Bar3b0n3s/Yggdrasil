@@ -2,6 +2,8 @@
 #include "Engine/Session/ReplayPlayer.h"
 
 #include "Engine/Core/Json/JsonReader.h"
+#include "Engine/Scene/Entity.h"
+#include "Engine/Scene/Scene.h"
 #include "Engine/Session/PlayInputEventCodec.h"
 #include "Engine/Session/PlaySession.h"
 #include "Engine/Session/ReplayFingerprint.h"
@@ -38,6 +40,33 @@ namespace Engine {
 		// The one change line of a playback whose own start fingerprint could not be taken at Begin, before that error.
 		constexpr std::string_view FingerprintNotTaken = "not known, because the playback's start fingerprint could not be taken: ";
 
+		// M71 (decision 3G): a game version as Begin's refusal names it.
+		std::string DescribeGameVersion(const ReplayGameVersion& game)
+		{
+			return std::format("'{}' (label '{}', {}, engine '{}')", game.Version, game.Label, game.Development ? "development" : "not development", game.EngineVersion);
+		}
+
+		std::string DescribeDivergedEntity(const ReplayPlaybackDivergedEntity& entity)
+		{
+			return entity.Path.empty() ? entity.Entity.ToString() : std::format("{} ({})", entity.Path, entity.Entity.ToString());
+		}
+
+	}
+
+	std::string DescribeReplayDivergence(const ReplayPlaybackDivergence& divergence)
+	{
+		if (!divergence.Failure.empty())
+			return std::format("the entities that diverged are not known, because the playback's divergence table could not be taken: {}", divergence.Failure);
+		std::string text;
+		if (!divergence.Entities.empty())
+			text = std::format("the first entity whose state differs from the recording's is {}", DescribeDivergedEntity(divergence.Entities.front()));
+		if (!divergence.WorldParts.empty())
+			text += std::format("{}the world-level {} differs", text.empty() ? "" : "; ", divergence.WorldParts.front());
+		if (!divergence.Complete)
+			text += std::format("{}more entities differ than the sketch names; it names {} (record with divergence \"Exact\" to name them all)", text.empty() ? "" : "; ", divergence.Count);
+		if (text.empty())
+			text = "no entity or world-level part differs from the recording's divergence table";
+		return text;
 	}
 
 	std::string_view GetReplayDivergenceCauses()
@@ -76,6 +105,8 @@ namespace Engine {
 		std::optional<ReplayFingerprint> Observed{};
 		// Why Observed could not be taken (the error's text), which Changes then names instead; empty otherwise.
 		std::string FingerprintFailure{};
+		// M71 (decision 3F): the replay's checkpoint index whose table the divergence compares, or the final's (npos).
+		static constexpr size_t FinalTable = static_cast<size_t>(-1);
 		std::vector<StampedPlayInputEvent> Events{};
 		uint64_t Serial = 0;
 		uint64_t Tick = 0;
@@ -127,6 +158,71 @@ namespace Engine {
 			}
 		}
 
+		// M71 (decision 3F): the divergence at the boundary reached (Tick), whose hash differs from the recording's at its
+		// checkpoint `checkpoint` (or the final tick, FinalTable): taken once, the first time, and only with the replay's input
+		// from a replay with a table there.
+		void TakeDivergence(const PlaySession& session, size_t checkpoint)
+		{
+			if (Options.WithoutInput || !Replay->Divergence.has_value() || ReportData.Divergence.has_value())
+				return;
+			const std::optional<std::vector<std::byte>>& recorded = checkpoint == FinalTable ? Replay->FinalDivergence : Replay->Checkpoints[checkpoint].Divergence;
+			if (!recorded.has_value())
+				return;
+			ReplayPlaybackDivergence divergence;
+			divergence.Tick = Tick;
+			Result<ReplayDivergenceTable> observed = session.ComputeDivergenceTable();
+			Result<ReplayDivergenceComparison> comparison = observed.has_value() ? Compare(*recorded, *observed, checkpoint) : std::unexpected(std::move(observed).error());
+			if (!comparison)
+			{
+				divergence.Failure = comparison.error().ToString();
+				ReportData.Divergence = std::move(divergence);
+				return;
+			}
+			divergence.Count = comparison->Entities.size();
+			divergence.Complete = comparison->Complete;
+			const Scene& scene = session.GetScene();
+			for (const ReplayDivergedEntity& entity : comparison->Entities)
+			{
+				if (divergence.Entities.size() == MaxReplayDivergedEntities)
+					break;
+				ReplayPlaybackDivergedEntity named{ .Entity = entity.Entity, .Path = {}, .Kind = entity.Kind };
+				if (const ConstEntity found = scene.FindEntityByID(entity.Entity); found.IsValid())
+					named.Path = scene.GetEntityPath(found);
+				else if (Replay->Fingerprint.has_value())
+				{
+					const auto& entities = Replay->Fingerprint->Entities;
+					const auto start = std::ranges::lower_bound(entities, entity.Entity.GetValue(), {}, [](const ReplayEntityFingerprint& item)
+					{
+						return item.Entity.GetValue();
+					});
+					if (start != entities.end() && start->Entity == entity.Entity)
+						named.Path = start->Path;
+				}
+				divergence.Entities.push_back(std::move(named));
+			}
+			for (const size_t part : comparison->WorldParts)
+				divergence.WorldParts.emplace_back(part < ReplayDivergenceWorldParts.size() ? std::string(ReplayDivergenceWorldParts[part]) : std::format("part {}", part));
+			ReportData.Divergence = std::move(divergence);
+		}
+
+		// The recorded table at checkpoint `checkpoint` (or the final's) against the playback's: a sketch's peel, or the exact
+		// chain rebuilt up to it.
+		Result<ReplayDivergenceComparison> Compare(const std::vector<std::byte>& recorded, const ReplayDivergenceTable& observed, size_t checkpoint) const
+		{
+			if (*Replay->Divergence == ReplayDivergenceMode::Sketch)
+				return CompareReplayDivergenceSketch(recorded, observed);
+			ReplayDivergenceDeltaReader chain;
+			const size_t last = checkpoint == FinalTable ? Replay->Checkpoints.size() : checkpoint + 1;
+			for (size_t index = 0; index < last; ++index)
+			{
+				if (const auto& blob = Replay->Checkpoints[index].Divergence; blob.has_value())
+					ENGINE_TRY(chain.Apply(*blob));
+			}
+			if (checkpoint == FinalTable)
+				ENGINE_TRY(chain.Apply(recorded));
+			return CompareReplayDivergenceTables(chain.GetTable(), observed);
+		}
+
 		// The completed playback at the boundary reached (Tick). `stopReason` is empty at FinalTick; otherwise playback
 		// ended early and has failed, and every expectation it never reached is reported unevaluated. `failed` is the
 		// checkpoint whose hash differed (its observed hash is `observed`), when that ended it. When a hash differed (that
@@ -143,6 +239,10 @@ namespace Engine {
 			result.HashChecked = Options.StrictHash;
 			result.HashMatched = stopReason.empty() && result.StateHash == result.ExpectedStateHash;
 			const bool finalHashDiffered = stopReason.empty() && !result.HashMatched;
+			if (finalHashDiffered)
+				TakeDivergence(session, FinalTable);
+			if (failed != nullptr && result.Divergence.has_value() && Options.NameDivergenceCauses && !Options.WithoutInput)
+				stopReason += std::format("; {}", DescribeReplayDivergence(*result.Divergence));
 			if (Replay->Fingerprint.has_value() && (result.CheckpointFailed || finalHashDiffered))
 			{
 				if (Observed.has_value())
@@ -179,11 +279,13 @@ namespace Engine {
 		{
 			if (!Options.StrictHash || NextCheckpoint >= Replay->Checkpoints.size() || Replay->Checkpoints[NextCheckpoint].Tick != Tick)
 				return false;
-			const ReplayCheckpoint& checkpoint = Replay->Checkpoints[NextCheckpoint++];
+			const size_t index = NextCheckpoint++;
+			const ReplayCheckpoint& checkpoint = Replay->Checkpoints[index];
 			++ReportData.CheckpointsChecked;
 			std::string observed = UUID(session.ComputeStateHash()).ToString();
 			if (observed == checkpoint.StateHash)
 				return false;
+			TakeDivergence(session, index);
 			if (Options.ContinuePastCheckpoint)
 			{
 				if (ReportData.CheckpointsFailed++ == 0)
@@ -234,6 +336,8 @@ namespace Engine {
 		document.FinalTick = replay->FinalTick;
 		document.FinalStateHash = replay->FinalStateHash;
 		document.Fingerprint = replay->Fingerprint;
+		document.Divergence = replay->Divergence;
+		document.FinalDivergence = replay->FinalDivergence;
 		for (const auto& expectation : replay->Expect)
 		{
 			if (expectation.Script.Kind != ScriptKind::Module || expectation.Script.Bytecode.empty())
@@ -252,6 +356,19 @@ namespace Engine {
 				std::format("the replay was recorded in the locale '{}', but the session started in '{}'", *header.Locale, session.GetStartLocale()))
 					.WithHint("start the playback in the header's locale (every engine verification path does); a session's locale comes from "
 							  "play.start's locale, the Runtime's --locale, a suite's Locale or the project's Localization.Locale"));
+		}
+		// M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decision 3G): the recorded game version is an
+		// input too, so a session presenting another is refused, naming both.
+		if (header.Game.has_value())
+		{
+			const ScriptGameVersion presented = session.GetGameVersion();
+			const ReplayGameVersion game{ .Version = presented.Version, .Label = presented.Label, .Development = presented.Development, .EngineVersion = presented.EngineVersion };
+			if (game != *header.Game)
+			{
+				return std::unexpected(Error(ErrorCode::InvalidArgument,
+					std::format("the replay was recorded presenting the game version {}, but the session presents {}", DescribeGameVersion(*header.Game), DescribeGameVersion(game)))
+						.WithHint("start the playback with the header's Game (every engine verification path does, through PlayStartOptions::GameVersion)"));
+			}
 		}
 		std::vector<StampedPlayInputEvent> events;
 		for (size_t i = 0; i < replay->Events.size(); ++i)

@@ -9,6 +9,7 @@
 #include "EditorCore/EditorActions.h"
 #include "EditorCore/EditorContext.h"
 #include "Engine/App/EngineContext.h"
+#include "Engine/Asset/ReplayData.h"
 #include "Engine/AssetPipeline/Graph/GraphDocument.h"
 #include "Engine/Core/EventLog.h"
 #include "Engine/Core/FileSystem.h"
@@ -573,6 +574,44 @@ namespace Engine {
 			CHECK((*again)["changedFiles"] == Json::array());
 		}
 
+		// M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decisions 3E and 6): a version 5 replay is
+		// rewritten at version 6 with a null Game and a null Divergence (the bytes of Tests/Data/Formats/Replay/v5.upgraded), its
+		// checkpoints and final state hash kept.
+		TEST_CASE("ProjectMethods: project.upgrade rewrites a version 5 replay at version 6 with its hashes kept")
+		{
+			Test::AutomationFixture setup("ProjectUpgradeReplay5", false);
+			const Result<std::string> v5 = Test::ReadTestDataText("Formats/Replay/v5.replay");
+			const Result<std::string> expected = Test::ReadTestDataText("Formats/Replay/v5.upgraded.replay");
+			REQUIRE(v5.has_value());
+			REQUIRE(expected.has_value());
+			const std::filesystem::path root = setup.GetEditor().GetProject().GetRoot();
+			REQUIRE(FileSystem::CreateDirectories(root / "Assets/Replays").has_value());
+			REQUIRE(FileSystem::WriteFileAtomic(root / "Assets/Replays/Five.replay", AsBytes(*v5), { .KeepBackup = false }).has_value());
+
+			Result<Json> dryRun = setup.Call("project.upgrade", Json{ { "dryRun", true } });
+			REQUIRE_MESSAGE(dryRun.has_value(), dryRun.error().ToString());
+			CHECK((*dryRun)["changes"] == ParseProjectJson(R"([{"path": "Assets/Replays/Five.replay", "reason": "format version 5 to 6"}])"));
+			Result<Json> upgraded = setup.Call("project.upgrade", Json::object());
+			REQUIRE_MESSAGE(upgraded.has_value(), upgraded.error().ToString());
+			const std::string written = FileSystem::ReadText(root / "Assets/Replays/Five.replay").value_or("");
+			CHECK(written == *expected);
+			ReplayLoadReport report;
+			const Result<ReplayDocument> before = ReplayFromText(*v5, report, true);
+			const Result<ReplayDocument> after = ReplayFromText(written, report, true);
+			REQUIRE(before.has_value());
+			REQUIRE(after.has_value());
+			CHECK(report.FileVersion == 6);
+			CHECK(after->FinalStateHash == before->FinalStateHash);
+			REQUIRE(after->Checkpoints.size() == before->Checkpoints.size());
+			for (size_t index = 0; index < after->Checkpoints.size(); ++index)
+				CHECK(after->Checkpoints[index].StateHash == before->Checkpoints[index].StateHash);
+			CHECK_FALSE(after->Header.Game.has_value());
+			CHECK_FALSE(after->Divergence.has_value());
+			Result<Json> again = setup.Call("project.upgrade", Json::object());
+			REQUIRE(again.has_value());
+			CHECK((*again)["changedFiles"] == Json::array());
+		}
+
 		// M16 friction S3-09: project.upgrade listed the files it rewrote without saying why. changes names each file with
 		// the reason its canonical form differs: an older format version, or only the canonical form.
 		TEST_CASE("ProjectMethods: project.upgrade names the reason for each file it rewrites")
@@ -596,7 +635,7 @@ namespace Engine {
 
 			const Json expected = ParseProjectJson(R"([
 				{"path": "Assets/Materials/Red.material", "reason": "canonical form"},
-				{"path": "Assets/Replays/Old.replay", "reason": "format version 1 to 5"},
+				{"path": "Assets/Replays/Old.replay", "reason": "format version 1 to 6"},
 				{"path": "Assets/Scenes/Old.scene", "reason": "format version 0 to 1"}])");
 			Result<Json> dryRun = setup.Call("project.upgrade", Json{ { "dryRun", true } });
 			REQUIRE_MESSAGE(dryRun.has_value(), dryRun.error().ToString());

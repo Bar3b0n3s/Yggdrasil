@@ -195,6 +195,7 @@ namespace Engine {
 			manifest.Name = specification.Name;
 			manifest.EngineVersion = std::string(EngineVersionString);
 			manifest.Build = FormatBuildId(GetBuildId());
+			manifest.GameVersion = project.Export.Version;
 			manifest.StartScene = TestGameStartScene;
 			ENGINE_TRY_ASSIGN(const uint64_t engineHash, HashFile(data / "Engine.pak"));
 			ENGINE_TRY_ASSIGN(const uint64_t gameHash, HashFile(data / "Game.pak"));

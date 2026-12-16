@@ -8,6 +8,9 @@
 #include "Engine/App/EngineContext.h"
 #include "Engine/Core/EventLog.h"
 #include "Engine/Core/Json/JsonReader.h"
+#include "Engine/Scene/Entity.h"
+#include "Engine/Scene/EntityFingerprint.h"
+#include "Engine/Scene/Scene.h"
 #include "Engine/Session/PlaySession.h"
 #include "Support/AutomationTestClient.h"
 #include "Support/EditorTestFixture.h"
@@ -17,6 +20,7 @@
 
 #include <array>
 #include <chrono>
+#include <cstdint>
 #include <format>
 #include <string>
 #include <string_view>
@@ -687,6 +691,96 @@ namespace Engine {
 			REQUIRE_FALSE(missing.has_value());
 			CHECK(missing.error().GetCode() == ErrorCode::NotFound);
 			CHECK_FALSE(fixture.GetEditor().GetPlay().IsPlaying());
+		}
+
+		TEST_CASE("PlayMethods: play.state returns named entities' fingerprints in request order")
+		{
+			// M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decision 3D).
+			Test::AutomationFixture fixture("PlayFingerprints");
+			REQUIRE(fixture.Call("entity.create", Json{ { "name", "Citizen" } }).has_value());
+			REQUIRE(fixture.Call("entity.create", Json{ { "name", "Hand" }, { "parent", "/Citizen" } }).has_value());
+			const Result<Json> crate = fixture.Call("entity.create", Json{ { "name", "Crate" } });
+			REQUIRE(crate.has_value());
+			const std::string crateId = JsonReader((*crate)["entity"]["id"]).ReadString().value_or(std::string());
+			// Edit: an empty call is unchanged, a request is refused.
+			const Result<Json> edit = fixture.Call("play.state", Json::object());
+			REQUIRE(edit.has_value());
+			CHECK((*edit)["fingerprints"] == Json::array());
+			const Result<Json> refused = fixture.Call("play.state", Json{ { "fingerprints", Json{ { "entities", Json::array({ "/Crate" }) } } } });
+			REQUIRE_FALSE(refused.has_value());
+			CHECK(refused.error().GetCode() == ErrorCode::InvalidState);
+
+			const Result<Json> started = fixture.Call("play.start", Json{ { "lockstep", true } });
+			REQUIRE_MESSAGE(started.has_value(), started.error().ToString());
+			CHECK((*started)["fingerprints"] == Json::array());
+			const Result<Json> listed = fixture.Call("play.state",
+				Json{ { "fingerprints", Json{ { "entities", Json::array({ "/Crate", "/Citizen", crateId }) }, { "body", "Pose" } } } });
+			REQUIRE_MESSAGE(listed.has_value(), listed.error().ToString());
+			const Json& entries = (*listed)["fingerprints"];
+			REQUIRE(entries.size() == 3);
+			CHECK(entries[0]["entity"] == Json(crateId));
+			CHECK(entries[0]["path"] == Json("/Crate"));
+			CHECK(entries[1]["path"] == Json("/Citizen"));
+			CHECK(entries[2]["fingerprint"] == entries[0]["fingerprint"]);
+			CHECK(entries[1]["fingerprint"] != entries[0]["fingerprint"]);
+			// The session's own values: PlaySession::ComputeEntityFingerprints under the same options.
+			PlaySession* session = fixture.GetEditor().GetPlay().GetSession();
+			REQUIRE(session != nullptr);
+			const UUID ids[] = { UUID::FromString(crateId).value_or(UUID()) };
+			const Result<std::vector<uint64_t>> direct = session->ComputeEntityFingerprints(ids, { .Body = FingerprintBody::Pose });
+			REQUIRE(direct.has_value());
+			CHECK(entries[0]["fingerprint"] == Json(FormatEntityFingerprint(direct->front())));
+			// Subtree, include and members reach the options.
+			const Result<Json> subtree = fixture.Call("play.state", Json{ { "fingerprints", Json{ { "entities", Json::array({ "/Citizen" }) }, { "subtree", true }, { "include", Json::array({ "Transform" }) }, { "members", false } } } });
+			REQUIRE(subtree.has_value());
+			const UUID citizen[] = { session->GetScene().FindEntityByPath("/Citizen").GetUUID() };
+			const Result<std::vector<uint64_t>> expected = session->ComputeEntityFingerprints(citizen,
+				{ .Subtree = true, .Include = std::vector<std::string>{ "Transform" }, .Members = false });
+			REQUIRE(expected.has_value());
+			CHECK((*subtree)["fingerprints"][0]["fingerprint"] == Json(FormatEntityFingerprint(expected->front())));
+			REQUIRE(fixture.Call("play.stop", Json::object()).has_value());
+		}
+
+		TEST_CASE("PlayMethods: play.state's fingerprints refuse unknown entities and components at their pointers")
+		{
+			Test::AutomationFixture fixture("PlayFingerprintErrors");
+			REQUIRE(fixture.Call("entity.create", Json{ { "name", "Crate" } }).has_value());
+			REQUIRE(fixture.Call("play.start", Json{ { "lockstep", true } }).has_value());
+			const auto request = [&fixture](Json fingerprints)
+			{
+				return fixture.Call("play.state", Json{ { "fingerprints", std::move(fingerprints) } });
+			};
+			// The located param, as the in-process client receives it: the first issue's pointer.
+			const auto pointer = [](const Error& error)
+			{
+				return error.GetIssues().empty() ? std::string("(no issue)") : error.GetIssues().front().JsonPointer;
+			};
+			const Result<Json> missing = request(Json{ { "entities", Json::array({ "/Crate", "/Crat" }) } });
+			REQUIRE_FALSE(missing.has_value());
+			CHECK(missing.error().GetCode() == ErrorCode::NotFound);
+			CHECK(pointer(missing.error()) == "/fingerprints/entities/1");
+			const Result<Json> unknown = request(Json{ { "entities", Json::array({ "/Crate" }) }, { "exclude", Json::array({ "Transform", "MaterialParameter" }) } });
+			REQUIRE_FALSE(unknown.has_value());
+			CHECK(unknown.error().GetCode() == ErrorCode::InvalidArgument);
+			REQUIRE_FALSE(unknown.error().GetIssues().empty());
+			CHECK(pointer(unknown.error()) == "/fingerprints/exclude/1");
+			// The in-process client keeps an issue's pointer and message (Support/AutomationTestClient.cpp); test_fingerprints.py
+			// reads its suggestions over the protocol.
+			CHECK(unknown.error().GetIssues().front().Message.find("MaterialParameter") != std::string::npos);
+			const Result<Json> included = request(Json{ { "entities", Json::array({ "/Crate" }) }, { "include", Json::array({ "Nope" }) } });
+			REQUIRE_FALSE(included.has_value());
+			CHECK(pointer(included.error()) == "/fingerprints/include/0");
+			const Result<Json> body = request(Json{ { "entities", Json::array({ "/Crate" }) }, { "body", "Velocity" } });
+			REQUIRE_FALSE(body.has_value());
+			CHECK(body.error().GetCode() == ErrorCode::InvalidArgument);
+			CHECK(pointer(body.error()) == "/fingerprints/body");
+			Json many = Json::array();
+			for (size_t i = 0; i <= MaxFingerprintEntities; ++i)
+				many.push_back("/Crate");
+			const Result<Json> tooMany = request(Json{ { "entities", many } });
+			REQUIRE_FALSE(tooMany.has_value());
+			CHECK(pointer(tooMany.error()) == "/fingerprints/entities");
+			REQUIRE(fixture.Call("play.stop", Json::object()).has_value());
 		}
 	}
 

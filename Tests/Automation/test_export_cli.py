@@ -11,8 +11,9 @@ import sys
 import unittest
 from pathlib import Path
 
-from harness import EXIT_FAILED, EXIT_INIT_FAILED, EXIT_SUCCESS, REPOSITORY_ROOT, AutomationTestCase, automation_config
-from tiny_game import TINY_GAME_NAME, build_tiny_game
+from harness import (EXIT_FAILED, EXIT_INIT_FAILED, EXIT_SUCCESS, EXIT_USAGE, REPOSITORY_ROOT, AutomationTestCase,
+                     automation_config)
+from tiny_game import TINY_GAME_NAME, build_tiny_game, exported_manifest
 
 
 class ExportCommandLineTests(AutomationTestCase):
@@ -28,15 +29,29 @@ class ExportCommandLineTests(AutomationTestCase):
         root = self.make_tiny_game()
         output = self.directory / "Packages" / TINY_GAME_NAME
         report_path = self.directory / "Report.json"
+        # M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decision 3H): --export-label names the
+        # export's build label, which Game.json and the report carry.
         code, stderr = self.run_editor(["--headless", "--renderer", "none", "--project", str(root), "--export",
-                                        str(output), "--config", automation_config(), "--export-report",
-                                        str(report_path)], timeout=600.0)
+                                        str(output), "--config", automation_config(), "--export-label", "demo",
+                                        "--export-report", str(report_path)], timeout=600.0)
         self.assertEqual(code, EXIT_SUCCESS, stderr)
         report = json.loads(report_path.read_text(encoding="utf-8"))
         self.assertTrue(report["success"])
         self.assertEqual(Path(report["result"]["outputDirectory"]), output)
         self.assertTrue(Path(report["result"]["executable"]).is_file())
+        self.assertEqual(report["result"]["label"], "demo")
+        manifest = json.loads(exported_manifest(Path(report["result"]["executable"])).read_text(encoding="utf-8"))
+        self.assertEqual(manifest["Label"], "demo")
         self.assertFalse((root / "Build").exists())
+        # --export-label needs --export and a label of letters, digits, '-' and '.': a usage error otherwise.
+        for arguments in (["--export-label", "demo"], ["--export", str(self.directory / "Refused"), "--config",
+                                                      automation_config(), "--export-label", "demo build"]):
+            with self.subTest(arguments=arguments):
+                code, stderr = self.run_editor(["--headless", "--renderer", "none", "--project", str(root), *arguments],
+                                               timeout=600.0)
+                self.assertEqual(code, EXIT_USAGE, stderr)
+                self.assertIn("--export-label", stderr)
+        self.assertFalse((self.directory / "Refused").exists())
 
         # A validation failure exits 1 and still writes the report, with the error and its issues.
         client = self.connect(self.start_editor(project=root))
@@ -86,13 +101,15 @@ class ExportCommandLineTests(AutomationTestCase):
                                     str(root), "--config", automation_config(), "--out", str(output),
                                     "--editor-config", automation_config(), "--renderer", "none", "--user-data-dir",
                                     str(self.user_data), "--engine-cache-dir", str(self.user_data / "EngineCache"),
-                                    "--json"],
+                                    "--label", "rc.1", "--json"],
                                    capture_output=True, text=True, timeout=600.0, check=False)
         self.assertEqual(completed.returncode, EXIT_SUCCESS, completed.stdout + completed.stderr)
         document = json.loads(completed.stdout)
         self.assertTrue(document["success"])
         self.assertEqual(document["exitCode"], EXIT_SUCCESS)
         self.assertEqual(Path(document["result"]["outputDirectory"]), output)
+        # M71: Export.py --label passes the export's build label (--export-label).
+        self.assertEqual(document["result"]["label"], "rc.1")
 
         # A failed export is the editor's exit code 1, with the error and its issues in the document.
         refused = subprocess.run([sys.executable, str(REPOSITORY_ROOT / "Scripts" / "Export.py"), "--project",

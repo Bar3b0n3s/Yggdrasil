@@ -2,6 +2,7 @@
 #include "Engine/Scripting/Private/BindingRegistration.h"
 
 #include "Engine/Core/Utf8.h"
+#include "Engine/Reflection/EnumInfo.h"
 #include "Engine/Reflection/TypeRegistry.h"
 #include "Engine/Scene/ComponentAccess.h"
 #include "Engine/Scene/ComponentHostOps.h"
@@ -15,13 +16,19 @@
 #include "Engine/Scripting/ScriptLimits.h"
 
 #include <glm/gtc/matrix_inverse.hpp>
+#include <lua.h>
+#include <lualib.h>
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <format>
 #include <optional>
 #include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
 
 namespace Engine {
 
@@ -50,6 +57,74 @@ namespace Engine {
 			EntityChecked(call, ScriptProxy::ValidateEntityForRead(call.Engine->GetHost(), identity));
 			return call.Engine->GetHost().GetScene().FindReadableEntityByID(identity.ID);
 		}
+		// M71 (decision 3C): Entity:GetFingerprint(options?): the entity's fingerprint, or its subtree's with Subtree.
+		static int EntityGetFingerprint(ScriptCall& call)
+		{
+			// A read: an entity pending destruction is read until the flush, as every Entity read is (M20).
+			const Entity entity = EntityReadSelf(call);
+			const EntityFingerprintOptions options = Detail::CheckFingerprintOptions(call, 2);
+			const UUID entities[] = { entity.GetUUID() };
+			return Detail::PushFingerprints(call, call.Engine->GetHost().ComputeEntityFingerprints(entities, options), true);
+		}
+
+		// The longest unknown FingerprintOptions key an error quotes (bytes); a longer one is named by its length.
+		constexpr size_t MaxShownFingerprintOptionKeyBytes = 32;
+
+		// A FingerprintOptions boolean member (absent: `fallback`).
+		static bool CheckFingerprintBoolean(ScriptCall& call, int index, const char* key, bool fallback)
+		{
+			lua_rawgetfield(call.State, index, key);
+			bool value = fallback;
+			if (!lua_isnil(call.State, -1))
+			{
+				if (!lua_isboolean(call.State, -1))
+					Lua::RaiseError(call, std::format("options.{} expected boolean, got {}", key, luaL_typename(call.State, -1)));
+				value = lua_toboolean(call.State, -1) != 0;
+			}
+			lua_pop(call.State, 1);
+			return value;
+		}
+
+		// A FingerprintOptions name list (absent: nullopt): an array of at most MaxFingerprintComponentNames strings.
+		static std::optional<std::vector<std::string>> CheckFingerprintNames(ScriptCall& call, int index, const char* key)
+		{
+			lua_rawgetfield(call.State, index, key);
+			if (lua_isnil(call.State, -1))
+			{
+				lua_pop(call.State, 1);
+				return std::nullopt;
+			}
+			if (!lua_istable(call.State, -1))
+				Lua::RaiseError(call, std::format("options.{} expected {{string}}, got {}", key, luaL_typename(call.State, -1)));
+			const int list = lua_gettop(call.State);
+			const size_t count = static_cast<size_t>(lua_objlen(call.State, list));
+			if (count > MaxFingerprintComponentNames)
+				Lua::RaiseError(call, std::format("options.{} names {} components; at most {} are allowed", key, count, MaxFingerprintComponentNames));
+			size_t members = 0;
+			lua_pushnil(call.State);
+			while (lua_next(call.State, list) != 0)
+			{
+				++members;
+				lua_pop(call.State, 1);
+			}
+			if (members != count)
+				Lua::RaiseError(call, std::format("options.{} must be an array of component names", key));
+			std::vector<std::string> names;
+			names.reserve(count);
+			for (size_t i = 1; i <= count; ++i)
+			{
+				lua_rawgeti(call.State, list, static_cast<int>(i));
+				if (lua_type(call.State, -1) != LUA_TSTRING)
+					Lua::RaiseError(call, std::format("options.{}[{}] expected string, got {}", key, i, luaL_typename(call.State, -1)));
+				size_t length = 0;
+				const char* text = lua_tolstring(call.State, -1, &length);
+				names.emplace_back(text, length);
+				lua_pop(call.State, 1);
+			}
+			lua_pop(call.State, 1);
+			return names;
+		}
+
 		static void PushEntity(ScriptCall& call, Entity entity)
 		{
 			Lua::Push(call, ScriptEntityIdentity{ entity.IsReadable() ? entity.GetUUID() : UUID{}, call.Engine->GetHost().GetSceneGeneration() });
@@ -418,12 +493,97 @@ namespace Engine {
 
 	}
 
+	namespace Detail {
+
+		EntityFingerprintOptions CheckFingerprintOptions(ScriptCall& call, int index)
+		{
+			EntityFingerprintOptions options;
+			if (Lua::IsNoneOrNil(call, index))
+				return options;
+			if (!lua_istable(call.State, index))
+				Lua::RaiseError(call, std::format("argument #{} expected FingerprintOptions table, got {}", index, luaL_typename(call.State, index)));
+			constexpr std::string_view ExpectedKeys = "Subtree, Include, Exclude, Members or Body";
+			lua_pushnil(call.State);
+			while (lua_next(call.State, index) != 0)
+			{
+				if (lua_type(call.State, -2) != LUA_TSTRING)
+					Lua::RaiseError(call, std::format("options has a {} key: expected the FingerprintOptions key {}", luaL_typename(call.State, -2), ExpectedKeys));
+				size_t length = 0;
+				const char* text = lua_tolstring(call.State, -2, &length);
+				const std::string_view key(text, length);
+				if (key != "Subtree" && key != "Include" && key != "Exclude" && key != "Members" && key != "Body")
+				{
+					const std::string shown = length <= Utils::MaxShownFingerprintOptionKeyBytes ? std::string(key) : std::format("a key of {} bytes", length);
+					Lua::RaiseError(call, std::format("unknown FingerprintOptions key '{}': expected {}", shown, ExpectedKeys));
+				}
+				lua_pop(call.State, 1);
+			}
+			options.Subtree = Utils::CheckFingerprintBoolean(call, index, "Subtree", false);
+			options.Members = Utils::CheckFingerprintBoolean(call, index, "Members", true);
+			options.Include = Utils::CheckFingerprintNames(call, index, "Include");
+			options.Exclude = Utils::CheckFingerprintNames(call, index, "Exclude").value_or(std::vector<std::string>{});
+			options.Body = static_cast<FingerprintBody>(Lua::CheckEnumField(call, index, "Body", "FingerprintBody"));
+			return options;
+		}
+
+		int PushFingerprints(ScriptCall& call, const Result<std::vector<uint64_t>>& fingerprints, bool single)
+		{
+			if (!fingerprints)
+				return Lua::RaiseError(call, fingerprints.error());
+			// FormatEntityFingerprint's 16 lowercase hex digits, pushed from the stack (no heap string per entity; the W71.2
+			// review).
+			const auto push = [&call](uint64_t fingerprint)
+			{
+				constexpr std::string_view Digits = "0123456789abcdef";
+				std::array<char, 16> text{};
+				for (size_t i = 0; i < text.size(); ++i)
+					text[i] = Digits[(fingerprint >> ((text.size() - 1 - i) * 4)) & 0xfu];
+				lua_pushlstring(call.State, text.data(), text.size());
+			};
+			if (single)
+			{
+				push(fingerprints->front());
+				return 1;
+			}
+			lua_createtable(call.State, static_cast<int>(fingerprints->size()), 0);
+			for (size_t i = 0; i < fingerprints->size(); ++i)
+			{
+				push((*fingerprints)[i]);
+				lua_rawseti(call.State, -2, static_cast<int>(i + 1));
+			}
+			return 1;
+		}
+
+		ScriptEnumParameter MakeFingerprintBodySlot(int index)
+		{
+			return ScriptEnumParameter{ .ArgumentIndex = index, .EnumName = "FingerprintBody", .Optional = true, .DefaultValue = "Full", .Key = "Body" };
+		}
+
+	}
+
 	namespace ScriptBindings {
 
 		Status RegisterEntity(ScriptApiRegistry& api)
 		{
 			const ScriptMemberOptions read{ .Mutates = false };
 			const ScriptMemberOptions write{};
+			// M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decision 3C): FingerprintBody and
+			// FingerprintOptions, which Scene.GetFingerprints shares.
+			EnumInfo bodies("FingerprintBody", "What physics state an entity fingerprint holds (Entity:GetFingerprint, Scene.GetFingerprints).");
+			bodies.AddEntry({ "Full", std::to_underlying(FingerprintBody::Full),
+				"Every byte of its physics state but its own id, as the state hash reads it: its bodies' poses, velocities and sleep flags, its "
+				"character, kept joint and vehicle frames, a placed wheel's authored pose and its foliage bodies." });
+			bodies.AddEntry({ "Pose", std::to_underlying(FingerprintBody::Pose),
+				"Only its bodies' positions and rotations: no velocity, sleep flag or kept state, so a prop at rest in either loop compares by where it lies." });
+			bodies.AddEntry({ "None", std::to_underlying(FingerprintBody::None), "No physics state: its components and members alone." });
+			ENGINE_TRY(api.RegisterEnum(bodies));
+			ENGINE_TRY(api.RegisterAlias("FingerprintOptions", "{Subtree: boolean?, Include: {string}?, Exclude: {string}?, Members: boolean?, Body: FingerprintBody?}",
+				std::format("What a fingerprint covers: Subtree the entity and its descendants (default false: the entity alone); Include only these "
+							"components and Exclude these, by registry name, at most {} each (default: every component, unknown preserved ones "
+							"included); Members its name, parent, active flag and tags (default true); Body its physics state, Full (the default), Pose "
+							"or None.",
+					MaxFingerprintComponentNames)));
+			const ScriptMemberOptions fingerprint{ .Mutates = false, .EnumParameters = { Detail::MakeFingerprintBodySlot(2) } };
 			const std::string addComponent = std::format("Validate and add a component and return its proxy; Script instances are synchronized before returning, and nil is "
 														 "returned when the new Script's OnCreate destroyed the entity. Each value holds at most {} bytes of text (strings, "
 														 "map keys and Variant text together).",
@@ -452,6 +612,13 @@ namespace Engine {
 				.Method("FindChild", Utils::EntityFindChild, "(self: Entity, name: string, recursive: boolean?) -> Entity?", "Find the first exact child name in depth-first sibling order; recursive defaults false.", read)
 				.Method("GetWorldBounds", Utils::EntityBounds, "(self: Entity) -> (vector?, vector?)", "Get the world AABB of what this entity draws: its render mesh, its sprite's quad and its tilemap's drawn tiles; nil without any of them.", read)
 				.Method("Destroy", Utils::EntityDestroy, "(self: Entity) -> ()", "Mark this subtree for the normal destruction flush.", write)
+				.Method("GetFingerprint", Utils::EntityGetFingerprint, "(self: Entity, options: FingerprintOptions?) -> string",
+					"Returns the entity's fingerprint, or its subtree's with Subtree, as 16 lowercase hex digits: a 64-bit value of its simulated "
+					"state (its members, the components the options keep, field by field, and its physics state as Body says), without the tick, "
+					"the world's other state or its own id, so equal state gives an equal value at any tick, in every configuration. Script "
+					"tables are in no fingerprint. Reads a play session only: an edit evaluation raises, as do an unknown component name, a list "
+					"over the limit and a non-finite value; an entity pending destruction is read until the flush, with its subtree.",
+					fingerprint)
 				.Operator("__eq", Utils::EntityEqual, "(self: Entity, other: Entity) -> boolean", "Compare UUIDs; equality does not authorize access to an expired scene.", read);
 			return {};
 		}

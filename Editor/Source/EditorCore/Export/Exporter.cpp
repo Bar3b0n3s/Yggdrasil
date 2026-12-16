@@ -43,6 +43,7 @@
 #include "Engine/Core/Log.h"
 #include "Engine/Core/UUIDGenerator.h"
 #include "Engine/Core/Utf8.h"
+#include "Engine/Core/VersionText.h"
 #include "Engine/Core/VirtualFileSystem.h"
 #include "Engine/Platform/Paths.h"
 #include "Engine/Platform/Process.h"
@@ -1933,6 +1934,12 @@ namespace Engine {
 			manifest.Name = Settings.Name;
 			manifest.EngineVersion = std::string(EngineVersionString);
 			manifest.Build = FormatBuildId(GetBuildId());
+			// M71 (decision 3H): the version the project's settings hold at the export (valid by the project's rule, which
+			// Validate's executable resources check again) and the export's label.
+			manifest.GameVersion = Settings.Export.Version;
+			manifest.Label = Specification.Label;
+			Report.GameVersion = manifest.GameVersion;
+			Report.Label = manifest.Label;
 			manifest.StartScene = StartScene;
 			manifest.Paks = {
 				GameManifestPak{ .Path = std::format("{}/{}", DataDirectoryName, EnginePakFileName), .Hash = Paks.EngineHash },
@@ -2251,6 +2258,12 @@ namespace Engine {
 			return MakeError(ErrorCode::InvalidArgument, "the smoke test needs at least one frame");
 		if (specification.FeatureTest && !specification.Testing)
 			return MakeError(ErrorCode::InvalidArgument, "the feature test runs the suites and replays of a testing export: export with Testing");
+		// M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decision 3H).
+		if (!IsBuildLabel(specification.Label))
+		{
+			return MakeError(ErrorCode::InvalidArgument, "the build label '{}' is not 1 to {} ASCII letters, digits, '-' and '.'", specification.Label,
+				MaxBuildLabelBytes);
+		}
 		ENGINE_TRY(CheckOutputPath(specification, editor.GetProject().GetRoot()));
 
 		Scope<Exporter> exporter = CreateScope<Exporter>(ConstructionKey());

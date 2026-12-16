@@ -73,7 +73,13 @@ namespace Engine {
 	// their canonical default is counted. Otherwise omitted optional arguments do not count any value. No parallel table.
 	// An overloaded member selects a slot by another argument's Lua type: the slot applies only when argument
 	// SelectorIndex has type Selector (Any applies always), so one stack slot can carry a different enum per overload,
-	// each validated and counted per value. Within one member, (ArgumentIndex, SelectorIndex, Selector) is unique.
+	// each validated and counted per value. M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md, the W71.2
+	// record): a slot with a Key reads the enum from that member of a table argument (FingerprintOptions' Body) instead of
+	// the argument itself: an absent or nil argument, or a table without the key, takes the Optional/DefaultValue rule of a
+	// positional slot; a present argument that is no table raises "argument #N expected table"; a value at the key that is no
+	// string or names no value raises naming the key; the read is raw (no metamethod). Its counters keep the positional id,
+	// api:<Owner>.<Member>/argument<N>/<Enum>/<Value>. Within one member, (ArgumentIndex, Key, SelectorIndex, Selector) is
+	// unique, and two slots that differ only in Key never name the same enum.
 	struct ScriptEnumParameter
 	{
 		int ArgumentIndex = 0;
@@ -82,6 +88,8 @@ namespace Engine {
 		std::string DefaultValue{};
 		int SelectorIndex = 0;
 		ScriptArgumentType Selector = ScriptArgumentType::Any;
+		// M71: the member of a table argument that holds the enum; empty: the argument itself.
+		std::string Key{};
 	};
 
 	struct ScriptMemberOptions

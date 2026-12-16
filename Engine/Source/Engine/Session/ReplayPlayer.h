@@ -54,6 +54,38 @@ namespace Engine {
 		std::string ExpectedStateHash{}; // recorded
 	};
 
+	// M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decision 3F): one entity a playback names as
+	// diverged from its recording.
+	struct ReplayPlaybackDivergedEntity
+	{
+		UUID Entity{};
+		// Scene::GetEntityPath in the playback's scene; for a Removed entity, its path in the replay's start fingerprint, or
+		// empty when that does not hold it.
+		std::string Path{};
+		ReplayDivergenceKind Kind = ReplayDivergenceKind::Changed;
+	};
+
+	// M71 (decision 3F): what diverged at the first tick whose state hash differed, by the replay's divergence record.
+	struct ReplayPlaybackDivergence
+	{
+		uint64_t Tick = 0; // the failing checkpoint's, the first one a ContinuePastCheckpoint playback continued past, or FinalTick
+		// The entities named, in the playback's canonical order, the removed ones after by id; at most MaxReplayDivergedEntities.
+		std::vector<ReplayPlaybackDivergedEntity> Entities{};
+		uint64_t Count = 0;   // every entity named, listed or not
+		bool Complete = true; // every differing entity is named (always for exact tables; a sketch names about a dozen)
+		// The world parts that differ (ReplayDivergenceWorldParts' names), in their order.
+		std::vector<std::string> WorldParts{};
+		// Why the playback's own divergence table could not be taken (the error's text); then nothing above is named.
+		std::string Failure{};
+	};
+
+	// The sentence a failed checkpoint's StopReason, input.replay's error, test.run's Checkpoint@<tick> and FinalStateHash
+	// rows and a recording's failed verification add for `divergence`: "the first entity whose state differs from the
+	// recording's is <path> (<id>)" (the id alone without a path); "; the world-level <part> differs" for the first world part
+	// that differs (alone when no entity is named); "; more entities differ than the sketch names; it names <n> (record with
+	// divergence "Exact" to name them all)" for an incomplete sketch; or why the playback's table could not be taken.
+	[[nodiscard]] std::string DescribeReplayDivergence(const ReplayPlaybackDivergence& divergence);
+
 	struct ReplayExpectationOutcome
 	{
 		uint64_t Tick = 0;
@@ -100,6 +132,13 @@ namespace Engine {
 		// not be taken: <error>" instead. A checkpoint's StopReason and the errors of input.replay and test.run's
 		// Checkpoint@<tick> and FinalStateHash rows name the first of them.
 		std::vector<std::string> Changes{};
+		// M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decision 3F): in a playback with the replay's
+		// input of a replay with a divergence record (version 6), when a hash differed (the failed checkpoint, the first one a
+		// ContinuePastCheckpoint playback continued past, or the final hash) and the recording holds a table there: the
+		// playback's own table there (PlaySession::ComputeDivergenceTable) compared with the recorded one (a sketch's peel or a
+		// rebuilt exact table). nullopt otherwise. A failed checkpoint's StopReason names it (DescribeReplayDivergence) when
+		// NameDivergenceCauses, before the first change.
+		std::optional<ReplayPlaybackDivergence> Divergence{};
 	};
 
 	// M17 friction F03: what a replay whose state hash differs from the recording's at a checkpoint or at its final tick
@@ -155,7 +194,10 @@ namespace Engine {
 		// session's own fingerprint (ComputeReplayFingerprint(session.GetScene(), session.GetScriptSchemas(),
 		// session.GetAssets()), decision 2), which ReplayPlaybackResult::Changes compares when a hash differs; an error taking
 		// it does not fail Begin (the fingerprint only explains a difference): the playback goes on, and Changes names that
-		// error if a hash differs. InvalidArgument for ContinuePastCheckpoint without StrictHash.
+		// error if a hash differs. InvalidArgument for ContinuePastCheckpoint without StrictHash. M71 (decision 3G): a replay
+		// whose header has a Game is refused (InvalidArgument, naming both) unless the session presents exactly that version,
+		// label, development flag and engine version (PlaySession::GetGameVersion; the hosts start it with
+		// PlayStartOptions::GameVersion), as a session in another start locale is.
 		[[nodiscard]] Status Begin(AssetRef<ReplayData> replay, const PlaySession& session, const ReplayPlaybackOptions& options = {});
 		// Runs at most one Tick (fixed + frame), then evaluates all expectations at the resulting completed-tick boundary,
 		// then (StrictHash) compares the boundary's checkpoint, completing the playback as failed when it differs (see

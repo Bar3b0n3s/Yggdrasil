@@ -478,17 +478,13 @@ namespace Engine {
 			return PhysicsEventOrderKey{ .Low = bodyIsLow ? colliderBody : partner, .High = bodyIsLow ? partner : colliderBody, .Type = type, .Collider = key.Collider };
 		}
 
-		static void Append2DFloat(std::vector<std::byte>& bytes, float value)
-		{
-			const auto bits = std::bit_cast<uint32_t>(value);
-			for (uint32_t shift = 0; shift < 32; shift += 8)
-				bytes.push_back(static_cast<std::byte>((bits >> shift) & 0xffu));
-		}
-
 		// The body origins of one owner, in the order its bodies are listed, hashed and reported: the solid body (a
 		// RigidBody2D's or an implicit static one) before the implicit sensor body.
 		constexpr std::array<PhysicsBodyOrigin, 3> Body2DOrigins = { PhysicsBodyOrigin::RigidBody, PhysicsBodyOrigin::ImplicitStatic,
 			PhysicsBodyOrigin::ImplicitSensor };
+		// In enumerator order, so an owner's entries of State::BodiesByOwner (ordered by owner, then origin) walk in this
+		// order from the first (Append2DBodiesPart, M71).
+		static_assert(std::ranges::is_sorted(Body2DOrigins) && Body2DOrigins.front() == PhysicsBodyOrigin{}, "Body2DOrigins must be the first origins in enumerator order");
 
 	}
 
@@ -2765,6 +2761,32 @@ namespace Engine {
 		return report;
 	}
 
+	void Physics2DSystem::State::Append2DBodiesPart(UUID owner, PhysicsStateSink& sink) const
+	{
+		// The owner's bodies in Body2DOrigins order: one walk of its entries (the map orders them by origin) rather than a
+		// lookup each; under a Pose sink, no velocity or sleep read (M71, the W71.2 review).
+		for (auto found = BodiesByOwner.lower_bound({ owner, Utils::Body2DOrigins.front() });
+			found != BodiesByOwner.end() && found->first.first == owner && found->first.second <= Utils::Body2DOrigins.back(); ++found)
+		{
+			const Physics2DBodyEntry* entry = FindBody(found->second);
+			if (entry == nullptr)
+				continue;
+			const Physics2DPose pose = World->GetPose(entry->Handle);
+			sink.Owner(owner);
+			sink.PoseFloat(pose.Position.x);
+			sink.PoseFloat(pose.Position.y);
+			sink.PoseFloat(pose.Angle);
+			if (sink.WritesState())
+			{
+				const glm::vec2 linear = World->GetLinearVelocity(entry->Handle);
+				sink.StateFloat(linear.x);
+				sink.StateFloat(linear.y);
+				sink.StateFloat(World->GetAngularVelocity(entry->Handle));
+				sink.StateByte(World->IsSleeping(entry->Handle) ? 1 : 0);
+			}
+		}
+	}
+
 	void Physics2DSystem::AppendStateHash(XXH64Hasher& hasher) const
 	{
 		const State& state = *m_State;
@@ -2779,30 +2801,22 @@ namespace Engine {
 			ids.push_back(owned.first.first);
 		std::vector<entt::entity> owners;
 		state.CollectOwnerHandles(ids, owners);
+		// M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decision 3B): per owner through the world hash's
+		// sink, so these bytes are the appender's that an entity's fingerprint reads too.
 		std::vector<std::byte> bytes;
+		PhysicsStateSink sink(PhysicsStateSinkMode::WorldHash, bytes);
 		for (const entt::entity handle : owners)
-		{
-			const UUID id = scene.GetRegistry().get<IDComponent>(handle).ID;
-			for (const PhysicsBodyOrigin origin : Utils::Body2DOrigins)
-			{
-				const Physics2DBodyEntry* entry = state.FindOwnedBody(id, origin);
-				if (entry == nullptr)
-					continue;
-				const uint64_t value = id.GetValue();
-				for (uint32_t shift = 0; shift < 64; shift += 8)
-					bytes.push_back(static_cast<std::byte>((value >> shift) & 0xffu));
-				const Physics2DPose pose = state.World->GetPose(entry->Handle);
-				const glm::vec2 linear = state.World->GetLinearVelocity(entry->Handle);
-				Utils::Append2DFloat(bytes, pose.Position.x);
-				Utils::Append2DFloat(bytes, pose.Position.y);
-				Utils::Append2DFloat(bytes, pose.Angle);
-				Utils::Append2DFloat(bytes, linear.x);
-				Utils::Append2DFloat(bytes, linear.y);
-				Utils::Append2DFloat(bytes, state.World->GetAngularVelocity(entry->Handle));
-				bytes.push_back(static_cast<std::byte>(state.World->IsSleeping(entry->Handle) ? 1 : 0));
-			}
-		}
+			state.Append2DBodiesPart(scene.GetRegistry().get<IDComponent>(handle).ID, sink);
 		hasher.Update(bytes);
+	}
+
+	void Physics2DSystem::AppendEntityState(UUID entity, FingerprintBody body, std::vector<std::byte>& bytes) const
+	{
+		const State& state = *m_State;
+		if (body == FingerprintBody::None || state.World == nullptr)
+			return;
+		PhysicsStateSink sink(GetFingerprintSinkMode(body), bytes);
+		state.Append2DBodiesPart(entity, sink);
 	}
 
 }

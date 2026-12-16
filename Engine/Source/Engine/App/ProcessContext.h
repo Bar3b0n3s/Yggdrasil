@@ -99,6 +99,11 @@ namespace Engine {
 		// editor (ApplicationSpecification::NavMeshBuildHooks) and the Tests main pass them; the Runtime, which never bakes,
 		// passes none.
 		ProcessLibraryHooks NavMeshBuildHooks{};
+		// M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decision 3I): the application's version, empty
+		// for none (the Editor's and the Tests'; the Runtime's "<GameVersion>[ (<Label>)]"). When set, the log's start line
+		// reads "Starting <AppName> <AppVersion> (<build>): ..." and the crash handler's App line "App: <AppName>
+		// <AppVersion>" (CrashHandlerSpecification::AppVersion); without it both name the app alone.
+		std::string AppVersion{};
 	};
 
 	// An application's step in the fatal-error path (§4.6): the editor's autosave of the open scene and dirty native assets

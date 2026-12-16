@@ -5,6 +5,7 @@ editor build; the capture itself runs in CI.py's hardening stage.
 
 from __future__ import annotations
 
+import base64
 import json
 import math
 import statistics
@@ -475,6 +476,151 @@ class PerfTests(unittest.TestCase):
         self.assertEqual(failed.metrics, [])
         self.assertEqual(len(failed.warnings), 1)
         self.assertIn("the replay cannot be read", failed.warnings[0])
+
+    def test_the_replay_part_fingerprints_a_town_against_its_two_budgets(self) -> None:
+        """M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decision 3J): the fingerprint town, its
+        script, its two metrics, the call's in-script time, interleaved with the call-free chunks, and their budgets
+        after M66's (phase 14's ledger)."""
+        self.assertEqual(perf.BUDGETS[Perf.FINGERPRINT_TOWN_METRIC], 0.5)
+        self.assertEqual(perf.BUDGETS[Perf.FINGERPRINT_LENS_METRIC], 0.1)
+        budgets = list(perf.BUDGETS)
+        self.assertEqual(budgets[budgets.index(Perf.VOLUMETRIC_ULTRA_METRIC) + 1], Perf.FINGERPRINT_TOWN_METRIC)
+        self.assertEqual(budgets[budgets.index(Perf.FINGERPRINT_TOWN_METRIC) + 1], Perf.FINGERPRINT_LENS_METRIC)
+        ops = Perf.fingerprint_town_ops()
+        names = [op["params"]["name"] for op in ops]
+        citizens = [name for name in names if name.startswith("Citizen")]
+        props = [name for name in names if name.startswith("Prop")]
+        gears = [name for name in names if name.startswith("Gear")]
+        buildings = [op for op in ops if op["params"]["name"].startswith("Building")]
+        self.assertEqual(len(citizens), Perf.FINGERPRINT_CITIZENS)
+        self.assertEqual(len(props), Perf.FINGERPRINT_PROPS)
+        self.assertEqual(len(gears), Perf.FINGERPRINT_GEARS)
+        self.assertEqual(len(buildings), Perf.FINGERPRINT_BUILDINGS)
+        # 25 citizens of ten entities and the 250 props: the town's 275 fingerprints.
+        parts = [op for op in ops if op["params"].get("parent", "").startswith("/Citizen")]
+        self.assertEqual(len(parts), Perf.FINGERPRINT_CITIZENS * Perf.FINGERPRINT_CITIZEN_PARTS)
+        self.assertTrue(all("MaterialParameters" in op["params"]["components"] for op in parts))
+        self.assertEqual(Perf.FINGERPRINT_CITIZENS + Perf.FINGERPRINT_PROPS, 275)
+        batches = Perf.fingerprint_town_batches()
+        self.assertEqual(sum(len(batch) for batch in batches), len(ops))
+        self.assertTrue(all(len(batch) <= Perf.EDIT_BATCH_OPS for batch in batches))
+        source = Perf.fingerprint_source()
+        self.assertIn("for index = 0, 24 do", source)
+        self.assertIn("for index = 0, 249 do", source)
+        self.assertIn("table.move(self.Citizens, 1, 12, 1, {})", source)
+        self.assertEqual(Perf.FINGERPRINT_MODES, ("None", "Town275", "Lens12"))
+        # The call itself is timed in the script (the W71.2 review, the lead's approval of decision 3J's method).
+        self.assertIn("local started = Time.GetRealTime()", source)
+        self.assertIn("self.CallSeconds += Time.GetRealTime() - started", source)
+        # Each chunk's read returns one table (script.eval's value an object), never a table inside an array: the code
+        # is sent as it is, not formatted.
+        read_return = "return { Seconds = lens.CallSeconds, Calls = lens.Calls }"
+        self.assertTrue(Perf.FINGERPRINT_READ_CODE.endswith(read_return), Perf.FINGERPRINT_READ_CODE)
+
+        class FakeEditor:
+            def __init__(self, missed_call: bool = False) -> None:
+                self.calls: list[str] = []
+                self.modes: list[str] = []
+                self.steps: list[int] = []
+                self.missed_call = missed_call
+
+            def call(self, method: str, params: dict[str, Any], timeout: float) -> dict[str, Any]:
+                self.calls.append(method)
+                if method == "play.step":
+                    self.steps.append(params["ticks"])
+                    return {"ticks": params["ticks"]}
+                if method == "script.eval" and params["code"] == Perf.FINGERPRINT_READ_CODE:
+                    calls = 0 if self.modes[-1] == "None" else self.steps[-1] - int(self.missed_call)
+                    return {"value": {"Seconds": 0.0003 * calls, "Calls": calls}}
+                if method == "script.eval":
+                    self.modes.append(params["code"].split('"')[-2])
+                return {}
+
+        capture = Perf.Capture(Console(json_mode=True), engine_client, "none")
+        editor = FakeEditor()
+        capture.fingerprint(editor)
+        self.assertEqual(editor.modes, list(Perf.FINGERPRINT_MODES) * Perf.SCENE_CHUNKS)
+        # The warm-up lets the props come to rest before the first chunk.
+        self.assertEqual(editor.steps[0], Perf.FINGERPRINT_WARM_UP_TICKS)
+        self.assertEqual(editor.steps[1:], [Perf.SCENE_CHUNK_TICKS] * (len(Perf.FINGERPRINT_MODES) * Perf.SCENE_CHUNKS))
+        self.assertEqual([metric.name for metric in capture.metrics],
+                         [Perf.FINGERPRINT_TOWN_METRIC, Perf.FINGERPRINT_LENS_METRIC])
+        # Each metric is the script's call time per tick, never a play.step difference.
+        for metric in capture.metrics:
+            self.assertAlmostEqual(metric.median, 0.3)
+        self.assertEqual(editor.calls[-1], "play.stop")
+        self.assertEqual(capture.warnings, [])
+
+        # A chunk whose call count is not its tick count makes both metrics a warning.
+        missed = Perf.Capture(Console(json_mode=True), engine_client, "none")
+        missed_editor = FakeEditor(missed_call=True)
+        missed.fingerprint(missed_editor)
+        self.assertEqual(missed.metrics, [])
+        self.assertEqual(len(missed.warnings), 2)
+        self.assertTrue(all("times in" in warning for warning in missed.warnings))
+        self.assertEqual(missed_editor.calls[-1], "play.stop")
+
+    def test_the_replay_part_records_the_town_for_35_minutes_with_exact_tables(self) -> None:
+        """M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decision 3J): replay/Town35MinExact/MiB,
+        its budget after the fingerprint metrics, the recording's 126,000 ticks in 6,000-tick steps with divergence
+        Exact, and the written file's size."""
+        self.assertEqual(perf.BUDGETS[Perf.TOWN_RECORDING_METRIC], 8.0)
+        budgets = list(perf.BUDGETS)
+        self.assertEqual(budgets[budgets.index(Perf.FINGERPRINT_LENS_METRIC) + 1], Perf.TOWN_RECORDING_METRIC)
+        self.assertEqual(Perf.TOWN_RECORDING_TICKS, 35 * 60 * 60)
+        # A blob of eight world parts, three set entries and no removal.
+        blob = bytes([8]) + bytes(64) + bytes([3]) + bytes(27) + bytes([0])
+        self.assertEqual(Perf.divergence_set_count(blob), 3)
+        self.assertEqual(Perf.divergence_set_count(bytes([0, 0x81, 0x01])), 129)
+
+        class FakeEditor:
+            def __init__(self, project: Path) -> None:
+                self.project = project
+                self.calls: list[tuple[str, dict[str, Any]]] = []
+
+            def call(self, method: str, params: dict[str, Any], timeout: float) -> dict[str, Any]:
+                self.calls.append((method, params))
+                if method == "play.step":
+                    return {"ticks": params["ticks"]}
+                if method == "input.record" and params["action"] == "Stop":
+                    written = self.project / params["path"]
+                    written.parent.mkdir(parents=True, exist_ok=True)
+                    tables = [base64.b64encode(blob).decode() for _ in range(3)]
+                    checkpoints = [{"Tick": 60, "Changes": tables[0]}, {"Tick": 120, "Changes": tables[1]}]
+                    document = {"Checkpoints": checkpoints, "FinalChanges": tables[2], "Padding": "x" * (1024 * 1024)}
+                    written.write_bytes(json.dumps(document).encode())
+                return {}
+
+        with tempfile.TemporaryDirectory(prefix="Perf-") as directory:
+            project = Path(directory)
+            capture = Perf.Capture(Console(json_mode=True), engine_client, "none")
+            editor = FakeEditor(project)
+            capture.town_recording(editor, project)
+            self.assertEqual(capture.warnings, [])
+            start = {"action": "Start", "scene": Perf.FINGERPRINT_SCENE, "divergence": "Exact"}
+            self.assertEqual(editor.calls[0], ("input.record", start))
+            steps = [params["ticks"] for method, params in editor.calls if method == "play.step"]
+            calls = Perf.TOWN_RECORDING_TICKS // Perf.TOWN_RECORDING_STEP_TICKS
+            self.assertEqual(steps, [Perf.TOWN_RECORDING_STEP_TICKS] * calls)
+            self.assertEqual(editor.calls[-2], ("input.record", {"action": "Stop", "path": Perf.TOWN_RECORDING_REPLAY}))
+            self.assertEqual(editor.calls[-1][0], "play.stop")
+            self.assertEqual([metric.name for metric in capture.metrics], [Perf.TOWN_RECORDING_METRIC])
+            size = (project / Perf.TOWN_RECORDING_REPLAY).stat().st_size
+            self.assertAlmostEqual(capture.metrics[0].median, size / (1024.0 * 1024.0))
+
+            # A file without its tables is a warning, never a metric.
+            class Empty(FakeEditor):
+                def call(self, method: str, params: dict[str, Any], timeout: float) -> dict[str, Any]:
+                    result = super().call(method, params, timeout)
+                    if method == "input.record" and params["action"] == "Stop":
+                        (self.project / params["path"]).write_bytes(b'{"Checkpoints": []}')
+                    return result
+
+            empty = Perf.Capture(Console(json_mode=True), engine_client, "none")
+            empty.town_recording(Empty(project), project)
+            self.assertEqual(empty.metrics, [])
+            self.assertEqual(len(empty.warnings), 1)
+            self.assertIn(Perf.TOWN_RECORDING_METRIC, empty.warnings[0])
 
     def test_the_water_part_floats_64_four_pontoon_boats_against_its_budget(self) -> None:
         """M47 (Docs/Decisions/0065-m47-water.md decision 3): water/Buoyancy64/tickMs's scene and budget."""

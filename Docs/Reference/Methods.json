@@ -21275,7 +21275,7 @@
 						"maximum": 4294967295
 					},
 					"header": {
-						"description": "The header as the file writes it: Scene {Handle, Path}, Parameters, Seed, FixedHz, EngineVersion, Config and (version 5) Locale, the locale the recording started in (null for a replay migrated from version 1 to 4, which plays in the project's)."
+						"description": "The header as the file writes it: Scene {Handle, Path}, Parameters, Seed, FixedHz, EngineVersion, Config, (version 5) Locale, the locale the recording started in (null for a replay migrated from version 1 to 4, which plays in the project's), and (version 6) Game {Version, Label, Development, EngineVersion}, the game's version every playback presents to its scripts (null for a replay migrated from version 1 to 5)."
 					},
 					"finalTick": {
 						"description": "Completed ticks the replay runs.",
@@ -21319,6 +21319,9 @@
 					"hasFingerprint": {
 						"description": "The replay carries a start fingerprint, so a failed replay names what changed since its recording.",
 						"type": "boolean"
+					},
+					"divergence": {
+						"description": "The form of the replay's divergence record, Sketch or Exact, which names what diverged when its state hash differs; null for a replay migrated from version 1 to 5."
 					},
 					"_meta": {
 						"description": "The diagnostics delta every response carries: revision, dirty, undoLabel, tick, playState, diagnostics. The editor's revision advances with every change to the open scene or the project settings; asset and script files are outside it, so writing one alone leaves it unchanged. The Runtime's is its play scene's.",
@@ -21429,6 +21432,10 @@
 					"locale": {
 						"description": "Start only: the locale the recording starts in, such as de or ar (\"\" the empty locale), which its header records and every replay of it starts in; absent: the project's Localization.Locale in the editor, the launch locale (--locale) in the Runtime.",
 						"type": "string"
+					},
+					"divergence": {
+						"description": "Start only: the form of the replay's divergence record, which names the entities that diverged when a replay's state hash differs: Sketch (the default, 1,217 bytes a checkpoint, about a dozen entities named) or Exact (delta tables, about 9 bytes a changed entity a checkpoint, every differing entity named).",
+						"enum": ["Sketch", "Exact"]
 					},
 					"ifRevision": {
 						"description": "Optimistic concurrency: fail with Conflict unless the revision (_meta.revision) of the scene the request addresses (in the editor, the open scene its scene target names, else the active one) still equals this value.",
@@ -21656,6 +21663,36 @@
 							"type": "string"
 						}
 					},
+					"diverged": {
+						"description": "When a hash differed in a playback with the replay's input of a replay with a divergence record (format 6): the entities whose state differs from the recording's at divergedTick, by its sketch or exact tables, in the playback's scene order (removed ones after, by id), at most 64; the first is the one the error names.",
+						"type": "array",
+						"items": {
+							"$ref": "#/$defs/InputReplayDivergedEntity"
+						}
+					},
+					"divergedCount": {
+						"description": "Every entity the divergence record names, listed or not.",
+						"type": "integer",
+						"minimum": 0,
+						"maximum": 4294967295
+					},
+					"divergedComplete": {
+						"description": "diverged names every differing entity (always for a replay recorded with divergence Exact; a sketch names about a dozen); false when no divergence record was compared.",
+						"type": "boolean"
+					},
+					"divergedWorld": {
+						"description": "The world-level parts that differ at divergedTick (Random, Ids, Structure, Native, Ui, SaveData, WorldPause, Locale).",
+						"type": "array",
+						"items": {
+							"type": "string"
+						}
+					},
+					"divergedTick": {
+						"description": "The tick the divergence was taken at: the failing checkpoint's, the first one continuePastCheckpoint went past, or the final tick; 0 when none was compared.",
+						"type": "integer",
+						"minimum": 0,
+						"maximum": 4294967295
+					},
 					"expect": {
 						"description": "Every expectation outcome in authored order.",
 						"type": "array",
@@ -21674,6 +21711,25 @@
 				},
 				"additionalProperties": false,
 				"$defs": {
+					"InputReplayDivergedEntity": {
+						"description": "An entity a failed replay names as diverged from its recording.",
+						"type": "object",
+						"properties": {
+							"entity": {
+								"description": "Its id, 16 lowercase hex digits.",
+								"type": "string"
+							},
+							"path": {
+								"description": "Its path in the playback's scene, or the recording's start path for a removed entity; empty when neither holds it.",
+								"type": "string"
+							},
+							"kind": {
+								"description": "Changed, Added (only the playback holds it; in an incomplete sketch, divergedComplete false, it may also be an entity whose recorded state the sketch could not pair) or Removed (only the recording held it).",
+								"enum": ["Changed", "Added", "Removed"]
+							}
+						},
+						"additionalProperties": false
+					},
 					"InputReplayExpectationResult": {
 						"description": "One replay expectation and its authored location.",
 						"type": "object",
@@ -24461,6 +24517,13 @@
 							"$ref": "#/$defs/PlaySubSceneSummary"
 						}
 					},
+					"fingerprints": {
+						"description": "play.state {fingerprints}'s entities with their fingerprints, in request order; empty without the parameter and in the results of play.start, pause, resume and setTimeScale.",
+						"type": "array",
+						"items": {
+							"$ref": "#/$defs/PlayStateFingerprint"
+						}
+					},
 					"_meta": {
 						"description": "The diagnostics delta every response carries: revision, dirty, undoLabel, tick, playState, diagnostics. The editor's revision advances with every change to the open scene or the project settings; asset and script files are outside it, so writing one alone leaves it unchanged. The Runtime's is its play scene's.",
 						"type": "object"
@@ -24532,6 +24595,25 @@
 								"type": "integer",
 								"minimum": 0,
 								"maximum": 4294967295
+							}
+						},
+						"additionalProperties": false
+					},
+					"PlayStateFingerprint": {
+						"description": "One requested entity's fingerprint (M71).",
+						"type": "object",
+						"properties": {
+							"entity": {
+								"description": "The entity's id (16 lowercase hex digits).",
+								"type": "string"
+							},
+							"path": {
+								"description": "The entity's path.",
+								"type": "string"
+							},
+							"fingerprint": {
+								"description": "Its fingerprint, 16 lowercase hex digits (Entity:GetFingerprint's).",
+								"type": "string"
 							}
 						},
 						"additionalProperties": false
@@ -24668,6 +24750,13 @@
 							"$ref": "#/$defs/PlaySubSceneSummary"
 						}
 					},
+					"fingerprints": {
+						"description": "play.state {fingerprints}'s entities with their fingerprints, in request order; empty without the parameter and in the results of play.start, pause, resume and setTimeScale.",
+						"type": "array",
+						"items": {
+							"$ref": "#/$defs/PlayStateFingerprint"
+						}
+					},
 					"_meta": {
 						"description": "The diagnostics delta every response carries: revision, dirty, undoLabel, tick, playState, diagnostics. The editor's revision advances with every change to the open scene or the project settings; asset and script files are outside it, so writing one alone leaves it unchanged. The Runtime's is its play scene's.",
 						"type": "object"
@@ -24739,6 +24828,25 @@
 								"type": "integer",
 								"minimum": 0,
 								"maximum": 4294967295
+							}
+						},
+						"additionalProperties": false
+					},
+					"PlayStateFingerprint": {
+						"description": "One requested entity's fingerprint (M71).",
+						"type": "object",
+						"properties": {
+							"entity": {
+								"description": "The entity's id (16 lowercase hex digits).",
+								"type": "string"
+							},
+							"path": {
+								"description": "The entity's path.",
+								"type": "string"
+							},
+							"fingerprint": {
+								"description": "Its fingerprint, 16 lowercase hex digits (Entity:GetFingerprint's).",
+								"type": "string"
 							}
 						},
 						"additionalProperties": false
@@ -24882,6 +24990,13 @@
 							"$ref": "#/$defs/PlaySubSceneSummary"
 						}
 					},
+					"fingerprints": {
+						"description": "play.state {fingerprints}'s entities with their fingerprints, in request order; empty without the parameter and in the results of play.start, pause, resume and setTimeScale.",
+						"type": "array",
+						"items": {
+							"$ref": "#/$defs/PlayStateFingerprint"
+						}
+					},
 					"_meta": {
 						"description": "The diagnostics delta every response carries: revision, dirty, undoLabel, tick, playState, diagnostics. The editor's revision advances with every change to the open scene or the project settings; asset and script files are outside it, so writing one alone leaves it unchanged. The Runtime's is its play scene's.",
 						"type": "object"
@@ -24953,6 +25068,25 @@
 								"type": "integer",
 								"minimum": 0,
 								"maximum": 4294967295
+							}
+						},
+						"additionalProperties": false
+					},
+					"PlayStateFingerprint": {
+						"description": "One requested entity's fingerprint (M71).",
+						"type": "object",
+						"properties": {
+							"entity": {
+								"description": "The entity's id (16 lowercase hex digits).",
+								"type": "string"
+							},
+							"path": {
+								"description": "The entity's path.",
+								"type": "string"
+							},
+							"fingerprint": {
+								"description": "Its fingerprint, 16 lowercase hex digits (Entity:GetFingerprint's).",
+								"type": "string"
 							}
 						},
 						"additionalProperties": false
@@ -25100,6 +25234,13 @@
 							"$ref": "#/$defs/PlaySubSceneSummary"
 						}
 					},
+					"fingerprints": {
+						"description": "play.state {fingerprints}'s entities with their fingerprints, in request order; empty without the parameter and in the results of play.start, pause, resume and setTimeScale.",
+						"type": "array",
+						"items": {
+							"$ref": "#/$defs/PlayStateFingerprint"
+						}
+					},
 					"_meta": {
 						"description": "The diagnostics delta every response carries: revision, dirty, undoLabel, tick, playState, diagnostics. The editor's revision advances with every change to the open scene or the project settings; asset and script files are outside it, so writing one alone leaves it unchanged. The Runtime's is its play scene's.",
 						"type": "object"
@@ -25171,6 +25312,25 @@
 								"type": "integer",
 								"minimum": 0,
 								"maximum": 4294967295
+							}
+						},
+						"additionalProperties": false
+					},
+					"PlayStateFingerprint": {
+						"description": "One requested entity's fingerprint (M71).",
+						"type": "object",
+						"properties": {
+							"entity": {
+								"description": "The entity's id (16 lowercase hex digits).",
+								"type": "string"
+							},
+							"path": {
+								"description": "The entity's path.",
+								"type": "string"
+							},
+							"fingerprint": {
+								"description": "Its fingerprint, 16 lowercase hex digits (Entity:GetFingerprint's).",
+								"type": "string"
 							}
 						},
 						"additionalProperties": false
@@ -25349,6 +25509,13 @@
 							"$ref": "#/$defs/PlaySubSceneSummary"
 						}
 					},
+					"fingerprints": {
+						"description": "play.state {fingerprints}'s entities with their fingerprints, in request order; empty without the parameter and in the results of play.start, pause, resume and setTimeScale.",
+						"type": "array",
+						"items": {
+							"$ref": "#/$defs/PlayStateFingerprint"
+						}
+					},
 					"_meta": {
 						"description": "The diagnostics delta every response carries: revision, dirty, undoLabel, tick, playState, diagnostics. The editor's revision advances with every change to the open scene or the project settings; asset and script files are outside it, so writing one alone leaves it unchanged. The Runtime's is its play scene's.",
 						"type": "object"
@@ -25423,6 +25590,25 @@
 							}
 						},
 						"additionalProperties": false
+					},
+					"PlayStateFingerprint": {
+						"description": "One requested entity's fingerprint (M71).",
+						"type": "object",
+						"properties": {
+							"entity": {
+								"description": "The entity's id (16 lowercase hex digits).",
+								"type": "string"
+							},
+							"path": {
+								"description": "The entity's path.",
+								"type": "string"
+							},
+							"fingerprint": {
+								"description": "Its fingerprint, 16 lowercase hex digits (Entity:GetFingerprint's).",
+								"type": "string"
+							}
+						},
+						"additionalProperties": false
 					}
 				}
 			},
@@ -25439,7 +25625,7 @@
 		{
 			"name": "play.state",
 			"domain": "play",
-			"description": "The play state (Edit without a session), with the tick, the state hash, lockstep and the input the last tick saw.",
+			"description": "The play state (Edit without a session), with the tick, the state hash, lockstep and the input the last tick saw, and with fingerprints the named entities' fingerprints (a play session only).",
 			"exposeAsTool": false,
 			"mutates": false,
 			"supportsDryRun": false,
@@ -25450,10 +25636,14 @@
 			"requiredParams": [],
 			"params": {
 				"$schema": "https://json-schema.org/draft/2020-12/schema",
-				"title": "NoParams",
-				"description": "The params of a method that takes none: an empty object.",
+				"title": "PlayStateParams",
+				"description": "The params of play.state (M71).",
 				"type": "object",
 				"properties": {
+					"fingerprints": {
+						"description": "Named entities whose fingerprints the result lists (fingerprints), as gameplay reads them with Entity:GetFingerprint; refused in Edit. Absent: none.",
+						"$ref": "#/$defs/PlayStateFingerprintsRequest"
+					},
 					"ifRevision": {
 						"description": "Optimistic concurrency: fail with Conflict unless the revision (_meta.revision) of the scene the request addresses (in the editor, the open scene its scene target names, else the active one) still equals this value.",
 						"type": "integer",
@@ -25461,7 +25651,48 @@
 					}
 				},
 				"additionalProperties": false,
-				"$defs": {}
+				"$defs": {
+					"PlayStateFingerprintsRequest": {
+						"description": "play.state's fingerprints request (M71): the entities and the options of their fingerprints (Entity:GetFingerprint's).",
+						"type": "object",
+						"properties": {
+							"entities": {
+								"description": "The entities, each by path or 16-hex id (§13.4), in the order the answer lists them; at most 4096.",
+								"type": "array",
+								"items": {
+									"type": "string"
+								}
+							},
+							"subtree": {
+								"description": "Fingerprint each entity's subtree (the entity and its descendants) rather than the entity alone.",
+								"type": "boolean"
+							},
+							"include": {
+								"description": "Only these components, by registry name (at most 64); absent: every component, unknown preserved ones included.",
+								"type": "array",
+								"items": {
+									"type": "string"
+								}
+							},
+							"exclude": {
+								"description": "These components left out, by registry name (at most 64).",
+								"type": "array",
+								"items": {
+									"type": "string"
+								}
+							},
+							"members": {
+								"description": "Hold each entity's name, parent, active flag and tags (default true).",
+								"type": "boolean"
+							},
+							"body": {
+								"description": "The physics state held, a FingerprintBody name: Full (every byte but the entity's id), Pose (positions and rotations) or None.",
+								"type": "string"
+							}
+						},
+						"additionalProperties": false
+					}
+				}
 			},
 			"result": {
 				"$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -25559,6 +25790,13 @@
 							"$ref": "#/$defs/PlaySubSceneSummary"
 						}
 					},
+					"fingerprints": {
+						"description": "play.state {fingerprints}'s entities with their fingerprints, in request order; empty without the parameter and in the results of play.start, pause, resume and setTimeScale.",
+						"type": "array",
+						"items": {
+							"$ref": "#/$defs/PlayStateFingerprint"
+						}
+					},
 					"_meta": {
 						"description": "The diagnostics delta every response carries: revision, dirty, undoLabel, tick, playState, diagnostics. The editor's revision advances with every change to the open scene or the project settings; asset and script files are outside it, so writing one alone leaves it unchanged. The Runtime's is its play scene's.",
 						"type": "object"
@@ -25630,6 +25868,25 @@
 								"type": "integer",
 								"minimum": 0,
 								"maximum": 4294967295
+							}
+						},
+						"additionalProperties": false
+					},
+					"PlayStateFingerprint": {
+						"description": "One requested entity's fingerprint (M71).",
+						"type": "object",
+						"properties": {
+							"entity": {
+								"description": "The entity's id (16 lowercase hex digits).",
+								"type": "string"
+							},
+							"path": {
+								"description": "The entity's path.",
+								"type": "string"
+							},
+							"fingerprint": {
+								"description": "Its fingerprint, 16 lowercase hex digits (Entity:GetFingerprint's).",
+								"type": "string"
 							}
 						},
 						"additionalProperties": false
@@ -34195,6 +34452,10 @@
 						"description": "With testing: run the staged game's --feature-test before it replaces the output directory and report its replays' state hashes in featureTest, the hashes the games suite's Dist half compares with the editors'. A failing run does not fail the export; the report says so.",
 						"type": "boolean"
 					},
+					"label": {
+						"description": "The export's build label, such as \"demo\": 1 to 32 ASCII letters, digits, '-' and '.', written into Game.json's Label and read by the game's Application.GetGameVersion(); none by default.",
+						"type": "string"
+					},
 					"ifRevision": {
 						"description": "Optimistic concurrency: fail with Conflict unless the revision (_meta.revision) of the scene the request addresses (in the editor, the open scene its scene target names, else the active one) still equals this value.",
 						"type": "integer",
@@ -34298,6 +34559,14 @@
 					"nativeModule": {
 						"description": "Whether the executable links the project's native module: true for a game with a Native/ folder, whose Runtime the export built.",
 						"type": "boolean"
+					},
+					"gameVersion": {
+						"description": "The game's version Game.json carries: the project's Export.Version at the export.",
+						"type": "string"
+					},
+					"label": {
+						"description": "The build label Game.json carries; empty without one.",
+						"type": "string"
 					},
 					"_meta": {
 						"description": "The diagnostics delta every response carries: revision, dirty, undoLabel, tick, playState, diagnostics. The editor's revision advances with every change to the open scene or the project settings; asset and script files are outside it, so writing one alone leaves it unchanged. The Runtime's is its play scene's.",
@@ -34883,7 +35152,7 @@
 								"type": "string"
 							},
 							"Version": {
-								"description": "Version of the exported game, in the form major.minor.patch.",
+								"description": "Version of the exported game, in the form major.minor.patch: three decimal parts of at most 65535 without signs or leading zeros (Game.json's GameVersion, Application.GetGameVersion).",
 								"type": "string"
 							},
 							"Company": {
@@ -36044,7 +36313,7 @@
 								"type": "string"
 							},
 							"Version": {
-								"description": "Version of the exported game, in the form major.minor.patch.",
+								"description": "Version of the exported game, in the form major.minor.patch: three decimal parts of at most 65535 without signs or leading zeros (Game.json's GameVersion, Application.GetGameVersion).",
 								"type": "string"
 							},
 							"Company": {
@@ -39618,6 +39887,18 @@
 							"readOnly": {
 								"description": "Whether the project was opened read-only (--read-only).",
 								"type": "boolean"
+							},
+							"version": {
+								"description": "The game's version: the open project's Export.Version in the editor, Game.json's GameVersion in an exported game; empty without a project.",
+								"type": "string"
+							},
+							"label": {
+								"description": "The exported game's build label (Game.json's Label); empty in the editor.",
+								"type": "string"
+							},
+							"development": {
+								"description": "Whether this is a development build: true in the editor with a project open, false in an exported game.",
+								"type": "boolean"
 							}
 						},
 						"additionalProperties": false
@@ -39770,6 +40051,18 @@
 							},
 							"readOnly": {
 								"description": "Whether the project was opened read-only (--read-only).",
+								"type": "boolean"
+							},
+							"version": {
+								"description": "The game's version: the open project's Export.Version in the editor, Game.json's GameVersion in an exported game; empty without a project.",
+								"type": "string"
+							},
+							"label": {
+								"description": "The exported game's build label (Game.json's Label); empty in the editor.",
+								"type": "string"
+							},
+							"development": {
+								"description": "Whether this is a development build: true in the editor with a project open, false in an exported game.",
 								"type": "boolean"
 							}
 						},
@@ -41228,6 +41521,10 @@
 					"locale": {
 						"description": "The locale, such as de or ar, every selected suite whose Testing.Suites entry names no Locale starts in; absent: the project's Localization.Locale. Replays start in their headers' locales.",
 						"type": "string"
+					},
+					"recordDivergence": {
+						"description": "With record only: the form of the recorded replay's divergence record, which names the entities that diverged when a replay's state hash differs: Sketch (the default, 1,217 bytes a checkpoint, about a dozen entities named) or Exact (delta tables, every differing entity named).",
+						"enum": ["Sketch", "Exact"]
 					},
 					"ifRevision": {
 						"description": "Optimistic concurrency: fail with Conflict unless the revision (_meta.revision) of the scene the request addresses (in the editor, the open scene its scene target names, else the active one) still equals this value.",

@@ -10,7 +10,7 @@
 		},
 		"Version": {
 			"description": "The format version this build writes; older versions are migrated when read.",
-			"enum": [5]
+			"enum": [6]
 		},
 		"Scene": {
 			"description": "The scene the replay starts in.",
@@ -59,6 +59,30 @@
 		"Locale": {
 			"description": "Version 5 (M38): the locale the recorded session started in, empty or a locale tag such as de or ar, which every playback starts in (a session started in another is refused, naming both); null for a replay upgraded from an earlier version, which plays in the project's Localization.Locale.",
 			"type": ["string", "null"]
+		},
+		"Game": {
+			"description": "Version 6 (M71): the game's version the recorded session presented to its scripts (Application.GetGameVersion), never its build id; every playback presents it, Application.GetVersion included, and a session presenting another is refused, so a replay whose scripts save the version verifies after an Export.Version bump. Null for a replay upgraded from an earlier version, which plays with its host's.",
+			"type": ["object", "null"],
+			"properties": {
+				"Version": {
+					"description": "The game's version: three decimal parts of 0 to 65535 without signs or leading zeros (Export.Version).",
+					"type": "string"
+				},
+				"Label": {
+					"description": "The export's build label: empty, or 1 to 32 ASCII letters, digits, '-' and '.'.",
+					"type": "string"
+				},
+				"Development": {
+					"description": "True for a recording made in the editor, false in an exported game.",
+					"type": "boolean"
+				},
+				"EngineVersion": {
+					"description": "What Application.GetVersion returned when it was recorded.",
+					"type": "string"
+				}
+			},
+			"required": ["Version", "Label", "Development", "EngineVersion"],
+			"additionalProperties": false
 		},
 		"Fingerprint": {
 			"description": "The start fingerprint: what the recorded session held at tick 0, so a playback whose state hash differs names what changed since the recording (a component, an entity, a script, a material, another referenced asset). Null for a replay upgraded from version 1 or 2, which names no change until it is recorded again.",
@@ -132,6 +156,10 @@
 			},
 			"required": ["Entities", "Assets"],
 			"additionalProperties": false
+		},
+		"Divergence": {
+			"description": "Version 6 (M71): the form of the divergence record: Sketch (the default: 1,217 bytes a checkpoint, which names about a dozen differing entities) or Exact (delta tables of the entities whose fingerprint changed since the previous table, which name every differing entity); the checkpoints' Sketch or Changes and FinalSketch or FinalChanges hold it. Null for a replay upgraded from an earlier version, which names no diverged entity.",
+			"enum": ["Sketch", "Exact", null]
 		},
 		"Events": {
 			"description": "The applied input events, ordered by tick.",
@@ -255,6 +283,14 @@
 						"description": "The state hash the recording observed at Tick: 16 lowercase hex digits.",
 						"type": "string",
 						"pattern": "^[0-9a-f]{16}$"
+					},
+					"Sketch": {
+						"description": "Version 6: the recorded session's divergence table there in the replay's Divergence form, base64 (RFC 4648, with padding): a sketch of 1 + 8 x world parts + 48 x 24 bytes (1,217 with the eight parts), or an exact chain's delta table (Asset/ReplayDivergence.h); null when the table could not be taken.",
+						"type": ["string", "null"]
+					},
+					"Changes": {
+						"description": "Version 6: the recorded session's divergence table there in the replay's Divergence form, base64 (RFC 4648, with padding): a sketch of 1 + 8 x world parts + 48 x 24 bytes (1,217 with the eight parts), or an exact chain's delta table (Asset/ReplayDivergence.h); null when the table could not be taken.",
+						"type": ["string", "null"]
 					}
 				},
 				"required": ["Tick", "StateHash"],
@@ -266,12 +302,20 @@
 			"type": "integer",
 			"minimum": 0
 		},
+		"FinalSketch": {
+			"description": "Version 6: the recorded session's divergence table there in the replay's Divergence form, base64 (RFC 4648, with padding): a sketch of 1 + 8 x world parts + 48 x 24 bytes (1,217 with the eight parts), or an exact chain's delta table (Asset/ReplayDivergence.h); null when the table could not be taken.",
+			"type": ["string", "null"]
+		},
+		"FinalChanges": {
+			"description": "Version 6: the recorded session's divergence table there in the replay's Divergence form, base64 (RFC 4648, with padding): a sketch of 1 + 8 x world parts + 48 x 24 bytes (1,217 with the eight parts), or an exact chain's delta table (Asset/ReplayDivergence.h); null when the table could not be taken.",
+			"type": ["string", "null"]
+		},
 		"FinalStateHash": {
 			"description": "The state hash at FinalTick: 16 lowercase hex digits. It covers the simulated world (every entity with its serialized components, the tick, the session's Random state, the id draws and every body's physics state), never script tables, audio or input.",
 			"type": "string",
 			"pattern": "^[0-9a-f]{16}$"
 		}
 	},
-	"required": ["Format", "Version", "Scene", "Parameters", "Seed", "FixedHz", "EngineVersion", "Config", "SaveData", "Locale", "Fingerprint", "Events", "Expect", "Checkpoints", "FinalTick", "FinalStateHash"],
+	"required": ["Format", "Version", "Scene", "Parameters", "Seed", "FixedHz", "EngineVersion", "Config", "SaveData", "Locale", "Game", "Fingerprint", "Divergence", "Events", "Expect", "Checkpoints", "FinalTick", "FinalStateHash"],
 	"additionalProperties": false
 }

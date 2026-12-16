@@ -134,7 +134,12 @@ namespace Engine {
 			.Field("open", &SessionProjectSummary::Open, "Whether a project is open.")
 			.Field("name", &SessionProjectSummary::Name, "The project's name (ProjectSettings.Name).")
 			.Field("projectFile", &SessionProjectSummary::ProjectFile, "The absolute path of the .eproj, with '/' separators.")
-			.Field("readOnly", &SessionProjectSummary::ReadOnly, "Whether the project was opened read-only (--read-only).");
+			.Field("readOnly", &SessionProjectSummary::ReadOnly, "Whether the project was opened read-only (--read-only).")
+			.Field("version", &SessionProjectSummary::Version,
+				"The game's version: the open project's Export.Version in the editor, Game.json's GameVersion in an exported game; empty without a project.")
+			.Field("label", &SessionProjectSummary::Label, "The exported game's build label (Game.json's Label); empty in the editor.")
+			.Field("development", &SessionProjectSummary::Development,
+				"Whether this is a development build: true in the editor with a project open, false in an exported game.");
 
 		registry.Struct<SessionHelloResult>("SessionHelloResult", "The session session.hello opened.")
 			.Field("protocolVersion", &SessionHelloResult::Protocol, "The protocol version the server speaks.")

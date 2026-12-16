@@ -5171,6 +5171,22 @@
 			"TranscriptLine": null
 		},
 		{
+			"Path": "Assets/Scenes/Fingerprints.scene",
+			"XXH64": "ab264bfa4d576c44",
+			"Method": "scene.save",
+			"RequestId": 4,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Scenes/Fingerprints.scene.meta",
+			"XXH64": "d216a718aea8fa01",
+			"Method": "edit.batch",
+			"RequestId": 3,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
 			"Path": "Assets/Scenes/Fog.scene",
 			"XXH64": "c760354a23016d13",
 			"Method": "scene.save",
@@ -5247,6 +5263,22 @@
 			"XXH64": "6211219f2095595f",
 			"Method": "edit.batch",
 			"RequestId": 3,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Scenes/GameVersion.scene",
+			"XXH64": "778b513157a2393c",
+			"Method": "scene.save",
+			"RequestId": 4,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Scenes/GameVersion.scene.meta",
+			"XXH64": "4f772f74371f89b0",
+			"Method": "project.refreshAssets",
+			"RequestId": 5,
 			"Client": "batch",
 			"TranscriptLine": null
 		},
@@ -7619,6 +7651,38 @@
 			"TranscriptLine": null
 		},
 		{
+			"Path": "Assets/Scripts/Fingerprints/Lens.luau",
+			"XXH64": "2be10e8bb8bb1e3b",
+			"Method": "script.write",
+			"RequestId": 1,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Scripts/Fingerprints/Lens.luau.meta",
+			"XXH64": "d836d578532eba39",
+			"Method": "script.write",
+			"RequestId": 1,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Scripts/Fingerprints/Walker.luau",
+			"XXH64": "c0f01b9b2e14d7f6",
+			"Method": "script.write",
+			"RequestId": 2,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Scripts/Fingerprints/Walker.luau.meta",
+			"XXH64": "39f45834b055899b",
+			"Method": "script.write",
+			"RequestId": 2,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
 			"Path": "Assets/Scripts/Foliage/ForestWalker.luau",
 			"XXH64": "9eb39145cb99b41c",
 			"Method": "script.write",
@@ -7663,6 +7727,22 @@
 			"XXH64": "53b2865821b50493",
 			"Method": "script.write",
 			"RequestId": 2,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Scripts/GameVersion/Saver.luau",
+			"XXH64": "6a75c2f50d9e78d2",
+			"Method": "script.write",
+			"RequestId": 1,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Scripts/GameVersion/Saver.luau.meta",
+			"XXH64": "e08f79c8486f6542",
+			"Method": "script.write",
+			"RequestId": 1,
 			"Client": "batch",
 			"TranscriptLine": null
 		},
@@ -10419,6 +10499,22 @@
 			"TranscriptLine": null
 		},
 		{
+			"Path": "Assets/Tests/Fingerprints/Fingerprints.test.luau",
+			"XXH64": "ea77f3f000b5d033",
+			"Method": "script.write",
+			"RequestId": 5,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Tests/Fingerprints/Fingerprints.test.luau.meta",
+			"XXH64": "5a49bd450da779b8",
+			"Method": "script.write",
+			"RequestId": 5,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
 			"Path": "Assets/Tests/Fog/Fog.test.luau",
 			"XXH64": "54a53590fd9c81e2",
 			"Method": "script.write",
@@ -10543,6 +10639,22 @@
 			"XXH64": "fc29cd57de667471",
 			"Method": "script.write",
 			"RequestId": 5,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Tests/GameVersion/GameVersion.test.luau",
+			"XXH64": "4cf313f0cac8144b",
+			"Method": "script.write",
+			"RequestId": 4,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Tests/GameVersion/GameVersion.test.luau.meta",
+			"XXH64": "d4d7a8a80ffb0915",
+			"Method": "script.write",
+			"RequestId": 4,
 			"Client": "batch",
 			"TranscriptLine": null
 		},
@@ -11043,6 +11155,22 @@
 			"TranscriptLine": null
 		},
 		{
+			"Path": "Assets/Tests/Record/Fingerprints.test.luau",
+			"XXH64": "244f4967c56360e2",
+			"Method": "script.write",
+			"RequestId": 5,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Tests/Record/Fingerprints.test.luau.meta",
+			"XXH64": "05b83cd3b7f13327",
+			"Method": "script.write",
+			"RequestId": 5,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
 			"Path": "Assets/Tests/Record/Foliage.test.luau",
 			"XXH64": "9178bd40c79ed777",
 			"Method": "script.write",
@@ -11055,6 +11183,22 @@
 			"XXH64": "6ca77c870d950c7a",
 			"Method": "script.write",
 			"RequestId": 1,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Tests/Record/GameVersion.test.luau",
+			"XXH64": "67229940eb0114a6",
+			"Method": "script.write",
+			"RequestId": 5,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Tests/Record/GameVersion.test.luau.meta",
+			"XXH64": "f4d7a5ac94e6a10a",
+			"Method": "script.write",
+			"RequestId": 5,
 			"Client": "batch",
 			"TranscriptLine": null
 		},
@@ -11268,7 +11412,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/Animation.replay",
-			"XXH64": "7e73d543778e750d",
+			"XXH64": "bf1cf7662cfb6757",
 			"Method": "input.record",
 			"RequestId": 3,
 			"Client": "batch",
@@ -11276,7 +11420,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/Animation.replay.meta",
-			"XXH64": "bccbda6a722111fc",
+			"XXH64": "24b1685b67f0783e",
 			"Method": "input.record",
 			"RequestId": 3,
 			"Client": "batch",
@@ -11284,7 +11428,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/AnimationIk.replay",
-			"XXH64": "2a25d49c92376c82",
+			"XXH64": "7d89f7ecd67bbe89",
 			"Method": "test.run",
 			"RequestId": 4,
 			"Client": "batch",
@@ -11292,7 +11436,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/AnimationIk.replay.meta",
-			"XXH64": "3fcf7d3843a39e7e",
+			"XXH64": "ee8a3b782b700243",
 			"Method": "test.run",
 			"RequestId": 4,
 			"Client": "batch",
@@ -11316,7 +11460,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/BoneAttachments.replay",
-			"XXH64": "48f0e35069b331f0",
+			"XXH64": "1d7adcec850bec96",
 			"Method": "input.record",
 			"RequestId": 3,
 			"Client": "batch",
@@ -11324,7 +11468,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/BoneAttachments.replay.meta",
-			"XXH64": "2b5c7e019acf250e",
+			"XXH64": "e50ae0e0e8016238",
 			"Method": "input.record",
 			"RequestId": 3,
 			"Client": "batch",
@@ -11332,7 +11476,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/CharacterMoves.replay",
-			"XXH64": "23b18442a5600ead",
+			"XXH64": "c4fc2f57990c8233",
 			"Method": "test.run",
 			"RequestId": 4,
 			"Client": "batch",
@@ -11340,7 +11484,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/CharacterMoves.replay.meta",
-			"XXH64": "9be62d12bc93f80e",
+			"XXH64": "0f5f33076eccd73b",
 			"Method": "test.run",
 			"RequestId": 4,
 			"Client": "batch",
@@ -11348,7 +11492,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/Combined2DUi.replay",
-			"XXH64": "3498a7317b0655ce",
+			"XXH64": "b81e6f64e2d276d8",
 			"Method": "input.record",
 			"RequestId": 3,
 			"Client": "batch",
@@ -11356,7 +11500,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/Combined2DUi.replay.meta",
-			"XXH64": "0e5ff99bd59a0208",
+			"XXH64": "f6c54e39c5143577",
 			"Method": "input.record",
 			"RequestId": 3,
 			"Client": "batch",
@@ -11364,7 +11508,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/Determinism.replay",
-			"XXH64": "5730dda310f7faed",
+			"XXH64": "cea144e9107847ce",
 			"Method": "input.record",
 			"RequestId": 7,
 			"Client": "batch",
@@ -11372,15 +11516,47 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/Determinism.replay.meta",
-			"XXH64": "6d50272cba6157b3",
+			"XXH64": "6c0665860259c8fd",
 			"Method": "input.record",
 			"RequestId": 7,
 			"Client": "batch",
 			"TranscriptLine": null
 		},
 		{
+			"Path": "Assets/Tests/Replays/Fingerprints.replay",
+			"XXH64": "199ca2ec5c3e9173",
+			"Method": "test.run",
+			"RequestId": 8,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Tests/Replays/Fingerprints.replay.meta",
+			"XXH64": "303b58e12d6625fa",
+			"Method": "test.run",
+			"RequestId": 8,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Tests/Replays/FingerprintsExact.replay",
+			"XXH64": "a65481c8577d2141",
+			"Method": "test.run",
+			"RequestId": 9,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Tests/Replays/FingerprintsExact.replay.meta",
+			"XXH64": "173bf35951ccf102",
+			"Method": "test.run",
+			"RequestId": 9,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
 			"Path": "Assets/Tests/Replays/Foliage.replay",
-			"XXH64": "0e6fac17f294c6c4",
+			"XXH64": "bbcd0c225aaca3b1",
 			"Method": "test.run",
 			"RequestId": 4,
 			"Client": "batch",
@@ -11388,7 +11564,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/Foliage.replay.meta",
-			"XXH64": "8364e688b67dd7bc",
+			"XXH64": "bdbaf34d9273a098",
 			"Method": "test.run",
 			"RequestId": 4,
 			"Client": "batch",
@@ -11396,7 +11572,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/GameServices.replay",
-			"XXH64": "7294a0a7a7fc9deb",
+			"XXH64": "ff46d16047b5859e",
 			"Method": "input.record",
 			"RequestId": 8,
 			"Client": "batch",
@@ -11404,15 +11580,31 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/GameServices.replay.meta",
-			"XXH64": "1c16c2157bc21be0",
+			"XXH64": "a0a6b99b606d44fb",
 			"Method": "input.record",
 			"RequestId": 8,
 			"Client": "batch",
 			"TranscriptLine": null
 		},
 		{
+			"Path": "Assets/Tests/Replays/GameVersion.replay",
+			"XXH64": "6bc5025c3e3ceee6",
+			"Method": "test.run",
+			"RequestId": 8,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Tests/Replays/GameVersion.replay.meta",
+			"XXH64": "e5e7d66ea5ded06f",
+			"Method": "test.run",
+			"RequestId": 8,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
 			"Path": "Assets/Tests/Replays/GraphMembers.replay",
-			"XXH64": "806065625a023dbd",
+			"XXH64": "01a44369c8aec0e9",
 			"Method": "input.record",
 			"RequestId": 3,
 			"Client": "batch",
@@ -11420,7 +11612,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/GraphMembers.replay.meta",
-			"XXH64": "2fde30dc858a9f84",
+			"XXH64": "a8bf14c73a471cb2",
 			"Method": "input.record",
 			"RequestId": 3,
 			"Client": "batch",
@@ -11428,7 +11620,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/Graphs.replay",
-			"XXH64": "4e3b9d010cebdcc6",
+			"XXH64": "bb287c4275d99627",
 			"Method": "input.record",
 			"RequestId": 3,
 			"Client": "batch",
@@ -11436,7 +11628,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/Graphs.replay.meta",
-			"XXH64": "e022fdbf58407d50",
+			"XXH64": "d2b9173708d252a2",
 			"Method": "input.record",
 			"RequestId": 3,
 			"Client": "batch",
@@ -11444,7 +11636,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/Input.replay",
-			"XXH64": "a221528033662227",
+			"XXH64": "8e330d0f085f58f2",
 			"Method": "input.record",
 			"RequestId": 3,
 			"Client": "batch",
@@ -11452,7 +11644,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/Input.replay.meta",
-			"XXH64": "78ba7700a06fd495",
+			"XXH64": "44c8dd94582dfcbb",
 			"Method": "input.record",
 			"RequestId": 3,
 			"Client": "batch",
@@ -11460,7 +11652,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/InputAim.replay",
-			"XXH64": "183f53ebcb1b3202",
+			"XXH64": "53e4ce58d18a6b00",
 			"Method": "input.record",
 			"RequestId": 11,
 			"Client": "batch",
@@ -11468,7 +11660,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/InputAim.replay.meta",
-			"XXH64": "a6fca25f7b42fc16",
+			"XXH64": "6307a91f66d63503",
 			"Method": "input.record",
 			"RequestId": 11,
 			"Client": "batch",
@@ -11476,7 +11668,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/IslandStreaming.replay",
-			"XXH64": "cbb3e75a20ce66cd",
+			"XXH64": "009d46ac6558409c",
 			"Method": "test.run",
 			"RequestId": 4,
 			"Client": "batch",
@@ -11484,7 +11676,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/IslandStreaming.replay.meta",
-			"XXH64": "e7e17b0c474bba34",
+			"XXH64": "6519f17793a5ff61",
 			"Method": "test.run",
 			"RequestId": 4,
 			"Client": "batch",
@@ -11492,7 +11684,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/Joints.replay",
-			"XXH64": "2307f3f4b3c5ffef",
+			"XXH64": "5737c2c3f5487751",
 			"Method": "input.record",
 			"RequestId": 3,
 			"Client": "batch",
@@ -11500,7 +11692,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/Joints.replay.meta",
-			"XXH64": "f873115a0478f4e1",
+			"XXH64": "04296b230de68bf2",
 			"Method": "input.record",
 			"RequestId": 3,
 			"Client": "batch",
@@ -11508,7 +11700,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/MaterialParameters.replay",
-			"XXH64": "b36431d6691edfb4",
+			"XXH64": "d9f16b618ee22d39",
 			"Method": "input.record",
 			"RequestId": 3,
 			"Client": "batch",
@@ -11516,7 +11708,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/MaterialParameters.replay.meta",
-			"XXH64": "e400766632fe9d85",
+			"XXH64": "ea67535b2a0809d6",
 			"Method": "input.record",
 			"RequestId": 3,
 			"Client": "batch",
@@ -11524,7 +11716,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/MultiScript.replay",
-			"XXH64": "fc7087bb4ae63edf",
+			"XXH64": "335bfe80d9c8be90",
 			"Method": "input.record",
 			"RequestId": 19,
 			"Client": "batch",
@@ -11532,7 +11724,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/MultiScript.replay.meta",
-			"XXH64": "92ad845eeabeac46",
+			"XXH64": "1a85e43f6394bc0e",
 			"Method": "input.record",
 			"RequestId": 19,
 			"Client": "batch",
@@ -11540,7 +11732,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/Music.replay",
-			"XXH64": "afe323cc8dc5a917",
+			"XXH64": "47e7935767f588a3",
 			"Method": "input.record",
 			"RequestId": 3,
 			"Client": "batch",
@@ -11548,7 +11740,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/Music.replay.meta",
-			"XXH64": "9b7b42afe34a8c54",
+			"XXH64": "5920bbd77d0c3f63",
 			"Method": "input.record",
 			"RequestId": 3,
 			"Client": "batch",
@@ -11564,7 +11756,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/Navigation.replay.meta",
-			"XXH64": "80732aeca6b172bd",
+			"XXH64": "c8bcd140d49648dc",
 			"Method": "input.record",
 			"RequestId": 8,
 			"Client": "batch",
@@ -11580,7 +11772,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/NavigationCrowd.replay.meta",
-			"XXH64": "fa0070497187faad",
+			"XXH64": "d09f98adb4ffe420",
 			"Method": "test.run",
 			"RequestId": 4,
 			"Client": "batch",
@@ -11596,7 +11788,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/NavigationLinks.replay.meta",
-			"XXH64": "d08485ecd4594956",
+			"XXH64": "16ab03ecc70fea21",
 			"Method": "input.record",
 			"RequestId": 8,
 			"Client": "batch",
@@ -11620,7 +11812,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/Photos.replay",
-			"XXH64": "c171cabdbcb096f2",
+			"XXH64": "82556985e7cdc212",
 			"Method": "test.run",
 			"RequestId": 4,
 			"Client": "batch",
@@ -11628,7 +11820,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/Photos.replay.meta",
-			"XXH64": "b7f43caad1f2e62a",
+			"XXH64": "21c0169d1313cc17",
 			"Method": "test.run",
 			"RequestId": 4,
 			"Client": "batch",
@@ -11636,7 +11828,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/Physics2D.replay",
-			"XXH64": "29d1852bfff6aa3c",
+			"XXH64": "196bcc5e64e142bb",
 			"Method": "input.record",
 			"RequestId": 7,
 			"Client": "batch",
@@ -11644,7 +11836,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/Physics2D.replay.meta",
-			"XXH64": "61ca810d68d51f00",
+			"XXH64": "2993fd2521627601",
 			"Method": "input.record",
 			"RequestId": 7,
 			"Client": "batch",
@@ -11652,7 +11844,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/PhysicsSemantics.replay",
-			"XXH64": "eec22f6dc8de081b",
+			"XXH64": "a32c699cbea1c3d9",
 			"Method": "input.record",
 			"RequestId": 12,
 			"Client": "batch",
@@ -11660,7 +11852,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/PhysicsSemantics.replay.meta",
-			"XXH64": "6a4513b178f809a0",
+			"XXH64": "eb75082f1aae5f81",
 			"Method": "input.record",
 			"RequestId": 12,
 			"Client": "batch",
@@ -11668,7 +11860,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/Riding.replay",
-			"XXH64": "4d3ff1edb1e82c8c",
+			"XXH64": "8d0fa072ed68658d",
 			"Method": "test.run",
 			"RequestId": 4,
 			"Client": "batch",
@@ -11676,7 +11868,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/Riding.replay.meta",
-			"XXH64": "48ad1120136de5f1",
+			"XXH64": "277ffc8247248da8",
 			"Method": "test.run",
 			"RequestId": 4,
 			"Client": "batch",
@@ -11684,7 +11876,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/RumbleRebinding.replay",
-			"XXH64": "5f6c1c29098b1e67",
+			"XXH64": "379d555ec0a64595",
 			"Method": "test.run",
 			"RequestId": 4,
 			"Client": "batch",
@@ -11692,7 +11884,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/RumbleRebinding.replay.meta",
-			"XXH64": "0f04604e1aff5dec",
+			"XXH64": "2c6d2de228859b41",
 			"Method": "test.run",
 			"RequestId": 4,
 			"Client": "batch",
@@ -11700,7 +11892,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/SaveData.replay",
-			"XXH64": "6c1f6f2c97e409bc",
+			"XXH64": "2167fb71f653f928",
 			"Method": "input.record",
 			"RequestId": 9,
 			"Client": "batch",
@@ -11708,7 +11900,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/SaveData.replay.meta",
-			"XXH64": "606d88a8cbe9dfe3",
+			"XXH64": "ee704c475211e3ca",
 			"Method": "input.record",
 			"RequestId": 9,
 			"Client": "batch",
@@ -11716,7 +11908,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/SessionLocale.replay",
-			"XXH64": "466e7cc6d8e3bd25",
+			"XXH64": "395cdfcaee133a77",
 			"Method": "input.record",
 			"RequestId": 3,
 			"Client": "batch",
@@ -11724,7 +11916,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/SessionLocale.replay.meta",
-			"XXH64": "4925f2dea01751ba",
+			"XXH64": "4bad0edb949285ac",
 			"Method": "input.record",
 			"RequestId": 3,
 			"Client": "batch",
@@ -11732,7 +11924,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/Sky.replay",
-			"XXH64": "2ac63c7f21e66907",
+			"XXH64": "29576d6272fe14bd",
 			"Method": "input.record",
 			"RequestId": 3,
 			"Client": "batch",
@@ -11740,7 +11932,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/Sky.replay.meta",
-			"XXH64": "e7ef3d2b8fe0cd19",
+			"XXH64": "688a41814781c101",
 			"Method": "input.record",
 			"RequestId": 3,
 			"Client": "batch",
@@ -11748,7 +11940,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/Sprites2D.replay",
-			"XXH64": "3618d178a460eb7a",
+			"XXH64": "902385244ef43f03",
 			"Method": "input.record",
 			"RequestId": 3,
 			"Client": "batch",
@@ -11756,7 +11948,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/Sprites2D.replay.meta",
-			"XXH64": "749c8b849d877cc4",
+			"XXH64": "d1f7347af637ea40",
 			"Method": "input.record",
 			"RequestId": 3,
 			"Client": "batch",
@@ -11764,7 +11956,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/StaticScenery.replay",
-			"XXH64": "b1c320870b98068a",
+			"XXH64": "aff7b5e439d2c567",
 			"Method": "input.record",
 			"RequestId": 3,
 			"Client": "batch",
@@ -11772,7 +11964,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/StaticScenery.replay.meta",
-			"XXH64": "3e41bbbb09a0019b",
+			"XXH64": "6153df56554fdb15",
 			"Method": "input.record",
 			"RequestId": 3,
 			"Client": "batch",
@@ -11780,7 +11972,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/SubScenes.replay",
-			"XXH64": "ded531c7be483cd1",
+			"XXH64": "92acab95a2998af6",
 			"Method": "test.run",
 			"RequestId": 4,
 			"Client": "batch",
@@ -11788,7 +11980,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/SubScenes.replay.meta",
-			"XXH64": "c50bd9bfbaef8823",
+			"XXH64": "56cfed92f0ffa338",
 			"Method": "test.run",
 			"RequestId": 4,
 			"Client": "batch",
@@ -11796,7 +11988,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/Surfaces.replay",
-			"XXH64": "acdb2bee69fee238",
+			"XXH64": "c843af05dad6e37b",
 			"Method": "input.record",
 			"RequestId": 3,
 			"Client": "batch",
@@ -11804,7 +11996,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/Surfaces.replay.meta",
-			"XXH64": "0bc20fbecf4d534f",
+			"XXH64": "71abb48773f230b9",
 			"Method": "input.record",
 			"RequestId": 3,
 			"Client": "batch",
@@ -11812,7 +12004,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/Terrain.replay",
-			"XXH64": "ce00b36e5edcfd37",
+			"XXH64": "2bff774f71da5538",
 			"Method": "input.record",
 			"RequestId": 3,
 			"Client": "batch",
@@ -11820,7 +12012,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/Terrain.replay.meta",
-			"XXH64": "d6332cf48b3bdb54",
+			"XXH64": "346b57cfa3ed4c13",
 			"Method": "input.record",
 			"RequestId": 3,
 			"Client": "batch",
@@ -11828,7 +12020,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/TerrainIslands.replay",
-			"XXH64": "4d591a6fd7020193",
+			"XXH64": "caf72a7566bb4ee7",
 			"Method": "test.run",
 			"RequestId": 4,
 			"Client": "batch",
@@ -11836,7 +12028,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/TerrainIslands.replay.meta",
-			"XXH64": "ca15e06294f586c2",
+			"XXH64": "4ff09e2837891735",
 			"Method": "test.run",
 			"RequestId": 4,
 			"Client": "batch",
@@ -11844,7 +12036,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/TextInput.replay",
-			"XXH64": "9336eeee9208824b",
+			"XXH64": "0a6d0a88ea2cb93d",
 			"Method": "test.run",
 			"RequestId": 4,
 			"Client": "batch",
@@ -11852,7 +12044,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/TextInput.replay.meta",
-			"XXH64": "01e8152e7b98f431",
+			"XXH64": "99b85993eb07e02a",
 			"Method": "test.run",
 			"RequestId": 4,
 			"Client": "batch",
@@ -11860,7 +12052,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/Tilemap.replay",
-			"XXH64": "0b90b57ba06eff22",
+			"XXH64": "f2642eeb7ebf0d69",
 			"Method": "input.record",
 			"RequestId": 3,
 			"Client": "batch",
@@ -11868,7 +12060,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/Tilemap.replay.meta",
-			"XXH64": "432ad42080e9fd64",
+			"XXH64": "d943855a0a7d6d86",
 			"Method": "input.record",
 			"RequestId": 3,
 			"Client": "batch",
@@ -11876,7 +12068,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/Ui.replay",
-			"XXH64": "041b182927c1bf8a",
+			"XXH64": "b29174729e06f3a7",
 			"Method": "input.record",
 			"RequestId": 3,
 			"Client": "batch",
@@ -11884,7 +12076,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/Ui.replay.meta",
-			"XXH64": "84ef5c1aed943457",
+			"XXH64": "ae881fbd8a8870d9",
 			"Method": "input.record",
 			"RequestId": 3,
 			"Client": "batch",
@@ -11892,7 +12084,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/UiRotationMasks.replay",
-			"XXH64": "33b44105740054b3",
+			"XXH64": "f1be761f06f3caf0",
 			"Method": "test.run",
 			"RequestId": 4,
 			"Client": "batch",
@@ -11900,7 +12092,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/UiRotationMasks.replay.meta",
-			"XXH64": "201bb0db08ace8fd",
+			"XXH64": "705248e778cd14fb",
 			"Method": "test.run",
 			"RequestId": 4,
 			"Client": "batch",
@@ -11908,7 +12100,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/UiWorld.replay",
-			"XXH64": "db866c6585f7b852",
+			"XXH64": "6b077a6005e665e5",
 			"Method": "test.run",
 			"RequestId": 13,
 			"Client": "batch",
@@ -11916,7 +12108,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/UiWorld.replay.meta",
-			"XXH64": "b762af3982afa83d",
+			"XXH64": "563536190a4fcdc9",
 			"Method": "test.run",
 			"RequestId": 13,
 			"Client": "batch",
@@ -11924,7 +12116,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/Vehicles.replay",
-			"XXH64": "b9469b22986cfb3b",
+			"XXH64": "a73ffa252600bf9d",
 			"Method": "input.record",
 			"RequestId": 3,
 			"Client": "batch",
@@ -11932,7 +12124,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/Vehicles.replay.meta",
-			"XXH64": "e726766bc43e4e40",
+			"XXH64": "6c7cc28fab6ba736",
 			"Method": "input.record",
 			"RequestId": 3,
 			"Client": "batch",
@@ -11940,7 +12132,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/Water.replay",
-			"XXH64": "69772ae103859de0",
+			"XXH64": "b0823f9bf96aaa41",
 			"Method": "input.record",
 			"RequestId": 3,
 			"Client": "batch",
@@ -11948,7 +12140,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/Water.replay.meta",
-			"XXH64": "7ff41fe143cdc62e",
+			"XXH64": "9a6542fafe9ab337",
 			"Method": "input.record",
 			"RequestId": 3,
 			"Client": "batch",
@@ -11956,7 +12148,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/Wind.replay",
-			"XXH64": "ca17f6d21d1d968b",
+			"XXH64": "fd47623168c927e2",
 			"Method": "input.record",
 			"RequestId": 3,
 			"Client": "batch",
@@ -11964,7 +12156,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/Wind.replay.meta",
-			"XXH64": "086fe43c696a62fe",
+			"XXH64": "df426ac1212f658f",
 			"Method": "input.record",
 			"RequestId": 3,
 			"Client": "batch",
@@ -11972,7 +12164,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/WorldPause.replay",
-			"XXH64": "1b53051a8dea29bc",
+			"XXH64": "b4b4e3da50de63d6",
 			"Method": "input.record",
 			"RequestId": 3,
 			"Client": "batch",
@@ -11980,7 +12172,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/WorldPause.replay.meta",
-			"XXH64": "60cf2286a27a7b3c",
+			"XXH64": "eea752627a9ced6d",
 			"Method": "input.record",
 			"RequestId": 3,
 			"Client": "batch",

@@ -975,6 +975,26 @@
 			"Renderer": "none"
 		},
 		{
+			"File": "Fingerprints.jsonl",
+			"IdSeed": 6801,
+			"Renderer": "none"
+		},
+		{
+			"File": "GameVersion.jsonl",
+			"IdSeed": 6802,
+			"Renderer": "none"
+		},
+		{
+			"File": "FingerprintsReplay.jsonl",
+			"IdSeed": 6803,
+			"Renderer": "none"
+		},
+		{
+			"File": "GameVersionReplay.jsonl",
+			"IdSeed": 6804,
+			"Renderer": "none"
+		},
+		{
 			"File": "Suites.jsonl",
 			"IdSeed": 1515,
 			"Renderer": "none"

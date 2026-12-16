@@ -12,7 +12,10 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
 #include <format>
 #include <limits>
 #include <optional>
@@ -754,6 +757,82 @@ namespace Engine {
 				result[field->GetName()] = std::move(*member);
 			}
 			return Json(std::move(result));
+		}
+
+		Status AppendHashBytes(const TypeInfo& type, const void* object, std::vector<std::byte>& bytes)
+		{
+			const TypeOps& ops = type.GetOps();
+			const FieldType kind = type.GetKind();
+			if (IsHashScalarKind(kind))
+				return AppendHashScalar(kind, type, object, bytes);
+			switch (kind)
+			{
+				case FieldType::String:
+					AppendHashText(bytes, *static_cast<const std::string*>(object));
+					return {};
+				case FieldType::Variant:
+				{
+					Result<std::string> text = JsonWriter::Write(static_cast<const VariantValue*>(object)->Get(), JsonStyle::Minified);
+					if (!text)
+						return std::unexpected(std::move(text).error());
+					AppendHashText(bytes, *text);
+					return {};
+				}
+				case FieldType::Array:
+				{
+					const size_t count = ops.GetCount(object);
+					AppendHashU32(bytes, static_cast<uint32_t>(count));
+					for (size_t i = 0; i < count; ++i)
+					{
+						Status element = AppendHashBytes(*type.GetElement(), ops.GetConstElement(object, i), bytes);
+						if (!element)
+							return std::unexpected(PrependPointer(std::move(element).error(), JsonReader::AppendPointer("", i)));
+					}
+					return {};
+				}
+				case FieldType::Map:
+				{
+					struct MapHash
+					{
+						const TypeInfo* Element = nullptr;
+						std::vector<std::byte>* Bytes = nullptr;
+						std::optional<Error> Failure;
+					};
+					AppendHashU32(bytes, static_cast<uint32_t>(ops.GetCount(object)));
+					MapHash hash{ .Element = type.GetElement(), .Bytes = &bytes, .Failure = std::nullopt };
+					ops.VisitEntries(object, &hash, [](void* context, const std::string& key, const void* value)
+					{
+						MapHash& state = *static_cast<MapHash*>(context);
+						if (state.Failure.has_value())
+							return;
+						AppendHashText(*state.Bytes, key);
+						Status element = AppendHashBytes(*state.Element, value, *state.Bytes);
+						if (!element)
+							state.Failure = PrependPointer(std::move(element).error(), JsonReader::AppendPointer("", key));
+					});
+					if (hash.Failure.has_value())
+						return std::unexpected(std::move(*hash.Failure));
+					return {};
+				}
+				case FieldType::Struct:
+					return type.GetStruct()->AppendHashBytes(object, bytes);
+				case FieldType::Bool:
+				case FieldType::Int32:
+				case FieldType::UInt32:
+				case FieldType::Float:
+				case FieldType::Vec2:
+				case FieldType::Vec3:
+				case FieldType::Vec4:
+				case FieldType::Quat:
+				case FieldType::Color3:
+				case FieldType::Color4:
+				case FieldType::Bool3:
+				case FieldType::EntityRef:
+				case FieldType::AssetRef:
+				case FieldType::Enum:
+					break; // AppendHashScalar's, above
+			}
+			return {};
 		}
 
 		Value ObjectToValue(const TypeInfo& type, const void* object)

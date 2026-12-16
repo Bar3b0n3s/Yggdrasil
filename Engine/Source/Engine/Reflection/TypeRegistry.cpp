@@ -87,9 +87,13 @@ namespace Engine {
 		{
 			component->Resolve(*this);
 			Utils::CheckRegisteredStruct(*component);
+			component->BuildHashPlan();
 		}
 		for (const Scope<StructInfo>& type : m_Storage->Structs)
+		{
 			Utils::CheckRegisteredStruct(*type);
+			type->BuildHashPlan();
+		}
 		for (const Scope<EnumInfo>& enumInfo : m_Storage->Enums)
 		{
 			ENGINE_CORE_ASSERT(!enumInfo->GetDescription().empty(), "Enum '{}' needs a description", enumInfo->GetName());

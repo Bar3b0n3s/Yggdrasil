@@ -9,6 +9,7 @@
 #include "Engine/Automation/Protocol/MethodRegistry.h"
 #include "Engine/Core/FileSystem.h"
 #include "Engine/Core/Json/JsonReader.h"
+#include "Engine/Core/VersionText.h"
 #include "Engine/Core/VfsPath.h"
 #include "Support/AutomationTestClient.h"
 #include "Support/EditorTestFixture.h"
@@ -146,6 +147,20 @@ end)
 			const Json escaping = fixture.Request("project.export", Json{ { "config", "release" }, { "outDir", "Build/../Assets" } });
 			CHECK(escaping["error"]["code"] == Json(-32602));
 			CHECK(escaping["error"]["data"]["issues"][0]["pointer"] == Json("/outDir"));
+		}
+
+		// M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decision 3H): the label's rule is a param check,
+		// before the export starts.
+		TEST_CASE("ExportMethods: project.export refuses a bad label at /label")
+		{
+			Test::AutomationFixture fixture("ExportMethodsLabel");
+			for (const Json& label : { Json("demo build"), Json("demo_1"), Json(std::string(MaxBuildLabelBytes + 1, 'a')), Json(7) })
+			{
+				CAPTURE(label.dump());
+				const Json refused = fixture.Request("project.export", Json{ { "config", "release" }, { "label", label } });
+				CHECK(refused["error"]["code"] == Json(-32602));
+				CHECK(refused["error"]["data"]["issues"][0]["pointer"] == Json("/label"));
+			}
 		}
 
 		TEST_CASE("ExportMethods: project.export needs its config and supports no dry run")

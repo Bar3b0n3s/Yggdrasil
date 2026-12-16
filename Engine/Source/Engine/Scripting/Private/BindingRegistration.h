@@ -3,6 +3,7 @@
 #include "Engine/Asset/ScriptData.h"
 #include "Engine/Core/Json/Json.h"
 #include "Engine/Core/Random.h"
+#include "Engine/Scene/EntityFingerprint.h"
 #include "Engine/Scripting/LuaHelpers.h"
 #include "Engine/Scripting/Private/ScriptCall.h"
 #include "Engine/Scripting/ScriptReference.h"
@@ -75,6 +76,18 @@ namespace Engine {
 		// Private registry initialization, called by Bind before sandboxing.
 		void InitializeBindingMetadata(ScriptCall& call);
 		[[nodiscard]] int GetScriptValueTag(const ScriptApiRegistry& api, std::string_view type);
+		// M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decision 3C): FingerprintOptions (argument
+		// `index`): nil, or a table holding only Subtree and Members (booleans), Include and Exclude (arrays of at most
+		// MaxFingerprintComponentNames strings) and Body (a FingerprintBody name, read through the calling member's keyed enum
+		// slot, ScriptEnumParameter::Key). Raises for another key, a value of another type, a list that is no array or too long
+		// and an unknown Body; whether a name is a component is the host's to check. Bindings/Entity.cpp.
+		[[nodiscard]] EntityFingerprintOptions CheckFingerprintOptions(ScriptCall& call, int index);
+		// Pushes the first of `fingerprints` (`single`) or all of them as an array, each as its 16 lowercase hex digits
+		// (FormatEntityFingerprint), and returns 1; raises the host's error instead. Bindings/Entity.cpp.
+		int PushFingerprints(ScriptCall& call, const Result<std::vector<uint64_t>>& fingerprints, bool single);
+		// The keyed enum slot of FingerprintOptions' Body at argument `index` (Entity:GetFingerprint and Scene.GetFingerprints
+		// register it).
+		[[nodiscard]] ScriptEnumParameter MakeFingerprintBodySlot(int index);
 		[[nodiscard]] ErrorLocation ScriptCallerLocation(ScriptCall& call, int level = 1);
 
 	}

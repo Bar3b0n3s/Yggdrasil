@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Engine/Asset/ReplayDivergence.h"
 #include "Engine/Automation/Methods/AutomationTypes.h"
 #include "Engine/Core/Base.h"
 #include "Engine/Core/Result.h"
@@ -43,6 +44,10 @@ namespace Engine {
 		// tag, which its header records; absent (HasParam): the project's in the editor, the launch locale (--locale) in the
 		// Runtime.
 		std::string Locale{};
+		// M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decision 3E): Start only, the form of the
+		// recording's divergence record (the registry enum ReplayDivergence): Sketch, the default, or Exact. Refused on Stop by
+		// presence, as Start's other members are.
+		ReplayDivergenceMode Divergence = ReplayDivergenceMode::Sketch;
 	};
 
 	struct InputRecordResult
@@ -97,6 +102,20 @@ namespace Engine {
 		// ReplayPlaybackResult::Changes (M19 decision 2, A-FPRINT): what changed since the recording, by the replay's start
 		// fingerprint, when a hash differed in a playback with its input; the error's message names the first.
 		std::vector<std::string> Changes{};
+		// M71 (decision 3F): what the replay's divergence record names at the first tick whose hash differed
+		// (ReplayPlaybackResult::Divergence): the entities (at most 64), every one named, whether that is every differing
+		// entity, the world parts that differ and the tick; empty, 0, false, empty and 0 when none was compared.
+		struct DivergedEntity
+		{
+			std::string Entity{}; // 16 lowercase hex digits
+			std::string Path{};
+			ReplayDivergenceKind Kind = ReplayDivergenceKind::Changed;
+		};
+		std::vector<DivergedEntity> Diverged{};
+		uint32_t DivergedCount = 0;
+		bool DivergedComplete = false;
+		std::vector<std::string> DivergedWorld{};
+		uint32_t DivergedTick = 0;
 		struct Expectation
 		{
 			uint32_t Tick = 0;
@@ -141,6 +160,9 @@ namespace Engine {
 		std::vector<InputRecordExpectation> Expect{}; // {tick, luau}, the form input.record's and test.run's expect take
 		std::vector<InputReadReplayCheckpoint> Checkpoints{};
 		bool HasFingerprint = false; // the replay carries a start fingerprint (version 3 and recorded, decision 2)
+		// M71 (decision 3E): the replay's divergence form as the file writes it, "Sketch" or "Exact", or null for a replay
+		// migrated from version 1 to 5.
+		VariantValue Divergence{};
 	};
 
 	namespace Automation {

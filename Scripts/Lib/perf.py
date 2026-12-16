@@ -106,7 +106,9 @@ PERF_REPORT_NAME = "Perf.json"
 # buildings, 55 door passages and 25 errands, Ninth Bell's brief N04, Docs/Decisions/0097-m73-doors-that-change-
 # paths.md decision 3I; M72's sound through walls in a town of 45 buildings, 40 occluded voices' frame pass and 25
 # audibility queries a tick, Ninth Bell's brief N03 item 5, Docs/Decisions/0096-m72-sound-through-walls-and-group-
-# pitch.md decision 3M). Exceeding one is a warning.
+# pitch.md decision 3M; M71's entity fingerprints of a 25-citizen town's 275 entities and of the lens's 12 citizens
+# a tick, well under a millisecond as Ninth Bell's brief N01 asks, Docs/Decisions/0095-m71-entity-fingerprints-and-
+# game-version.md decision 3J). Exceeding one is a warning.
 BUDGETS = {"playCopy/1000Entities": 30.0, "fog/Fog/gpuCostMs": 0.5, "navigation/150Agents/tickMs": 8.0,
            "reflections/Mirrors3/gpuMs": 2.0, "staticScenery/20000Entities/cpuMs": 2.0, "sky/Static/gpuMs": 0.3,
            "sky/Turning/gpuMs": 0.6, "lod/Forest/gpuMs": 3.0, "water/Ocean/gpuMs": 1.0, "water/Underwater/gpuMs": 0.3,
@@ -122,7 +124,8 @@ BUDGETS = {"playCopy/1000Entities": 30.0, "fog/Fog/gpuCostMs": 0.5, "navigation/
            "subScenes/SwapFrames/cpuMs": 33.0, "subScenes/UnloadFrames/cpuMs": 33.0,
            "volumetric/StormHigh/gpuCostMs": 1.5, "volumetric/StormUltra/gpuCostMs": 1.5,
            "navigation/Town45/switchTickMs": 1.5,
-           "audio/Occlusion40/updateMs": 0.5, "audio/Audibility25/tickMs": 0.25}
+           "audio/Occlusion40/updateMs": 0.5, "audio/Audibility25/tickMs": 0.25,
+           "fingerprint/Town275/tickMs": 0.5, "fingerprint/Lens12/tickMs": 0.1, "replay/Town35MinExact/MiB": 8.0}
 # The GPU's working state (module docstring): the reference row, the percentile of its readings that is its fast value,
 # the ratio above the fast value that marks a slow-state sample, the share of a metric's samples that must be kept for
 # its median to be the working state's, and how close a cost's two sets' kept reference medians must lie (a share of

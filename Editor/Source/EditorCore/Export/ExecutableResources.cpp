@@ -3,6 +3,7 @@
 
 #include "EditorCore/EditorContext.h"
 #include "Engine/Core/Error.h"
+#include "Engine/Core/VersionText.h"
 #include "Engine/Core/VfsPath.h"
 #include "Engine/Core/VirtualFileSystem.h"
 #include "Engine/Graphics/Image.h"
@@ -23,43 +24,6 @@ namespace Engine {
 			ErrorLocation location;
 			location.JsonPointer = std::string(pointer);
 			return Error(ErrorCode::Validation, std::move(message)).WithLocation(std::move(location)).WithHint(std::move(hint));
-		}
-
-		// One decimal part of a version: digits only, no sign, no leading zero (except "0" itself), at most 65535.
-		[[nodiscard]] static std::optional<uint16_t> ParseVersionPart(std::string_view text)
-		{
-			if (text.empty() || text.size() > 5 || (text.size() > 1 && text.front() == '0'))
-				return std::nullopt;
-			uint32_t value = 0;
-			for (const char character : text)
-			{
-				if (character < '0' || character > '9')
-					return std::nullopt;
-				value = value * 10 + static_cast<uint32_t>(character - '0');
-			}
-			if (value > 65535)
-				return std::nullopt;
-			return static_cast<uint16_t>(value);
-		}
-
-		// "major.minor.patch" as its three parts; nullopt for anything else.
-		[[nodiscard]] static std::optional<std::array<uint16_t, 3>> ParseVersion(std::string_view version)
-		{
-			std::array<uint16_t, 3> parts{};
-			size_t start = 0;
-			for (size_t index = 0; index < parts.size(); ++index)
-			{
-				const size_t dot = version.find('.', start);
-				const bool last = index + 1 == parts.size();
-				if (last != (dot == std::string_view::npos))
-					return std::nullopt;
-				const std::optional<uint16_t> part = ParseVersionPart(version.substr(start, last ? std::string_view::npos : dot - start));
-				if (!part.has_value())
-					return std::nullopt;
-				parts[index] = *part;
-				start = dot + 1;
-			}
-			return parts;
 		}
 
 		// Checks that the project file `icon` decodes as a PNG of at least MinimumIconSize pixels on each side.
@@ -132,7 +96,8 @@ namespace Engine {
 		if (!editor.HasProject())
 			return MakeError(ErrorCode::InvalidState, "no project open; the executable's resources come from the open project's Export settings");
 
-		const std::optional<std::array<uint16_t, 3>> version = Utils::ParseVersion(settings.Version);
+		// M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decision 3H): the one version rule.
+		const std::optional<std::array<uint16_t, 3>> version = ParseVersionTriple(settings.Version);
 		if (!version.has_value())
 		{
 			return std::unexpected(Utils::MakeExportSettingError("/Export/Version",

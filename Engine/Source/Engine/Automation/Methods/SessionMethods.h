@@ -47,6 +47,13 @@ namespace Engine {
 		std::string Name{};        // ProjectSettings::Name
 		std::string ProjectFile{}; // absolute path of the .eproj, '/' separators; empty in the Runtime
 		bool ReadOnly = false;
+		// M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decision 3I): the game's version (the editor's
+		// open project's Export.Version, the Runtime's Game.json GameVersion), its build label (the Runtime's Game.json Label;
+		// empty in the editor) and whether it is a development build (true in the editor with a project open, false in the
+		// Runtime). Empty and false without a project.
+		std::string Version{};
+		std::string Label{};
+		bool Development = false;
 	};
 
 	struct SessionHelloResult

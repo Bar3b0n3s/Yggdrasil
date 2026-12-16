@@ -301,9 +301,12 @@ namespace Engine {
 				{
 					if (!Utils::SelectsOverload(call, parameter))
 						continue;
-					if (parameter.Optional && parameter.DefaultValue.empty() && Lua::IsNoneOrNil(call, parameter.ArgumentIndex))
+					if (parameter.Optional && parameter.DefaultValue.empty()
+						&& (Lua::IsNoneOrNil(call, parameter.ArgumentIndex) || (!parameter.Key.empty() && !Lua::HasTableField(call, parameter.ArgumentIndex, parameter.Key))))
 						continue;
-					enumValues.emplace_back(parameter.ArgumentIndex, parameter.EnumName, Lua::CheckEnum(call, parameter.ArgumentIndex, parameter.EnumName));
+					enumValues.emplace_back(parameter.ArgumentIndex, parameter.EnumName,
+						parameter.Key.empty() ? Lua::CheckEnum(call, parameter.ArgumentIndex, parameter.EnumName)
+											  : Lua::CheckEnumField(call, parameter.ArgumentIndex, parameter.Key, parameter.EnumName));
 				}
 				ScriptApiCounter* counter = Utils::Count(call) ? Utils::Counter(storage, mode, group.Name, member.Name) : nullptr;
 				if (counter)
@@ -686,14 +689,21 @@ namespace Engine {
 					}
 					if (member.Kind != ScriptApiMemberKind::Constant && member.Kind != ScriptApiMemberKind::Callback && !member.ComponentTypeIndex && !member.Function)
 						return MakeError(ErrorCode::Validation, "missing callback for {}.{}", group.Name, member.Name);
-					std::set<std::tuple<int, int, ScriptArgumentType>> slots;
+					std::set<std::tuple<int, std::string, int, ScriptArgumentType>> slots;
+					std::set<std::tuple<int, std::string, int, ScriptArgumentType>> enumSlots;
 					for (const auto& parameter : member.Options.EnumParameters)
 					{
 						const bool selected = parameter.Selector != ScriptArgumentType::Any;
 						const bool validSelector = !selected ? parameter.SelectorIndex == 0
 															 : parameter.SelectorIndex > 0 && (parameter.Selector == ScriptArgumentType::String || parameter.Selector == ScriptArgumentType::Number);
-						if (parameter.ArgumentIndex <= 0 || !validSelector || !slots.insert({ parameter.ArgumentIndex, parameter.SelectorIndex, parameter.Selector }).second)
+						if (parameter.ArgumentIndex <= 0 || !validSelector
+							|| !slots.insert({ parameter.ArgumentIndex, parameter.Key, parameter.SelectorIndex, parameter.Selector }).second)
 							return MakeError(ErrorCode::Validation, "invalid enum slot for {}.{}", group.Name, member.Name);
+						// M71: a counter's id names the argument and the enum, never the key, so two slots of one argument that
+						// differ only in their key never name one enum.
+						if (!enumSlots.insert({ parameter.ArgumentIndex, parameter.EnumName, parameter.SelectorIndex, parameter.Selector }).second)
+							return MakeError(ErrorCode::Validation, "enum '{}' in two slots of argument {} of {}.{}", parameter.EnumName, parameter.ArgumentIndex,
+								group.Name, member.Name);
 						const ScriptApiEnum* enumeration = nullptr;
 						for (const auto& item : candidate.Enums)
 							if (item.Name == parameter.EnumName)
@@ -1068,7 +1078,9 @@ namespace Engine {
 					{
 						const std::string selector = parameter.Selector == ScriptArgumentType::Any ? std::string{}
 																								   : std::format(" when argument {} is a {}", parameter.SelectorIndex, parameter.Selector == ScriptArgumentType::String ? "string" : "number");
-						result += std::format("\nArgument {}: {}{}{}{}.\n", parameter.ArgumentIndex, parameter.EnumName, parameter.Optional ? " (optional)" : "", parameter.DefaultValue.empty() ? "" : "; default " + parameter.DefaultValue, selector);
+						const std::string slot = parameter.Key.empty() ? std::format("Argument {}", parameter.ArgumentIndex)
+																	   : std::format("Argument {}'s {}", parameter.ArgumentIndex, parameter.Key);
+						result += std::format("\n{}: {}{}{}{}.\n", slot, parameter.EnumName, parameter.Optional ? " (optional)" : "", parameter.DefaultValue.empty() ? "" : "; default " + parameter.DefaultValue, selector);
 					}
 				}
 			}

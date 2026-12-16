@@ -9,10 +9,15 @@
 #include "Engine/Reflection/TypeRegistry.h"
 #include "Support/FixtureSchemaSource.h"
 #include "Support/ReflectionTestTypes.h"
+#include "Support/SceneTestFixture.h"
 
 #include <nlohmann/json.hpp>
 
+#include <bit>
+#include <cstddef>
 #include <limits>
+#include <string>
+#include <vector>
 
 namespace Engine {
 
@@ -393,6 +398,129 @@ namespace Engine {
 			Random random(1);
 			type->Generate(&inner, random);
 			CHECK(inner.Label == "firstsecond");
+		}
+
+		TEST_CASE("StructInfo: a hash plan writes every stored serialized field in declaration order")
+		{
+			// M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decision 3A): the plan of a struct with one
+			// field of every kind, and the stream it writes, byte for byte.
+			const Scope<TypeRegistry> registry = CreateStructTestRegistry();
+			const StructInfo* type = registry->FindStruct<Test::TestAllFields>();
+			REQUIRE(type != nullptr);
+			std::vector<std::string> planned;
+			for (const StructInfo::HashPlanStep& step : type->GetHashPlan())
+				planned.push_back(step.Field->GetName());
+			CHECK(planned
+				== std::vector<std::string>{ "Flag", "Count", "Size", "Mass", "Offset", "Position", "Plane", "Rotation", "Tint", "Glow", "Locks", "Name",
+					"Target", "Mesh", "Shape", "Labels", "Inner", "Scores", "Extra", "Scale" });
+
+			Test::TestAllFields object;
+			object.Flag = false;
+			object.Count = -2;
+			object.Position = glm::vec3(-0.0f, 1.5f, 2.0f); // -0 keeps its sign bit
+			object.Name = "Ab";
+			object.Target = UUID(0x0102030405060708ull);
+			object.Shape = Test::TestShape::Capsule;
+			object.Labels = { "x" };
+			object.Scores = { { "b", 2.0f }, { "a", 1.0f } };
+			object.Extra = VariantValue(Json::array({ 1, true }));
+
+			std::vector<std::byte> expected;
+			const auto u8 = [&expected](uint32_t value)
+			{
+				expected.push_back(static_cast<std::byte>(value));
+			};
+			const auto u32 = [&expected](uint32_t value)
+			{
+				for (uint32_t shift = 0; shift < 32; shift += 8)
+					expected.push_back(static_cast<std::byte>((value >> shift) & 0xffu));
+			};
+			const auto u64 = [&expected](uint64_t value)
+			{
+				for (uint32_t shift = 0; shift < 64; shift += 8)
+					expected.push_back(static_cast<std::byte>((value >> shift) & 0xffu));
+			};
+			const auto f32 = [&u32](float value)
+			{
+				u32(std::bit_cast<uint32_t>(value));
+			};
+			const auto text = [&expected, &u32](std::string_view value)
+			{
+				u32(static_cast<uint32_t>(value.size()));
+				for (const char character : value)
+					expected.push_back(static_cast<std::byte>(character));
+			};
+			u8(0);                                                  // Flag
+			u32(std::bit_cast<uint32_t>(static_cast<int32_t>(-2))); // Count
+			u32(4);                                                 // Size
+			f32(1.0f);                                              // Mass
+			f32(0.0f), f32(0.0f);                                   // Offset
+			u32(0x80000000u), f32(1.5f), f32(2.0f);                 // Position
+			f32(0.0f), f32(1.0f), f32(0.0f), f32(0.0f);             // Plane
+			f32(0.0f), f32(0.0f), f32(0.0f), f32(1.0f);             // Rotation x, y, z, w
+			f32(1.0f), f32(1.0f), f32(1.0f);                        // Tint
+			f32(1.0f), f32(1.0f), f32(1.0f), f32(1.0f);             // Glow
+			u8(0), u8(0), u8(0);                                    // Locks
+			text("Ab");                                             // Name
+			u64(0x0102030405060708ull);                             // Target
+			u64(0);                                                 // Mesh
+			u64(2);                                                 // Shape: Capsule's underlying value
+			u32(1), text("x");                                      // Labels
+			f32(1.0f), text("Inner");                               // Inner: Weight, Label
+			u32(2), text("a"), f32(1.0f), text("b"), f32(2.0f);     // Scores in key order
+			text("[1,true]");                                       // Extra: canonical minified JSON
+			f32(1.0f), f32(1.0f), f32(1.0f);                        // Scale
+
+			std::vector<std::byte> bytes;
+			REQUIRE(type->AppendHashBytes(&object, bytes).has_value());
+			CHECK(bytes == expected);
+
+			// A non-finite float is refused at its pointer, as ToJson refuses it.
+			object.Plane.y = std::numeric_limits<float>::quiet_NaN();
+			bytes.clear();
+			const Status refused = type->AppendHashBytes(&object, bytes);
+			REQUIRE_FALSE(refused.has_value());
+			CHECK(refused.error().GetCode() == ErrorCode::Validation);
+			CHECK(refused.error().GetLocation().JsonPointer == "/Plane/1");
+
+			// M71 (the W71.1 review's follow-up, W71.4): so is an Enum value that names no enumerator, read in place, as ToJson
+			// refuses it, with the same message.
+			object.Plane.y = 1.0f; // its value before the NaN
+			object.Shape = static_cast<Test::TestShape>(77);
+			bytes.clear();
+			const Status unnamed = type->AppendHashBytes(&object, bytes);
+			REQUIRE_FALSE(unnamed.has_value());
+			CHECK(unnamed.error().GetCode() == ErrorCode::Validation);
+			CHECK(unnamed.error().GetLocation().JsonPointer == "/Shape");
+			const Result<Json> serialized = type->ToJson(&object);
+			REQUIRE_FALSE(serialized.has_value());
+			CHECK(unnamed.error().GetMessageText() == serialized.error().GetMessageText());
+			object.Shape = Test::TestShape::Capsule;
+			bytes.clear();
+			CHECK(type->AppendHashBytes(&object, bytes).has_value());
+			CHECK(bytes == expected);
+
+			// In every struct and component of the engine's registry, the plan is exactly the fields ToJson writes, in order
+			// (virtual fields such as Transform's world values left out).
+			const Scope<TypeRegistry> builtin = Test::CreateBuiltinRegistry();
+			std::vector<const StructInfo*> types(builtin->GetStructs().begin(), builtin->GetStructs().end());
+			types.insert(types.end(), builtin->GetComponents().begin(), builtin->GetComponents().end());
+			for (const StructInfo* candidate : types)
+			{
+				if (!candidate->GetType().HasOps())
+					continue;
+				CAPTURE(candidate->GetName());
+				const ObjectPtr defaults = candidate->CreateDefault();
+				const Result<Json> json = candidate->ToJson(defaults.get());
+				REQUIRE(json.has_value());
+				std::vector<std::string> written;
+				for (const auto& member : json->items())
+					written.push_back(member.key());
+				std::vector<std::string> plan;
+				for (const StructInfo::HashPlanStep& step : candidate->GetHashPlan())
+					plan.push_back(step.Field->GetName());
+				CHECK(plan == written);
+			}
 		}
 	}
 

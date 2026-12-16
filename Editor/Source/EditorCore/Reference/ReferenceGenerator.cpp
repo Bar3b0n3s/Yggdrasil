@@ -142,23 +142,27 @@ namespace Engine {
 {"From": {"Node": 2, "Pin": "Result"}, "To": {"Node": 4, "Pin": "Condition"}}, {"From": {"Node": 3, "Pin": "Value"}, "To": {"Node": 2, "Pin": "B"}},
 {"From": {"Node": 4, "Pin": "True"}, "To": {"Node": 5, "Pin": "In"}}, {"From": {"Node": 5, "Pin": "Then"}, "To": {"Node": 6, "Pin": "In"}}]})";
 
-		constexpr std::string_view ReplayExample = R"({"Format": "Replay", "Version": 5, "Scene": {"Handle": "8a61c0d2e4f31b77", "Path": "Assets/Scenes/Level2.scene"},
+		constexpr std::string_view ReplayExample = R"({"Format": "Replay", "Version": 6, "Scene": {"Handle": "8a61c0d2e4f31b77", "Path": "Assets/Scenes/Level2.scene"},
 "Parameters": {"Time": 61.25}, "Seed": 7, "FixedHz": 60, "EngineVersion": "0.14.0", "Config": "Editor", "SaveData": {"BestWave": 12, "Realms": ["Fire"]}, "Locale": "de",
+"Game": {"Version": "0.3.0", "Label": "", "Development": true, "EngineVersion": "0.14.0"},
 "Fingerprint": {"Entities": [{"Id": "0000000000000011", "Path": "/Camera", "Hash": "5e1f0c2b9a7d3e48",
 "Components": {"Transform": "a3c94e0f12b7d685", "Camera": "0c7e2a91f4d3b658"}},
 {"Id": "0000000000000022", "Path": "/Player", "Hash": "91d4c07a3e5b2f86", "Components": {"Transform": "47b0e9d2c61a5f38", "Script": "d8263f5a0b9c4e17"}}],
 "Assets": [{"Handle": "c0ffee0000000001", "Path": "Assets/Scripts/Player.luau", "Type": "Script", "Hash": "6a0f3d82e5c9b147"}]},
+"Divergence": "Exact",
 "Events": [{"Tick": 0, "Type": "Action", "Name": "MoveZ", "Value": 1}, {"Tick": 100, "Type": "Action", "Name": "Jump", "State": "Tap"},
 {"Tick": 140, "Type": "Key", "Key": "Escape", "State": "Down"}, {"Tick": 141, "Type": "Key", "Key": "Escape", "State": "Up"},
 {"Tick": 145, "Type": "Signal", "Name": "FrameTimeExceeded"}],
 "Expect": [{"Tick": 150, "Luau": "return Scene.GetName() == 'Level3'"}],
-"Checkpoints": [{"Tick": 60, "StateHash": "9b1d5e0c27a4f381"}, {"Tick": 120, "StateHash": "51c7a0e9d2b64f18"}],
-"FinalTick": 150, "FinalStateHash": "3e0c91a2b4d5f607"})";
+"Checkpoints": [{"Tick": 60, "StateHash": "9b1d5e0c27a4f381",
+"Changes": "CAAAAADewBdaAQAAAN7AF1oCAAAA3sAXWgMAAADewBdaBAAAAN7AF1oFAAAA3sAXWgYAAADewBdaBwAAAN7AF1oCABEAAAAAAAAASD59misMH14AIgAAAAAAAACGL1s+esDUkQA="},
+{"Tick": 120, "StateHash": "51c7a0e9d2b64f18", "Changes": "CAEAAADewBdaAQAAAN7AF1oCAAAA3sAXWgMAAADewBdaBAAAAN7AF1oFAAAA3sAXWgYAAADewBdaBwAAAN7AF1oBAWijX+SRDH0rAA=="}],
+"FinalTick": 150, "FinalStateHash": "3e0c91a2b4d5f607", "FinalChanges": "CAIAAADewBdaAQAAAN7AF1oCAAAA3sAXWgMAAADewBdaBAAAAN7AF1oFAAAA3sAXWgYAAADewBdaBwAAAN7AF1oBAUfYshUPmj5sAA=="})";
 
 		constexpr std::string_view ProvenanceExample = R"({"Format": "Provenance", "Version": 1, "Entries": [{"Path": "Assets/Scenes/Main.scene", "XXH64": "0f1e2d3c4b5a6978",
 "Method": "scene.save", "RequestId": 17, "Client": "engine-mcp", "TranscriptLine": 42}]})";
 
-		constexpr std::string_view GameManifestExample = R"({"Format": "GameManifest", "Version": 2, "Name": "Tetris", "EngineVersion": "0.1.0", "Build": "0.1.0+3f2a9c1d4e5b", "StartScene": "8a61c0d2e4f31b77",
+		constexpr std::string_view GameManifestExample = R"({"Format": "GameManifest", "Version": 3, "Name": "Tetris", "EngineVersion": "0.1.0", "Build": "0.1.0+3f2a9c1d4e5b", "GameVersion": "1.2.0", "Label": "demo", "StartScene": "8a61c0d2e4f31b77",
 "Paks": [{"Path": "Data/Engine.pak", "XXH64": "0123456789abcdef"}, {"Path": "Data/Game.pak", "XXH64": "fedcba9876543210"}],
 "Window": {"Title": "Tetris", "Width": 720, "Height": 900, "VSync": true, "Fullscreen": false, "Resizable": true},
 "Simulation": {"FixedHz": 60, "MaxStepsPerFrame": 5, "Seed": 1, "MaxEntities": 65536}, "Testing": false})";
@@ -173,7 +177,7 @@ namespace Engine {
 				"One line of an automation batch file (§6.7): `{\"method\", \"params\"}`; `{\"$ref\": \"<line>.<jsonPath>\"}` inside params references an earlier result. Lines have no Format header.",
 				BatchRequestExample },
 			AuthoredFormat{ "GameManifest", "Game.json", GameManifest::CurrentVersion,
-				"The exported game's manifest next to its executable (§14.1): name, engine version, build id, start scene, paks, window and simulation settings.",
+				"The exported game's manifest next to its executable (§14.1): name, engine version, build id, the game's version and build label, start scene, paks, window and simulation settings.",
 				GameManifestExample },
 			AuthoredFormat{ "Graph", ".graph", GraphFormatVersion,
 				"A visual-scripting graph (§6.11): one behaviour, whose fields, variables, methods, nodes and links GraphImporter transpiles to "
@@ -211,9 +215,11 @@ namespace Engine {
 				"strictHash compares each checkpoint as playback reaches it and stops at the first that differs. A recording with input events is refused "
 				"when a run without them reproduces every checkpoint, the final hash and every expectation. Every recording also keeps its start "
 				"fingerprint, what its session held at tick 0 (each entity and component, and each asset they reference), so a replay whose hash differs "
-				"names what changed since it was recorded, and the locale its session started in, which every playback starts in. Older files are read as "
-				"the current version (version 1 without checkpoints, versions 1 and 2 without a fingerprint, versions 1 to 3 with an empty SaveData, "
-				"versions 1 to 4 with a null Locale), and project.upgrade rewrites them.",
+				"names what changed since it was recorded, the locale its session started in, which every playback starts in, the game's version its "
+				"scripts read, which every playback presents (Game), and a divergence table at every checkpoint and at the final tick (a sketch, or exact "
+				"delta tables), so a replay whose hash differs names the first entity that diverged. Older files are read as the current version "
+				"(version 1 without checkpoints, versions 1 and 2 without a fingerprint, versions 1 to 3 with an empty SaveData, versions 1 to 4 with a "
+				"null Locale, versions 1 to 5 with a null Game and Divergence), and project.upgrade rewrites them.",
 				ReplayExample },
 			AuthoredFormat{ "Scene", ".scene", Migrations::CurrentVersion,
 				"A scene (§6.2): entities in canonical order with their components keyed by registry name.", SceneExample },
@@ -1092,6 +1098,13 @@ namespace Engine {
 			Json checkpoint = Json::object();
 			checkpoint["Tick"] = IntegerSchema("The completed-tick boundary of the checkpoint: after tick 0, before FinalTick, increasing strictly.", 1, std::nullopt);
 			checkpoint["StateHash"] = LowercaseHashSchema("The state hash the recording observed at Tick: 16 lowercase hex digits.");
+			// M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decision 3E): the divergence table there.
+			const Json table = Described(Json{ { "type", Json::array({ "string", "null" }) } },
+				"Version 6: the recorded session's divergence table there in the replay's Divergence form, base64 (RFC 4648, with padding): a sketch of "
+				"1 + 8 x world parts + 48 x 24 bytes (1,217 with the eight parts), or an exact chain's delta table (Asset/ReplayDivergence.h); null when the "
+				"table could not be taken.");
+			checkpoint["Sketch"] = Described(table, "Version 6, Divergence Sketch (required then): the checkpoint's sketch, base64, or null.");
+			checkpoint["Changes"] = Described(table, "Version 6, Divergence Exact (required then): the checkpoint's delta table, base64, or null.");
 
 			// The start fingerprint (Docs/Decisions/0030-m19-contract.md decision 2).
 			Json entityPrint = Json::object();
@@ -1144,7 +1157,23 @@ namespace Engine {
 				"Version 5 (M38): the locale the recorded session started in, empty or a locale tag such as de or ar, which every playback starts in "
 				"(a session started in another is refused, naming both); null for a replay upgraded from an earlier version, which plays in the "
 				"project's Localization.Locale.");
+			Json game = Json::object();
+			game["Version"] = StringSchema("The game's version: three decimal parts of 0 to 65535 without signs or leading zeros (Export.Version).");
+			game["Label"] = StringSchema("The export's build label: empty, or 1 to 32 ASCII letters, digits, '-' and '.'.");
+			game["Development"] = Described(Json{ { "type", "boolean" } }, "True for a recording made in the editor, false in an exported game.");
+			game["EngineVersion"] = StringSchema("What Application.GetVersion returned when it was recorded.");
+			properties["Game"] = Described(
+				Json{ { "type", Json::array({ "object", "null" }) }, { "properties", std::move(game) },
+					{ "required", Json::array({ "Version", "Label", "Development", "EngineVersion" }) }, { "additionalProperties", false } },
+				"Version 6 (M71): the game's version the recorded session presented to its scripts (Application.GetGameVersion), never its build id; "
+				"every playback presents it, Application.GetVersion included, and a session presenting another is refused, so a replay whose scripts "
+				"save the version verifies after an Export.Version bump. Null for a replay upgraded from an earlier version, which plays with its host's.");
 			properties["Fingerprint"] = fingerprint;
+			properties["Divergence"] = Described(Json{ { "enum", Json::array({ "Sketch", "Exact", nullptr }) } },
+				"Version 6 (M71): the form of the divergence record: Sketch (the default: 1,217 bytes a checkpoint, which names about a dozen differing "
+				"entities) or Exact (delta tables of the entities whose fingerprint changed since the previous table, which name every differing "
+				"entity); the checkpoints' Sketch or Changes and FinalSketch or FinalChanges hold it. Null for a replay upgraded from an earlier "
+				"version, which names no diverged entity.");
 			properties["Events"] = Described(Json{ { "type", "array" }, { "items", ObjectSchema("One input event.", std::move(event), { "Tick", "Type" }) } },
 				"The applied input events, ordered by tick.");
 			properties["Expect"] = Described(
@@ -1156,12 +1185,14 @@ namespace Engine {
 				"tick inside a frame where a test suite's scripted clock ran several steps; a reader accepts any increasing ticks). "
 				"Verification with strictHash compares each as playback reaches its tick and stops at the first that differs.");
 			properties["FinalTick"] = IntegerSchema("The last tick of the replay.", 0, std::nullopt);
+			properties["FinalSketch"] = Described(table, "Version 6, Divergence Sketch (required then): the final tick's sketch, base64, or null.");
+			properties["FinalChanges"] = Described(table, "Version 6, Divergence Exact (required then): the final tick's delta table, base64, or null.");
 			properties["FinalStateHash"] = LowercaseHashSchema(
 				"The state hash at FinalTick: 16 lowercase hex digits. It covers the simulated world (every entity with its serialized components, the tick, "
 				"the session's Random state, the id draws and every body's physics state), never script tables, audio or input.");
 			return DocumentSchema(ReplayFormatName, "An input replay (§6.7).", std::move(properties),
-				{ "Format", "Version", "Scene", "Parameters", "Seed", "FixedHz", "EngineVersion", "Config", "SaveData", "Locale", "Fingerprint", "Events", "Expect",
-					"Checkpoints", "FinalTick", "FinalStateHash" });
+				{ "Format", "Version", "Scene", "Parameters", "Seed", "FixedHz", "EngineVersion", "Config", "SaveData", "Locale", "Game", "Fingerprint", "Divergence",
+					"Events", "Expect", "Checkpoints", "FinalTick", "FinalStateHash" });
 		}
 
 		static Json ProvenanceSchema()
@@ -1203,6 +1234,9 @@ namespace Engine {
 			properties["EngineVersion"] = StringSchema("The exporting engine's version.");
 			properties["Build"] = StringSchema("The exporting build's id, semantic-versioning build metadata whose version is EngineVersion: <version>, then, for a "
 											   "build that knows its commit, +<its 12 lowercase hex digits> and .dirty for a working tree with changes.");
+			// M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decision 3H): version 3's members.
+			properties["GameVersion"] = StringSchema("The project's Export.Version at the export: three decimal parts of 0 to 65535 without signs or leading zeros.");
+			properties["Label"] = StringSchema("The export's build label: empty, or 1 to 32 ASCII letters, digits, '-' and '.'.");
 			properties["StartScene"] = HandleSchema("The Scene asset the game starts with.");
 			properties["Paks"] = Described(
 				Json{ { "type", "array" }, { "items", ObjectSchema("One pak.", std::move(pak), { "Path", "XXH64" }) }, { "minItems", 2 }, { "maxItems", 2 } },
@@ -1211,7 +1245,8 @@ namespace Engine {
 			properties["Simulation"] = Reference(simulation->GetName());
 			properties["Testing"] = Described(Json{ { "type", "boolean" } }, "Whether the export admits --feature-test.");
 			return DocumentSchema(GameManifest::FormatName, "The exported game's manifest, Game.json (§14.1).", std::move(properties),
-				{ "Format", "Version", "Name", "EngineVersion", "Build", "StartScene", "Paks", "Window", "Simulation", "Testing" }, std::move(definitions));
+				{ "Format", "Version", "Name", "EngineVersion", "Build", "GameVersion", "Label", "StartScene", "Paks", "Window", "Simulation", "Testing" },
+				std::move(definitions));
 		}
 
 		static Json BatchRequestSchema(const MethodRegistry& methods)

@@ -85,17 +85,6 @@ namespace Engine {
 			return key;
 		}
 
-		static void AppendFoliageU32(std::vector<std::byte>& bytes, uint32_t value)
-		{
-			for (uint32_t shift = 0; shift < 32; shift += 8)
-				bytes.push_back(static_cast<std::byte>((value >> shift) & 0xffu));
-		}
-
-		static void AppendFoliageFloat(std::vector<std::byte>& bytes, float value)
-		{
-			AppendFoliageU32(bytes, std::bit_cast<uint32_t>(value));
-		}
-
 	}
 
 	void PhysicsSystem::State::ConnectFoliageSignals(entt::registry& registry)
@@ -371,7 +360,7 @@ namespace Engine {
 		return found != FoliageBodies.end() ? found->second : UUID();
 	}
 
-	void PhysicsSystem::State::AppendFoliageHash(std::vector<std::byte>& bytes) const
+	void PhysicsSystem::State::AppendFoliageHash(PhysicsStateSink& sink) const
 	{
 		// Per owner in canonical order, each body in cell order: the owner, the cell and the pose (a static body has no motion).
 		std::vector<UUID> ids;
@@ -384,27 +373,22 @@ namespace Engine {
 		CollectOwnerHandles(ids, owners);
 		const entt::registry& registry = Specification.RuntimeScene->GetRegistry();
 		for (const entt::entity handle : owners)
+			AppendFoliagePart(registry.get<IDComponent>(handle).ID, sink);
+	}
+
+	void PhysicsSystem::State::AppendFoliagePart(UUID owner, PhysicsStateSink& sink) const
+	{
+		const auto found = Foliage.find(owner);
+		if (found == Foliage.end())
+			return;
+		for (const PhysicsFoliageBody& body : found->second.Bodies)
 		{
-			const UUID id = registry.get<IDComponent>(handle).ID;
-			const auto found = Foliage.find(id);
-			if (found == Foliage.end())
-				continue;
-			for (const PhysicsFoliageBody& body : found->second.Bodies)
-			{
-				const uint64_t value = id.GetValue();
-				Utils::AppendFoliageU32(bytes, static_cast<uint32_t>(value & 0xffffffffu));
-				Utils::AppendFoliageU32(bytes, static_cast<uint32_t>(value >> 32));
-				Utils::AppendFoliageU32(bytes, std::bit_cast<uint32_t>(body.Cell.x));
-				Utils::AppendFoliageU32(bytes, std::bit_cast<uint32_t>(body.Cell.y));
-				const PhysicsPose pose = World->GetPose(body.Handle);
-				Utils::AppendFoliageFloat(bytes, pose.Position.x);
-				Utils::AppendFoliageFloat(bytes, pose.Position.y);
-				Utils::AppendFoliageFloat(bytes, pose.Position.z);
-				Utils::AppendFoliageFloat(bytes, pose.Rotation.x);
-				Utils::AppendFoliageFloat(bytes, pose.Rotation.y);
-				Utils::AppendFoliageFloat(bytes, pose.Rotation.z);
-				Utils::AppendFoliageFloat(bytes, pose.Rotation.w);
-			}
+			sink.Owner(owner);
+			sink.StateU32(std::bit_cast<uint32_t>(body.Cell.x));
+			sink.StateU32(std::bit_cast<uint32_t>(body.Cell.y));
+			const PhysicsPose pose = World->GetPose(body.Handle);
+			sink.PoseVector(pose.Position);
+			sink.PoseQuat(pose.Rotation);
 		}
 	}
 

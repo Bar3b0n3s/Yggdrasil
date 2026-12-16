@@ -15,6 +15,7 @@
 #include "Engine/Reflection/TypeRegistry.h"
 #include "Engine/Scene/Components/SubSceneComponent.h"
 #include "Engine/Scene/Entity.h"
+#include "Engine/Scene/EntityFingerprint.h"
 #include "Engine/Scene/Scene.h"
 #include "Engine/Scripting/ScriptCompiler.h"
 #include "Engine/Scripting/ScriptEngine.h"
@@ -440,9 +441,86 @@ namespace Engine {
 			return Scope<PendingOperation>(CreateScope<PlayStepOperation>(*session, params.Ticks, params.Render));
 		}
 
-		Result<PlayStateResult> PlayState(AutomationMethodContext& context, const NoParams& /*params*/)
+		// M71: `error` of PlaySession::ComputeEntityFingerprints located in play.state's params: "/Include/<i>" and
+		// "/Exclude/<i>" below /fingerprints/include and /fingerprints/exclude, "/<index>..." below /fingerprints/entities;
+		// InvalidArgument (a bad option) stays InvalidArgument (InvalidParams), its issues and suggestions kept.
+		static Error LocateFingerprintError(const Error& error)
 		{
-			return MakePlayStateResult(context);
+			const auto relocate = [](std::string_view pointer) -> std::string
+			{
+				if (pointer.starts_with("/Include"))
+					return "/fingerprints/include" + std::string(pointer.substr(8));
+				if (pointer.starts_with("/Exclude"))
+					return "/fingerprints/exclude" + std::string(pointer.substr(8));
+				return "/fingerprints/entities" + std::string(pointer);
+			};
+			const std::string pointer = relocate(error.GetLocation().JsonPointer.value_or(std::string()));
+			std::vector<ErrorIssue> issues = error.GetIssues();
+			for (ErrorIssue& issue : issues)
+				issue.JsonPointer = relocate(issue.JsonPointer);
+			if (issues.empty())
+				issues.push_back(ErrorIssue{ .JsonPointer = pointer, .Message = error.GetMessageText(), .Hint = error.GetHint(), .Suggestions = {} });
+			ErrorLocation location;
+			location.JsonPointer = pointer;
+			location.Entity = error.GetLocation().Entity;
+			return Error(error.GetCode(), error.GetMessageText()).WithHint(error.GetHint()).WithLocation(std::move(location)).WithIssues(std::move(issues));
+		}
+
+		Result<PlayStateResult> PlayState(AutomationMethodContext& context, const PlayStateParams& params)
+		{
+			PlayStateResult result = MakePlayStateResult(context);
+			if (!context.HasParam("fingerprints"))
+				return result;
+			const PlaySession* session = context.GetPlaySession();
+			if (session == nullptr)
+			{
+				return std::unexpected(Utils::MakeParamError(ErrorCode::InvalidState, "/fingerprints",
+					"play.state's fingerprints read a play session, and none is running", "start one with play.start"));
+			}
+			const PlayStateFingerprintsRequest& request = params.Fingerprints;
+			if (request.Entities.size() > MaxFingerprintEntities)
+			{
+				return std::unexpected(Utils::MakeParamError(ErrorCode::InvalidArgument, "/fingerprints/entities",
+					std::format("{} entities requested; at most {} are fingerprinted in one call", request.Entities.size(), MaxFingerprintEntities)));
+			}
+			EntityFingerprintOptions options;
+			options.Subtree = request.Subtree;
+			options.Members = request.Members;
+			options.Exclude = request.Exclude;
+			const std::optional<JsonReader> fingerprints = JsonReader(context.GetParams()).FindMember("fingerprints");
+			if (fingerprints.has_value() && fingerprints->FindMember("include").has_value())
+				options.Include = request.Include;
+			if (request.Body == "Full")
+				options.Body = FingerprintBody::Full;
+			else if (request.Body == "Pose")
+				options.Body = FingerprintBody::Pose;
+			else if (request.Body == "None")
+				options.Body = FingerprintBody::None;
+			else
+			{
+				return std::unexpected(Utils::MakeParamError(ErrorCode::InvalidArgument, "/fingerprints/body",
+					std::format("unknown body '{}': expected Full, Pose or None", request.Body)));
+			}
+			Scene& scene = context.GetPlaySession()->GetScene();
+			std::vector<UUID> ids;
+			ids.reserve(request.Entities.size());
+			for (size_t index = 0; index < request.Entities.size(); ++index)
+			{
+				ENGINE_TRY_ASSIGN(const Entity entity,
+					context.ResolveEntity(scene, request.Entities[index], JsonReader::AppendPointer("/fingerprints/entities", index)));
+				ids.push_back(entity.GetUUID());
+			}
+			const Result<std::vector<uint64_t>> computed = session->ComputeEntityFingerprints(ids, options);
+			if (!computed)
+				return std::unexpected(LocateFingerprintError(computed.error()));
+			result.Fingerprints.reserve(ids.size());
+			for (size_t index = 0; index < ids.size(); ++index)
+			{
+				result.Fingerprints.push_back(PlayStateFingerprint{ .Entity = ids[index].ToString(),
+					.Path = scene.GetEntityPath(scene.FindEntityByID(ids[index])),
+					.Fingerprint = FormatEntityFingerprint((*computed)[index]) });
+			}
+			return result;
 		}
 
 		Result<Scope<PendingOperation>> PlayWaitFor(AutomationMethodContext& context, const PlayWaitForParams& params)
@@ -540,6 +618,27 @@ namespace Engine {
 			.Field("activationTick", &PlaySubSceneSummary::ActivationTick,
 				"The world tick the pending or last load places, or placed, the island at (SubScene.ActivationTick).");
 
+		registry.Struct<PlayStateFingerprintsRequest>("PlayStateFingerprintsRequest",
+					"play.state's fingerprints request (M71): the entities and the options of their fingerprints (Entity:GetFingerprint's).")
+			.Field("entities", &PlayStateFingerprintsRequest::Entities,
+				std::format("The entities, each by path or 16-hex id (§13.4), in the order the answer lists them; at most {}.", MaxFingerprintEntities))
+			.Field("subtree", &PlayStateFingerprintsRequest::Subtree, "Fingerprint each entity's subtree (the entity and its descendants) rather than the entity alone.")
+			.Field("include", &PlayStateFingerprintsRequest::Include,
+				std::format("Only these components, by registry name (at most {}); absent: every component, unknown preserved ones included.",
+					MaxFingerprintComponentNames))
+			.Field("exclude", &PlayStateFingerprintsRequest::Exclude, std::format("These components left out, by registry name (at most {}).", MaxFingerprintComponentNames))
+			.Field("members", &PlayStateFingerprintsRequest::Members, "Hold each entity's name, parent, active flag and tags (default true).")
+			.Field("body", &PlayStateFingerprintsRequest::Body,
+				"The physics state held, a FingerprintBody name: Full (every byte but the entity's id), Pose (positions and rotations) or None.");
+		registry.Struct<PlayStateParams>("PlayStateParams", "The params of play.state (M71).")
+			.Field("fingerprints", &PlayStateParams::Fingerprints,
+				"Named entities whose fingerprints the result lists (fingerprints), as gameplay reads them with Entity:GetFingerprint; refused in "
+				"Edit. Absent: none.");
+		registry.Struct<PlayStateFingerprint>("PlayStateFingerprint", "One requested entity's fingerprint (M71).")
+			.Field("entity", &PlayStateFingerprint::Entity, "The entity's id (16 lowercase hex digits).")
+			.Field("path", &PlayStateFingerprint::Path, "The entity's path.")
+			.Field("fingerprint", &PlayStateFingerprint::Fingerprint, "Its fingerprint, 16 lowercase hex digits (Entity:GetFingerprint's).");
+
 		registry.Struct<PlayStateResult>("PlayStateResult", "A play session's state (play.state, and the result of play.start, pause, resume and setTimeScale).")
 			.Field("state", &PlayStateResult::State, "Edit, Play, Simulate or Paused (as _meta.playState).")
 			.Field("mode", &PlayStateResult::Mode, "Play or Simulate; tells them apart while Paused.")
@@ -560,7 +659,10 @@ namespace Engine {
 			.Field("worldSounds", &PlayStateResult::WorldSounds, "The world pause's choice for the world's voices: Pause or Finish.")
 			.Field("worldTick", &PlayStateResult::WorldTick, "The world's clock: the ticks the world ran (tick less the ticks the world pause held), what Time.GetTick reads.")
 			.Field("locale", &PlayStateResult::Locale, "The session's locale, which Loc.Get reads: the one it started in (play.start's locale, the project's Localization.Locale) or the last Loc.SetLocale's; empty in Edit and for the empty locale.")
-			.Field("subScenes", &PlayStateResult::SubScenes, "The play scene's SubScene anchors in canonical order, each with its island's scene, state and activation tick; empty in Edit.");
+			.Field("subScenes", &PlayStateResult::SubScenes, "The play scene's SubScene anchors in canonical order, each with its island's scene, state and activation tick; empty in Edit.")
+			.Field("fingerprints", &PlayStateResult::Fingerprints,
+				"play.state {fingerprints}'s entities with their fingerprints, in request order; empty without the parameter and in the results of "
+				"play.start, pause, resume and setTimeScale.");
 
 		registry.Struct<PlayStopResult>("PlayStopResult", "Where a stopped play session ended.")
 			.Field("tick", &PlayStopResult::Tick, "The ticks the session ran.")
@@ -675,7 +777,8 @@ namespace Engine {
 		methods.Add(
 			{
 				.Name = "play.state",
-				.Description = "The play state (Edit without a session), with the tick, the state hash, lockstep and the input the last tick saw.",
+				.Description = "The play state (Edit without a session), with the tick, the state hash, lockstep and the input the last tick saw, "
+							   "and with fingerprints the named entities' fingerprints (a play session only).",
 				.AvailableInRuntime = true,
 				.Examples = { { .Description = "Read the play state.", .Params = Json::object() } },
 			},
