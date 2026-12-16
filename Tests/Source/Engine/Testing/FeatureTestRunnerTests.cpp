@@ -17,10 +17,12 @@
 #include "Engine/Core/VirtualFileSystem.h"
 #include "Engine/Reflection/TypeRegistry.h"
 #include "Engine/Scene/Components/AudioSourceComponent.h"
+#include "Engine/Scene/Components/CameraComponent.h"
 #include "Engine/Scene/Components/MeshRendererComponent.h"
 #include "Engine/Scene/Components/PointLightComponent.h"
 #include "Engine/Scene/Components/ScriptComponent.h"
 #include "Engine/Scene/Components/SubSceneComponent.h"
+#include "Engine/Scene/Components/TransformComponent.h"
 #include "Engine/Scene/Entity.h"
 #include "Engine/Scene/SceneSerializer.h"
 #include "Engine/Scripting/RegisterBindings.h"
@@ -3064,6 +3066,60 @@ end))")
 			CHECK(result->Passed);
 			for (const AssetHandle handle : { mesh, material, texture })
 				CHECK(assets.GetState(handle) == AssetState::Unloaded);
+		}
+
+		// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3L): the session's game view far from the world's
+		// origin extracts in render space; Test.GetExtractedPosition gives a drawn entity's absolute position (the snapshot's
+		// Origin plus its render-space position) and Test.GetProjectedPosition projects its render-space position through the
+		// snapshot's camera, so a panel 0.7 m straight before a cockpit eye 21 km out lies at the view's centre to a twentieth of
+		// a pixel (the float step there would be about a pixel).
+		TEST_CASE("FeatureTestRunner: GetExtractedPosition adds the snapshot's origin and GetProjectedPosition projects in render space")
+		{
+			RunnerHost host;
+			Scene& scene = host.Compiler.GetScene();
+			Entity aircraft = scene.CreateEntity("Aircraft");
+			aircraft.Patch<TransformComponent>([](TransformComponent& transform)
+			{
+				transform.Translation = glm::vec3(15104.5f, 10.0f, 15000.25f);
+			});
+			Entity eye = scene.CreateEntity("Eye", aircraft);
+			eye.Patch<TransformComponent>([](TransformComponent& transform)
+			{
+				transform.Translation = glm::vec3(0.0f, 1.2f, 0.0f);
+			});
+			eye.AddComponent<CameraComponent>(CameraComponent{ .NearClip = 0.05f, .Primary = true });
+			Entity panel = scene.CreateEntity("Panel", aircraft);
+			panel.Patch<TransformComponent>([](TransformComponent& transform)
+			{
+				transform.Translation = glm::vec3(0.0f, 1.2f, -0.7f);
+			});
+			panel.AddComponent<MeshRendererComponent>().Mesh = TypedAssetHandle<AssetType::Mesh>(UUID(0x6802));
+			host.RefreshScene();
+			host.Suite(R"(return Test.Suite("Far", function()
+	Test.Case("positions", function()
+		Test.WaitTicks(2)
+		local panel = Scene.FindByName("Panel")
+		local extracted = Test.GetExtractedPosition(panel)
+		Test.Expect(extracted ~= nil)
+		Test.ExpectNear(extracted.x, 15104.5, 0.002)
+		Test.ExpectNear(extracted.y, 11.2, 0.002)
+		Test.ExpectNear(extracted.z, 14999.55, 0.002)
+		local projected = Test.GetProjectedPosition(panel)
+		Test.Expect(projected ~= nil)
+		Test.ExpectNear(projected.x, 800, 0.05)
+		Test.ExpectNear(projected.y, 450, 0.05)
+		Test.ExpectNear(projected.z, 0.7, 0.0001)
+		Test.Expect(Test.GetProjectedPosition(Scene.FindByName("Eye")) == nil)
+	end)
+end))");
+			const TestRunResult result = host.Run();
+			for (const TestCaseResult& row : result.Cases)
+			{
+				INFO(row.Case << ": " << row.Message);
+				CHECK(row.Status == "passed");
+			}
+			CHECK(result.Cases.size() == 1);
+			CHECK(result.Passed);
 		}
 	}
 

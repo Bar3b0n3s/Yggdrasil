@@ -1,6 +1,10 @@
 #include "EnginePCH.h"
 #include "Engine/Renderer/Weather.h"
 
+#include "Engine/Core/Hash.h"
+
+#include <glm/gtc/matrix_transform.hpp>
+
 #include <algorithm>
 #include <cmath>
 
@@ -58,15 +62,20 @@ namespace Engine {
 		return tilted / norm;
 	}
 
-	WeatherFrame MakeWeatherFrame(const RenderWeather& weather, const RenderWind& wind, const glm::dvec3& camera)
+	WeatherFrame MakeWeatherFrame(const RenderWeather& weather, const RenderWind& wind, const glm::dvec3& camera, const glm::dvec3& anchor)
 	{
 		WeatherFrame frame;
 		frame.FallDirection = ComputeWeatherFallDirection(weather, wind);
 		const double area = std::clamp(static_cast<double>(weather.Area), 1.0, 1.0e4);
 		const double grid = area * 0.5;
 
-		frame.BoxCell = Utils::FindCell(camera, grid);
-		frame.BoxMin = Utils::CellCentre(frame.BoxCell, grid) - glm::dvec3(area);
+		// M68 (decision 3H): the cells of the camera's world position; the box and the face are built in the world, then moved
+		// into render space.
+		const bool anchored = anchor != glm::dvec3(0.0);
+		frame.Anchor = anchor;
+		frame.BoxCell = Utils::FindCell(anchored ? anchor + camera : camera, grid);
+		const glm::dvec3 boxMin = Utils::CellCentre(frame.BoxCell, grid) - glm::dvec3(area);
+		frame.BoxMin = anchored ? boxMin - anchor : boxMin;
 
 		// The fall direction's frame: right, up and back (toward the sky), right-handed.
 		const glm::dvec3 back = -frame.FallDirection;
@@ -76,7 +85,7 @@ namespace Engine {
 		// and its half side and half depth are 1.75 Area, above sqrt(3) Area, the longest the box's half diagonal projects on
 		// any axis: every drop lies inside it whatever the fall's slant. Casters above its top pancake onto it.
 		frame.OcclusionCell = frame.BoxCell;
-		const glm::dvec3 boxCentre = frame.BoxMin + glm::dvec3(area);
+		const glm::dvec3 boxCentre = boxMin + glm::dvec3(area);
 		const glm::dvec3 centre(glm::dot(right, boxCentre), glm::dot(up, boxCentre), glm::dot(back, boxCentre));
 		const double extent = WeatherOcclusionHalfExtent * area;
 		const double depthHalf = WeatherOcclusionHalfExtent * area;
@@ -89,9 +98,19 @@ namespace Engine {
 			projection[component][2] = back[component] / depthRange;
 		}
 		projection[3] = glm::dvec4(-centre.x / extent, -centre.y / extent, (depthHalf - centre.z) / depthRange, 1.0);
-		frame.OcclusionViewProjection = projection;
+		frame.OcclusionViewProjection = anchored ? projection * glm::translate(glm::dmat4(1.0), anchor) : projection;
 		frame.OcclusionTexelDepth = 2.0 * extent / static_cast<double>(PrecipitationOcclusionSize) / depthRange;
 		return frame;
+	}
+
+	uint64_t MakeWeatherOcclusionKey(const WeatherFrame& frame)
+	{
+		XXH64Hasher hasher;
+		const glm::dvec3 corner = frame.BoxMin + frame.Anchor;
+		hasher.Update(std::as_bytes(std::span<const glm::i64vec3>(&frame.OcclusionCell, 1)));
+		hasher.Update(std::as_bytes(std::span<const glm::dvec3>(&corner, 1)));
+		hasher.Update(std::as_bytes(std::span<const glm::dvec3>(&frame.FallDirection, 1)));
+		return hasher.Digest() | 1U;
 	}
 
 	WeatherConstants MakeWeatherConstants(const RenderWeather& weather, const WeatherFrame& frame, std::optional<double> previousTime,
@@ -114,8 +133,9 @@ namespace Engine {
 		constants.Area = static_cast<float>(area);
 		constants.FallOffset = glm::vec3(Utils::FoldIntoPeriod(fall.x * time, period), Utils::FoldIntoPeriod(fall.y * time, period),
 			Utils::FoldIntoPeriod(fall.z * time, period));
-		constants.CameraFold = glm::vec3(Utils::FoldIntoPeriod(frame.BoxMin.x, period), Utils::FoldIntoPeriod(frame.BoxMin.y, period),
-			Utils::FoldIntoPeriod(frame.BoxMin.z, period));
+		// M68 (decision 3H): the fold of the box's world corner, so the drops keep their world places at any origin.
+		const glm::dvec3 boxMin = frame.Anchor != glm::dvec3(0.0) ? frame.BoxMin + frame.Anchor : frame.BoxMin;
+		constants.CameraFold = glm::vec3(Utils::FoldIntoPeriod(boxMin.x, period), Utils::FoldIntoPeriod(boxMin.y, period), Utils::FoldIntoPeriod(boxMin.z, period));
 		const double previous = previousTime.has_value() ? Utils::SanitizedTime(*previousTime) : time;
 		constants.PreviousFallDelta = glm::vec3(fall * (time - previous));
 		constants.DropLength = weather.DropLength;

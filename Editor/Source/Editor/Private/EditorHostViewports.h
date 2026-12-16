@@ -127,7 +127,9 @@ namespace Engine {
 		// draw data was built before the latest withdrawal references removed textures and must not be captured.
 		[[nodiscard]] uint64_t GetTextureWithdrawalCount() const { return m_Withdrawals; }
 		// The snapshot of the scene `view` shows (GetShownSession), at `width` x `height`; an empty snapshot without a scene.
-		[[nodiscard]] Result<RenderSnapshot> Extract(ViewportView view, uint32_t width, uint32_t height);
+		// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3B): `previousOrigin` is the view's last render
+		// origin (RenderViewHistory::GetOrigin), empty for a capture, which chooses its origin afresh.
+		[[nodiscard]] Result<RenderSnapshot> Extract(ViewportView view, uint32_t width, uint32_t height, const std::optional<glm::dvec3>& previousOrigin = std::nullopt);
 		[[nodiscard]] SceneRenderer* GetRenderer(ViewportView view) const;
 		[[nodiscard]] bool IsGameInputFocused() const override { return m_GameFocused; }
 		// A native window event as game input in the play session's view coordinates (PlaySession.h), or nullopt when it is

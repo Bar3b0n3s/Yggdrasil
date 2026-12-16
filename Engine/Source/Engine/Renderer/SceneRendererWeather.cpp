@@ -74,7 +74,7 @@ namespace Engine {
 		frame.Precipitation = !child && drops;
 		frame.PrecipitationOcclusion = !child;
 		frame.WeatherSource = source;
-		frame.WeatherGeometry = MakeWeatherFrame(weather, snapshot.Wind, glm::dvec3(frame.Camera.Position));
+		frame.WeatherGeometry = MakeWeatherFrame(weather, snapshot.Wind, glm::dvec3(frame.Camera.Position), snapshot.AnchorOrigin); // M68: anchored
 		frame.PrecipitationViewProjection = glm::mat4(frame.WeatherGeometry.OcclusionViewProjection);
 		frame.WeatherPreviousTime = previousTime;
 		// The drops stop at the base of the scene's Ocean the camera's layers draw.

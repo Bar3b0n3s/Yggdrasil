@@ -14,6 +14,7 @@
 #include "Engine/Scene/Entity.h"
 #include "Engine/Scene/ParticleSystem.h"
 #include "Engine/Scene/Scene.h"
+#include "Support/GoldenFarTwin.h"
 #include "Support/GoldenImage.h"
 #include "Support/GoldenScene.h"
 #include "Support/HeadlessGpuFixture.h"
@@ -42,9 +43,9 @@
 //   - Trails: a Surface wake widening along its length behind a boat on M47's water, and an Additive Camera trail far off
 //     in the fog. Edit scenes step no trails, so the test moves each trail's entity along its path for TrailTicks ticks of
 //     FeatureTest's 64 Hz, as a lockstep session's transform update leaves it (its WorldTransform and the tick before's
-//     PreviousWorldTransform, both runtime components), stepping the Particles phase's system each tick, and ends each
-//     path at the entity's authored pose. Both trails take their keys by Length: the golden view extracts at
-//     SimulationTime 0, where every point's age is 0.
+//     PreviousWorldTransform, both runtime components, each with its precise translation, which M68's trails record from),
+//     stepping the Particles phase's system each tick, and ends each path at the entity's authored pose. Both trails take
+//     their keys by Length: the golden view extracts at SimulationTime 0, where every point's age is 0.
 // Each test renders its scene twice to the same bytes, and once without its decals or trails to check that they changed
 // the image.
 
@@ -106,12 +107,13 @@ namespace Engine {
 			glm::vec3 Normal = glm::vec3(0.0f, 1.0f, 0.0f);
 		};
 
-		// The tracks' surfaces: the Ramp's top face where (x, z) lies over it, else the Dune's terrain.
-		[[nodiscard]] SurfacePoint SampleTrackSurface(Scene& scene, const HeightfieldData& heightfield, float x, float z)
+		// The tracks' surfaces: the Ramp's top face where (x, z) lies over it, else the Dune's terrain; (x, z) and the result in
+		// the reference's frame of `frame` (home's at home; M68's far twins, Support/GoldenFarTwin.h).
+		[[nodiscard]] SurfacePoint SampleTrackSurface(Scene& scene, const HeightfieldData& heightfield, float x, float z, const Test::FarTwinFrame& frame)
 		{
 			// The ramp is the unit cube scaled: its top face is local y = 0.5 over [-0.5, 0.5] in x and z.
 			const Entity ramp = FindEntity(scene, "/Ramp");
-			const glm::mat4 rampWorld = ramp.GetComponent<WorldTransformComponent>().Matrix;
+			const glm::mat4 rampWorld = frame.ToReference(ramp.GetComponent<WorldTransformComponent>().Matrix);
 			const glm::vec3 up = glm::normalize(glm::vec3(rampWorld[1]));
 			const glm::vec3 top = glm::vec3(rampWorld * glm::vec4(0.0f, 0.5f, 0.0f, 1.0f));
 			const float height = top.y - (up.x * (x - top.x) + up.z * (z - top.z)) / up.y;
@@ -122,7 +124,7 @@ namespace Engine {
 			const Entity dune = FindEntity(scene, "/Dune");
 			const TerrainComponent& terrain = dune.GetComponent<TerrainComponent>();
 			const TerrainExtent extent{ .Size = terrain.Size, .HeightScale = terrain.HeightScale };
-			const glm::vec3 origin = glm::vec3(dune.GetComponent<WorldTransformComponent>().Matrix[3]);
+			const glm::vec3 origin = glm::vec3(frame.ToReference(dune.GetComponent<WorldTransformComponent>().Matrix)[3]);
 			const glm::vec2 localXZ(x - origin.x, z - origin.z);
 			const std::optional<float> terrainHeight = SampleTerrainHeight(heightfield, extent, localXZ);
 			const std::optional<glm::vec3> normal = SampleTerrainNormal(heightfield, extent, localXZ);
@@ -133,7 +135,7 @@ namespace Engine {
 
 		// Places the Tracks set's prints at world time 0: left and right wheels along a gentle curve from the dune's far side
 		// over its crest and up the ramp toward the camera, each print turned onto its surface and along the path.
-		[[nodiscard]] Status PlaceTracks(Scene& scene, AssetManager& assets)
+		[[nodiscard]] Status PlaceTracksInFrame(Scene& scene, AssetManager& assets, const Test::FarTwinFrame& frame)
 		{
 			const Entity dune = FindEntity(scene, "/Dune");
 			Result<AssetRef<Asset>> loaded = assets.Load(dune.GetComponent<TerrainComponent>().Heightfield.GetHandle());
@@ -151,9 +153,9 @@ namespace Engine {
 				for (const float side : { -0.5f, 0.5f })
 				{
 					const glm::vec3 wheel = glm::vec3(centre, 0.0f, z) + across * (side * TrackGauge);
-					const SurfacePoint surface = SampleTrackSurface(scene, *heightfield, wheel.x, wheel.z);
+					const SurfacePoint surface = SampleTrackSurface(scene, *heightfield, wheel.x, wheel.z, frame);
 					const glm::quat onSurface = glm::rotation(glm::vec3(0.0f, 1.0f, 0.0f), glm::normalize(surface.Normal));
-					const DecalPlacement placement{ .Position = glm::vec3(wheel.x, surface.Height, wheel.z),
+					const DecalPlacement placement{ .Position = frame.Place(glm::vec3(wheel.x, surface.Height, wheel.z)),
 						.Rotation = onSurface * glm::angleAxis(heading, glm::vec3(0.0f, 1.0f, 0.0f)),
 						.Size = glm::vec3(0.7f, 2.0f, 0.95f) };
 					const Result<uint64_t> serial = PlaceDecal(tracks, placement, 0.0);
@@ -163,17 +165,30 @@ namespace Engine {
 			return {};
 		}
 
-		// Puts `entity` at `position` this tick and `previous` the tick before, keeping its authored rotation and scale.
+		// The tracks placed at home.
+		[[nodiscard]] Status PlaceTracks(Scene& scene, AssetManager& assets)
+		{
+			return PlaceTracksInFrame(scene, assets, {});
+		}
+
+		// Puts `entity` at `position` this tick and `previous` the tick before, keeping its authored rotation and scale, as a
+		// lockstep session's transform update leaves it: its WorldTransform and the tick before's PreviousWorldTransform, each
+		// with its precise translation (M68, Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3A), which a root's
+		// float translation is exactly and which the trail system records from.
 		void PoseTrail(Entity entity, const glm::mat4& authored, const glm::vec3& position, const glm::vec3& previous)
 		{
 			glm::mat4 world = authored;
 			world[3] = glm::vec4(position, 1.0f);
 			glm::mat4 before = authored;
 			before[3] = glm::vec4(previous, 1.0f);
-			entity.GetComponent<WorldTransformComponent>().Matrix = world;
+			WorldTransformComponent& current = entity.GetComponent<WorldTransformComponent>();
+			current.Matrix = world;
+			current.Translation = glm::dvec3(position);
 			if (!entity.HasComponent<PreviousWorldTransformComponent>())
 				entity.AddComponent<PreviousWorldTransformComponent>();
-			entity.GetComponent<PreviousWorldTransformComponent>().Matrix = before;
+			PreviousWorldTransformComponent& last = entity.GetComponent<PreviousWorldTransformComponent>();
+			last.Matrix = before;
+			last.Translation = glm::dvec3(previous);
 		}
 
 		// The Wake's position `ticks` before the last: back along the boat's course (toward -Z, curving to its left), so the
@@ -195,26 +210,34 @@ namespace Engine {
 
 		// Steps the Wake and the Gull for TrailTicks ticks, as a lockstep session's Particles phase does, each tick's pose on
 		// its path, the last its authored one.
-		[[nodiscard]] Status RunTrails(Scene& scene, AssetManager& /*assets*/)
+		// Each path computed in the reference's frame of `frame` and placed in its own (M68's far twins, Support/GoldenFarTwin.h;
+		// home's at home).
+		[[nodiscard]] Status RunTrailsInFrame(Scene& scene, const Test::FarTwinFrame& frame)
 		{
 			Entity wake = FindEntity(scene, "/Wake");
 			Entity gull = FindEntity(scene, "/Gull");
-			const glm::mat4 wakeWorld = wake.GetComponent<WorldTransformComponent>().Matrix;
-			const glm::mat4 gullWorld = gull.GetComponent<WorldTransformComponent>().Matrix;
+			const glm::mat4 wakeWorld = frame.ToReference(wake.GetComponent<WorldTransformComponent>().Matrix);
+			const glm::mat4 gullWorld = frame.ToReference(gull.GetComponent<WorldTransformComponent>().Matrix);
 			const glm::vec3 wakeEnd(wakeWorld[3]);
 			const glm::vec3 gullEnd(gullWorld[3]);
 			ParticleSystem particles(FeatureTestFixedDelta);
 			for (uint64_t tick = 1; tick <= TrailTicks; ++tick)
 			{
 				const uint64_t left = TrailTicks - tick;
-				PoseTrail(wake, wakeWorld, WakePosition(wakeEnd, left), WakePosition(wakeEnd, left + 1));
-				PoseTrail(gull, gullWorld, GullPosition(gullEnd, left), GullPosition(gullEnd, left + 1));
+				PoseTrail(wake, wakeWorld, frame.Place(WakePosition(wakeEnd, left)), frame.Place(WakePosition(wakeEnd, left + 1)));
+				PoseTrail(gull, gullWorld, frame.Place(GullPosition(gullEnd, left)), frame.Place(GullPosition(gullEnd, left + 1)));
 				particles.Step(scene, tick);
 			}
 			// Held at their authored poses, as a session that stopped there leaves them.
-			PoseTrail(wake, wakeWorld, wakeEnd, wakeEnd);
-			PoseTrail(gull, gullWorld, gullEnd, gullEnd);
+			PoseTrail(wake, wakeWorld, frame.Place(wakeEnd), frame.Place(wakeEnd));
+			PoseTrail(gull, gullWorld, frame.Place(gullEnd), frame.Place(gullEnd));
 			return {};
+		}
+
+		// The trails run at home.
+		[[nodiscard]] Status RunTrails(Scene& scene, AssetManager& /*assets*/)
+		{
+			return RunTrailsInFrame(scene, {});
 		}
 
 	}
@@ -256,6 +279,14 @@ namespace Engine {
 			CHECK(changed > 4000);
 			CHECK(CaptureScene(gpu, "Decals", { .PrepareScene = &PlaceTracks }).Pixels == decals.Pixels);
 			ENGINE_CHECK_GOLDEN("Decals", decals, gpu.GetDevice().GetInfo().DeviceClass);
+			// The far twin at the map's corner (M68, decision 3M), its tracks placed in its frame.
+			Test::CheckCornerTwinInFrames(gpu, "Decals", [](const Test::FarTwinFrame& frame)
+			{
+				return Test::GoldenSceneOptions{ .PrepareScene = [frame](Scene& scene, AssetManager& assets)
+				{
+					return PlaceTracksInFrame(scene, assets, frame);
+				} };
+			});
 		}
 
 		// The wake and the gull's trail draw; a render without the snapshot's trails differs clearly from them.
@@ -285,6 +316,14 @@ namespace Engine {
 			CHECK(changed > 2000);
 			CHECK(CaptureScene(gpu, "Trails", { .PrepareScene = &RunTrails }).Pixels == trails.Pixels);
 			ENGINE_CHECK_GOLDEN("Trails", trails, gpu.GetDevice().GetInfo().DeviceClass);
+			// The far twin at the map's corner (M68, decision 3M), its paths placed in its frame.
+			Test::CheckCornerTwinInFrames(gpu, "Trails", [](const Test::FarTwinFrame& frame)
+			{
+				return Test::GoldenSceneOptions{ .PrepareScene = [frame](Scene& scene, AssetManager& /*assets*/)
+				{
+					return RunTrailsInFrame(scene, frame);
+				} };
+			});
 		}
 	}
 

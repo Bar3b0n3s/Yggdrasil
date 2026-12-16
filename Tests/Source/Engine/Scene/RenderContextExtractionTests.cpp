@@ -509,6 +509,55 @@ namespace Engine {
 
 		// M49's merge over M50 (ADR 0060's phase 9 ledger: M49's foliage joins M50's context extraction): an island's Foliage draws
 		// in the world's tab at its anchor's placement, salted as the island's other items, and a hidden Proxy's Foliage does not.
+		// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decisions 3C and 3K): a view far from the world origin (the
+		// editor's camera beside an island 34.75 km out) draws a context island's items in its own render space: each placed
+		// item's translation plus the view's origin is the anchor's placement of the island's item, in double, within the
+		// render-space float step there, and its matrix's other columns are the placement's.
+		TEST_CASE("RenderContextExtraction: a context island far from the world origin joins a far view at its placement")
+		{
+			const Scope<TypeRegistry> registry = Test::CreateBuiltinRegistry();
+			UUIDGenerator ids = UUIDGenerator::CreateDeterministic(0xfa12);
+			const auto makeScene = [&registry, &ids](std::string_view name)
+			{
+				return Scene::Create({ .Name = std::string(name), .Seed = 0, .Registry = registry.get(), .IdGenerator = &ids, .Runtime = false });
+			};
+			const Scope<Scene> world = makeScene("World");
+			const glm::vec3 anchorPosition(24700.5f, 3.25f, 24600.75f);
+			const Entity landfall = AddAnchor(*world, "Landfall", LandfallHandle, anchorPosition);
+			landfall.Patch<TransformComponent>([](TransformComponent& transform)
+			{
+				transform.Rotation = TransformSystem::QuaternionFromEulerDegrees({ 0.0f, 30.0f, 0.0f });
+			});
+			const Scope<Scene> island = makeScene("Landfall");
+			const glm::vec3 local(2.375f, 1.5f, -0.625f);
+			const Entity rock = AddMesh(*island, "Rock", local);
+			for (Scene* scene : { world.get(), island.get() })
+				static_cast<void>(TransformSystem::Update(*scene));
+			const auto findIsland = [&island](AssetHandle handle) -> const Scene*
+			{
+				return handle == LandfallHandle ? island.get() : nullptr;
+			};
+			RenderExtractionRequest request{ .Camera = RenderCameraSource::Explicit, .Width = 64, .Height = 64, .Flags = RenderViewFlags::Picking };
+			request.ExplicitCamera.Position = glm::dvec3(24705.0, 6.0, 24620.0);
+			request.ExplicitCamera.Target = glm::dvec3(anchorPosition);
+			Result<RenderSnapshot> view = ExtractRenderSnapshot(*world, request);
+			REQUIRE(view.has_value());
+			REQUIRE(view->Origin != glm::dvec3(0.0));
+			const size_t before = view->Meshes.size();
+			const std::vector<RenderContextScene> islands = PlanRenderContext(*world, WorldHandle, true, AssetHandle(), findIsland);
+			REQUIRE(islands.size() == 1);
+			static_cast<void>(AppendRenderContext(*view, *world, islands, request));
+			REQUIRE(view->Meshes.size() == before + 1);
+			const MeshDrawItem& placed = view->Meshes.back();
+			CHECK(placed.Entity == DeriveSubSceneEntityID(landfall.GetUUID(), rock.GetUUID()));
+			const glm::dmat4 placement = glm::dmat4(TransformSystem::ComputeWorldMatrix(landfall));
+			const glm::dvec3 expected(placement * glm::dvec4(glm::dvec3(local), 1.0));
+			const glm::dvec3 drawn = glm::dvec3(glm::vec3(placed.World[3])) + view->Origin;
+			CHECK(glm::length(drawn - expected) < 1.0e-4);
+			for (int column = 0; column < 3; ++column)
+				CHECK(glm::length(glm::dvec3(glm::vec3(placed.World[column])) - glm::dvec3(placement[column])) < 1.0e-6);
+		}
+
 		TEST_CASE("RenderContextExtraction: a context island's Foliage joins the view at its placement")
 		{
 			const Scope<TypeRegistry> registry = Test::CreateBuiltinRegistry();
@@ -551,7 +600,10 @@ namespace Engine {
 			const FoliageItem& placed = view->Foliage[1];
 			CHECK(placed.Entity == DeriveSubSceneEntityID(landfall.GetUUID(), meadow.GetUUID()));
 			CHECK(placed.Instances == MeadowHandle);
-			CHECK(glm::vec3(placed.World[3]) == glm::vec3(102.0f, 0.0f, 0.0f));
+			// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3C, amended): a Foliage item's World is relative to
+			// its Cell, the 32 m cell of its placed translation (102 m: cell 3, 6 m into it).
+			CHECK(placed.Cell == glm::ivec3(3, 0, 0));
+			CHECK(glm::vec3(placed.World[3]) == glm::vec3(6.0f, 0.0f, 0.0f));
 			REQUIRE(placed.Layers.size() == 1);
 			CHECK(placed.Layers[0].Mesh == BuiltinAssetHandles::CubeMesh);
 

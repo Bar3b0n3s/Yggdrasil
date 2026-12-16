@@ -7,6 +7,7 @@
 #include "Engine/Renderer/RenderSnapshot.h"
 #include "Engine/Scene/ParticleSystem.h"
 #include "Engine/Scene/Scene.h"
+#include "Support/GoldenFarTwin.h"
 #include "Support/GoldenImage.h"
 #include "Support/GoldenScene.h"
 #include "Support/HeadlessGpuFixture.h"
@@ -166,6 +167,7 @@ namespace Engine {
 			CHECK(capture(true).Pixels == storm.Pixels);
 			CHECK(capture(false).Pixels != storm.Pixels);
 			ENGINE_CHECK_GOLDEN(WeatherGoldenScene, storm, gpu.GetDevice().GetInfo().DeviceClass);
+			Test::CheckCornerTwin(gpu, WeatherGoldenScene);
 		}
 
 		// The Lit spray glows in the low sun and, by its inner column, in the lamp's light, a second capture repeats the first

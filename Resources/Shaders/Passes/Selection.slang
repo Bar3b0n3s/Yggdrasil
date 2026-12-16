@@ -15,6 +15,7 @@
 #include "Shared/MaterialConstants.h"
 #include "Shared/Private/SelectionPassConstants.h"
 #include "Common/Wind.slang"
+#include "Common/RenderSpace.slang"
 
 #if !defined(ALPHA_MASK)
 	#define ALPHA_MASK 0
@@ -62,7 +63,9 @@ float4 SelectionMultiplyExact(float4x4 matrix, float4 vector)
 SelectionVertexOutput VSMain(SelectionVertexInput input, uint instance : SV_VulkanInstanceID)
 {
 	SelectionVertexOutput result;
-	const InstanceRecord record = Instances[MaskDraw.FirstInstance + instance];
+	// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3E): the prepass's rebase, so both write the same bits.
+	InstanceRecord record = Instances[MaskDraw.FirstInstance + instance];
+	ApplyRenderSpace(record, int3(MaskDraw.OriginCellX, MaskDraw.OriginCellY, MaskDraw.OriginCellZ));
 	float4 world = SelectionMultiplyExact(record.World, float4(input.Position, 1.0));
 	if (HasWind(record.Flags))
 	{

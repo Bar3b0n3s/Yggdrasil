@@ -181,6 +181,12 @@ const uint DebugView = 0;
 #include "Common/Fog.slang"
 // The planar reflections' term over the declarations above (M42, Docs/Decisions/0059-m42-planar-reflections.md decision 3).
 #include "Common/PlanarReflections.slang"
+// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3E): the view's origin cell, which LoadInstanceRecord
+// rebases every record by (Common/RenderSpace.slang).
+int3 GetRenderOriginCell()
+{
+	return int3(View.OriginCellX, View.OriginCellY, View.OriginCellZ);
+}
 // The instance records over the declarations above (M43, Docs/Decisions/0061-m43-static-scenery.md decision 3).
 #include "Common/Instances.slang"
 // The view's clustered decals of set 0 and ApplyDecals (M59, Docs/Decisions/0080-m59-decals-and-trails.md decision 3F).

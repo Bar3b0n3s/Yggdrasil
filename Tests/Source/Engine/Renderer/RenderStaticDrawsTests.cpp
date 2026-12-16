@@ -4,13 +4,16 @@
 #include "Engine/Core/Random.h"
 #include "Engine/Renderer/PlanarReflections.h"
 #include "Engine/Renderer/RenderPrepare.h"
+#include "Engine/Renderer/RenderStaticSet.h"
 #include "Engine/Renderer/ShadowPass.h"
 
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <array>
+#include <cmath>
 #include <cstdint>
+#include <limits>
 #include <vector>
 
 // M43 (Docs/Decisions/0061-m43-static-scenery.md decision 3): the static path's cell tests (RenderStaticDraws.h). A cell the
@@ -174,6 +177,73 @@ namespace Engine {
 			CHECK(outside > 20);
 			CHECK(inside > 10);
 			CHECK(lightOutside > 10);
+		}
+		// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3E; the W68.2 record's departure): a cell-anchored
+		// record's cell is taken toward zero, so its offset carries the translation's sign, stays under a cell in magnitude and
+		// is exact: the cell's corner plus the offset, the GPU's rebase at an origin of 0, is the float translation bit for bit,
+		// at a cell's edges, at zero and where a floor cell would round (-5.4 in cell -1 would take 26.6).
+		TEST_CASE("RenderStaticSet: a record anchor's cell is toward zero and its offset exact")
+		{
+			const float below32 = std::nextafter(32.0f, 0.0f);
+			const std::array<float, 14> values{ 0.0f, 32.0f, -32.0f, below32, -below32, 31.999998f, -31.999998f, -5.4f, 5.4f, 64.0f, -64.0f,
+				std::nextafter(-64.0f, 0.0f), 24576.25f, -99840.0078125f };
+			for (const float value : values)
+			{
+				CAPTURE(value);
+				const glm::vec3 translation(value, -value, value * 0.5f);
+				const StaticRecordAnchor anchor = ComputeStaticRecordAnchor(glm::dvec3(translation));
+				for (glm::length_t axis = 0; axis < 3; ++axis)
+				{
+					const float offset = anchor.Offset[axis];
+					const float corner = static_cast<float>(anchor.Cell[axis]) * StaticCellSize;
+					CHECK(std::abs(offset) < StaticCellSize);
+					CHECK((offset == 0.0f || (offset < 0.0f) == (translation[axis] < 0.0f)));
+					CHECK(corner + offset == translation[axis]);
+					CHECK(glm::dvec3(anchor.Cell)[axis] * static_cast<double>(StaticCellSize) + static_cast<double>(offset) == static_cast<double>(translation[axis]));
+				}
+			}
+			// The cells: toward zero, so -5.4 is in cell 0 (a floor cell would be -1) and -32 in cell -1.
+			CHECK(ComputeStaticRecordAnchor(glm::dvec3(-5.4, 31.999998, -32.0)).Cell == glm::ivec3(0, 0, -1));
+			CHECK(ComputeStaticRecordAnchor(glm::dvec3(-64.0, 64.0, -63.5)).Cell == glm::ivec3(-2, 2, -1));
+		}
+
+		// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3E; the W68.2 review's finding 2): a prepared cell's
+		// box is computed in float from its items' rounded absolute matrices (ComputeShadowCasterBox), while their records draw
+		// them at their precise translations. Rebased into render space, the box must still hold every item's render-space box,
+		// and so must the inflated box a view culls with (InflateStaticCellBox from a camera near the origin), or a frustum plane
+		// grazing the geometry culls what shows. Rotated and scaled items at precise translations 99,840 + k/3 m (a float's step
+		// there is 1/128 m), for an origin a few metres away. At an origin of 0 the box is as it is.
+		TEST_CASE("RenderStaticSet: a cell box rebased far from the origin holds its items' render-space boxes")
+		{
+			CHECK(GetRebasedBoxPad(99840.0f) == 2.0f / 128.0f);
+			CHECK(GetRebasedBoxPad(std::numeric_limits<float>::infinity()) == 0.0f);
+			const glm::dvec3 origin(99840.0, 0.0, -99840.0);
+			const glm::vec3 camera(2.0f, 1.5f, -2.0f);
+			const Aabb bounds{ .Min = glm::vec3(-0.6f, -0.2f, -0.45f), .Max = glm::vec3(0.4f, 1.1f, 0.3f) };
+			for (int k = 0; k < 48; ++k)
+			{
+				CAPTURE(k);
+				const glm::dvec3 translation(99840.0 + k / 3.0, 0.75 + k / 7.0, -99840.0 - k / 5.0);
+				glm::mat4 world = glm::rotate(glm::mat4(1.0f), 0.37f * static_cast<float>(k), glm::normalize(glm::vec3(1.0f, 2.0f + static_cast<float>(k % 3), -1.0f)))
+					* glm::scale(glm::mat4(1.0f), glm::vec3(0.5f + 0.1f * static_cast<float>(k % 5), 1.3f, 0.8f));
+				world[3] = glm::vec4(glm::vec3(translation), 1.0f);
+				const ShadowBox absolute = ComputeShadowCasterBox(bounds, world);
+				const Aabb cellBox{ .Min = absolute.Centre - absolute.HalfExtent, .Max = absolute.Centre + absolute.HalfExtent };
+				const ShadowBox drawn = ComputeShadowCasterBox(bounds, ToRenderSpaceWorld(world, translation, origin));
+				const glm::vec3 drawnMin = drawn.Centre - drawn.HalfExtent;
+				const glm::vec3 drawnMax = drawn.Centre + drawn.HalfExtent;
+				const Aabb rebased = ToRenderSpaceBox(cellBox, origin);
+				CHECK(glm::all(glm::lessThanEqual(rebased.Min, drawnMin)));
+				CHECK(glm::all(glm::greaterThanEqual(rebased.Max, drawnMax)));
+				const Aabb inflated = InflateStaticCellBox(rebased, camera);
+				CHECK(glm::all(glm::lessThanEqual(inflated.Min, drawnMin)));
+				CHECK(glm::all(glm::greaterThanEqual(inflated.Max, drawnMax)));
+				// The pad is two steps at 99,840 m a side: the box stays tight.
+				CHECK(glm::all(glm::lessThanEqual(drawnMin - rebased.Min, glm::vec3(4.0f / 128.0f))));
+				CHECK(glm::all(glm::lessThanEqual(rebased.Max - drawnMax, glm::vec3(4.0f / 128.0f))));
+				const Aabb home = ToRenderSpaceBox(cellBox, glm::dvec3(0.0));
+				CHECK((home.Min == cellBox.Min && home.Max == cellBox.Max));
+			}
 		}
 	}
 

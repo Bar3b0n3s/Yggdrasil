@@ -24,7 +24,10 @@
 #include "Engine/Scene/Scene.h"
 #include "Engine/Scene/TransformSystem.h"
 
+#include <glm/glm.hpp>
+
 #include <array>
+#include <cmath>
 #include <format>
 #include <optional>
 #include <string>
@@ -35,7 +38,9 @@
 // lighting.bake's work (LightingBake.h; Docs/Decisions/0037-m26-contract.md decision 8): every probe checked first, so a
 // probe out of its ranges renders nothing; then every capture, so a failed capture writes nothing; then the files, written
 // only where their bytes changed, their .meta files for new sources, and the imports of what changed; then the probes' Data
-// in one undoable edit, recorded only when a probe's Data changes.
+// in one undoable edit, recorded only when a probe's Data changes. M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md
+// decision 3J): each probe's captures render a snapshot extracted at the probe's snapped centre (GetBakeOrigin), so a probe far
+// from the world's origin is captured as precisely as one at home; at home every probe's is 0, the one snapshot of before.
 
 namespace Engine {
 
@@ -48,12 +53,25 @@ namespace Engine {
 		constexpr float ProbeNearClip = 0.05f;
 		constexpr float ProbeFarClip = 10000.0f;
 
+		// M68 (decision 3J): the render origin of a probe whose entity's world matrix is `world`: its translation snapped
+		// (SelectRenderOrigin without a previous origin); 0 for a translation that is not finite (whose capture refuses it).
+		[[nodiscard]] static glm::dvec3 GetBakeOrigin(const glm::mat4& world)
+		{
+			const glm::vec3 centre(world[3]);
+			if (!std::isfinite(centre.x) || !std::isfinite(centre.y) || !std::isfinite(centre.z))
+				return glm::dvec3(0.0);
+			return SelectRenderOrigin(glm::dvec3(centre), std::nullopt);
+		}
+
 		// One probe to bake, read from the scene before any capture.
 		struct PendingProbe
 		{
 			UUID Entity{};
 			bool IsVolume = false;
 			glm::mat4 World = glm::mat4(1.0f);
+			// M68 (the W68.2 review's finding 6): the entity's precise translation (ComputeRenderedTranslation), from which a
+			// capture far from the world's origin takes its position (ToRenderSpacePoint).
+			glm::dvec3 Translation = glm::dvec3(0.0);
 			IrradianceVolumeComponent Volume{};
 			ReflectionProbeComponent Reflection{};
 			// The baked file: its path and bytes, and whether it is a relightable volume's (M45).
@@ -73,14 +91,21 @@ namespace Engine {
 				if (options.IrradianceVolumes)
 				{
 					if (const IrradianceVolumeComponent* volume = entity.TryGetComponent<IrradianceVolumeComponent>())
-						probes.push_back({ .Entity = entity.GetUUID(), .IsVolume = true, .World = ComputeRenderedWorldMatrix(entity, 1.0f), .Volume = *volume });
+						probes.push_back({ .Entity = entity.GetUUID(),
+							.IsVolume = true,
+							.World = ComputeRenderedWorldMatrix(entity, 1.0f),
+							.Translation = ComputeRenderedTranslation(entity, 1.0f),
+							.Volume = *volume });
 				}
 				if (options.ReflectionProbes)
 				{
 					if (const ReflectionProbeComponent* reflection = entity.TryGetComponent<ReflectionProbeComponent>())
 					{
-						probes.push_back(
-							{ .Entity = entity.GetUUID(), .IsVolume = false, .World = ComputeRenderedWorldMatrix(entity, 1.0f), .Reflection = *reflection });
+						probes.push_back({ .Entity = entity.GetUUID(),
+							.IsVolume = false,
+							.World = ComputeRenderedWorldMatrix(entity, 1.0f),
+							.Translation = ComputeRenderedTranslation(entity, 1.0f),
+							.Reflection = *reflection });
 					}
 				}
 			});
@@ -163,7 +188,9 @@ namespace Engine {
 					{
 						const glm::vec3 fraction = glm::vec3(static_cast<float>(x), static_cast<float>(y), static_cast<float>(z)) / counts;
 						const glm::vec3 local = -0.5f * volume.Size + volume.Size * fraction;
-						const glm::vec3 position = glm::vec3(probe.World * glm::vec4(local, 1.0f));
+						// M68: the probe's world position in the snapshot's render space, composed in double from the entity's
+						// precise translation far from the world's origin, the float product at home (ToRenderSpacePoint).
+						const glm::vec3 position = ToRenderSpacePoint(probe.World, probe.Translation, local, snapshot.Origin);
 						const size_t index = GetIrradianceProbeIndex(volume, x, y, z);
 						const std::string context = std::format("capturing probe ({}, {}, {}) of the IrradianceVolume of {}", x, y, z, probe.Entity.ToString());
 						if (relight == nullptr)
@@ -192,7 +219,9 @@ namespace Engine {
 		// position, as an equirectangular Radiance HDR image.
 		[[nodiscard]] static Result<Buffer> BakeReflection(ProbeCapture& capture, const RenderSnapshot& snapshot, const PendingProbe& probe)
 		{
-			const glm::vec3 position(probe.World[3]);
+			// M68: in render space, the entity's precise translation less the origin in double far from the world's origin; its
+			// world translation at home.
+			const glm::vec3 position = snapshot.Origin == glm::dvec3(0.0) ? glm::vec3(probe.World[3]) : glm::vec3(probe.Translation - snapshot.Origin);
 			const uint32_t resolution = probe.Reflection.Resolution;
 			ENGINE_TRY_ASSIGN(const ProbeCubeCapture cube,
 				WithContext(capture.Capture(snapshot, position, resolution), std::format("capturing the ReflectionProbe of {}", probe.Entity.ToString())));
@@ -237,29 +266,40 @@ namespace Engine {
 
 	}
 
+	namespace Utils {
+
+		// ExtractLightingBakeSnapshot's snapshot, at the render origin `origin` when it is set (M68, decision 3J).
+		[[nodiscard]] static Result<RenderSnapshot> ExtractBakeSnapshot(EditorContext& editor, const Scene& scene, const std::optional<glm::dvec3>& origin)
+		{
+			const ProjectSettings& settings = editor.GetProject().GetSettings();
+			RenderExtractionRequest request;
+			request.Camera = RenderCameraSource::Explicit;
+			request.ExplicitCamera.NearClip = Utils::ProbeNearClip;
+			request.ExplicitCamera.FarClip = Utils::ProbeFarClip;
+			request.ExplicitCamera.ClearColor = glm::vec3(0.0f);
+			request.Width = Utils::IrradianceProbeFaceSize;
+			request.Height = Utils::IrradianceProbeFaceSize;
+			request.Quality = { .ShadowMapSize = settings.Rendering.ShadowMapSize,
+				.SsaoHalfResolution = settings.Rendering.SsaoHalfResolution,
+				.MaxShadedLights = settings.Rendering.MaxShadedLights,
+				.SsrHalfResolution = settings.Rendering.SsrHalfResolution };
+			request.SortingLayers = settings.SortingLayers.Layers;
+			request.RenderLayers = settings.RenderLayers.Layers;
+			if (const ConstEntity primary = FindPrimaryCamera(scene); primary.IsValid())
+				request.ExplicitCamera.LayerMask = ComputeCameraLayerMask(primary, request.RenderLayers);
+			request.Origin = origin;
+			ENGINE_TRY_ASSIGN(RenderSnapshot snapshot, ExtractRenderSnapshot(scene, request));
+			snapshot.Camera.ClearColor = glm::vec3(0.0f);
+			snapshot.Camera.ClearToSkybox = true;
+			snapshot.SceneRevision = scene.GetRevision();
+			return snapshot;
+		}
+
+	}
+
 	Result<RenderSnapshot> ExtractLightingBakeSnapshot(EditorContext& editor, const Scene& scene)
 	{
-		const ProjectSettings& settings = editor.GetProject().GetSettings();
-		RenderExtractionRequest request;
-		request.Camera = RenderCameraSource::Explicit;
-		request.ExplicitCamera.NearClip = Utils::ProbeNearClip;
-		request.ExplicitCamera.FarClip = Utils::ProbeFarClip;
-		request.ExplicitCamera.ClearColor = glm::vec3(0.0f);
-		request.Width = Utils::IrradianceProbeFaceSize;
-		request.Height = Utils::IrradianceProbeFaceSize;
-		request.Quality = { .ShadowMapSize = settings.Rendering.ShadowMapSize,
-			.SsaoHalfResolution = settings.Rendering.SsaoHalfResolution,
-			.MaxShadedLights = settings.Rendering.MaxShadedLights,
-			.SsrHalfResolution = settings.Rendering.SsrHalfResolution };
-		request.SortingLayers = settings.SortingLayers.Layers;
-		request.RenderLayers = settings.RenderLayers.Layers;
-		if (const ConstEntity primary = FindPrimaryCamera(scene); primary.IsValid())
-			request.ExplicitCamera.LayerMask = ComputeCameraLayerMask(primary, request.RenderLayers);
-		ENGINE_TRY_ASSIGN(RenderSnapshot snapshot, ExtractRenderSnapshot(scene, request));
-		snapshot.Camera.ClearColor = glm::vec3(0.0f);
-		snapshot.Camera.ClearToSkybox = true;
-		snapshot.SceneRevision = scene.GetRevision();
-		return snapshot;
+		return Utils::ExtractBakeSnapshot(editor, scene, std::nullopt);
 	}
 
 	Result<LightingBakeResult> BakeLighting(EditorContext& editor, OpenSceneId scene, const LightingBakeOptions& options)
@@ -301,27 +341,35 @@ namespace Engine {
 					.WithHint("bake in a rendering editor: start it without --renderer none"));
 		}
 
-		ENGINE_TRY_ASSIGN(const RenderSnapshot snapshot, ExtractLightingBakeSnapshot(editor, bakedScene));
 		ENGINE_TRY_ASSIGN(const VfsPath folder, Utils::GetBakeFolder(*scenePath));
-		// M45: under an enabled Sky, the volumes' probes are relight captures of this snapshot.
+		// M68 (decision 3J): the snapshot of the probe's origin, kept while the next probes share it. M45: under an enabled
+		// Sky, the volumes' probes are relight captures of that snapshot.
+		std::optional<RenderSnapshot> snapshot;
 		std::optional<RenderSnapshot> relight;
-		if (snapshot.Sky.Enabled)
-			relight = MakeRelightCaptureSnapshot(snapshot);
 
 		// Every capture first: a failed one writes nothing.
 		for (Utils::PendingProbe& probe : probes)
 		{
+			const glm::dvec3 origin = Utils::GetBakeOrigin(probe.World);
+			if (!snapshot.has_value() || snapshot->Origin != origin)
+			{
+				snapshot.reset();
+				relight.reset();
+				ENGINE_TRY_ASSIGN(snapshot, Utils::ExtractBakeSnapshot(editor, bakedScene, origin));
+				if (snapshot->Sky.Enabled)
+					relight = MakeRelightCaptureSnapshot(*snapshot);
+			}
 			const std::string id = probe.Entity.ToString();
 			if (probe.IsVolume)
 			{
-				ENGINE_TRY_ASSIGN(const IrradianceVolumeData volume, Utils::BakeVolume(*capture, snapshot, relight.has_value() ? &*relight : nullptr, probe));
+				ENGINE_TRY_ASSIGN(const IrradianceVolumeData volume, Utils::BakeVolume(*capture, *snapshot, relight.has_value() ? &*relight : nullptr, probe));
 				probe.Bytes = WriteIrradianceVolumeSource(volume);
 				probe.Relightable = !volume.Relight.empty();
 				ENGINE_TRY_ASSIGN(probe.Path, folder.Join(id + ".irradiance"));
 			}
 			else
 			{
-				ENGINE_TRY_ASSIGN(probe.Bytes, Utils::BakeReflection(*capture, snapshot, probe));
+				ENGINE_TRY_ASSIGN(probe.Bytes, Utils::BakeReflection(*capture, *snapshot, probe));
 				ENGINE_TRY_ASSIGN(probe.Path, folder.Join(id + ".hdr"));
 			}
 		}

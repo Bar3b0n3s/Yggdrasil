@@ -273,6 +273,8 @@ A Button action binds a trigger like any button: `{"Attack": {"Type": "Button", 
 
 ## Aiming in the fixed step
 
+**A first-person camera.** A cockpit or first-person camera is a child entity of the body it rides (M68, ADR 0092 decision 4.3): rendering is camera-relative to at least 100 km from the origin, and a child's rendered pose is composed in double from its parent's, so the cockpit holds still around the eye far out. A script that places the camera each frame writes a float world position, which rounds at the float step (1 mm at 8 to 16 km, 2 mm at 16 to 33 km), a pixel within a metre of the eye 8 km out.
+
 Gameplay never reads the camera's pose in the fixed step (the camera moves in the frame phase), and `Camera:ScreenToWorldRay` projects from the camera's rendered, interpolated pose. To aim at the cursor in `OnFixedUpdate` (a ground-targeted ability, a mouse-aimed attack), keep the camera rig's pose in the fixed step and give it to `Camera:ScreenToWorldRayFrom(x, y, position, rotation)`, which builds the same ray from that pose; the frame phase then places the rendered camera from the same rig state, as a follow camera does. The view size is the session's, fixed in every suite, replay and recording, so the aim is deterministic:
 
 ```luau path=Assets/Scripts/GroundAim.luau

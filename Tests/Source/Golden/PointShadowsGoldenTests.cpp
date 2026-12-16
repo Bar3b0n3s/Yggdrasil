@@ -3,6 +3,7 @@
 #include "Engine/Graphics/GraphicsDevice.h"
 #include "Engine/Graphics/Image.h"
 #include "Engine/Renderer/RenderSnapshot.h"
+#include "Support/GoldenFarTwin.h"
 #include "Support/GoldenImage.h"
 #include "Support/GoldenScene.h"
 #include "Support/HeadlessGpuFixture.h"
@@ -25,18 +26,23 @@ namespace Engine {
 
 		// The scene rendered as every golden is, with the shadow map size pinned (the golden-images skill: a shadow-casting
 		// light changes with Rendering.ShadowMapSize, so the project's setting never changes the golden), then `edit`.
-		[[nodiscard]] Image CapturePointShadows(Test::HeadlessGpuFixture& gpu, const std::function<void(RenderSnapshot&)>& edit = {},
-			const std::function<void(const RenderSnapshot&)>& inspect = {})
+		[[nodiscard]] Test::GoldenSceneOptions MakePointShadowsOptions(std::function<void(RenderSnapshot&)> edit = {},
+			std::function<void(const RenderSnapshot&)> inspect = {})
 		{
-			const Test::GoldenSceneOptions options{ .EditSnapshot = [&edit](RenderSnapshot& snapshot)
+			return { .EditSnapshot = [edit = std::move(edit)](RenderSnapshot& snapshot)
 			{
 				CHECK(snapshot.Post.AntiAliasing == RenderAntiAliasing::Fxaa);
 				snapshot.Quality.ShadowMapSize = 1024;
 				if (edit)
 					edit(snapshot);
 			},
-				.InspectSnapshot = inspect };
-			const Result<Image> image = Test::RenderGoldenScene(gpu, PointShadowsGoldenScene, options);
+				.InspectSnapshot = std::move(inspect) };
+		}
+
+		[[nodiscard]] Image CapturePointShadows(Test::HeadlessGpuFixture& gpu, const std::function<void(RenderSnapshot&)>& edit = {},
+			const std::function<void(const RenderSnapshot&)>& inspect = {})
+		{
+			const Result<Image> image = Test::RenderGoldenScene(gpu, PointShadowsGoldenScene, MakePointShadowsOptions(edit, inspect));
 			REQUIRE_MESSAGE(image.has_value(), image.error().ToString());
 			REQUIRE(image->IsValid());
 			CHECK(image->Width == 640);
@@ -103,6 +109,7 @@ namespace Engine {
 				== unshadowed.Pixels);
 			CHECK(CapturePointShadows(gpu).Pixels == shadowed.Pixels);
 			ENGINE_CHECK_GOLDEN(PointShadowsGoldenScene, shadowed, gpu.GetDevice().GetInfo().DeviceClass);
+			Test::CheckCornerTwin(gpu, PointShadowsGoldenScene, MakePointShadowsOptions());
 		}
 	}
 

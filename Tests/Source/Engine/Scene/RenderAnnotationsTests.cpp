@@ -34,13 +34,16 @@
 #include "Support/InMemoryAssetManager.h"
 #include "Support/SceneTestFixture.h"
 
+#include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
 
 #include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <string_view>
+#include <type_traits>
 #include <variant>
+#include <vector>
 
 namespace Engine {
 
@@ -50,6 +53,27 @@ namespace Engine {
 		view.HasCamera = true;
 		view.Camera.View[3].z = -10;
 		return view;
+	}
+
+	// M68: every position a debug command holds, in its order.
+	static std::vector<glm::vec3> GetCommandPositions(const DebugDrawCommand& command)
+	{
+		return std::visit([](const auto& shape) -> std::vector<glm::vec3>
+		{
+			using Shape = std::decay_t<decltype(shape)>;
+			if constexpr (std::is_same_v<Shape, DebugLine> || std::is_same_v<Shape, DebugArrow>)
+				return { shape.From, shape.To };
+			else if constexpr (std::is_same_v<Shape, DebugRay>)
+				return { shape.Origin };
+			else if constexpr (std::is_same_v<Shape, DebugBox> || std::is_same_v<Shape, DebugSphere>)
+				return { shape.Center };
+			else if constexpr (std::is_same_v<Shape, DebugCapsule>)
+				return { shape.Start, shape.End };
+			else if constexpr (std::is_same_v<Shape, DebugFrustum>)
+				return { shape.Corners.begin(), shape.Corners.end() };
+			else
+				return { shape.Position };
+		}, command.Shape);
 	}
 
 	TEST_SUITE("Scene")
@@ -706,6 +730,81 @@ namespace Engine {
 			auto plain = AnnotationView();
 			REQUIRE(AppendRenderAnnotations(fixture.GetScene(), assets, {}, nullptr, plain));
 			CHECK(plain.AnnotationDraw.IsEmpty());
+		}
+
+		// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3C, the one rebase point): at a non-zero origin the
+		// annotations' drawings (a label, axes, bounds and a collider) are each the world-space drawing a view at origin 0
+		// makes, less the origin, exactly; a command already in the list keeps its place; the icons are in render space; the
+		// in-front test is made in render space (the entity lies ahead of the relative camera, but its absolute position lies
+		// behind the relative view); and a list that dropped commands keeps its dropped count through the rebase.
+		TEST_CASE("RenderAnnotations: every annotation enters the snapshot's render space once")
+		{
+			Test::SceneTestFixture fixture;
+			Test::InMemoryAssetManager assets;
+			Entity beacon = fixture.GetScene().CreateEntity("Beacon");
+			beacon.Patch<TransformComponent>([](TransformComponent& transform)
+			{
+				transform.Translation = glm::vec3(15400.5f, 2.0f, 15100.25f);
+			});
+			beacon.AddComponent<MeshRendererComponent>().Mesh.SetHandle(BuiltinAssetHandles::CubeMesh);
+			beacon.AddComponent<BoxColliderComponent>();
+			beacon.AddComponent<PointLightComponent>();
+			TransformSystem::Update(fixture.GetScene());
+			const glm::dvec3 origin(15360.0, 0.0, 15104.0);
+			const glm::vec3 camera(40.5f, 2.0f, 6.25f); // render space, 10 m behind the beacon along +Z
+			const auto makeView = [](const glm::dvec3& viewOrigin, const glm::vec3& eye)
+			{
+				RenderSnapshot view;
+				view.HasCamera = true;
+				view.Origin = viewOrigin;
+				view.Camera.View = glm::translate(glm::mat4(1.0f), -eye);
+				view.Flags = RenderViewFlags::EditorOverlays | RenderViewFlags::Icons | RenderViewFlags::Colliders;
+				view.Annotations = { .Labels = RenderAnnotationLabels::All, .Bounds = true, .Axes = true };
+				return view;
+			};
+			RenderSnapshot home = makeView(glm::dvec3(0.0), glm::vec3(glm::dvec3(camera) + origin));
+			REQUIRE(AppendRenderAnnotations(fixture.GetScene(), assets, {}, nullptr, home));
+			RenderSnapshot far = makeView(origin, camera);
+			far.AnnotationDraw.AddLine(glm::vec3(1.0f, 2.0f, 3.0f), glm::vec3(4.0f, 5.0f, 6.0f), glm::vec4(1.0f));
+			const DebugDrawCommand earlier = far.AnnotationDraw.GetCommands()[0];
+			REQUIRE(AppendRenderAnnotations(fixture.GetScene(), assets, {}, nullptr, far));
+
+			// The label, three axes, the bounds and the collider's box, each once, after the earlier command, which is unmoved.
+			REQUIRE(home.AnnotationDraw.GetSize() == 6);
+			REQUIRE(far.AnnotationDraw.GetSize() == home.AnnotationDraw.GetSize() + 1);
+			CHECK(far.AnnotationDraw.GetCommands()[0] == earlier);
+			for (size_t index = 0; index < home.AnnotationDraw.GetSize(); ++index)
+			{
+				CAPTURE(index);
+				const DebugDrawCommand& world = home.AnnotationDraw.GetCommands()[index];
+				const DebugDrawCommand& relative = far.AnnotationDraw.GetCommands()[index + 1];
+				CHECK(relative.Shape.index() == world.Shape.index());
+				CHECK(relative.Color == world.Color);
+				const std::vector<glm::vec3> worldPositions = GetCommandPositions(world);
+				const std::vector<glm::vec3> relativePositions = GetCommandPositions(relative);
+				REQUIRE(relativePositions.size() == worldPositions.size());
+				for (size_t point = 0; point < worldPositions.size(); ++point)
+					CHECK(relativePositions[point] == glm::vec3(glm::dvec3(worldPositions[point]) - origin));
+			}
+			const auto* label = std::get_if<DebugText>(&far.AnnotationDraw.GetCommands()[1].Shape);
+			REQUIRE(label != nullptr);
+			CHECK(label->Position == glm::vec3(40.5f, 2.0f, -3.75f));
+			REQUIRE(far.Icons.size() == 1);
+			CHECK(far.Icons[0].Kind == RenderIconKind::PointLight);
+			CHECK(far.Icons[0].Position == glm::vec3(40.5f, 2.0f, -3.75f));
+			CHECK(far.Icons[0].Position == ToRenderSpace(home.Icons[0].Position, origin));
+
+			// A list at its limit: what the annotations add past it is dropped and counted, and the count survives the rebase.
+			RenderSnapshot full = makeView(origin, camera);
+			for (size_t index = 0; index + 2 < DebugDrawList::MaxCommands; ++index)
+				full.AnnotationDraw.AddLine(glm::vec3(1.0f, 2.0f, 3.0f), glm::vec3(4.0f, 5.0f, 6.0f), glm::vec4(1.0f));
+			REQUIRE(AppendRenderAnnotations(fixture.GetScene(), assets, {}, nullptr, full));
+			CHECK(full.AnnotationDraw.GetSize() == DebugDrawList::MaxCommands);
+			CHECK(full.AnnotationDraw.GetDroppedCount() == home.AnnotationDraw.GetSize() - 2);
+			CHECK(full.AnnotationDraw.GetCommands()[DebugDrawList::MaxCommands - 3] == earlier);
+			const auto* kept = std::get_if<DebugText>(&full.AnnotationDraw.GetCommands()[DebugDrawList::MaxCommands - 2].Shape);
+			REQUIRE(kept != nullptr);
+			CHECK(kept->Position == glm::vec3(40.5f, 2.0f, -3.75f));
 		}
 	}
 

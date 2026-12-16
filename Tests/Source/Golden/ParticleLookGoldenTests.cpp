@@ -7,6 +7,7 @@
 #include "Engine/Renderer/RenderSnapshot.h"
 #include "Engine/Scene/ParticleSystem.h"
 #include "Engine/Scene/Scene.h"
+#include "Support/GoldenFarTwin.h"
 #include "Support/GoldenImage.h"
 #include "Support/GoldenScene.h"
 #include "Support/HeadlessGpuFixture.h"
@@ -140,6 +141,7 @@ namespace Engine {
 			const Image look = capture(true);
 			CHECK(capture(false).Pixels == look.Pixels);
 			ENGINE_CHECK_GOLDEN(ParticleLookGoldenScene, look, gpu.GetDevice().GetInfo().DeviceClass);
+			Test::CheckCornerTwin(gpu, ParticleLookGoldenScene, { .PrepareScene = &RunParticles });
 		}
 
 		// Smoke and embers draw in fog, both blends among them, and the fog hides the far particles: the 20 m row's share of the

@@ -14,7 +14,8 @@ namespace Engine {
 	// Docs/Decisions/0029-m18-contract.md decision 10): four per quad, drawn as two triangles through a static index buffer
 	// (0, 1, 2, 0, 2, 3 per quad, corners in the order top-left, top-right, bottom-right, bottom-left). The vertex buffer's
 	// layout, which the C++ input layout and Quad.slang's vertex input both follow member by member (locations 0, 1, 2):
-	//   Position: the corner in the batch's space (scene pixels with MakeQuadPixelTransform, or world space), transformed to
+	//   Position: the corner in the batch's space (scene pixels with MakeQuadPixelTransform, or render space, M68: relative to
+	//             the snapshot's Origin, Renderer/RenderSnapshot.h, §8.2), transformed to
 	//             clip space by QuadConstants::Transform;
 	//   TexCoord: normalized, top-left origin;
 	//   Color:    linear RGB and straight alpha, multiplying the sampled texel.
@@ -43,7 +44,7 @@ inline constexpr uint32_t QuadFogModeBlend = 1;
 	// "Milestone review" item 1), whether that normal map stores x and y only (1: a BC5 texture, or the decode fallback's
 	// RGBA8 copy of one, whose z the entry reconstructs as Scene.slang does), 0 for an RGB normal map. The other entries
 	// ignore both, and the batcher leaves them 0. M32: FogMode, a QuadFogMode value for the Hdr and HdrLit entries, whose
-	// batch space is then world space (the Sprites stage's); the other entries ignore it, and the batcher leaves it
+	// batch space is then render space (the Sprites stage's); the other entries ignore it, and the batcher leaves it
 	// QuadFogModeNone for a record without the view's fog (QuadBatchInputs::Fog).
 	struct QuadConstants
 	{

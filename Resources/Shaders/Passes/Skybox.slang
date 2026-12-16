@@ -51,9 +51,10 @@ SkyboxVaryings VSMain(uint vertexID : SV_VulkanVertexID)
 	return output;
 }
 
-// The view ray per §8.3: per pixel for a perspective camera (two points on the pixel's ray: the near plane at depth 1 and twice
-// the near distance at depth 0.5, the far plane being at infinity), the constant view direction for an orthographic one (its
-// far plane at depth 0 minus its near plane at depth 1).
+// The view ray per §8.3: per pixel for a perspective camera the direction of the pixel's point at infinity (depth 0 of the
+// infinite reverse-Z projection, whose homogeneous w is 0, so no camera position enters it and the ray keeps its precision
+// wherever the camera lies in render space: M68, Docs/Decisions/0092-m68-camera-relative-rendering.md's W68.3 record), the
+// constant view direction for an orthographic one (its far plane at depth 0 minus its near plane at depth 1).
 [shader("fragment")]
 float4 PSMain(SkyboxVaryings input) : SV_Target0
 {
@@ -61,7 +62,7 @@ float4 PSMain(SkyboxVaryings input) : SV_Target0
 	if (View.ProjectionKind == ProjectionKindOrthographic)
 		ray = Unproject(float2(0.0), 0.0) - Unproject(float2(0.0), 1.0);
 	else
-		ray = Unproject(input.Ndc, 0.5) - Unproject(input.Ndc, 1.0);
+		ray = mul(View.InverseViewProjection, float4(input.Ndc, 0.0, 1.0)).xyz;
 	const float3 lookup = RotateEnvironmentDirection(normalize(ray), SkyEnvironment.RotationSin, SkyEnvironment.RotationCos);
 	float3 radiance = Fog.SkyIsClearColor != 0 ? Fog.ClearColor
 											  : EnvSkybox.SampleLevel(LinearClamp, lookup, SkyEnvironment.SkyboxLod).rgb * SkyEnvironment.Intensity;

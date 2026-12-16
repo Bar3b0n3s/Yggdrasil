@@ -27,7 +27,8 @@ namespace Engine {
 
 	// One kept decal (decision 3F), in the order the view's decals blend in (SortOrder, entity, serial): the structured buffer
 	// at t23.
-	//   - WorldToBox: the inverse of the decal's box matrix (DecalItem::World), so a world position inside the box maps into
+	//   - WorldToBox: the inverse of the decal's box matrix (DecalItem::World), so a position in render space (M68: relative to
+	//     the snapshot's Origin; Renderer/RenderSnapshot.h, §8.2) inside the box maps into
 	//     [-0.5, 0.5]^3; the box projects along its -Y;
 	//   - Axis: the projection's reverse, the box's +Y in world space, normalized: a surface whose geometric normal turns from it
 	//     by more than the angle fade's start fades;

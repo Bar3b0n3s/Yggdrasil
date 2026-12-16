@@ -64,6 +64,8 @@ namespace Engine {
 		struct StaticItem
 		{
 			MeshDrawItem Item{};
+			// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3C): the entity's precise world translation.
+			glm::dvec3 Translation{ 0.0 };
 			bool ChainMatrix = false; // the entity had no WorldTransformComponent yet
 		};
 
@@ -81,10 +83,12 @@ namespace Engine {
 			if (const WorldTransformComponent* world = registry.try_get<WorldTransformComponent>(entity))
 			{
 				item.World = world->Matrix;
+				made.Translation = world->Translation;
 			}
 			else
 			{
 				item.World = TransformSystem::ComputeWorldMatrix(ConstEntity(entity, &scene));
+				made.Translation = TransformSystem::ComputeWorldTranslation(ConstEntity(entity, &scene));
 				made.ChainMatrix = true;
 			}
 			item.Mesh = renderer.Mesh.GetHandle();
@@ -226,7 +230,7 @@ namespace Engine {
 				m_NoDecalsEntities.push_back(entity);
 		}
 		std::ranges::sort(m_NoDecalsEntities);
-		m_WorldChangeList = scene.OpenWorldChangeList();
+		m_WorldChangeList = scene.OpenWorldChangeList(WorldChangeListKind::Render); // M68: precise translations too
 		m_StructureRevision = scene.GetStructureRevision();
 	}
 
@@ -678,16 +682,18 @@ namespace Engine {
 		{
 			MeshDrawItem& current = m_Items[slot.Item];
 			const bool sameCell = slot.Cell == key;
-			if (sameCell && Utils::FindItemDifference(current, made.Item).empty())
+			// M68: a precise translation that moved alone (its float matrix kept its bits) rebuilds the cell too.
+			if (sameCell && Utils::FindItemDifference(current, made.Item).empty() && Utils::SameBits(m_Translations[slot.Item], made.Translation))
 				return; // written to the same bits: nothing to rebuild
 			MarkCellDirty(slot.Cell);
 			current = std::move(made.Item);
+			m_Translations[slot.Item] = made.Translation;
 			if (sameCell)
 				return;
 		}
 		else
 		{
-			slot.Item = AllocateItem(std::move(made.Item));
+			slot.Item = AllocateItem(std::move(made.Item), made.Translation);
 		}
 		slot.Cell = key;
 		CellState& cell = m_Cells[key];
@@ -719,22 +725,25 @@ namespace Engine {
 		return slot;
 	}
 
-	uint32_t RenderStaticCache::AllocateItem(MeshDrawItem item)
+	uint32_t RenderStaticCache::AllocateItem(MeshDrawItem item, const glm::dvec3& translation)
 	{
 		if (!m_FreeItems.empty())
 		{
 			const uint32_t index = m_FreeItems.back();
 			m_FreeItems.pop_back();
 			m_Items[index] = std::move(item);
+			m_Translations[index] = translation;
 			return index;
 		}
 		m_Items.push_back(std::move(item));
+		m_Translations.push_back(translation);
 		return static_cast<uint32_t>(m_Items.size() - 1);
 	}
 
 	void RenderStaticCache::ReleaseItem(EntitySlot& slot)
 	{
 		m_Items[slot.Item] = MeshDrawItem{};
+		m_Translations[slot.Item] = glm::dvec3(0.0);
 		m_FreeItems.push_back(slot.Item);
 		slot.Item = NoItem;
 	}
@@ -777,11 +786,14 @@ namespace Engine {
 		published->Version = ++m_LastVersion;
 		published->Items.reserve(cell.Entities.size());
 		published->PickTable.reserve(cell.Entities.size());
-		published->LayerMask = 0; // M52: the OR of its items' masks
+		published->Translations.reserve(cell.Entities.size()); // M68
+		published->LayerMask = 0;                              // M52: the OR of its items' masks
 		for (const entt::entity entity : cell.Entities)
 		{
-			const MeshDrawItem& item = m_Items[FindSlot(entity)->Item];
+			const uint32_t index = FindSlot(entity)->Item;
+			const MeshDrawItem& item = m_Items[index];
 			published->Items.push_back(item);
+			published->Translations.push_back(m_Translations[index]);
 			published->PickTable.push_back(item.Entity);
 			published->Dissolving = published->Dissolving || item.Parameters.DissolveAmount > 0.0f;
 			published->LayerMask |= item.LayerMask;
@@ -799,6 +811,7 @@ namespace Engine {
 		std::vector<entt::entity> candidates;
 		scene.CollectCanonical<HierarchyStaticTag, MeshRendererComponent>(candidates);
 		std::map<glm::ivec2, std::vector<MeshDrawItem>, CellKeyLess> expected;
+		std::map<glm::ivec2, std::vector<glm::dvec3>, CellKeyLess> translations; // M68
 		size_t expectedItems = 0;
 		for (const entt::entity entity : candidates)
 		{
@@ -806,6 +819,7 @@ namespace Engine {
 				continue;
 			// M59: whether it receives decals by the tags themselves, so the cache's NoDecals record is checked too.
 			Utils::StaticItem made = Utils::MakeStaticItem(scene, entity, m_RenderLayers, m_Layered, true);
+			translations[Utils::ComputeCellKey(made.Item.World)].push_back(made.Translation);
 			expected[Utils::ComputeCellKey(made.Item.World)].push_back(std::move(made.Item));
 			++expectedItems;
 		}
@@ -833,6 +847,10 @@ namespace Engine {
 					"Stale static set of scene '{}': item {} of cell ({}, {}), entity {}, differs in {} from a full rebuild's, entity {}: {}",
 					scene.GetName(), item, key.x, key.y, Utils::DescribeStaticEntity(scene, cell.Items[item].Entity), difference,
 					Utils::DescribeStaticEntity(scene, items[item].Entity), Hint);
+				ENGINE_CORE_VERIFY(item < cell.Translations.size() && Utils::SameBits(cell.Translations[item], translations[key][item]),
+					"Stale static set of scene '{}': item {} of cell ({}, {}), entity {}, differs in its precise translation from a full "
+					"rebuild's: {}",
+					scene.GetName(), item, key.x, key.y, Utils::DescribeStaticEntity(scene, cell.Items[item].Entity), Hint);
 				ENGINE_CORE_VERIFY(cell.PickTable[item] == items[item].Entity,
 					"Stale static set of scene '{}': pick entry {} of cell ({}, {}) is {} where its item's entity is {}", scene.GetName(), item,
 					key.x, key.y, cell.PickTable[item], items[item].Entity);

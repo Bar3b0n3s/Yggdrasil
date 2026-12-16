@@ -499,6 +499,95 @@ namespace Engine {
 			CHECK(wavyRect->Max.x == doctest::Approx((4.0f + WaterPlanarDistortion + 0.4f) / 10.0f).epsilon(1.0e-4));
 			CHECK(wavyRect->Min.y == doctest::Approx(-(3.0f + WaterPlanarDistortion + 0.4f) / 10.0f).epsilon(1.0e-4));
 		}
+
+		// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3H, the drift's wrap fix): the three detail layers
+		// (Passes/Water.slang: the first at (local + offset) / D, the foam at half its rate, the second at -0.75 offset / 1.7 D on
+		// each axis) move by the drift's continuous step from frame to frame, modulo whole tiles, across many wraps: before the
+		// fix the drift wrapped at D, where the foam jumped by half a tile and the second layer by 0.44 of one.
+		TEST_CASE("WaterGeometry: the detail drift wraps on the layers' common period, so the foam and the second layer never jump")
+		{
+			constexpr double Step = 1.0 / 60.0;
+			for (const float scale : { 4.0f, 0.75f, 9.5f })
+			{
+				for (const float speed : { 2.0f, -1.0f, 3.25f })
+				{
+					CAPTURE(scale);
+					CAPTURE(speed);
+					const auto layerShift = [scale](double offset, double tile)
+					{
+						return offset / (static_cast<double>(scale) * tile);
+					};
+					// Each layer's tile in DetailScale, by its rate along the drift: the first 1, the foam 2, the second -1.7 / 0.75.
+					constexpr std::array<double, 3> Tiles{ 1.0, 2.0, -1.7 / 0.75 };
+					double worst = 0.0;
+					bool wrapped = false;
+					float previous = WrapWaterDetailDrift(speed, scale, 0.0);
+					for (int frame = 1; frame <= 60 * 200; ++frame)
+					{
+						const double time = static_cast<double>(frame) * Step;
+						const float offset = WrapWaterDetailDrift(speed, scale, time);
+						CHECK(offset >= 0.0f);
+						CHECK(static_cast<double>(offset) < WaterDetailCommonPeriod * static_cast<double>(scale));
+						wrapped = wrapped || std::abs(offset - previous) > std::abs(speed) * 2.0 * Step;
+						for (const double tile : Tiles)
+						{
+							const double moved = layerShift(static_cast<double>(offset) - static_cast<double>(previous), tile);
+							const double expected = layerShift(static_cast<double>(speed) * Step, tile);
+							worst = std::max(worst, std::abs(moved - expected - std::round(moved - expected)));
+						}
+						previous = offset;
+					}
+					CHECK(wrapped); // 200 s crosses at least one wrap of every speed and scale here
+					CHECK(worst < 1.0e-3);
+				}
+			}
+			CHECK(WrapWaterDetailDrift(2.0f, 4.0f, std::numeric_limits<double>::infinity()) == 0.0f);
+			CHECK(WrapWaterDetailDrift(2.0f, 0.0f, 3.0) == 0.0f);
+		}
+
+		// M68 (decision 3H): the detail and foam layers take their coordinates from the water's lattice point nearest the camera,
+		// whose local X and Z are multiples of the step P = 34 D ceil(1,024 / 34 D), so a pixel under the camera samples them
+		// within P / 2 of its frame on each local axis at any distance; within P / 2 of the water's own frame nothing moves.
+		TEST_CASE("WaterGeometry: a water's detail coordinates stay within the lattice's reach at any distance from its frame")
+		{
+			for (const float scale : { 4.0f, 0.75f, 100.0f })
+			{
+				CAPTURE(scale);
+				const double period = WaterDetailCommonPeriod * static_cast<double>(scale);
+				const double step = period * std::ceil(WaterDetailLatticeReach / period);
+				CHECK(step >= WaterDetailLatticeReach);
+				WaterItem water;
+				water.Shape = RenderWaterShape::Ocean;
+				water.DetailScale = scale;
+				water.World = glm::translate(glm::mat4(1.0f), glm::vec3(-40.0f, 0.0f, 25.0f)) * glm::rotate(glm::mat4(1.0f), glm::radians(30.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+				const glm::dvec2 axisX(std::cos(glm::radians(30.0)), -std::sin(glm::radians(30.0)));
+				const glm::dvec2 axisZ(-axisX.y, axisX.x);
+				for (const double distance : { 0.0, 300.0, 499.0, 2000.0, 35000.0, 100000.0 })
+				{
+					for (const double angle : { 0.0, 1.1, 2.6, 4.0 })
+					{
+						CAPTURE(distance);
+						CAPTURE(angle);
+						const glm::dvec2 camera = glm::dvec2(-40.0, 25.0) + distance * glm::dvec2(std::cos(angle), std::sin(angle));
+						const glm::dvec2 origin = PlaceWaterLevels(camera)[0].Corner;
+						const WaterRecord record = MakeWaterRecord(water, origin, camera, 1);
+						// The shift from the water's frame is a lattice vector of whole steps.
+						const glm::dvec2 shift = glm::dvec2(record.DetailFrameOrigin) - glm::dvec2(record.FrameOrigin);
+						const glm::dvec2 lattice(glm::dot(shift, axisX) / step, glm::dot(shift, axisZ) / step);
+						CHECK(std::abs(lattice.x - std::round(lattice.x)) * step < 0.05);
+						CHECK(std::abs(lattice.y - std::round(lattice.y)) * step < 0.05);
+						if (distance < 500.0)
+							CHECK(record.DetailFrameOrigin == record.FrameOrigin);
+						// The camera's own detail coordinates (the shader's `local`) lie within half a step of the frame.
+						const glm::dvec2 frame = camera - origin - glm::dvec2(record.DetailFrameOrigin);
+						CHECK(std::abs(glm::dot(frame, axisX)) <= step * 0.5 + 0.05);
+						CHECK(std::abs(glm::dot(frame, axisZ)) <= step * 0.5 + 0.05);
+						const glm::dvec2 firstUv = (glm::dvec2(glm::dot(frame, axisX), glm::dot(frame, axisZ)) + glm::dvec2(record.Detail.y, record.Detail.z)) / static_cast<double>(scale);
+						CHECK(glm::length(firstUv) <= (WaterDetailLatticeReach + period) / static_cast<double>(scale) + WaterDetailCommonPeriod);
+					}
+				}
+			}
+		}
 	}
 
 }

@@ -105,7 +105,7 @@ namespace Engine {
 	}
 
 	Result<ShadowCascadeSet> BuildShadowCascades(const CameraData& camera, const LightData& light, uint32_t lightIndex,
-		uint32_t shadowMapSize)
+		uint32_t shadowMapSize, const glm::dvec3& anchor)
 	{
 		const glm::dvec3 direction(light.Direction);
 		if (light.Type != RenderLightType::Directional || !Utils::IsFiniteShadowVector(direction) || glm::dot(direction, direction) <= 0.0
@@ -124,6 +124,9 @@ namespace Engine {
 		const glm::dvec3 reference = std::abs(back.y) < 0.99 ? glm::dvec3(0, 1, 0) : glm::dvec3(1, 0, 0);
 		const glm::dvec3 right = glm::normalize(glm::cross(reference, back));
 		const glm::dvec3 up = glm::cross(back, right);
+		// M68 (decision 3F): the anchor's light-space coordinates, by which a centre snapped in absolute light space returns to
+		// render space.
+		const glm::dvec3 anchorLight(glm::dot(right, anchor), glm::dot(up, anchor), glm::dot(back, anchor));
 		ShadowCascadeSet result{ .Count = light.CascadeCount, .LightIndex = lightIndex };
 		for (uint32_t index = 0; index < result.Count; ++index)
 		{
@@ -156,7 +159,10 @@ namespace Engine {
 			{
 				return std::floor(coordinate / texel + 0.5) * texel;
 			};
-			const glm::dvec3 centre(snap(glm::dot(right, worldCentre)), snap(glm::dot(up, worldCentre)), snap(glm::dot(back, worldCentre)));
+			// M68 (decision 3F): snapped in absolute light space (the anchor plus the render-space centre), then made relative to
+			// the anchor's light-space coordinates, in double: small values, the world's texel grid.
+			const glm::dvec3 anchored = anchor + worldCentre;
+			const glm::dvec3 centre = glm::dvec3(snap(glm::dot(right, anchored)), snap(glm::dot(up, anchored)), snap(glm::dot(back, anchored))) - anchorLight;
 			const double depthRange = 2.0 * extent + light.ShadowDistance;
 			glm::dmat4 projection(0.0);
 			for (glm::length_t component = 0; component < 3; ++component)

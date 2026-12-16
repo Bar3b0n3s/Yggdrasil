@@ -291,9 +291,10 @@ namespace Engine {
 		if (count == 0)
 			return {};
 
-		// The view's records, around the camera's levels.
+		// The view's records, around the camera's levels. M68 (decision 3H): the levels on the world's grid, from the camera's
+		// world position (its render-space one plus the snapshot's AnchorOrigin), their corners in render space.
 		const glm::dvec2 camera(static_cast<double>(inputs.Camera->Position.x), static_cast<double>(inputs.Camera->Position.z));
-		const std::array<WaterLevelPlacement, WaterLevelCount> levels = PlaceWaterLevels(camera);
+		const std::array<WaterLevelPlacement, WaterLevelCount> levels = PlaceAnchoredWaterLevels(camera, glm::dvec2(snapshot.AnchorOrigin.x, snapshot.AnchorOrigin.z));
 		const glm::dvec2 origin = levels[0].Corner;
 		// W47.3's planar opt-in: a water whose entity holds a drawn planar reflection slot samples it.
 		std::vector<WaterRecord> records;

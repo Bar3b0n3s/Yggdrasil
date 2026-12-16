@@ -19,17 +19,18 @@ namespace Engine {
 	// The clipmap (Renderer/WaterGeometry.h): WaterLevelCount levels of one WaterGridCells-cell square grid each, level 0's
 	// cells WaterFinestCellSize metres and each later level's twice the one before, every level snapped to twice its own cell
 	// around the camera, then the skirt out to the horizon. Every position the shaders compute is relative to the record's
-	// Origin, the world (x, z) of level 0's corner, a multiple of twice the finest cell, so a vertex's offset from it is exact in
+	// Origin, the (x, z) of level 0's corner in render space (M68: relative to the snapshot's Origin; Renderer/RenderSnapshot.h,
+	// §8.2), a multiple of twice the finest cell, so a vertex's offset from it is exact in
 	// float.
 	//
 	// WaterRecord: Waves[i] the world unit direction (x, z), wave number k and amplitude A of wave i (below WaveCount), and
 	// WavePhases[i] its steepness Q, its phase at Origin in this frame (k dot(D, Origin - water origin) + the snapshot's phase,
 	// wrapped into [0, 2 pi) in double on the CPU) and in the previous frame (the same with the history's previous phase), so a
 	// rest point x0 has the phase WavePhases[i].y + k dot(D, x0 - Origin) (Common/Waves.slang). BaseHeight is the base plane's
-	// world height. CameraOffset is the camera's world (x, z) minus Origin, from which the waves fade with distance
+	// height in render space. CameraOffset is the camera's (x, z) minus Origin, from which the waves fade with distance
 	// (WaterFadeCellsPerWave). For the motion vectors: with WaterRecordFlagAdvanced a previous phase differs from this frame's,
 	// so the shaders evaluate the previous frame's waves too; with WaterRecordFlagMoved, PreviousFromCurrent maps this frame's
-	// world points of the water to the previous frame's (the history's PreviousWorld times the inverse of World). Without
+	// points of the water to the previous frame's (the history's PreviousWorld times the inverse of World). Without
 	// either, a point's previous position is its current one, exactly. A Rectangle (WaterRecordFlagRectangle) is centred on
 	// FrameOrigin (its entity's world (x, z) minus Origin) with its local X along the unit world (x, z) AxisX and its local Z
 	// a quarter turn from it, HalfExtents metres along them, from Depth below its base to Headroom above it: its draws clamp
@@ -38,7 +39,10 @@ namespace Engine {
 	// (RenderSnapshot.h's WaterItem): ShallowColor (rgb) and Clarity (a), DeepColor (rgb) and Roughness (a), Look
 	// (RefractionStrength, FoamAmount, ShoreFoamDepth, DetailNormalStrength), Detail (DetailScale, DetailOffset, 0) and
 	// Underwater (UnderwaterColor, UnderwaterVisibility). PickId is the picking pipeline's EntityId; PlanarSlot the view's
-	// planar reflection slot the water samples, or WaterNoPlanarSlot.
+	// planar reflection slot the water samples, or WaterNoPlanarSlot. M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md
+	// decision 3H): DetailFrameOrigin is FrameOrigin moved by the point of the water's lattice nearest the camera, whose local
+	// X and Z are multiples of the lattice step (MakeWaterRecord), from which the detail and foam layers take their
+	// coordinates, so they stay small at any distance from the water's frame (the step moves every layer by whole tiles).
 #if defined(ENGINE_SHADER)
 	static const uint MaxWaterRecordWaves = 8;
 	static const uint WaterGridCells = 64;
@@ -98,8 +102,7 @@ inline constexpr uint32_t WaterNoPlanarSlot = 0xFFFFFFFFU;
 		Float4 Underwater;
 		uint32_t PickId = 0;
 		uint32_t PlanarSlot = 0xFFFFFFFFU;
-		uint32_t Padding0 = 0;
-		uint32_t Padding1 = 0;
+		Float2 DetailFrameOrigin; // M68
 	};
 
 	// The per-draw push constants: the level's corner (its cell (0, 0)) minus the record's Origin, its cell size, and the
@@ -114,7 +117,8 @@ inline constexpr uint32_t WaterNoPlanarSlot = 0xFFFFFFFFU;
 #if !defined(ENGINE_SHADER)
 	static_assert(sizeof(WaterRecord) == 480, "WaterRecord must match its 480-byte structured-buffer layout");
 	static_assert(offsetof(WaterRecord, Waves) == 64 && offsetof(WaterRecord, WavePhases) == 192 && offsetof(WaterRecord, Origin) == 320
-			&& offsetof(WaterRecord, Depth) == 360 && offsetof(WaterRecord, ShallowColor) == 384 && offsetof(WaterRecord, PickId) == 464,
+			&& offsetof(WaterRecord, Depth) == 360 && offsetof(WaterRecord, ShallowColor) == 384 && offsetof(WaterRecord, PickId) == 464
+			&& offsetof(WaterRecord, DetailFrameOrigin) == 472,
 		"WaterRecord members must sit where the structured-buffer layout puts them");
 	static_assert(sizeof(WaterDrawConstants) == 16, "WaterDrawConstants must match the 16-byte push-constant range of DrawConstants");
 

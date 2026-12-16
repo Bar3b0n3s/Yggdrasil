@@ -426,6 +426,74 @@ namespace Engine {
 			camera.View[0][0] = std::numeric_limits<float>::min();
 			CHECK_FALSE(ComputeFrustumSliceCorners(camera, 1, 70));
 		}
+		// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3F): a cascade is fitted in render space and snapped in
+		// the world (its anchor plus render space). A camera far out, at the render-space pose of a camera at home and anchored on a
+		// whole number of texels, gets the home cascade's matrix bit for bit, its translation terms as small; and one absolute
+		// camera seen from two origins a grid step apart maps every absolute point to the same texel: the grid holds across the
+		// move.
+		TEST_CASE("Shadows: a cascade far from the origin is the cascade at home, and its texel grid holds across an origin move")
+		{
+			LightData light;
+			light.Direction = glm::vec3(-0.4f, -1.0f, 0.3f);
+			light.CascadeCount = 3;
+			CameraData home = Utils::ShadowTestCamera();
+			home.Position = glm::vec3(3.25f, 1.7f, -2.5f);
+			home.View = glm::lookAt(home.Position, home.Position + glm::normalize(glm::vec3(0.6f, -0.1f, -1.0f)), glm::vec3(0.0f, 1.0f, 0.0f));
+			const auto atHome = BuildShadowCascades(home, light, 0, 2048);
+			REQUIRE(atHome);
+			const Utils::ShadowTestBasis basis = Utils::GetShadowTestBasis(light);
+
+			// Far out at home's render-space pose, the anchor a whole number of each cascade's texels in light space along right
+			// and up: the matrices are home's, bit for bit.
+			for (uint32_t index = 0; index < atHome->Count; ++index)
+			{
+				const ShadowCascade& cascade = atHome->Cascades[index];
+				const double texel = cascade.TexelWorldSize;
+				// The world point whose light-space right and up coordinates are about 24.6 km of whole texels, and depth 0.
+				const double along = std::round(24576.0 / texel) * texel;
+				const glm::dvec3 anchor = basis.Right * along + basis.Up * along;
+				const auto far = BuildShadowCascades(home, light, 0, 2048, anchor);
+				REQUIRE(far);
+				CAPTURE(index);
+				CHECK(far->Cascades[index].ViewProjection == cascade.ViewProjection);
+				CHECK(far->Cascades[index].Radius == cascade.Radius);
+				for (glm::length_t row = 0; row < 3; ++row)
+					CHECK(std::abs(far->Cascades[index].ViewProjection[3][row]) < 16.0f);
+			}
+
+			// One absolute camera 21.2 km out, seen from two origins a grid step apart: each cascade maps every absolute point to
+			// the same place in its map, within a thousandth of a texel.
+			const glm::dvec3 camera(14990.5, 41.25, 15001.75);
+			const glm::dvec3 first(14848.0, 0.0, 15104.0);
+			const glm::dvec3 second = first + glm::dvec3(256.0, 0.0, 0.0);
+			const auto build = [&home, &light, &camera](const glm::dvec3& origin)
+			{
+				CameraData view = home;
+				view.Position = glm::vec3(camera - origin);
+				view.View = glm::lookAt(view.Position, view.Position + glm::normalize(glm::vec3(0.6f, -0.1f, -1.0f)), glm::vec3(0.0f, 1.0f, 0.0f));
+				return BuildShadowCascades(view, light, 0, 2048, origin);
+			};
+			const auto before = build(first);
+			const auto after = build(second);
+			REQUIRE(before);
+			REQUIRE(after);
+			for (uint32_t index = 0; index < before->Count; ++index)
+			{
+				CAPTURE(index);
+				const ShadowCascade& a = before->Cascades[index];
+				const ShadowCascade& b = after->Cascades[index];
+				CHECK(a.Radius == b.Radius);
+				const double texelsPerClip = 2048.0 * 0.5; // clip x and y run over the map's 2048 texels from -1 to 1
+				for (const glm::dvec3 offset : { glm::dvec3(0.0), glm::dvec3(12.5, -3.0, -40.0), glm::dvec3(-30.25, 2.0, -7.5) })
+				{
+					const glm::dvec3 point = camera + offset;
+					const glm::dvec4 clipA = glm::dmat4(a.ViewProjection) * glm::dvec4(point - first, 1.0);
+					const glm::dvec4 clipB = glm::dmat4(b.ViewProjection) * glm::dvec4(point - second, 1.0);
+					CHECK(std::abs(clipA.x - clipB.x) * texelsPerClip < 1e-3);
+					CHECK(std::abs(clipA.y - clipB.y) * texelsPerClip < 1e-3);
+				}
+			}
+		}
 	}
 
 }

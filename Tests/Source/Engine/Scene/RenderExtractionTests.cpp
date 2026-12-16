@@ -44,6 +44,8 @@
 #include "Support/SceneTestFixture.h"
 
 #include <algorithm>
+#include <cmath>
+#include <cstring>
 #include <format>
 #include <limits>
 #include <memory_resource>
@@ -82,10 +84,12 @@ namespace Engine {
 			});
 		}
 
-		// Gives `entity` its current world matrix as its previous pose, as the play session's interpolation snapshot does.
+		// Gives `entity` its current world matrix as its previous pose, as the play session's interpolation snapshot does (M68:
+		// with its precise translation).
 		void SnapshotPreviousPose(Entity entity)
 		{
-			entity.AddComponent<PreviousWorldTransformComponent>(PreviousWorldTransformComponent{ .Matrix = entity.GetComponent<WorldTransformComponent>().Matrix });
+			const WorldTransformComponent& world = entity.GetComponent<WorldTransformComponent>();
+			entity.AddComponent<PreviousWorldTransformComponent>(PreviousWorldTransformComponent{ .Matrix = world.Matrix, .Translation = world.Translation });
 		}
 
 		// M41 (Docs/Decisions/0058-m41-bone-attachments.md decision R): a rig of hips one unit up and a hand one above them, a
@@ -122,12 +126,13 @@ namespace Engine {
 			return animator;
 		}
 
-		// Every entity's current world matrix as its previous pose (the play session's interpolation snapshot, phase 0).
+		// Every entity's current world matrix as its previous pose (the play session's interpolation snapshot, phase 0; M68: with
+		// its precise translation).
 		void SnapshotPreviousPoses(Scene& scene)
 		{
 			entt::registry& registry = scene.GetRegistry();
 			for (const auto [entity, world] : registry.view<WorldTransformComponent>().each())
-				registry.emplace_or_replace<PreviousWorldTransformComponent>(entity, world.Matrix);
+				registry.emplace_or_replace<PreviousWorldTransformComponent>(entity, world.Matrix, world.Translation);
 		}
 
 	}
@@ -482,7 +487,7 @@ namespace Engine {
 			REQUIRE_MESSAGE(editor.has_value(), editor.error().ToString());
 			CHECK(editor->HasCamera);
 			CHECK(editor->Camera.Entity == UUID());
-			CHECK(Test::ApproxEqual(editor->Camera.Position, ExplicitRenderCamera{}.Position, 1e-6f));
+			CHECK(Test::ApproxEqual(editor->Camera.Position, glm::vec3(ExplicitRenderCamera{}.Position), 1e-6f));
 
 			const Result<RenderSnapshot> empty = ExtractRenderSnapshot(scene, { .Width = 0, .Height = 32 });
 			REQUIRE_FALSE(empty.has_value());
@@ -1125,7 +1130,13 @@ namespace Engine {
 		// M41 (decision R): a scene without attachments takes exactly the rule it had: the digest of the meshes' rendered
 		// matrices and palettes and the lights' poses at alpha 0.375, over a walking, swinging rig with a skinned body, a
 		// mesh that turns, grows and moves between the ticks, a child of a reset-tagged entity and a light, is the one its
-		// extraction gave before M41 (the committed value, checked against the extraction without M41's change).
+		// extraction gave before M41 (the committed value, checked against the extraction without M41's change). M68
+		// (Docs/Decisions/0092-m68-camera-relative-rendering.md decisions 3A and 3M, amended): the interpolated translations are
+		// lerped in double and the palette composed in double, each rounded once, so the committed value is M68's. What moved
+		// is asserted against the float path the base took, before the digest: each item's rotation and scale columns bit for
+		// bit and its translation within one float step on each axis of ComputeRenderedWorldMatrix's; the light's direction bit
+		// for bit and its position within one float step; and each palette matrix within the float product's accumulated
+		// rounding (1e-5 of its magnitude) of the base's inverse(World) * the Animator's rendered matrix * Skin[j].
 		TEST_CASE("RenderExtraction: a scene without attachments extracts as before")
 		{
 			Test::SceneTestFixture fixture(1, true);
@@ -1165,6 +1176,51 @@ namespace Engine {
 			const Result<RenderSnapshot> snapshot = ExtractRenderSnapshot(scene, RenderExtractionRequest{ .Width = 64, .Height = 64, .Alpha = 0.375f });
 			REQUIRE_MESSAGE(snapshot.has_value(), snapshot.error().ToString());
 			REQUIRE(snapshot->Meshes.size() == 3);
+			constexpr float Infinity = std::numeric_limits<float>::infinity();
+			for (const MeshDrawItem& item : snapshot->Meshes)
+			{
+				const ConstEntity entity = scene.FindEntityByID(item.Entity);
+				REQUIRE(entity.IsValid());
+				CAPTURE(entity.GetName());
+				const glm::mat4 base = ComputeRenderedWorldMatrix(entity, 0.375f);
+				for (glm::length_t column = 0; column < 3; ++column)
+					CHECK(std::memcmp(&item.World[column], &base[column], sizeof(glm::vec4)) == 0);
+				for (glm::length_t axis = 0; axis < 3; ++axis)
+				{
+					const float value = item.World[3][axis];
+					const float expected = base[3][axis];
+					CHECK((value == expected || value == std::nextafter(expected, Infinity) || value == std::nextafter(expected, -Infinity)));
+				}
+				if (item.Entity == spinner.GetUUID())
+				{
+					REQUIRE(snapshot->Lights.size() == 1);
+					const glm::vec3 axis(base[2]);
+					const glm::vec3 direction = -axis / glm::length(axis);
+					CHECK(std::memcmp(&snapshot->Lights[0].Direction, &direction, sizeof(glm::vec3)) == 0);
+					for (glm::length_t component = 0; component < 3; ++component)
+					{
+						const float value = snapshot->Lights[0].Position[component];
+						const float expected = base[3][component];
+						CHECK((value == expected || value == std::nextafter(expected, Infinity) || value == std::nextafter(expected, -Infinity)));
+					}
+				}
+				if (item.JointPalette.empty())
+					continue;
+				const ConstEntity animator = FindDrivingAnimator(entity);
+				REQUIRE(animator.IsValid());
+				const std::vector<glm::mat4>& skin = animator.GetComponent<AnimationPoseComponent>().Skin;
+				REQUIRE(skin.size() == item.JointPalette.size());
+				const glm::mat4 toItem = glm::inverse(base) * ComputeRenderedWorldMatrix(animator, 0.375f);
+				float worst = 0.0f;
+				for (size_t joint = 0; joint < skin.size(); ++joint)
+				{
+					const glm::mat4 expected = toItem * skin[joint];
+					for (glm::length_t column = 0; column < 4; ++column)
+						for (glm::length_t row = 0; row < 4; ++row)
+							worst = std::max(worst, std::abs(item.JointPalette[joint][column][row] - expected[column][row]) / (1.0f + std::abs(expected[column][row])));
+				}
+				CHECK(worst <= 1e-5f);
+			}
 			XXH64Hasher hasher;
 			for (const MeshDrawItem& item : snapshot->Meshes)
 			{
@@ -1174,7 +1230,7 @@ namespace Engine {
 			REQUIRE(snapshot->Lights.size() == 1);
 			hasher.Update(std::as_bytes(std::span(&snapshot->Lights[0].Position, 1)));
 			hasher.Update(std::as_bytes(std::span(&snapshot->Lights[0].Direction, 1)));
-			CHECK(std::format("{:016x}", hasher.Digest()) == "f9f2df085179fed9");
+			CHECK(std::format("{:016x}", hasher.Digest()) == "04737cdb15a44713");
 		}
 
 		// Docs/Decisions/0032-m21-contract.md decision 4 (stream A): sprites in draw order, their layers resolved by name.

@@ -36,7 +36,8 @@ inline constexpr uint32_t FogHorizonSamples = 192;
 		// distance fog's density per metre of view depth.
 		Float3 Color;
 		float Density = 0.0f;
-		// The camera's world position and the view depth where fog begins.
+		// The camera's position in render space (M68: relative to the snapshot's Origin; Renderer/RenderSnapshot.h, §8.2) and
+		// the view depth where fog begins.
 		Float3 CameraPosition;
 		float StartDistance = 0.0f;
 		// The camera's forward axis (its -Z) in world space, unit; and the most fog a point receives, in [0, 1].
@@ -51,7 +52,7 @@ inline constexpr uint32_t FogHorizonSamples = 192;
 		Float3 SunColor;
 		float HeightDensity = 0.0f;
 		float HeightFalloff = 1.0f; // per metre of height, > 0
-		float BaseHeight = 0.0f;    // world metres
+		float BaseHeight = 0.0f;    // metres in render space (M68: the fog's BaseHeight less the snapshot's Origin.y)
 		uint32_t Enabled = 0;       // 1: the view is fogged
 		uint32_t FogSkybox = 0;     // 1: the skybox is fogged too
 		uint32_t Orthographic = 0;  // 1: an orthographic camera (each pixel's view ray is ViewForward)

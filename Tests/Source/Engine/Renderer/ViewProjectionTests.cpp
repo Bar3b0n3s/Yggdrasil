@@ -5,7 +5,9 @@
 
 #include <glm/gtc/matrix_transform.hpp>
 
+#include <cmath>
 #include <limits>
+#include <optional>
 
 namespace Engine {
 
@@ -54,6 +56,50 @@ namespace Engine {
 				CHECK(Test::ApproxEqual(turned->Ray.Origin, camera.Position + (projection == RenderProjection::Perspective ? glm::vec3(0) : glm::vec3(2, 0, 0)), 2.0e-6f));
 			}
 		}
+		// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3L): Test.GetProjectedPosition's projection. A point
+		// on the ray through a pixel's centre projects to that centre at its view depth; nothing the near plane clips projects:
+		// not the camera's own position, whose view depth is a rounding residual of either sign for a turned camera, nor a point
+		// at half the near distance, nor one behind the camera.
+		TEST_CASE("ViewProjection: a render-space point projects to the pixel whose ray holds it, and nothing nearer than the near plane")
+		{
+			CameraData camera;
+			camera.ViewportWidth = 320;
+			camera.ViewportHeight = 180;
+			camera.NearClip = 0.1f;
+			camera.View = glm::lookAt(glm::vec3(1.0f, 2.0f, 5.0f), glm::vec3(0.5f, 1.5f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+			camera.Position = glm::vec3(1.0f, 2.0f, 5.0f);
+			camera.Projection = ComputeReverseZProjection(RenderProjection::Perspective, 60.0f, 10.0f, 0.1f, 1000.0f, 320, 180);
+			const Result<RenderRay> ray = ComputeViewPixelRay(camera, 200, 40);
+			REQUIRE(ray.has_value());
+			const glm::vec3 point = ray->Origin + ray->Direction * 7.0f;
+			const std::optional<glm::vec3> projected = ProjectRenderSpacePoint(camera, point);
+			REQUIRE(projected.has_value());
+			CHECK(projected->x == doctest::Approx(200.5f).epsilon(1e-4));
+			CHECK(projected->y == doctest::Approx(40.5f).epsilon(1e-4));
+			CHECK(projected->z == doctest::Approx(-(camera.View * glm::vec4(point, 1.0f)).z));
+			CHECK_FALSE(ProjectRenderSpacePoint(camera, camera.Position).has_value());
+			CHECK_FALSE(ProjectRenderSpacePoint(camera, camera.Position - ray->Direction).has_value());
+
+			// Turned cameras at many poses: the eye and the point at half the near distance ahead never project; a point twice
+			// the near distance ahead does, at the view's centre.
+			for (int pose = 0; pose < 256; ++pose)
+			{
+				const float yaw = 0.37f * static_cast<float>(pose);
+				const float pitch = 0.9f * std::sin(0.61f * static_cast<float>(pose));
+				const glm::vec3 eye(1.7f * static_cast<float>(pose) - 200.0f, 3.0f + 0.11f * static_cast<float>(pose), 12.0f - 0.93f * static_cast<float>(pose));
+				const glm::vec3 forward(std::cos(pitch) * std::sin(yaw), std::sin(pitch), -std::cos(pitch) * std::cos(yaw));
+				camera.Position = eye;
+				camera.View = glm::lookAt(eye, eye + forward, glm::vec3(0.0f, 1.0f, 0.0f));
+				CAPTURE(pose);
+				CHECK_FALSE(ProjectRenderSpacePoint(camera, eye).has_value());
+				CHECK_FALSE(ProjectRenderSpacePoint(camera, eye + forward * (camera.NearClip * 0.5f)).has_value());
+				const std::optional<glm::vec3> ahead = ProjectRenderSpacePoint(camera, eye + forward * (camera.NearClip * 2.0f));
+				REQUIRE(ahead.has_value());
+				CHECK(ahead->x == doctest::Approx(160.0f).epsilon(1e-3));
+				CHECK(ahead->y == doctest::Approx(90.0f).epsilon(1e-3));
+			}
+		}
+
 		TEST_CASE("ViewProjection: invalid pixels and nonfinite singular cameras fail")
 		{
 			CameraData camera;
@@ -85,6 +131,34 @@ namespace Engine {
 			CHECK(GetShadowCascadeDebugColor(1) == glm::vec3(0, 1, 0));
 			CHECK(GetShadowCascadeDebugColor(2) == glm::vec3(0, 0, 1));
 			CHECK(GetShadowCascadeDebugColor(3) == glm::vec3(1, 1, 0));
+		}
+		// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3K): a pixel's ray is in its camera's render space;
+		// ToWorldRay adds the snapshot's origin in double. At an origin of 0 it is the ray itself, today's world ray, bit for bit;
+		// far out, a camera at the render-space pose of a camera at home gives home's direction and home's origin plus the
+		// render origin, rounded once.
+		TEST_CASE("ViewProjection: a render-space pixel ray plus the origin is today's world ray at home")
+		{
+			CameraData camera;
+			camera.ViewportWidth = 320;
+			camera.ViewportHeight = 180;
+			camera.NearClip = 0.1f;
+			camera.Position = glm::vec3(1.0f, 2.0f, 5.0f);
+			camera.View = glm::lookAt(camera.Position, glm::vec3(0.5f, 1.5f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+			camera.Projection = ComputeReverseZProjection(RenderProjection::Perspective, 60.0f, 10.0f, 0.1f, 1000.0f, 320, 180);
+			for (const glm::uvec2 pixel : { glm::uvec2(0, 0), glm::uvec2(160, 90), glm::uvec2(319, 179), glm::uvec2(200, 40) })
+			{
+				CAPTURE(pixel.x);
+				CAPTURE(pixel.y);
+				const Result<RenderRay> ray = ComputeViewPixelRay(camera, pixel.x, pixel.y);
+				REQUIRE(ray.has_value());
+				const RenderRay home = ToWorldRay(*ray, glm::dvec3(0.0));
+				CHECK(home.Origin == ray->Origin);
+				CHECK(home.Direction == ray->Direction);
+				const glm::dvec3 origin(99840.0, 0.0, -24576.0);
+				const RenderRay far = ToWorldRay(*ray, origin);
+				CHECK(far.Direction == ray->Direction);
+				CHECK(far.Origin == glm::vec3(glm::dvec3(ray->Origin) + origin));
+			}
 		}
 	}
 

@@ -4,6 +4,7 @@
 #include "Engine/Graphics/Image.h"
 #include "Engine/Renderer/RenderPrepare.h"
 #include "Engine/Renderer/RenderSnapshot.h"
+#include "Support/GoldenFarTwin.h"
 #include "Support/GoldenImage.h"
 #include "Support/GoldenScene.h"
 #include "Support/HeadlessGpuFixture.h"
@@ -26,18 +27,23 @@ namespace Engine {
 
 		// The scene rendered as every golden is, with the shadow map size and the cap pinned (the project's settings never
 		// change the golden), then `edit`.
-		[[nodiscard]] Image CaptureManyLights(Test::HeadlessGpuFixture& gpu, const std::function<void(RenderSnapshot&)>& edit = {},
-			const std::function<void(const RenderSnapshot&)>& inspect = {})
+		[[nodiscard]] Test::GoldenSceneOptions MakeManyLightsOptions(std::function<void(RenderSnapshot&)> edit = {},
+			std::function<void(const RenderSnapshot&)> inspect = {})
 		{
-			const Test::GoldenSceneOptions options{ .EditSnapshot = [&edit](RenderSnapshot& snapshot)
+			return { .EditSnapshot = [edit = std::move(edit)](RenderSnapshot& snapshot)
 			{
 				snapshot.Quality.ShadowMapSize = 1024;
 				snapshot.Quality.MaxShadedLights = 1024;
 				if (edit)
 					edit(snapshot);
 			},
-				.InspectSnapshot = inspect };
-			const Result<Image> image = Test::RenderGoldenScene(gpu, ManyLightsGoldenScene, options);
+				.InspectSnapshot = std::move(inspect) };
+		}
+
+		[[nodiscard]] Image CaptureManyLights(Test::HeadlessGpuFixture& gpu, const std::function<void(RenderSnapshot&)>& edit = {},
+			const std::function<void(const RenderSnapshot&)>& inspect = {})
+		{
+			const Result<Image> image = Test::RenderGoldenScene(gpu, ManyLightsGoldenScene, MakeManyLightsOptions(edit, inspect));
 			REQUIRE_MESSAGE(image.has_value(), image.error().ToString());
 			REQUIRE(image->IsValid());
 			CHECK(image->Width == 640);
@@ -87,6 +93,7 @@ namespace Engine {
 				== clustered.Pixels);
 			CHECK(CaptureManyLights(gpu).Pixels == clustered.Pixels);
 			ENGINE_CHECK_GOLDEN(ManyLightsGoldenScene, clustered, gpu.GetDevice().GetInfo().DeviceClass);
+			Test::CheckCornerTwin(gpu, ManyLightsGoldenScene, MakeManyLightsOptions());
 		}
 	}
 

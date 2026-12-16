@@ -14,13 +14,29 @@ namespace Engine {
 
 	namespace {
 
-		CameraData MakeGridCamera(const ExplicitRenderCamera& camera, uint32_t width, uint32_t height)
+		// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3H): the extracted camera is in the render space of
+		// its snapshot's Origin (Make2D's camera, 500 m above the plane, renders at an origin of 512 m on z).
+		struct GridView
+		{
+			CameraData Camera{};
+			glm::dvec3 Origin = glm::dvec3(0.0);
+		};
+
+		GridView MakeGridCamera(const ExplicitRenderCamera& camera, uint32_t width, uint32_t height)
 		{
 			Test::SceneTestFixture fixture;
 			const Result<RenderSnapshot> snapshot = ExtractRenderSnapshot(fixture.GetScene(),
 				{ .Camera = RenderCameraSource::Explicit, .ExplicitCamera = camera, .Width = width, .Height = height });
 			REQUIRE_MESSAGE(snapshot.has_value(), (snapshot ? std::string() : snapshot.error().ToString()));
-			return snapshot->Camera;
+			return GridView{ .Camera = snapshot->Camera, .Origin = snapshot->Origin };
+		}
+
+		// The grid of `view` in world space: appended in its render space, then moved back by its origin (exact).
+		Status AppendWorldGrid(const GridView& view, DebugDrawList& lines)
+		{
+			ENGINE_TRY(AppendEditorGrid2D(view.Camera, lines, view.Origin));
+			lines.Rebase(-view.Origin);
+			return {};
 		}
 
 	}
@@ -34,7 +50,9 @@ namespace Engine {
 			const Result<ExplicitRenderCamera> flat = EditorCamera::Make2D({ .Position = glm::vec3(2.25f, 1.25f, 9.0f), .Target = glm::vec3(2.25f, 1.25f, 0.0f), .Projection = RenderProjection::Orthographic, .OrthographicSize = 5.0f });
 			REQUIRE(flat.has_value());
 			DebugDrawList lines;
-			REQUIRE(AppendEditorGrid2D(MakeGridCamera(*flat, 640, 360), lines).has_value());
+			const GridView view = MakeGridCamera(*flat, 640, 360);
+			CHECK(view.Origin == glm::dvec3(0.0, 0.0, 512.0)); // M68: the grid is found in the world and emitted in render space
+			REQUIRE(AppendWorldGrid(view, lines).has_value());
 			REQUIRE_FALSE(lines.GetCommands().empty());
 			std::set<float> verticals;
 			std::set<float> horizontals;
@@ -73,7 +91,7 @@ namespace Engine {
 			ExplicitRenderCamera wide = *flat;
 			wide.OrthographicSize = 50.0f;
 			DebugDrawList coarse;
-			REQUIRE(AppendEditorGrid2D(MakeGridCamera(wide, 640, 360), coarse).has_value());
+			REQUIRE(AppendWorldGrid(MakeGridCamera(wide, 640, 360), coarse).has_value());
 			std::set<float> rows;
 			for (const DebugDrawCommand& command : coarse.GetCommands())
 			{
@@ -88,7 +106,7 @@ namespace Engine {
 		{
 			// A perspective camera above the plane looking away from it, up the Z axis.
 			DebugDrawList lines;
-			REQUIRE(AppendEditorGrid2D(MakeGridCamera({ .Position = glm::vec3(0.0f, 0.0f, 10.0f), .Target = glm::vec3(0.0f, 0.5f, 20.0f) }, 640, 360), lines).has_value());
+			REQUIRE(AppendWorldGrid(MakeGridCamera({ .Position = glm::vec3(0.0f, 0.0f, 10.0f), .Target = glm::vec3(0.0f, 0.5f, 20.0f) }, 640, 360), lines).has_value());
 			CHECK(lines.GetCommands().empty());
 		}
 	}

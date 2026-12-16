@@ -11,6 +11,7 @@
 
 #include <glm/glm.hpp>
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -61,6 +62,18 @@ namespace Engine {
 	// inside ImGui.
 	void DrawTerrainBrushCircle(const EditorViewportRect& rectangle, const EditorViewportImage& image, const glm::mat4& world, const HeightfieldData& heightfield,
 		const TerrainExtent& extent, const glm::vec3& centre, float radius);
+
+	// The points of a brush's circle (DrawTerrainBrushCircle's).
+	inline constexpr uint32_t TerrainBrushCircleSegments = 48;
+
+	// The points DrawTerrainBrushCircle draws, in pixels of a `size` view (x right, y down from its top-left): the circle of
+	// `radius` metres around the world point `centre` in the terrain's local XZ plane, each point at the terrain's height there
+	// (its own height where the terrain has none), projected through `camera`, which is in the render space of `origin` (the
+	// displayed snapshot's Origin; ADR 0092 decision 3K). M68 (the W68.2 review's finding 1): each point is taken from the
+	// terrain's local space to render space in double (the absolute world matrix less the origin), rounded once, so the circle
+	// surrounds the cursor's point wherever the view's origin lies. nullopt when a point is behind the camera. Pure.
+	[[nodiscard]] std::optional<std::array<glm::vec2, TerrainBrushCircleSegments>> ComputeTerrainBrushCircle(const CameraData& camera, const glm::dvec3& origin,
+		const glm::vec2& size, const glm::mat4& world, const HeightfieldData& heightfield, const TerrainExtent& extent, const glm::vec3& centre, float radius);
 
 	// What one stroke of the brush does: terrain.edit's tool, radius, strength, height and layer.
 	struct TerrainBrushSettings

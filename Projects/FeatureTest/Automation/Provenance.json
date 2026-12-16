@@ -1188,7 +1188,7 @@
 		},
 		{
 			"Path": "Assets/Lighting/Scenes/GoldenSky/SkyProbes/293501db2591957b.hdr",
-			"XXH64": "186d2fc83ab47f4d",
+			"XXH64": "c36abd91f2a2c1f1",
 			"Method": "lighting.bake",
 			"RequestId": 15,
 			"Client": "batch",
@@ -2835,6 +2835,102 @@
 			"TranscriptLine": null
 		},
 		{
+			"Path": "Assets/Materials/GoldenLargeWorld/Cabin.material",
+			"XXH64": "5c9b0b2990a3adeb",
+			"Method": "asset.create",
+			"RequestId": 4,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Materials/GoldenLargeWorld/Cabin.material.meta",
+			"XXH64": "73a21920c409271d",
+			"Method": "asset.create",
+			"RequestId": 4,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Materials/GoldenLargeWorld/Crate.material",
+			"XXH64": "b327553cf837400f",
+			"Method": "asset.create",
+			"RequestId": 3,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Materials/GoldenLargeWorld/Crate.material.meta",
+			"XXH64": "1dca9aad5e3fa6a5",
+			"Method": "asset.create",
+			"RequestId": 3,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Materials/GoldenLargeWorld/Ground.material",
+			"XXH64": "056a2cbfb2d0664b",
+			"Method": "asset.create",
+			"RequestId": 1,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Materials/GoldenLargeWorld/Ground.material.meta",
+			"XXH64": "419cff270de1b3e0",
+			"Method": "asset.create",
+			"RequestId": 1,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Materials/GoldenLargeWorld/Mark.material",
+			"XXH64": "bb70e5eedc304851",
+			"Method": "asset.create",
+			"RequestId": 6,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Materials/GoldenLargeWorld/Mark.material.meta",
+			"XXH64": "a39413a9b29b2824",
+			"Method": "asset.create",
+			"RequestId": 6,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Materials/GoldenLargeWorld/Panel.material",
+			"XXH64": "f385589f5a20f177",
+			"Method": "asset.create",
+			"RequestId": 5,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Materials/GoldenLargeWorld/Panel.material.meta",
+			"XXH64": "e619ea25a17f5488",
+			"Method": "asset.create",
+			"RequestId": 5,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Materials/GoldenLargeWorld/Wall.material",
+			"XXH64": "91c79a0529f25797",
+			"Method": "asset.create",
+			"RequestId": 2,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Materials/GoldenLargeWorld/Wall.material.meta",
+			"XXH64": "6e26404584e35ac9",
+			"Method": "asset.create",
+			"RequestId": 2,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
 			"Path": "Assets/Materials/GoldenLut/Blue.material",
 			"XXH64": "63a1c3b8f21094bb",
 			"Method": "asset.create",
@@ -3839,6 +3935,102 @@
 			"XXH64": "ebb9ca5a8596ef85",
 			"Method": "asset.create",
 			"RequestId": 9,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Materials/LargeWorld/Cabin.material",
+			"XXH64": "5c9b0b2990a3adeb",
+			"Method": "asset.create",
+			"RequestId": 6,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Materials/LargeWorld/Cabin.material.meta",
+			"XXH64": "b8cb26122968aafd",
+			"Method": "asset.create",
+			"RequestId": 6,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Materials/LargeWorld/Crate.material",
+			"XXH64": "b327553cf837400f",
+			"Method": "asset.create",
+			"RequestId": 5,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Materials/LargeWorld/Crate.material.meta",
+			"XXH64": "8ea76b532cfb43a0",
+			"Method": "asset.create",
+			"RequestId": 5,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Materials/LargeWorld/Ground.material",
+			"XXH64": "056a2cbfb2d0664b",
+			"Method": "asset.create",
+			"RequestId": 3,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Materials/LargeWorld/Ground.material.meta",
+			"XXH64": "5383f9991ae410c8",
+			"Method": "asset.create",
+			"RequestId": 3,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Materials/LargeWorld/Mark.material",
+			"XXH64": "bb70e5eedc304851",
+			"Method": "asset.create",
+			"RequestId": 8,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Materials/LargeWorld/Mark.material.meta",
+			"XXH64": "07506ffc0ee41196",
+			"Method": "asset.create",
+			"RequestId": 8,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Materials/LargeWorld/Panel.material",
+			"XXH64": "f385589f5a20f177",
+			"Method": "asset.create",
+			"RequestId": 7,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Materials/LargeWorld/Panel.material.meta",
+			"XXH64": "2840f0f57bde14fc",
+			"Method": "asset.create",
+			"RequestId": 7,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Materials/LargeWorld/Wall.material",
+			"XXH64": "91c79a0529f25797",
+			"Method": "asset.create",
+			"RequestId": 4,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Materials/LargeWorld/Wall.material.meta",
+			"XXH64": "918e73fe7623e044",
+			"Method": "asset.create",
+			"RequestId": 4,
 			"Client": "batch",
 			"TranscriptLine": null
 		},
@@ -5587,6 +5779,22 @@
 			"TranscriptLine": null
 		},
 		{
+			"Path": "Assets/Scenes/GoldenLargeWorld/LargeWorld.scene",
+			"XXH64": "151a4327866f1296",
+			"Method": "scene.save",
+			"RequestId": 11,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Scenes/GoldenLargeWorld/LargeWorld.scene.meta",
+			"XXH64": "39eb322144f3baeb",
+			"Method": "edit.batch",
+			"RequestId": 8,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
 			"Path": "Assets/Scenes/GoldenLut/Lut.scene",
 			"XXH64": "dc5435f3f699e9fa",
 			"Method": "scene.save",
@@ -6431,6 +6639,22 @@
 			"XXH64": "95f13305bc9b1594",
 			"Method": "edit.batch",
 			"RequestId": 4,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Scenes/LargeWorld.scene",
+			"XXH64": "f63906d9f82f135f",
+			"Method": "scene.save",
+			"RequestId": 14,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Scenes/LargeWorld.scene.meta",
+			"XXH64": "f859e8c05e70b293",
+			"Method": "edit.batch",
+			"RequestId": 11,
 			"Client": "batch",
 			"TranscriptLine": null
 		},
@@ -8111,6 +8335,22 @@
 			"XXH64": "7ebd76d65f7f1e87",
 			"Method": "script.write",
 			"RequestId": 2,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Scripts/LargeWorld/LargeWorldPilot.luau",
+			"XXH64": "1cbb047195fe993a",
+			"Method": "script.write",
+			"RequestId": 1,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Scripts/LargeWorld/LargeWorldPilot.luau.meta",
+			"XXH64": "eacac6e7b545a2b5",
+			"Method": "script.write",
+			"RequestId": 1,
 			"Client": "batch",
 			"TranscriptLine": null
 		},
@@ -10771,6 +11011,22 @@
 			"TranscriptLine": null
 		},
 		{
+			"Path": "Assets/Tests/LargeWorld/LargeWorld.test.luau",
+			"XXH64": "9ea119f3bab57b37",
+			"Method": "script.write",
+			"RequestId": 2,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Tests/LargeWorld/LargeWorld.test.luau.meta",
+			"XXH64": "67b2adfa98740a03",
+			"Method": "script.write",
+			"RequestId": 2,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
 			"Path": "Assets/Tests/Lights2D/Lights2D.test.luau",
 			"XXH64": "b4095a0a18d8639f",
 			"Method": "script.write",
@@ -11213,6 +11469,22 @@
 		{
 			"Path": "Assets/Tests/Record/IslandStreaming.test.luau.meta",
 			"XXH64": "b12e97d9c8c47042",
+			"Method": "script.write",
+			"RequestId": 1,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Tests/Record/LargeWorld.test.luau",
+			"XXH64": "b71a993028320905",
+			"Method": "script.write",
+			"RequestId": 1,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Tests/Record/LargeWorld.test.luau.meta",
+			"XXH64": "1b5f6e6c4f5e3281",
 			"Method": "script.write",
 			"RequestId": 1,
 			"Client": "batch",
@@ -11695,6 +11967,22 @@
 			"XXH64": "04296b230de68bf2",
 			"Method": "input.record",
 			"RequestId": 3,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Tests/Replays/LargeWorld.replay",
+			"XXH64": "4a51a82d8b177d62",
+			"Method": "test.run",
+			"RequestId": 4,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Tests/Replays/LargeWorld.replay.meta",
+			"XXH64": "48d9bb42f874f19c",
+			"Method": "test.run",
+			"RequestId": 4,
 			"Client": "batch",
 			"TranscriptLine": null
 		},

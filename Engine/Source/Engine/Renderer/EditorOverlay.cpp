@@ -89,8 +89,16 @@ namespace Engine {
 			return inside && area > 0.0 ? 0.0 : distance;
 		}
 
-		static Status OverlayGrid(const CameraData& camera, DebugDrawList& output)
+		// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3H): `camera` is in the render space whose zero
+		// stands for the world point `anchor` (the snapshot's AnchorOrigin): the frustum, the plane y = 0 and the lines are the
+		// world's, in double, and each line is emitted less the anchor; at an anchor of 0 nothing moves.
+		static Status OverlayGrid(const CameraData& camera, const glm::dvec3& anchor, DebugDrawList& output)
 		{
+			const bool anchored = anchor != glm::dvec3(0.0);
+			const auto toWorld = [anchored, &anchor](const glm::dvec3& point)
+			{
+				return anchored ? point + anchor : point;
+			};
 			const glm::dmat4 inverse = glm::inverse(glm::dmat4(camera.Projection) * glm::dmat4(camera.View));
 			std::array<glm::dvec3, 8> corners{};
 			for (int index = 0; index < 8; ++index)
@@ -101,7 +109,7 @@ namespace Engine {
 				const glm::dvec4 world = inverse * clip;
 				if (world.w == 0.0 || !OverlayFinite(glm::dvec3(world) / world.w))
 					return MakeError(ErrorCode::InvalidArgument, "Overlay camera frustum overflows world coordinates");
-				corners[static_cast<size_t>(index)] = glm::dvec3(world) / world.w;
+				corners[static_cast<size_t>(index)] = toWorld(glm::dvec3(world) / world.w);
 			}
 			// The part of the plane y = 0 the frustum can see (its footprint): the convex polygon of its edges' intersections with
 			// the plane, and their XZ bounds.
@@ -133,7 +141,7 @@ namespace Engine {
 			// it is the camera's height above the plane, but at least half the distance from the camera's ground point to the
 			// nearest ground the frustum sees, so a view that sees only distant ground (a narrow field of view, a grazing view)
 			// still reaches it: the grid then extends at least twice that distance, where the fade keeps at least half.
-			const glm::dvec3 cameraPosition(camera.Position);
+			const glm::dvec3 cameraPosition = toWorld(glm::dvec3(camera.Position));
 			const bool perspective = camera.ProjectionKind == RenderProjection::Perspective;
 			const double orthographicHalfHeight = 1.0 / std::abs(static_cast<double>(camera.Projection[1][1]));
 			const glm::dvec2 groundPoint(cameraPosition.x, cameraPosition.z);
@@ -211,7 +219,8 @@ namespace Engine {
 						to[along] = minimum[along] + (maximum[along] - minimum[along]) * (segment + 1) / GridSegmentsPerLine;
 						const double fade = std::clamp(1.0 - fadeDistance((from + to) * 0.5) / fadeRange, 0.0, 1.0);
 						const glm::vec3 rgb = worldAxis ? (along == 0 ? glm::vec3(0.9f, 0.12f, 0.08f) : glm::vec3(0.08f, 0.25f, 0.9f)) : glm::vec3(0.35f);
-						output.AddLine(glm::vec3(from), glm::vec3(to), glm::vec4(rgb, static_cast<float>(fade * fade) * (worldAxis ? 0.8f : 0.4f)));
+						output.AddLine(glm::vec3(anchored ? from - anchor : from), glm::vec3(anchored ? to - anchor : to),
+							glm::vec4(rgb, static_cast<float>(fade * fade) * (worldAxis ? 0.8f : 0.4f)));
 					}
 				}
 			}
@@ -321,7 +330,7 @@ namespace Engine {
 		ENGINE_TRY(Utils::OverlayValidateCamera(snapshot.Camera));
 		DebugDrawList pending = output;
 		if (HasFlag(snapshot.Flags, RenderViewFlags::Grid))
-			ENGINE_TRY(Utils::OverlayGrid(snapshot.Camera, pending));
+			ENGINE_TRY(Utils::OverlayGrid(snapshot.Camera, snapshot.AnchorOrigin, pending)); // M68: the world's grid
 		if (HasFlag(snapshot.Flags, RenderViewFlags::Icons))
 			for (const RenderIcon& icon : snapshot.Icons)
 				ENGINE_TRY(Utils::OverlayIcon(icon, snapshot.Camera, pending));
@@ -347,16 +356,37 @@ namespace Engine {
 			if ((item.LayerMask & layerMask) != 0)
 				items.push_back(&item);
 		}
+		// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3E): the static set is absolute, the camera in render
+		// space, so at a non-zero origin each static item is drawn from a copy at its render-space matrix (its precise
+		// translation less the Origin), reserved whole first so no pointer into the copies moves.
+		std::vector<MeshDrawItem> staticCopies;
+		const bool rebased = snapshot.Origin != glm::dvec3(0.0);
 		if (snapshot.StaticSet != nullptr)
 		{
+			if (rebased)
+			{
+				size_t count = 0;
+				for (const Ref<const RenderStaticCell>& cell : snapshot.StaticSet->Cells)
+					count += cell->Items.size();
+				staticCopies.reserve(count);
+			}
 			for (const Ref<const RenderStaticCell>& cell : snapshot.StaticSet->Cells)
 			{
 				if ((cell->LayerMask & layerMask) == 0)
 					continue;
-				for (const MeshDrawItem& item : cell->Items)
+				for (size_t index = 0; index < cell->Items.size(); ++index)
 				{
-					if ((item.LayerMask & layerMask) != 0)
+					const MeshDrawItem& item = cell->Items[index];
+					if ((item.LayerMask & layerMask) == 0)
+						continue;
+					if (!rebased)
+					{
 						items.push_back(&item);
+						continue;
+					}
+					MeshDrawItem& copy = staticCopies.emplace_back(item);
+					copy.World = ToRenderSpaceWorld(item.World, GetStaticItemTranslation(*cell, index), snapshot.Origin);
+					items.push_back(&copy);
 				}
 			}
 		}

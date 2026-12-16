@@ -7,7 +7,9 @@
 #include <cmath>
 #include <cstddef>
 #include <memory_resource>
+#include <type_traits>
 #include <utility>
+#include <variant>
 
 namespace Engine {
 
@@ -123,6 +125,49 @@ namespace Engine {
 		const size_t taken = std::min(room, other.m_Commands.size());
 		m_Commands.insert(m_Commands.end(), other.m_Commands.begin(), other.m_Commands.begin() + static_cast<std::ptrdiff_t>(taken));
 		m_Dropped += other.m_Commands.size() - taken;
+	}
+
+	void DebugDrawList::Rebase(const glm::dvec3& origin, size_t first)
+	{
+		if (origin == glm::dvec3(0.0))
+			return;
+		const auto move = [&origin](glm::vec3& position)
+		{
+			position = glm::vec3(glm::dvec3(position) - origin);
+		};
+		for (size_t index = first; index < m_Commands.size(); ++index)
+		{
+			std::visit(
+				[&move](auto& shape)
+			{
+				using Shape = std::decay_t<decltype(shape)>;
+				if constexpr (std::is_same_v<Shape, DebugLine> || std::is_same_v<Shape, DebugArrow>)
+				{
+					move(shape.From);
+					move(shape.To);
+				}
+				else if constexpr (std::is_same_v<Shape, DebugRay>)
+					move(shape.Origin);
+				else if constexpr (std::is_same_v<Shape, DebugBox> || std::is_same_v<Shape, DebugSphere>)
+					move(shape.Center);
+				else if constexpr (std::is_same_v<Shape, DebugCapsule>)
+				{
+					move(shape.Start);
+					move(shape.End);
+				}
+				else if constexpr (std::is_same_v<Shape, DebugFrustum>)
+				{
+					for (glm::vec3& corner : shape.Corners)
+						move(corner);
+				}
+				else
+				{
+					static_assert(std::is_same_v<Shape, DebugText>, "every debug shape is rebased");
+					move(shape.Position);
+				}
+			},
+				m_Commands[index].Shape);
+		}
 	}
 
 	void DebugDrawList::Advance(float deltaSeconds)

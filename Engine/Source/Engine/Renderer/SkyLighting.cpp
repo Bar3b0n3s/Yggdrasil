@@ -245,17 +245,32 @@ namespace Engine {
 
 	}
 
-	glm::vec2 ComputeSkyCloudOffset(const glm::vec2& cloudSpeed, double simulationTime, double step)
+	glm::vec2 ComputeSkyCloudOffset(const glm::vec2& cloudSpeed, double simulationTime, double step, const glm::dvec2& position)
 	{
 		const double time = std::isfinite(simulationTime) && simulationTime > 0.0 ? simulationTime : 0.0;
 		const double stepped = step > 0.0 ? std::floor(time / step) * step : time;
-		glm::dvec2 speed(0.0);
+		glm::dvec2 offset(0.0);
 		for (glm::length_t axis = 0; axis < 2; ++axis)
-			speed[axis] = std::isfinite(cloudSpeed[axis]) ? std::clamp(static_cast<double>(cloudSpeed[axis]), -100.0, 100.0) : 0.0;
-		return Utils::WrapCloudOffset(speed * stepped);
+		{
+			const double speed = std::isfinite(cloudSpeed[axis]) ? std::clamp(static_cast<double>(cloudSpeed[axis]), -100.0, 100.0) : 0.0;
+			offset[axis] = speed * stepped + (std::isfinite(position[axis]) ? position[axis] : 0.0);
+		}
+		return Utils::WrapCloudOffset(offset);
 	}
 
-	SkyConstants MakeSkyConstants(const RenderSky& sky, std::span<const LightData> lights, const CameraData& camera)
+	glm::dvec2 StepSkyCloudLightingPosition(const glm::dvec3& camera)
+	{
+		glm::dvec2 stepped(0.0);
+		const glm::dvec2 position(camera.x, camera.z);
+		for (glm::length_t axis = 0; axis < 2; ++axis)
+		{
+			if (std::isfinite(position[axis]))
+				stepped[axis] = std::round(position[axis] / SkyCloudLightingDistanceStep) * SkyCloudLightingDistanceStep;
+		}
+		return stepped;
+	}
+
+	SkyConstants MakeSkyConstants(const RenderSky& sky, std::span<const LightData> lights, const CameraData& camera, const glm::dvec3& anchor)
 	{
 		SkyConstants constants;
 		const SkyAtmosphere atmosphere = MakeSkyAtmosphere(sky.Haze, sky.Overcast, sky.GroundAlbedo);
@@ -267,7 +282,9 @@ namespace Engine {
 		constants.MieScattering = static_cast<float>(atmosphere.MieScattering);
 		constants.MieExtinction = static_cast<float>(atmosphere.MieExtinction);
 		constants.MieAsymmetry = static_cast<float>(atmosphere.MieAsymmetry);
-		constants.CameraAltitude = static_cast<float>(ComputeSkyCameraAltitude(camera.Position));
+		// M68: the camera's world height, the anchor's plus its render-space height (its own height at an anchor of 0).
+		const glm::vec3 eye(camera.Position.x, static_cast<float>(anchor.y + static_cast<double>(camera.Position.y)), camera.Position.z);
+		constants.CameraAltitude = static_cast<float>(ComputeSkyCameraAltitude(eye));
 		constants.Intensity = Utils::ClampSkyFloat(sky.Intensity, 0.0f, 65504.0f, 1.0f);
 		// The Sun: its light's direction and authored illuminance, a disc of half its LightAngle.
 		glm::dvec3 toSun(0.0, 1.0, 0.0);
@@ -317,17 +334,20 @@ namespace Engine {
 		constants.Overcast = Utils::ClampSkyFloat(sky.Overcast, 0.0f, 1.0f, 0.0f);
 		constants.CloudCoverage = Utils::ClampSkyFloat(sky.Clouds, 0.0f, 1.0f, 0.0f);
 		constants.CloudHeight = SkyCloudHeight;
-		constants.CloudOffset = ComputeSkyCloudOffset(sky.CloudSpeed, sky.SimulationTime, 0.0);
+		constants.CloudOffset = ComputeSkyCloudOffset(sky.CloudSpeed, sky.SimulationTime, 0.0, glm::dvec2(anchor.x, anchor.z));
+		constants.AnchorHeight = static_cast<float>(anchor.y);
 		return constants;
 	}
 
-	SkyLightingKey MakeSkyLightingKey(const SkyConstants& constants, const RenderSky& sky)
+	SkyLightingKey MakeSkyLightingKey(const SkyConstants& constants, const RenderSky& sky, const glm::dvec3& camera)
 	{
 		SkyLightingKey key;
 		key.Constants = constants;
-		// The image-based light is taken at sea level and with the stepped clouds: the camera and the live drift are not in it.
+		// The image-based light is taken at sea level and with the stepped clouds: the camera, the anchor and the live drift are
+		// not in it.
 		key.Constants.CameraAltitude = 0.0f;
 		key.Constants.CloudOffset = glm::vec2(0.0f);
+		key.Constants.AnchorHeight = 0.0f;
 		// The Intensity is the finalize's, every frame (and the shaders' EnvironmentConstants::Intensity).
 		key.Constants.Intensity = 0.0f;
 		// The update draws no disc and no star, and the overcast reaches it through the Mie terms alone (the W45.2 review's
@@ -347,8 +367,11 @@ namespace Engine {
 			key.Constants.MoonFraction = 0.0f;
 			key.Constants.HasMoon = 0;
 		}
-		// Without clouds the layer's drift changes nothing.
-		key.CloudOffset = constants.CloudCoverage > 0.0f ? ComputeSkyCloudOffset(sky.CloudSpeed, sky.SimulationTime, SkyCloudLightingStep) : glm::vec2(0.0f);
+		// Without clouds the layer's drift changes nothing. M68: the clouds over the camera, stepped (closes Docs/Backlog.md's
+		// image-based light's clouds at the world origin).
+		key.CloudOffset = constants.CloudCoverage > 0.0f
+			? ComputeSkyCloudOffset(sky.CloudSpeed, sky.SimulationTime, SkyCloudLightingStep, StepSkyCloudLightingPosition(camera))
+			: glm::vec2(0.0f);
 		return key;
 	}
 

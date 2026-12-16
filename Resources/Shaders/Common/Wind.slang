@@ -1,17 +1,21 @@
 // The wind's displacement of a mesh vertex (M46, Docs/Decisions/0064-m46-mesh-lods-draw-distance-and-wind.md decision 3G):
 // the one function every vertex entry that draws meshes calls for an instance with DrawFlagWind (Scene.slang's VSMain,
-// VSPrepass, VSPicking and VSOverdraw, Shadow.slang's VSMain and Selection.slang's VSMain), in world space after the World
-// product and before the view-projection product. Included by those programs, it declares the view's WindConstants at b8
-// of set 0 (Shared/WindConstants.h).
+// VSPrepass, VSPicking and VSOverdraw, Shadow.slang's VSMain and Selection.slang's VSMain), in render space (M68,
+// Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3H: relative to the snapshot's Origin, the space the World
+// product and the record's rebase give) after the World product and before the view-projection product. Included by those
+// programs, it declares the view's WindConstants at b8 of set 0 (Shared/WindConstants.h).
 // Bit-identical positions: every product and sum is written once here with SPIR-V's NoContraction (as Scene.slang's
 // MultiplyExact), and the other operations are frac, abs, min, max and conversions, all exact; no division, no square root
 // and no transcendental function (the bend's sine and cosine are series in the angle's square). So every pipeline computes
 // the same bits, the forward pass's GreaterOrEqual test keeps exactly the prepass's surface, and the selection mask's depth
 // test agrees with it. A draw without DrawFlagWind never calls it, so it runs exactly the arithmetic it ran before M46.
-// The displacement, from the vertex's world position p, its entity's origin o (World's translation), its normal through
-// World's upper 3 x 3, its _WIND weights (MeshVertexWind: x branch, y phase, z flutter, w bend mask; zeros for a mesh
-// without them) and its record's WindResponse (Bend, Branch, Flutter and Stiffness, InstanceRecord.h):
-//   - the gusts: at the point's coordinates a and c along and across the wind, in gust wavelengths, the along speed is
+// The displacement, from the vertex's render-space position p, its entity's origin o (World's translation, in render space
+// too), its normal through World's upper 3 x 3, its _WIND weights (MeshVertexWind: x branch, y phase, z flutter, w bend
+// mask; zeros for a mesh without them) and its record's WindResponse (Bend, Branch, Flutter and Stiffness, InstanceRecord.h):
+//   - the gusts: at the point's world coordinates a and c along and across the wind, in gust wavelengths (M68: p's own
+//     coordinates plus the anchor's, WindConstants' OriginAlong and OriginAcross, the coordinates of the world point render
+//     space's zero stands for, the snapshot's AnchorOrigin, wrapped in double on the CPU; p's own at an anchor of 0, so the
+//     gusts stay where they are in the world whatever the render origin), the along speed is
 //     Strength + GustStrength G(GustPhase - a + Turbulence G(c / 2)) and the sideways one Turbulence GustStrength
 //     W(HalfGustPhase - a / 2 + c + 1/4), as Scene/Wind.h's SampleWind models them (G the smoothed triangle wave in
 //     [0, 1], W = 2 G - 1);
@@ -52,6 +56,8 @@ struct WindFrame
 	float HalfGustPhase;
 	float BranchPhase;
 	float FlutterPhase;
+	float OriginAlong;  // M68: the anchor's coordinates along and across the wind, in gust wavelengths (WindConstants)
+	float OriginAcross;
 };
 
 // The current render's wind, or with `previous` the previous render's (the motion vectors').
@@ -67,6 +73,8 @@ WindFrame GetWindFrame(bool previous)
 	frame.HalfGustPhase = previous ? Wind.PreviousHalfGustPhase : Wind.HalfGustPhase;
 	frame.BranchPhase = previous ? Wind.PreviousBranchPhase : Wind.BranchPhase;
 	frame.FlutterPhase = previous ? Wind.PreviousFlutterPhase : Wind.FlutterPhase;
+	frame.OriginAlong = previous ? Wind.PreviousOriginAlong : Wind.OriginAlong;
+	frame.OriginAcross = previous ? Wind.PreviousOriginAcross : Wind.OriginAcross;
 	return frame;
 }
 
@@ -140,9 +148,10 @@ float WindVersineOverAngleSquared(float angle2)
 	return WindAdd(0.5, WindMul(angle2, WindAdd(-1.0 / 24.0, WindMul(angle2, WindAdd(1.0 / 720.0, WindMul(angle2, inner))))));
 }
 
-// The world position of the vertex at world position `position` of an instance whose World has the translation `origin`,
-// with its normal through World's upper 3 x 3 `normal`, its _WIND weights `weights` and its record's WindResponse
-// `response`, displaced by the wind `wind` (see the file comment).
+// The render-space position of the vertex at render-space position `position` of an instance whose World has the
+// render-space translation `origin`, with its normal through World's upper 3 x 3 `normal`, its _WIND weights `weights` and
+// its record's WindResponse `response`, displaced by the wind `wind` (see the file comment: its gusts at the world point
+// `position` stands for, through the anchor's OriginAlong and OriginAcross).
 float3 ApplyWind(WindFrame wind, float3 position, float3 origin, float3 normal, float4 weights, uint response)
 {
 	// The material's wind block (InstanceRecord::WindResponse's unorm8 bytes over their ranges).
@@ -151,11 +160,12 @@ float3 ApplyWind(WindFrame wind, float3 position, float3 origin, float3 normal, 
 	const float flutter = WindMul(float((response >> 16) & 0xFFu), WindFlutterRange / 255.0);
 	const float stiffness = WindMul(float(response >> 24), 1.0 / 255.0);
 
-	// The point's coordinates along and across the wind, in gust wavelengths, and the gusted speeds there.
+	// The point's coordinates along and across the wind, in gust wavelengths, and the gusted speeds there. M68: `position` is
+	// in render space, so the anchor's coordinates are added (x + 0, the point's own, at an anchor of 0).
 	const float2 along = wind.Direction;
 	const float2 across = float2(-along.y, along.x);
-	const float a = WindMul(WindAdd(WindMul(position.x, along.x), WindMul(position.z, along.y)), wind.InverseGustWavelength);
-	const float c = WindMul(WindAdd(WindMul(position.x, across.x), WindMul(position.z, across.y)), wind.InverseGustWavelength);
+	const float a = WindAdd(wind.OriginAlong, WindMul(WindAdd(WindMul(position.x, along.x), WindMul(position.z, along.y)), wind.InverseGustWavelength));
+	const float c = WindAdd(wind.OriginAcross, WindMul(WindAdd(WindMul(position.x, across.x), WindMul(position.z, across.y)), wind.InverseGustWavelength));
 	const float gust = WindGust(WindAdd(WindSub(wind.GustPhase, a), WindMul(wind.Turbulence, WindGust(WindMul(c, 0.5)))));
 	const float alongSpeed = WindAdd(wind.Strength, WindMul(wind.GustStrength, gust));
 	const float sideways = WindWave(WindAdd(WindAdd(WindSub(wind.HalfGustPhase, WindMul(a, 0.5)), c), 0.25));

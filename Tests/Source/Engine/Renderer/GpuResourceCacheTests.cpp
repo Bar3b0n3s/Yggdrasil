@@ -118,6 +118,17 @@ namespace Engine {
 		return cell;
 	}
 
+	// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3E): whether `record`, at place `place` of the static
+	// record buffer, holds item `index` of `cell` as the cache writes it: the place's pick id, the item's world matrix with its
+	// translation column the offset of the item's cell-anchored translation, and that anchor's cell.
+	static bool HoldsStaticItem(const InstanceRecord& record, const RenderStaticCell& cell, size_t index, uint32_t place)
+	{
+		const StaticRecordAnchor anchor = ComputeStaticRecordAnchor(GetStaticItemTranslation(cell, index));
+		glm::mat4 world = cell.Items[index].World;
+		world[3] = glm::vec4(anchor.Offset, 1.0f);
+		return record.EntityId == StaticPickIdBase + place && std::memcmp(&record.World, &world, sizeof(glm::mat4)) == 0 && record.Cell == anchor.Cell;
+	}
+
 	TEST_SUITE("Renderer")
 	{
 		// M23 acceptance (R-TEXC-BC, decision 15, stream X): a BC7 texture uploads as BC7 on a device with the
@@ -2062,7 +2073,7 @@ namespace Engine {
 						const uint32_t index = (*grown)[cell] + static_cast<uint32_t>(item);
 						InstanceRecord record;
 						std::memcpy(&record, bytes->data() + size_t{ index } * sizeof(InstanceRecord), sizeof(InstanceRecord));
-						if (record.EntityId != StaticPickIdBase + index || std::memcmp(&record.World, &expected.Items[item].World, sizeof(glm::mat4)) != 0)
+						if (!HoldsStaticItem(record, expected, item, index))
 							++wrong;
 					}
 					CHECK(wrong == 0);
@@ -2356,7 +2367,8 @@ namespace Engine {
 					const size_t offset = first * sizeof(InstanceRecord);
 					CHECK(std::memcmp(after.data() + offset, before.data() + offset, count * sizeof(InstanceRecord)) == 0);
 				}
-				// The new ranges' records are their items', their pick ids their places: the hole's after the growth's copy.
+				// The new ranges' records are their items' (cell-anchored since M68, HoldsStaticItem), their pick ids their places:
+				// the hole's after the growth's copy.
 				const auto countWrong = [&after](const RenderStaticCell& cell, uint32_t first)
 				{
 					size_t wrong = 0;
@@ -2364,7 +2376,7 @@ namespace Engine {
 					{
 						InstanceRecord record;
 						std::memcpy(&record, after.data() + size_t{ first + item } * sizeof(InstanceRecord), sizeof(InstanceRecord));
-						if (record.EntityId != StaticPickIdBase + first + item || std::memcmp(&record.World, &cell.Items[item].World, sizeof(glm::mat4)) != 0)
+						if (!HoldsStaticItem(record, cell, item, first + item))
 							++wrong;
 					}
 					return wrong;

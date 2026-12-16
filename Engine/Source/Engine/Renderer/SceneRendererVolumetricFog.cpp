@@ -8,6 +8,8 @@
 #include "Engine/Renderer/VolumetricFogPass.h"
 #include "Shared/FogConstants.h"
 
+#include <glm/gtc/matrix_transform.hpp>
+
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -108,12 +110,19 @@ namespace Engine {
 		const glm::mat4 viewProjection = camera.Projection * camera.View;
 		const bool orthographic = camera.ProjectionKind == RenderProjection::Orthographic;
 		const bool continues = FogVolumeHistoryValid && camera.PreviousViewProjection.has_value() && orthographic == FogVolumeHistoryOrthographic;
+		// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3G): across an origin move the history is reprojected
+		// through its recording view times T(Origin - its Origin), in double, so it sees this render space; the move's frame
+		// then clamps once (its relative lights changed), as decision 3G accepts.
+		const glm::dvec3 moved = snapshot.Origin - FogVolumeHistoryOrigin;
+		const glm::mat4 previousViewProjection = moved == glm::dvec3(0.0)
+			? FogVolumeHistoryViewProjection
+			: glm::mat4(glm::dmat4(FogVolumeHistoryViewProjection) * glm::translate(glm::dmat4(1.0), moved));
 		const bool changed = !continues
-			|| IsVolumetricFogLightingChanged(viewProjection, FogVolumeHistoryViewProjection, Lights, FogVolumeHistoryLights, snapshot.VolumetricFog,
+			|| IsVolumetricFogLightingChanged(viewProjection, previousViewProjection, Lights, FogVolumeHistoryLights, snapshot.VolumetricFog,
 				FogVolumeHistoryMedium);
 		const VolumetricFogHistoryInputs history{ .Valid = continues,
 			.Frames = continues ? FogVolumeHistoryFrames : 0U,
-			.PreviousViewProjection = FogVolumeHistoryViewProjection,
+			.PreviousViewProjection = previousViewProjection,
 			.PreviousFarDepth = FogVolumeHistoryFarDepth,
 			.PreviousOrthographic = FogVolumeHistoryOrthographic,
 			.PreviousNearClip = FogVolumeHistoryNearClip,
@@ -162,6 +171,7 @@ namespace Engine {
 			FogVolumeHistoryValid = true;
 			FogVolumeHistoryFrames = FogVolumeHistoryRead + (FogVolumeHistoryRead < std::numeric_limits<uint32_t>::max() ? 1U : 0U);
 			FogVolumeHistoryViewProjection = frame.Camera.Projection * frame.Camera.View;
+			FogVolumeHistoryOrigin = frame.Snapshot->Origin; // M68
 			FogVolumeHistoryOrthographic = frame.Camera.ProjectionKind == RenderProjection::Orthographic;
 			FogVolumeHistoryFarDepth = frame.VolumeGrid.FarDepth;
 			FogVolumeHistoryNearClip = frame.Camera.NearClip;

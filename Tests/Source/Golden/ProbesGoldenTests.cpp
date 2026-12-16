@@ -3,6 +3,7 @@
 #include "Engine/Graphics/GraphicsDevice.h"
 #include "Engine/Graphics/Image.h"
 #include "Engine/Renderer/RenderSnapshot.h"
+#include "Support/GoldenFarTwin.h"
 #include "Support/GoldenImage.h"
 #include "Support/GoldenScene.h"
 #include "Support/HeadlessGpuFixture.h"
@@ -132,6 +133,7 @@ namespace Engine {
 			CHECK(withoutBleed < 3.0);
 			CHECK(CaptureProbes(gpu).Pixels == probes.Pixels);
 			ENGINE_CHECK_GOLDEN(ProbesGoldenScene, probes, gpu.GetDevice().GetInfo().DeviceClass);
+			Test::CheckCornerTwin(gpu, ProbesGoldenScene);
 		}
 	}
 

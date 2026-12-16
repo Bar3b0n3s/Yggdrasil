@@ -722,11 +722,16 @@ namespace Engine {
 					keepFirst(ensured);
 					return true;
 				});
-				// M29's signature (decision 3E): what places the chunks' vertices, beyond their meshes and origins.
+				// M29's signature (decision 3E): what places the chunks' vertices, beyond their meshes and origins. M68
+				// (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3F, as the W68.3 review's measure decided): the
+				// world matrix with its translation in the world (the snapshot's Origin added back, rounded to the float at world
+				// magnitude), so the faces holding a still terrain keep their keys across an origin move.
+				glm::mat4 world = terrain.World;
+				world[3] = glm::vec4(glm::vec3(glm::dvec3(glm::vec3(terrain.World[3])) + snapshot.Origin), terrain.World[3].w);
 				XXH64Hasher signature;
 				signature.UpdateU64(terrain.Heightfield.GetValue());
 				signature.UpdateU64(heightfieldVersion);
-				signature.Update(std::as_bytes(std::span<const glm::mat4>(&terrain.World, 1)));
+				signature.Update(std::as_bytes(std::span<const glm::mat4>(&world, 1)));
 				signature.Update(std::as_bytes(std::span<const glm::vec2>(&terrain.Size, 1)));
 				signature.Update(std::as_bytes(std::span<const float>(&terrain.HeightScale, 1)));
 				draw.ShadowSignature = signature.Digest();

@@ -272,7 +272,7 @@ namespace Engine {
 			return nullptr;
 		return session;
 	}
-	Result<RenderSnapshot> EditorHostViewports::Extract(ViewportView view, uint32_t width, uint32_t height)
+	Result<RenderSnapshot> EditorHostViewports::Extract(ViewportView view, uint32_t width, uint32_t height, const std::optional<glm::dvec3>& previousOrigin)
 	{
 		PlaySession* session = GetShownSession(view);
 		const Scene* preview = view == ViewportView::Scene ? m_Gizmos.GetPreviewScene() : nullptr;
@@ -285,6 +285,7 @@ namespace Engine {
 			.ExplicitCamera = m_Editor.GetSceneViewCamera(),
 			.Width = width,
 			.Height = height };
+		request.PreviousOrigin = previousOrigin; // M68
 		// Only the scene view picks (SceneViewportPanel); the game view renders like the game, without an EntityId target.
 		request.Flags = RenderViewFlags::None;
 		RenderSnapshot options;
@@ -323,7 +324,7 @@ namespace Engine {
 			// M21 (decision 14): the 2D mode's grid, in the plane z = 0 (ConfigureSceneSnapshot leaves the ground grid off).
 			const EditorViewportOptions& sceneOptions = m_Editor.GetViewportState().GetOptions();
 			if (sceneOptions.Mode2D && sceneOptions.Grid && snapshot.HasCamera)
-				ENGINE_TRY(AppendEditorGrid2D(snapshot.Camera, snapshot.DebugDraw));
+				ENGINE_TRY(AppendEditorGrid2D(snapshot.Camera, snapshot.DebugDraw, snapshot.AnchorOrigin)); // M68: the world's grid, in render space
 		}
 		if (m_Editor.HasProject())
 		{
@@ -484,6 +485,8 @@ namespace Engine {
 		ENGINE_TRY_ASSIGN(const std::optional<RenderRayInterval> ray, ComputeOutputPixelRayInterval(view.Image.Camera, view.Renderer->GetOutputMapping(), click.Pixel.X, click.Pixel.Y));
 		if (!ray)
 			return UUID();
+		// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3K): the image's sprites and tilemaps are in its
+		// snapshot's render space, as the ray is.
 		const SpritePickRequest request{ .Ray = ray->Ray, .MaxDistance = ray->MaxDistance, .MinDistance = ray->MinDistance };
 		ENGINE_TRY_ASSIGN(const std::optional<SceneRaycastHit> hit, PickSprite(view.Sprites, view.Tilemaps, m_Editor.GetAssets(), request));
 		return hit ? hit->Entity : UUID();
@@ -578,7 +581,9 @@ namespace Engine {
 			}
 		}
 		const glm::uvec2 rendered(view.Renderer->GetWidth(), view.Renderer->GetHeight());
-		ENGINE_TRY_ASSIGN(RenderSnapshot snapshot, Extract(kind, rendered.x, rendered.y));
+		// M68 (decision 3B): the view keeps its render origin while its camera stays within reach of it; a capture, whose
+		// history the warm-up resets, chooses its own, so two captures are byte-identical.
+		ENGINE_TRY_ASSIGN(RenderSnapshot snapshot, Extract(kind, rendered.x, rendered.y, capture == nullptr ? view.History.GetOrigin() : std::nullopt));
 		PlaySession* session = GetShownSession(kind);
 		const Scene* source = session ? &session->GetScene() : m_Editor.HasScene() ? &m_Editor.GetScene()
 																				   : nullptr;
@@ -634,6 +639,7 @@ namespace Engine {
 		view.Image.FrameIndex = context.FrameIndex;
 		view.Image.SceneRevision = snapshot.SceneRevision;
 		view.Image.Camera = snapshot.Camera;
+		view.Image.Origin = snapshot.Origin; // M68
 		view.Image.Picking = HasFlag(snapshot.Flags, RenderViewFlags::Picking);
 		view.Image.Alpha = snapshot.Alpha;
 		view.Sprites.assign(snapshot.Sprites.begin(), snapshot.Sprites.end());

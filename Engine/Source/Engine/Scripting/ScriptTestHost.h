@@ -110,7 +110,14 @@ namespace Engine {
 		[[nodiscard]] virtual Status ReloadScript(AssetHandle script) = 0;
 		[[nodiscard]] virtual uint64_t ComputeStateHash() const = 0;
 		[[nodiscard]] virtual ScriptExtractionState GetLastExtraction() const = 0;
+		// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3L): the entity's position in the last render
+		// snapshot, absolute (the snapshot's Origin plus its render-space position, rounded to float).
 		[[nodiscard]] virtual std::optional<glm::vec3> GetExtractedPosition(UUID entity) const = 0;
+		// M68 (decision 3L): the entity's rendered origin in the last render snapshot (its camera, mesh item, static item or text,
+		// as GetExtractedPosition searches) projected through that snapshot's camera with the vertex shader's float operations in
+		// render space (ProjectRenderSpacePoint): x and y in scene pixels (top-left origin), z its view depth; empty when it is
+		// not drawn or lies nearer than the camera's near plane (the view's own camera always does).
+		[[nodiscard]] virtual std::optional<glm::vec3> GetProjectedPosition(UUID entity) const = 0;
 		virtual void OnDebugBreak() = 0;
 	};
 

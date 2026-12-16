@@ -55,7 +55,7 @@ namespace Engine {
 	}
 
 	Status DrawGizmoOverlay(EditorContext& context, GizmoController& controller, const CameraData& camera,
-		const EditorViewportRect& rectangle, GizmoSettings& settings, bool& ownsPointer)
+		const EditorViewportRect& rectangle, GizmoSettings& settings, bool& ownsPointer, const glm::dvec3& origin)
 	{
 		ownsPointer = false;
 		const ViewportGizmoIdScope idScope;
@@ -113,13 +113,14 @@ namespace Engine {
 				Utils::CancelViewportGizmo(controller);
 				return MakeError(ErrorCode::Conflict, "The gizmo selection is no longer available");
 			}
-			const glm::mat4 world = TransformSystem::ComputeWorldMatrix(entity);
 			if (count == 0)
-				pivot = world;
-			center += glm::dvec3(world[3]);
+				pivot = TransformSystem::ComputeWorldMatrix(entity);
+			center += TransformSystem::ComputeWorldTranslation(entity);
 			++count;
 		}
-		pivot[3] = glm::vec4(glm::vec3(center / static_cast<double>(count)), 1.0f);
+		// M68 (decision 3K): ImGuizmo and the controller work in the displayed image's render space: the pivot is the
+		// selection's precise centre less the origin, in double, rounded once.
+		pivot[3] = glm::vec4(glm::vec3(center / static_cast<double>(count) - origin), 1.0f);
 		const glm::mat4 initial = pivot;
 		if (!std::isfinite(camera.NearClip) || !std::isfinite(camera.FarClip) || camera.NearClip <= 0.0f || camera.FarClip <= camera.NearClip
 			|| camera.ViewportWidth == 0 || camera.ViewportHeight == 0)
@@ -159,7 +160,7 @@ namespace Engine {
 			GizmoSettings gesture = settings;
 			// The UI adapter snaps while Ctrl is held, including mid-drag changes. CPU callers can use Begin's fixed snap.
 			gesture.Snap = false;
-			const Status begun = controller.Begin(context.GetSelection(), initial, gesture);
+			const Status begun = controller.Begin(context.GetSelection(), initial, gesture, origin);
 			if (!begun)
 			{
 				Utils::CancelViewportGizmo(controller);

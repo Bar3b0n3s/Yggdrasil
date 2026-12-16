@@ -1,0 +1,441 @@
+{
+	"Format": "Scene",
+	"Version": 1,
+	"Name": "LargeWorld",
+	"Seed": 0,
+	"ComponentVersions": {
+		"Transform": 1,
+		"Prefab": 2,
+		"PrefabLink": 1,
+		"Static": 1,
+		"MeshRenderer": 1,
+		"Camera": 1,
+		"DirectionalLight": 1,
+		"SpotLight": 1,
+		"Environment": 1,
+		"PostProcess": 2,
+		"Animator": 1,
+		"SkinnedMesh": 1,
+		"Decal": 1
+	},
+	"Entities": [
+		{
+			"ID": "4c9234d7449b4740",
+			"Name": "Rendering",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"Environment": {
+					"Environment": null,
+					"Intensity": 1,
+					"Rotation": 0,
+					"ShowSkybox": true,
+					"SkyboxBlur": 0,
+					"FallbackColor": [0.32, 0.36, 0.42]
+				},
+				"PostProcess": {
+					"ExposureEV": 0,
+					"ExposureMode": "Manual",
+					"AutoExposureMinEV": -6,
+					"AutoExposureMaxEV": 12,
+					"AutoExposureSpeedUp": 3,
+					"AutoExposureSpeedDown": 1,
+					"Tonemap": "AgX",
+					"Lut": null,
+					"LutIntensity": 1,
+					"SsaoEnabled": false,
+					"SsaoRadius": 0.5,
+					"SsaoIntensity": 1,
+					"SsaoQuality": "Medium",
+					"SsrEnabled": false,
+					"SsrIntensity": 1,
+					"SsrMaxDistance": 50,
+					"SsrThickness": 0.2,
+					"SsrMaxRoughness": 0.6,
+					"BloomEnabled": false,
+					"BloomIntensity": 0.04,
+					"AntiAliasing": "Fxaa"
+				}
+			}
+		},
+		{
+			"ID": "6d727c77e9652dc4",
+			"Name": "Sun",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [-0.13547622, -0.49384418, -0.07821723, 0.8553632],
+					"Scale": [1, 1, 1]
+				},
+				"DirectionalLight": {
+					"Color": [1, 0.9, 0.78],
+					"Intensity": 3,
+					"CastShadows": true,
+					"ShadowDistance": 40,
+					"CascadeCount": 4,
+					"CascadeSplitLambda": 0.75,
+					"LightAngle": 1,
+					"DepthBias": 1,
+					"NormalBias": 1
+				}
+			}
+		},
+		{
+			"ID": "03c5df800fc5d531",
+			"Name": "Ground",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [40, 1, 40]
+				},
+				"Static": {
+					"Scope": "Subtree"
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000103",
+					"Materials": ["7310d5f6512154da"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "17596da2351303ef",
+			"Name": "Hangar",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 3, -10],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [14, 6, 0.25]
+				},
+				"Static": {
+					"Scope": "Subtree"
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": ["eb681e1c1c817124"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "1b76153dd111d354",
+			"Name": "Crate",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-1.25, 0.75, -7.5],
+					"Rotation": [0, 0.17364818, 0, 0.9848077],
+					"Scale": [1.5, 1.5, 1.5]
+				},
+				"Static": {
+					"Scope": "Subtree"
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": ["bdcff34ab1ab28cf"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "ed7c7befcd4487c9",
+			"Name": "Lamp",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-2.5, 5, -4.5],
+					"Rotation": [-0.3007058, 0, 0, 0.95371693],
+					"Scale": [1, 1, 1]
+				},
+				"SpotLight": {
+					"Color": [1, 0.85, 0.6],
+					"Intensity": 60,
+					"Range": 14,
+					"InnerConeAngle": 20,
+					"OuterConeAngle": 32,
+					"CastShadows": true,
+					"SourceRadius": 0.05
+				}
+			}
+		},
+		{
+			"ID": "82f08ffeee3f9137",
+			"Name": "Mark",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-3, 0, -3],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"Decal": {
+					"Material": "b28e58f5ec92f290",
+					"Size": [2.5, 1, 2.5],
+					"Opacity": 1,
+					"AngleFadeStart": 60,
+					"AngleFadeEnd": 80,
+					"FadeDistanceStart": 0,
+					"FadeDistanceEnd": 0,
+					"SortOrder": 0,
+					"AffectBaseColor": true,
+					"AffectNormal": true,
+					"AffectRoughness": true,
+					"AffectEmissive": true
+				}
+			}
+		},
+		{
+			"ID": "b2f49171e30f79a5",
+			"Name": "Aircraft",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0.5, 0.75, 2.25],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				}
+			}
+		},
+		{
+			"ID": "7b29d41e200460e8",
+			"Name": "Floor",
+			"Parent": "b2f49171e30f79a5",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1.8, 0.1, 2.6]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": ["f869688d0b4c8433"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "af33bbc3fb8637fc",
+			"Name": "Roof",
+			"Parent": "b2f49171e30f79a5",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 1.75, -0.25],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1.8, 0.08, 1.6]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": ["f869688d0b4c8433"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "7aa90026abca79a2",
+			"Name": "Side",
+			"Parent": "b2f49171e30f79a5",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0.9, 1.25, -0.2],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.06, 1, 1.4]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": ["f869688d0b4c8433"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "9738561bfbbce913",
+			"Name": "Eye",
+			"Parent": "b2f49171e30f79a5",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 1.25, 0.5],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"Camera": {
+					"Projection": "Perspective",
+					"VerticalFov": 70,
+					"OrthographicSize": 10,
+					"NearClip": 0.05,
+					"FarClip": 200,
+					"Primary": true,
+					"Clear": "Color",
+					"ClearColor": [0.55, 0.66, 0.8]
+				}
+			}
+		},
+		{
+			"ID": "f5d0ec076cf4c453",
+			"Name": "Panel",
+			"Parent": "b2f49171e30f79a5",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 1, -0.2],
+					"Rotation": [-0.3007058, 0, 0, 0.95371693],
+					"Scale": [0.4, 0.2, 0.02]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": ["1b8e1b2c6609fbb6"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "de82ac4eb332ff50",
+			"Name": "Crew",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [2.25, 0, -2.5],
+					"Rotation": [0, -0.25881904, 0, 0.9659258],
+					"Scale": [1, 1, 1]
+				},
+				"Prefab": {
+					"Prefab": "3f5ffc585d1a1a6c",
+					"Overrides": [
+						{
+							"Path": ["f38db704cf4c77d4"],
+							"Kind": "Field",
+							"Component": "Animator",
+							"Field": "Layers",
+							"Value": [
+								{
+									"Clip": "fe25c2c743885b9f",
+									"Time": 0.375,
+									"Speed": 1,
+									"Weight": 1,
+									"Loop": true,
+									"Additive": false
+								}
+							]
+						}
+					]
+				},
+				"PrefabLink": {
+					"PrefabEntityID": "77138573a8164fc7",
+					"InstanceRoot": "de82ac4eb332ff50",
+					"OuterPrefabEntityID": null
+				}
+			}
+		},
+		{
+			"ID": "5be29aecdf8cb7d7",
+			"Name": "Armature",
+			"Parent": "de82ac4eb332ff50",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"PrefabLink": {
+					"PrefabEntityID": "f38db704cf4c77d4",
+					"InstanceRoot": "de82ac4eb332ff50",
+					"OuterPrefabEntityID": null
+				},
+				"Animator": {
+					"Skeleton": "b917ce323c922df2",
+					"Layers": [
+						{
+							"Clip": "fe25c2c743885b9f",
+							"Time": 0.375,
+							"Speed": 1,
+							"Weight": 1,
+							"Loop": true,
+							"Additive": false
+						}
+					],
+					"Playing": true,
+					"RootMotion": "None"
+				}
+			}
+		},
+		{
+			"ID": "85cc2fbe7beeeeba",
+			"Name": "Body",
+			"Parent": "5be29aecdf8cb7d7",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"PrefabLink": {
+					"PrefabEntityID": "cca3ae6b03e363a7",
+					"InstanceRoot": "de82ac4eb332ff50",
+					"OuterPrefabEntityID": null
+				},
+				"MeshRenderer": {
+					"Mesh": "853ad2812b2c36df",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"SkinnedMesh": {
+					"MorphWeights": [0]
+				}
+			}
+		}
+	]
+}

@@ -44,7 +44,8 @@ inline constexpr uint32_t PointShadowTierHalf = 1;
 	// entries zeroed. Its light's six faces are the layers 6 * Indices.y to 6 * Indices.y + 5 of its tier's cube array (M29:
 	// Indices.z PointShadowTierFull, PointShadowMaps at t12 of set 0; PointShadowTierHalf, PointShadowMapsHalf at t15, faces of
 	// half the size), in Vulkan's cube face order (+X, -X, +Y, -Y, +Z, -Z), each a 90-degree perspective reverse-Z projection
-	// from PositionRange.xyz (Renderer/PointShadowMaps.h). PositionRange = world position, Range; DepthSoftness = near, far,
+	// from PositionRange.xyz (Renderer/PointShadowMaps.h). PositionRange = the position in render space (M68: relative to the
+	// snapshot's Origin; Renderer/RenderSnapshot.h, §8.2), Range; DepthSoftness = near, far,
 	// SourceRadius, maximum filter radius; Bias = DepthBias, NormalBias, texel world scale at unit depth (its tier's face),
 	// padding; Indices.x is the uploaded Lights index, Indices.y the cube's layer group, Indices.z the tier, w padding; the
 	// light's ShaderLight::ShadowSlot is the entry's index (M29).

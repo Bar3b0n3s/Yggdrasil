@@ -27,6 +27,10 @@ namespace Engine {
 		float HalfGustPhase = 0.0f;
 		float BranchPhase = 0.0f;
 		float FlutterPhase = 0.0f;
+		// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3H): the anchor's coordinates along and across the
+		// wind, in gust wavelengths, wrapped into [0, 2) (AnchorWindFrame); 0 for MakeWindFrame's frame.
+		float OriginAlong = 0.0f;
+		float OriginAcross = 0.0f;
 
 		bool operator==(const WindFrame&) const = default;
 	};
@@ -37,6 +41,12 @@ namespace Engine {
 	// [0, 1), computed in double precision. A disabled wind gives the zero frame (Direction (1, 0), every other member 0),
 	// which moves nothing. Pure.
 	[[nodiscard]] WindFrame MakeWindFrame(const RenderWind& wind);
+
+	// M68 (decision 3H, rule 4): `frame` with OriginAlong and OriginAcross for the world point `anchor` (the snapshot's
+	// AnchorOrigin): dot(anchor's X and Z, the frame's Direction or its quarter turn (-z, x)) times InverseGustWavelength, in
+	// double, wrapped into [0, 2), the period every wave of Common/Wind.slang's ApplyWind repeats over, so a render-space point
+	// plus them is the world point's own coordinates; both 0 at an anchor of 0 or without gusts. Pure.
+	[[nodiscard]] WindFrame AnchorWindFrame(WindFrame frame, const glm::dvec3& anchor);
 
 	// The view's WindConstants: `current`, and `previous` (the previous render's frame; the current one after a history
 	// reset) for the prepass's motion vectors. Pure.

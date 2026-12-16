@@ -4,6 +4,7 @@
 #include "Engine/Graphics/GraphicsDevice.h"
 #include "Engine/Graphics/Image.h"
 #include "Engine/Renderer/RenderSnapshot.h"
+#include "Support/GoldenFarTwin.h"
 #include "Support/GoldenImage.h"
 #include "Support/GoldenScene.h"
 #include "Support/HeadlessGpuFixture.h"
@@ -145,6 +146,12 @@ namespace Engine {
 			const Result<Image> grid = Test::ComposeImageGrid(tiles, 2);
 			REQUIRE_MESSAGE(grid.has_value(), grid.error().ToString());
 			ENGINE_CHECK_GOLDEN(BeamGoldenScene, *grid, gpu.GetDevice().GetInfo().DeviceClass);
+			// Each tile's far twin at the map's corner (M68, decision 3M): Medium, as authored, then Low.
+			Test::CheckCornerTwin(gpu, BeamGoldenScene);
+			Test::CheckCornerTwin(gpu, BeamGoldenScene, { .EditSnapshot = [](RenderSnapshot& snapshot)
+			{
+				snapshot.VolumetricFog.Quality = RenderVolumetricFogQuality::Low;
+			} });
 		}
 
 		// The sun's shafts between the pines and through the slats against the fogged sky; a second capture repeats the first

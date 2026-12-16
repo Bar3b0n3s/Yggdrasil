@@ -2,6 +2,7 @@
 #include "Engine/Graphics/GraphicsDevice.h"
 #include "Engine/Graphics/Image.h"
 #include "Engine/Renderer/RenderSnapshot.h"
+#include "Support/GoldenFarTwin.h"
 #include "Support/GoldenImage.h"
 #include "Support/GoldenScene.h"
 #include "Support/HeadlessGpuFixture.h"
@@ -96,6 +97,7 @@ namespace Engine {
 			CHECK(changed > 1000);
 			CHECK(CaptureLodWindScene(gpu, "MeshLods").Pixels == levels.Pixels);
 			ENGINE_CHECK_GOLDEN("MeshLods", levels, gpu.GetDevice().GetInfo().DeviceClass);
+			Test::CheckCornerTwin(gpu, "MeshLods");
 		}
 
 		TEST_CASE("Golden: Wind")
@@ -118,6 +120,7 @@ namespace Engine {
 			CHECK(changed > 2000);
 			CHECK(CaptureLodWindScene(gpu, "Wind").Pixels == windy.Pixels);
 			ENGINE_CHECK_GOLDEN("Wind", windy, gpu.GetDevice().GetInfo().DeviceClass);
+			Test::CheckCornerTwin(gpu, "Wind");
 		}
 	}
 

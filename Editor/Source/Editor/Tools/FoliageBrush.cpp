@@ -230,7 +230,8 @@ namespace Engine {
 		ENGINE_TRY_ASSIGN(const std::optional<RenderRayInterval> ray, ComputeOutputPixelRayInterval(image.Camera, mapping, pixel->X, pixel->Y));
 		if (!ray)
 			return std::optional<glm::vec3>();
-		return IntersectTerrainSurface(ray->Ray, m_Target->World, *m_Heightfield, m_Target->Extent);
+		// M68 (decision 3K): the terrain's matrix is the world's, so the ray leaves the image's render space first.
+		return IntersectTerrainSurface(ToWorldRay(ray->Ray, image.Origin), m_Target->World, *m_Heightfield, m_Target->Extent);
 	}
 
 	Status FoliageBrush::ExtendStroke(const EditorViewportRect& rectangle, const EditorViewportImage& image)

@@ -516,11 +516,11 @@ namespace Engine {
 
 		uint64_t ComputeStateHash() const override { return Session ? Session->ComputeStateHash() : 0; }
 		ScriptExtractionState GetLastExtraction() const override { return Session ? ScriptExtractionState{ Session->GetLastExtraction().Alpha, Session->GetExtractionCount() } : ScriptExtractionState{}; }
-		std::optional<glm::vec3> GetExtractedPosition(UUID entity) const override
+		// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3L): the entity's position in the last snapshot's
+		// render space, searched as GetExtractedPosition searches (the camera, a mesh item, a static item, a text, then a light
+		// when `lights`): a static item's from its precise translation less the snapshot's Origin, the others' as they are.
+		static std::optional<glm::vec3> FindRenderSpacePosition(const RenderSnapshot& snapshot, UUID entity, bool lights)
 		{
-			if (!Session)
-				return std::nullopt;
-			const auto& snapshot = Session->GetLastExtraction();
 			if (snapshot.HasCamera && snapshot.Camera.Entity == entity)
 				return snapshot.Camera.Position;
 			for (const auto& mesh : snapshot.Meshes)
@@ -531,20 +531,47 @@ namespace Engine {
 			{
 				for (const Ref<const RenderStaticCell>& cell : snapshot.StaticSet->Cells)
 				{
-					for (const MeshDrawItem& mesh : cell->Items)
+					for (size_t index = 0; index < cell->Items.size(); ++index)
 					{
-						if (mesh.Entity == entity)
-							return glm::vec3(mesh.World[3]);
+						if (cell->Items[index].Entity == entity)
+							return glm::vec3(GetStaticItemTranslation(*cell, index) - snapshot.Origin);
 					}
 				}
 			}
 			for (const auto& text : snapshot.Texts)
 				if (text.Entity == entity)
 					return glm::vec3(text.World[3]);
-			for (const auto& light : snapshot.Lights)
-				if (light.Entity == entity)
-					return light.Position;
+			if (lights)
+			{
+				for (const auto& light : snapshot.Lights)
+					if (light.Entity == entity)
+						return light.Position;
+			}
 			return std::nullopt;
+		}
+
+		std::optional<glm::vec3> GetExtractedPosition(UUID entity) const override
+		{
+			if (!Session)
+				return std::nullopt;
+			const RenderSnapshot& snapshot = Session->GetLastExtraction();
+			const std::optional<glm::vec3> position = FindRenderSpacePosition(snapshot, entity, true);
+			if (!position.has_value())
+				return std::nullopt;
+			return glm::vec3(snapshot.Origin + glm::dvec3(*position)); // M68: absolute
+		}
+
+		std::optional<glm::vec3> GetProjectedPosition(UUID entity) const override
+		{
+			if (!Session)
+				return std::nullopt;
+			const RenderSnapshot& snapshot = Session->GetLastExtraction();
+			if (!snapshot.HasCamera)
+				return std::nullopt;
+			const std::optional<glm::vec3> position = FindRenderSpacePosition(snapshot, entity, false);
+			if (!position.has_value())
+				return std::nullopt;
+			return ProjectRenderSpacePoint(snapshot.Camera, *position);
 		}
 		void OnDebugBreak() override
 		{

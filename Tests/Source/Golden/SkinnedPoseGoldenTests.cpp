@@ -8,6 +8,7 @@
 #include "Engine/Scene/Components/AnimatorComponent.h"
 #include "Engine/Scene/Entity.h"
 #include "Engine/Scene/Scene.h"
+#include "Support/GoldenFarTwin.h"
 #include "Support/GoldenImage.h"
 #include "Support/GoldenScene.h"
 #include "Support/HeadlessGpuFixture.h"
@@ -117,6 +118,7 @@ namespace Engine {
 			CHECK(changed > 1000);
 			CHECK(CaptureSkinnedPose(gpu, true).Pixels == posed.Pixels);
 			ENGINE_CHECK_GOLDEN(SkinnedPoseGoldenScene, posed, gpu.GetDevice().GetInfo().DeviceClass);
+			Test::CheckCornerTwin(gpu, SkinnedPoseGoldenScene, { .PrepareScene = &PoseAnimators });
 		}
 	}
 

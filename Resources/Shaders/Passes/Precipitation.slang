@@ -200,10 +200,11 @@ VertexOutput DropVertex(uint index, float2 corner)
 	}
 	else
 	{
-		// The gust tilts the streak along the wind (the steady part is the fall direction's own slant).
+		// The gust tilts the streak along the wind (the steady part is the fall direction's own slant). M68: the drop's
+		// render-space coordinates plus the anchor's (Common/Wind.slang).
 		const float2 direction = Wind.Direction;
-		const float along = dot(centre.xz, direction) * Wind.InverseGustWavelength;
-		const float across = dot(centre.xz, float2(-direction.y, direction.x)) * Wind.InverseGustWavelength;
+		const float along = Wind.OriginAlong + dot(centre.xz, direction) * Wind.InverseGustWavelength;
+		const float across = Wind.OriginAcross + dot(centre.xz, float2(-direction.y, direction.x)) * Wind.InverseGustWavelength;
 		const float gust = Wind.GustStrength * WindGust(Wind.GustPhase - along + Wind.Turbulence * WindGust(across * 0.5));
 		const float3 velocity = Weather.FallDirection * Weather.FallSpeed + float3(direction.x, 0.0, direction.y) * gust;
 		up = dot(velocity, velocity) > 1e-12 ? -normalize(velocity) : -Weather.FallDirection;

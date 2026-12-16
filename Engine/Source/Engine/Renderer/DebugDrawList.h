@@ -14,11 +14,13 @@
 #include <variant>
 #include <vector>
 
-// The debug draw list (Architecture §8.10): world-space primitives drawn as 1 px lines after tonemapping (DebugRenderer) and
-// labels drawn as SDF text (TextRenderer), each with a colour, a duration in simulation seconds and a depth mode. It is
-// plain CPU data in the RenderSnapshot (RenderSnapshot::DebugDraw), filled by scripts (Debug.*, M13), collider
-// visualization (built from the components, so it works in edit mode, M11), light and camera gizmos (M9, M10) and the
-// editor. This header is one of the Renderer headers Scene may include (§3 rule 3, the SnapshotHeaders rule of
+// The debug draw list (Architecture §8.10): primitives drawn as 1 px lines after tonemapping (DebugRenderer) and labels
+// drawn as SDF text (TextRenderer), each with a colour, a duration in simulation seconds and a depth mode. It is plain CPU
+// data in the RenderSnapshot (RenderSnapshot::DebugDraw), filled by scripts (Debug.*, M13), collider visualization (built
+// from the components, so it works in edit mode, M11), light and camera gizmos (M9, M10) and the editor. M68
+// (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3C): producers emit world space; a snapshot's lists hold
+// its render space (RenderSnapshot::Origin), each producer's commands rebased once where they enter the snapshot (Rebase,
+// the one rebase point). This header is one of the Renderer headers Scene may include (§3 rule 3, the SnapshotHeaders rule of
 // Scripts/ModuleRules.json, with RenderSnapshot.h and M22's UiDrawList.h): it includes nothing beyond Core, glm and the
 // standard library, and no NVRHI.
 //
@@ -177,6 +179,14 @@ namespace Engine {
 		// persistent list with the commands built for the view, M11's colliders among them). Commands past MaxCommands are
 		// dropped and counted.
 		void Append(const DebugDrawList& other);
+
+		// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3C, the one rebase point of the debug drawings): moves
+		// the positions of the commands from index `first` on into the render space of `origin` (RenderSnapshot.h), each
+		// position less `origin` in double, rounded once to float, exact for a float position when `origin` is a multiple of
+		// RenderOriginGrid: a line's and an arrow's ends, a ray's origin, a box's and a sphere's centre, a capsule's ends, a
+		// frustum's corners and a text's position. Directions, sizes, rotations, durations and remaining times are unchanged;
+		// an origin of 0 changes nothing.
+		void Rebase(const glm::dvec3& origin, size_t first = 0);
 
 		// Ages the list by `deltaSeconds` (>= 0 and finite, asserted) of simulation time: first removes every command whose
 		// Remaining is <= 0, then subtracts `deltaSeconds` from the others. The owner of a persistent list calls it once per

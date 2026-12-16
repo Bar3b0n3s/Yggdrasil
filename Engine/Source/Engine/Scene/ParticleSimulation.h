@@ -69,15 +69,35 @@
 //     shape's offset. Those of the step's tick or later wait.
 // Without a ParticleWorld in the step's world step 1 is M26's; the positioned emits stamped at the step's Tick or later still
 // wait. Without a ParticleStepWorld at all, step 1 is M26's and every positioned emit spawns.
+//
+// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3I): a World emitter's particles are stepped relative to
+// its state's Anchor, a double on the ParticleAnchorGrid, so their float steps keep their precision far from the origin.
+// Before step 1, the Anchor moves when the emitter's precise translation (StepParticleEmitter's `emitterTranslation`) lies
+// farther than ParticleAnchorGrid from it on an axis: to ParticleAnchorGrid times that translation over ParticleAnchorGrid,
+// rounded per axis, every live particle's Position and PreviousPosition shifted by the exact difference. The step then runs
+// with the emitter's matrix whose translation is its precise translation less the Anchor (rounded once), so it emits, moves
+// and bounces in the anchor's space; the wind and the grounds are sampled at Anchor + Position in double, a contact is
+// reported (Contacts) and a positioned emit placed as a world point. An emitter that stays within ParticleAnchorGrid of the
+// world origin keeps an Anchor of 0, where every step is the one before M68. A Local emitter's particles are in its space and
+// never anchored.
 
 namespace Engine {
+
+	// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3I): the grid of a World emitter's anchor and of a
+	// trail's (Scene/TrailSystem.h), in metres: a power of two, fixed whatever the render origin's grid is.
+	inline constexpr double ParticleAnchorGrid = 256.0;
+
+	// M68 (decision 3I): the anchor kept for a precise translation `translation` whose last anchor is `anchor`: `anchor` while
+	// the translation lies within ParticleAnchorGrid of it on every axis, else ParticleAnchorGrid times translation over
+	// ParticleAnchorGrid rounded per axis (halves away from zero). Pure.
+	[[nodiscard]] glm::dvec3 SelectParticleAnchor(const glm::dvec3& translation, const glm::dvec3& anchor);
 
 	// M33 (decision 2): the seed of a state's second stream, LookGenerator, from the state's seed (MakeParticleEmitterSeed's
 	// result): XXH64 (seed 0) over `seed` and the tag 0x6b6f6f4c ("Look"), both as little-endian 64-bit values. Pure.
 	[[nodiscard]] uint64_t MakeParticleLookSeed(uint64_t seed);
 
-	// One live particle. Positions and velocities are world-space (SimulationSpace World) or the emitter's local space
-	// (Local).
+	// One live particle. Positions and velocities are world-space (SimulationSpace World; M68: positions relative to the
+	// state's Anchor) or the emitter's local space (Local).
 	struct Particle
 	{
 		glm::vec3 Position{ 0.0f };
@@ -135,6 +155,9 @@ namespace Engine {
 		// M61 (Docs/Decisions/0082-m61-weather.md decision 3B): the particles another emitter's contacts queued here (its
 		// ParticleWorld's SubEmitter), in the order they were queued, each spawned at the state's first step after its tick.
 		std::vector<ParticlePositionedEmit> PositionedEmits{};
+		// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3I): the world position a World emitter's particle
+		// positions are relative to, a multiple of ParticleAnchorGrid on every axis (the file comment); 0 at home.
+		glm::dvec3 Anchor = glm::dvec3(0.0);
 	};
 
 	// M61: one Terrain a ParticleWorld meets, resolved once per Particles phase: its heightfield (checked with
@@ -189,19 +212,22 @@ namespace Engine {
 	[[nodiscard]] uint64_t MakeParticleEmitterSeed(UUID entity, uint32_t seed);
 
 	// Advances `state` by one step of `deltaTime` seconds (> 0, finite) for `emitter` posed at `emitterWorld` (the entity's
-	// world matrix at the step), with the entity's ParticleLook `look` or null (M33), as the file comment states. Pure apart
-	// from `state`; deterministic in every configuration.
+	// world matrix at the step), with the entity's ParticleLook `look` or null (M33), as the file comment states. M68: with
+	// the entity's precise world translation `emitterTranslation` (WorldTransformComponent::Translation; empty: emitterWorld's
+	// translation), from which a World emitter's anchor and emission are taken. Pure apart from `state`; deterministic in
+	// every configuration.
 	void StepParticleEmitter(const ParticleEmitterComponent& emitter, const glm::mat4& emitterWorld, float deltaTime, ParticleEmitterState& state,
-		const ParticleLookComponent* look = nullptr, ParticleStepWorld* world = nullptr);
+		const ParticleLookComponent* look = nullptr, ParticleStepWorld* world = nullptr, const std::optional<glm::dvec3>& emitterTranslation = std::nullopt);
 
 	// M61: the ground of `particleWorld` under the world point at `time` seconds of world time: the highest of its enabled
 	// grounds at the point's X and Z (ParticleWorldComponent.h): a terrain of `context` whose Bounds hold the point's X and Z
 	// and reach its height, sampled with SampleValidatedTerrainSurface (holes respected) in its local space and carried back by
 	// its world matrix; the water that holds the point (SampleSceneWater), for a point no higher than WaterCrest; the plane at
 	// PlaneHeight. Terrains first in their order, then the water, then the plane, a later one taken only when strictly higher.
-	// Nullopt where none is. Pure; IEEE-exact operations and sqrt, and the water's double arithmetic.
+	// Nullopt where none is. Pure; IEEE-exact operations and sqrt, and the water's double arithmetic. M68 (decision 3I): the
+	// point in double (an anchored particle's Anchor + Position), its terrain-local position taken in double and rounded once.
 	[[nodiscard]] std::optional<ParticleGround> FindParticleGround(const ParticleWorldComponent& particleWorld, const ParticleWorldContext& context,
-		const glm::vec3& point, double time);
+		const glm::dvec3& point, double time);
 
 	// ColorOverLife at `normalizedAge` (Age / Lifetime, clamped to [0, 1]): white and opaque without keys, held before the
 	// first key and after the last, linear between keys. Pure.
@@ -218,7 +244,9 @@ namespace Engine {
 	// their floats, in order, and LookGenerator's state (its four 64-bit words), so an emitter that never had a ParticleLook
 	// hashes exactly as before M33. Serial and Emitted are not hashed. M61: then, only when PositionedEmits is not empty, their
 	// count (8 bytes) and each one's Position (the bits of its floats), Tick (8 bytes) and Count (4 bytes), so a state without
-	// them hashes exactly as before M61. Test.GetParticleDigest returns it as 16 hexadecimal digits. Pure.
+	// them hashes exactly as before M61. M68 (decision 3I): then, only when Anchor is not 0, its three coordinates as the
+	// little-endian bits of their doubles, so a state at home hashes exactly as before M68. Test.GetParticleDigest returns it
+	// as 16 hexadecimal digits. Pure.
 	[[nodiscard]] uint64_t ComputeParticleDigest(const ParticleEmitterState& state);
 
 }

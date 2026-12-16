@@ -20,8 +20,12 @@ namespace Engine {
 	// Begins on mouse-down, updates CPU preview, ends on release. Conflict discards preview and reports the reason.
 	// `ownsPointer` reports, after this frame's manipulation, whether ImGuizmo hovers a handle or is dragging: the caller
 	// then leaves the press to ImGuizmo instead of submitting its own image item (ImGuizmo activates only over no item).
+	// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3K): `camera` is in the render space of its snapshot's
+	// Origin, `origin`: the pivot (the selection's precise centre) is handed to ImGuizmo less it, in double, and the controller
+	// takes the manipulated pivot in that render space (GizmoController::Begin's `origin`), so the drag stays precise far out.
 	[[nodiscard]] Status DrawGizmoOverlay(EditorContext& context, GizmoController& controller,
-		const CameraData& camera, const EditorViewportRect& rectangle, GizmoSettings& settings, bool& ownsPointer);
+		const CameraData& camera, const EditorViewportRect& rectangle, GizmoSettings& settings, bool& ownsPointer,
+		const glm::dvec3& origin = glm::dvec3(0.0));
 
 	// The ImGuizmo::OPERATION bits DrawGizmoOverlay manipulates `operation` with: every axis in 3D; in the scene view's 2D mode
 	// (M21) translation in X and Y, rotation about Z and scale in X and Y. Pure.

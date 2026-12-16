@@ -60,7 +60,8 @@ namespace Engine {
 		// Gives `entity` its current world matrix as its previous pose, as the play session's interpolation snapshot does.
 		void SnapshotPreviousPose(Entity entity)
 		{
-			entity.AddComponent<PreviousWorldTransformComponent>(PreviousWorldTransformComponent{ .Matrix = entity.GetComponent<WorldTransformComponent>().Matrix });
+			entity.AddComponent<PreviousWorldTransformComponent>(PreviousWorldTransformComponent{ .Matrix = entity.GetComponent<WorldTransformComponent>().Matrix,
+				.Translation = entity.GetComponent<WorldTransformComponent>().Translation });
 		}
 
 		// An entity `name` with a Water of `shape` at `translation`, turned `yawDegrees` about +Y and scaled by `scale`.
@@ -303,9 +304,10 @@ namespace Engine {
 					CHECK(item.Waves[index].Phase == static_cast<float>(phases[index]));
 				}
 				CHECK(item.Waves[0].Amplitude == doctest::Approx(0.75f));
-				// The detail drift at the time, wrapped by DetailScale: 2 m/s and -1 m/s over 7.5 s are 15 and -7.5 m, so 3 and 0.5.
-				CHECK(item.DetailOffset.x == doctest::Approx(time == 0.0 ? 0.0 : 3.0));
-				CHECK(item.DetailOffset.y == doctest::Approx(time == 0.0 ? 0.0 : 0.5));
+				// The detail drift at the time, wrapped on the detail layers' common period (M68, Docs/Decisions/0092-m68-camera-relative-rendering.md
+				// decision 3H: 34 DetailScale, 136 m): 2 m/s and -1 m/s over 7.5 s are 15 and -7.5 m, so 15 and 128.5.
+				CHECK(item.DetailOffset.x == doctest::Approx(time == 0.0 ? 0.0 : 15.0));
+				CHECK(item.DetailOffset.y == doctest::Approx(time == 0.0 ? 0.0 : 128.5));
 				CHECK(item.ShallowColor == glm::vec3(0.2f, 0.6f, 0.5f));
 				CHECK(item.UnderwaterVisibility == 22.0f);
 				CHECK_FALSE(item.PreviousWorld.has_value());

@@ -10,7 +10,8 @@
 
 namespace Engine {
 
-	// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3C): one recorded point of a Trail, in world space.
+	// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3C): one recorded point of a Trail, in world space; M68
+	// (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3I): relative to its trail's Anchor.
 	struct TrailPoint
 	{
 		glm::vec3 Position = glm::vec3(0.0f);
@@ -30,6 +31,10 @@ namespace Engine {
 		// The world tick the trail was last stepped to and its entity's position then; empty until its first phase.
 		std::optional<uint64_t> LastTick{};
 		glm::vec3 LastPosition = glm::vec3(0.0f);
+		// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3I): the world position the points and LastPosition are
+		// relative to, a multiple of ParticleAnchorGrid (Scene/ParticleSimulation.h) on every axis, chosen as a World emitter's
+		// anchor from the entity's precise translation; 0 at home.
+		glm::dvec3 Anchor = glm::dvec3(0.0);
 	};
 
 }

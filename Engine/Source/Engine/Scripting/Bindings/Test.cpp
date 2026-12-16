@@ -616,6 +616,19 @@ namespace Engine {
 			return 1;
 		}
 
+		// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3L).
+		static int GetProjectedPosition(ScriptCall& call)
+		{
+			const auto entity = Lua::Check<ScriptEntityIdentity>(call, 1);
+			Checked(call, ScriptProxy::ValidateEntity(call.Engine->GetHost(), entity));
+			const auto position = Host(call).GetProjectedPosition(entity.ID);
+			if (position)
+				Lua::Push(call, *position);
+			else
+				Lua::PushNil(call);
+			return 1;
+		}
+
 		// The XXH64 of a clip's samples as interleaved f32 at its own rate: an encoded clip decoded by DecodeEncodedAudio (an
 		// Ogg Opus clip through the fixed-point decoder, so the digest is the same in every configuration), a Pcm16 clip's
 		// little-endian samples divided by 32768, the conversion miniaudio applies (exact for every 16-bit value).
@@ -869,6 +882,12 @@ namespace Engine {
 				.Function("GetStateHash", Utils::GetStateHash, "() -> string", "Read the canonical simulated state hash: the world (every entity with its serialized components, the tick, the session's Random state, the id draws and every body's physics state), never script tables, audio or input. It includes the tick, so two reads at different ticks always differ: compare two runs with input.replay's stateHash instead.", pure)
 				.Function("GetLastExtraction", Utils::GetLastExtraction, "() -> TestExtraction", "Read the last completed render extraction.", pure)
 				.Function("GetExtractedPosition", Utils::GetExtractedPosition, "(entity: Entity) -> vector?", "Read an entity's position in the last render snapshot.", pure)
+				.Function("GetProjectedPosition", Utils::GetProjectedPosition, "(entity: Entity) -> vector?",
+					"Read where an entity's rendered origin (its mesh, static mesh or text) lies on screen in the last render snapshot: x and y in "
+					"scene pixels from the top-left corner and z its distance along the view, projected in render space with the vertex shader's "
+					"float operations, so a suite measures how steadily an object draws far from the origin; nil when it is not drawn or lies "
+					"nearer than the camera's near plane.",
+					pure)
 				.Function("GetScriptErrors", Utils::GetScriptErrors, "(since: number?) -> {ScriptError}", std::format("Read the current scene's VM's error occurrences newer than an exclusive error cursor; claimed errors remain visible. The VM keeps the {} distinct errors with the latest occurrences. A scene transition (Scene.Load, Scene.Reload) replaces the VM, so the next scene's list starts empty: an error the previous scene raised, in the transition's frame too, is read only by a case that ran in that scene (the case that requested the transition reads those raised before it returned), and the suite's scriptErrors count in the run's report counts it.", MaxScriptErrorEntries), pure)
 				.Function("GetAudioClipDigest", Utils::GetAudioClipDigest, "(clip: AssetRef) -> string",
 					"Returns the XXH64 of an audio clip's samples decoded to 32-bit float at its own rate, as 16 hexadecimal digits; test suites only.", pure)

@@ -21,11 +21,13 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstring>
 #include <limits>
 #include <map>
 #include <set>
 #include <utility>
+#include <variant>
 #include <vector>
 
 namespace Engine {
@@ -347,6 +349,47 @@ namespace Engine {
 			// A view that sees the ground near the camera keeps the camera height's spacing.
 			const CameraData wide = Utils::EditorPoseCamera(RenderProjection::Perspective, 10.0f, 1000.0f, glm::vec3(0.0f, 10.0f, 10.0f), glm::vec3(0.0f, 9.3f, 0.0f));
 			CHECK(Utils::GridSpacing(Utils::GridOf(wide)) == doctest::Approx(1.0));
+		}
+
+		// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3H): a view in the render space of an anchor far from
+		// the world origin draws the world's grid: every line in the world's plane y = 0 at a world multiple of the spacing, no
+		// world axis where there is none, and each line the one a view of the same camera at home draws, less the anchor.
+		TEST_CASE("EditorOverlay: the ground grid of a view far from the world origin is the world's grid in its render space")
+		{
+			const glm::dvec3 anchor(-24576.0, 256.0, 15104.0);
+			const glm::vec3 eye(-24571.0f, 6.0f, 15117.0f);
+			const glm::vec3 target(-24560.5f, 0.0f, 15105.25f);
+			const CameraData home = Utils::EditorPoseCamera(RenderProjection::Perspective, 10.0f, 1000.0f, eye, target);
+			const CameraData distant = Utils::EditorPoseCamera(RenderProjection::Perspective, 10.0f, 1000.0f, glm::vec3(glm::dvec3(eye) - anchor), glm::vec3(glm::dvec3(target) - anchor));
+			const DebugDrawList homeGrid = Utils::GridOf(home);
+			RenderSnapshot snapshot;
+			snapshot.HasCamera = true;
+			snapshot.Camera = distant;
+			snapshot.Flags = RenderViewFlags::EditorOverlays | RenderViewFlags::Grid;
+			snapshot.Origin = anchor;
+			snapshot.AnchorOrigin = anchor;
+			DebugDrawList farGrid;
+			REQUIRE(AppendEditorOverlay(snapshot, farGrid).has_value());
+			const double spacing = Utils::GridSpacing(homeGrid);
+			CHECK(spacing == doctest::Approx(1.0));
+			REQUIRE(farGrid.GetCommands().size() == homeGrid.GetCommands().size());
+			for (size_t index = 0; index < farGrid.GetCommands().size(); ++index)
+			{
+				const DebugDrawCommand& command = farGrid.GetCommands()[index];
+				const auto& line = std::get<DebugLine>(command.Shape);
+				const glm::dvec3 from = glm::dvec3(line.From) + anchor;
+				const glm::dvec3 to = glm::dvec3(line.To) + anchor;
+				CHECK(from.y == 0.0);
+				CHECK(to.y == 0.0);
+				CHECK(command.Color.r == command.Color.g); // the world's axes lie 15 km away
+				const int axis = from.x == to.x ? 0 : 2;
+				CHECK(std::fmod(std::abs(from[axis]), spacing) == 0.0);
+				const DebugDrawCommand& expected = homeGrid.GetCommands()[index];
+				const auto& expectedLine = std::get<DebugLine>(expected.Shape);
+				CHECK(glm::length(from - glm::dvec3(expectedLine.From)) < 0.02);
+				CHECK(glm::length(to - glm::dvec3(expectedLine.To)) < 0.02);
+				CHECK(std::abs(command.Color.a - expected.Color.a) < 1.0e-3f);
+			}
 		}
 
 		TEST_CASE("EditorOverlay: no camera or disabled view flags produce no overlay")

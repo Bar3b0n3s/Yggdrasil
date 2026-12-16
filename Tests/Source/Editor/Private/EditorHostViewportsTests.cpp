@@ -1312,12 +1312,16 @@ end)
 			REQUIRE(plane.has_value());
 			CHECK_FALSE(HasFlag(plane->Flags, RenderViewFlags::Grid));
 			REQUIRE_FALSE(plane->DebugDraw.GetCommands().empty());
+			// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3H): the snapshot's drawings are in its render
+			// space, so the world's plane z = 0 lies at the origin's -z (Make2D's camera 500 m above it renders at z 512).
+			const float planeZ = static_cast<float>(-plane->Origin.z);
+			CHECK(plane->Origin.z == 512.0);
 			for (const DebugDrawCommand& command : plane->DebugDraw.GetCommands())
 			{
 				const auto* line = std::get_if<DebugLine>(&command.Shape);
 				REQUIRE(line != nullptr);
-				CHECK(line->From.z == 0.0f);
-				CHECK(line->To.z == 0.0f);
+				CHECK(line->From.z == planeZ);
+				CHECK(line->To.z == planeZ);
 			}
 			// The game view never inherits the scene view's overlays, its grid included.
 			const auto game = host.Extract(ViewportView::Game, 320, 180);

@@ -56,9 +56,14 @@ namespace Engine {
 		// Capture the selection's root-most entities (selected descendants follow ancestors once), pivot and revision.
 		// InvalidState without a scene or during a drag; PermissionDenied read-only; NotFound unknown
 		// UUID; InvalidArgument empty selection/invalid settings/non-finite or singular pivot. No scene change yet.
-		[[nodiscard]] Status Begin(std::span<const UUID> entities, const glm::mat4& worldPivot, const GizmoSettings& settings);
-		// Absolute manipulated world pivot since Begin, not a per-frame delta. Converts through each parent's inverse;
-		// all decompositions are validated before any write. Validation for shear/non-invertible parent or bad scale.
+		// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3K): the pivot, and every pivot Update takes, is in
+		// the render space of `origin` (the displayed image's; the world at an origin of 0), so the gizmo's motion is a small
+		// delta in double; each root's pose and its parent's are taken from their precise translations, so a root's new pose,
+		// composed in double, is rounded once to its float Transform.
+		[[nodiscard]] Status Begin(std::span<const UUID> entities, const glm::mat4& worldPivot, const GizmoSettings& settings,
+			const glm::dvec3& origin = glm::dvec3(0.0));
+		// Absolute manipulated pivot since Begin, in Begin's render space, not a per-frame delta. Converts through each parent's
+		// inverse; all decompositions are validated before any write. Validation for shear/non-invertible parent or bad scale.
 		// Changes only the preview. Failed validation keeps the prior preview pose and the drag can continue.
 		[[nodiscard]] Status Update(const glm::mat4& worldPivot);
 		// Merges the whole gesture into one undo entry at release, 0 for no movement; InvalidState idle, Conflict stale.

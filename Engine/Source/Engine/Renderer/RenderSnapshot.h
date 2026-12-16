@@ -69,7 +69,21 @@
 // last; M61 (Docs/Decisions/0082-m61-weather.md decisions 3C, 3D and 3G; ADR 0060's phase-11 ledger: after M59's members)
 // the weather (MaxPrecipitationDrops, MaxPrecipitationSplashes, RenderPrecipitation, RenderWeather after RenderWind,
 // Weather last) and ParticleEmitterItem's Lit and Anisotropy after its LayerMask. Additions are frozen-header changes
-// reviewed by their contract owner; no member here changes meaning.
+// reviewed by their contract owner; no member here changes meaning, but for M68's one reviewed change of meaning below.
+//
+// Render space (Architecture §8.2 "Render space"; M68, Docs/Decisions/0092-m68-camera-relative-rendering.md decisions 3B to
+// 3D, amending ADR 0012 decision 6's rule): every position and matrix of a snapshot's own members is relative to its Origin, a double that
+// render extraction snaps to the RenderOriginGrid (SelectRenderOrigin): the camera (View, Position, PreviousViewProjection),
+// every item's World, PreviousWorld, JointPalette and Position, DebugDraw, AnnotationDraw, the Ui's World canvases, Icons,
+// a texture view's Camera, and RenderFog::BaseHeight; directions, sizes and times are unchanged. An Origin of 0, which every
+// snapshot built by hand has, is the meaning before M68. The members that stay anchored to the world, origin-independent,
+// are the static set's (RenderStaticSet.h: absolute float World and the precise Translations) and FoliageItem's (its World
+// relative to its Cell), since the renderer caches them across frames and views. Render space's six rules, which every
+// renderer change from M68 on follows, are ADR 0092 decision 3D's: the origin is exact; per-frame positions are computed once
+// in double as (absolute - Origin) and rounded once; cross-frame GPU data is cell-anchored and rebased on the GPU only by
+// one GPU function (Common/RenderSpace.slang's ApplyRenderSpace); world-anchored patterns are computed from AnchorOrigin in
+// double; previous-frame data lives in the current origin; caches keyed on render-space data include the origin or are
+// cell-anchored.
 // A plain value type: copyable, movable, thread-compatible.
 //
 // Containers (M18, R-ARENA): the snapshot's own containers that grow with the scene (Meshes, Lights, Texts, PickTable,
@@ -191,7 +205,48 @@ namespace Engine {
 		bool Probes = true;
 	};
 
-	// A world-space ray. Camera pixel rays are normalized; SceneRaycast also accepts and normalizes non-unit directions.
+	// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3B): the render origin's grid, in metres: a power of
+	// two and a multiple of StaticCellSize (RenderStaticSet.h), so a float position less a multiple of it is exact wherever the
+	// result fits the position's own precision; and the reach within which a view keeps its last origin on every axis.
+	inline constexpr double RenderOriginGrid = 256.0;
+	inline constexpr double RenderOriginReach = RenderOriginGrid;
+
+	// M68 (decision 3J): a texture view whose camera lies farther than this from its parent's origin (on any axis) gets a
+	// snapshot of its own (TextureViewItem::Snapshot), extracted at its own origin.
+	inline constexpr double RenderTextureViewOwnOriginDistance = 2048.0;
+
+	// M68 (decision 3B): the snap-within-reach rule of the render origin (SelectRenderOrigin) and of Scene's particle and trail
+	// anchors (ParticleSimulation.h's SelectParticleAnchor): `current` while `position` lies within `reach` of it on every axis
+	// (inclusive), else `grid` times position / grid rounded to the nearest integer on each axis (halves away from zero); the
+	// plain rounding without `current`. `grid` is a positive power of two, so the division and the product are exact. Pure,
+	// IEEE-exact operations only.
+	[[nodiscard]] glm::dvec3 SnapWithinReach(const glm::dvec3& position, const std::optional<glm::dvec3>& current, double grid, double reach);
+
+	// M68 (decision 3B): the render origin of a view whose camera's rendered absolute translation is `camera` (in double):
+	// `previous` (the view's last origin) while the camera lies within RenderOriginReach of it on every axis, else
+	// RenderOriginGrid times camera / RenderOriginGrid rounded to the nearest integer (halves away from zero) on each axis; the
+	// plain rounding without `previous` (a capture, a reset, a bake). Pure, IEEE-exact operations only.
+	[[nodiscard]] glm::dvec3 SelectRenderOrigin(const glm::dvec3& camera, const std::optional<glm::dvec3>& previous);
+
+	// M68 (decision 3C): `position` (absolute, float) in the render space of `origin`: position - origin in double, rounded once
+	// to float, which is exact wherever the result fits the position's own precision (origin a multiple of RenderOriginGrid).
+	[[nodiscard]] glm::vec3 ToRenderSpace(const glm::vec3& position, const glm::dvec3& origin);
+
+	// M68 (decision 3C, rule 2; the W68.2 review's finding 6): the point `local` of an entity whose world matrix is `world`
+	// (absolute, float) and whose precise translation is `translation` (WorldTransformComponent::Translation,
+	// ComputeRenderedTranslation), in the render space of `origin`: translation + world's linear part times local, less the
+	// origin, in double, rounded once, so a point far from the world's origin never rounds at its magnitude; at an origin of 0
+	// the float product world * local, as before M68, bit for bit.
+	[[nodiscard]] glm::vec3 ToRenderSpacePoint(const glm::mat4& world, const glm::dvec3& translation, const glm::vec3& local, const glm::dvec3& origin);
+
+	// M68 (decision 3C, the one rebase point of the debug drawings): appends every command of `source` (absolute, as its
+	// producers emit them) to `target` with its positions in the render space of `origin` (DebugDrawList::Rebase of a copy, so
+	// each command keeps its duration and remaining time); target.Append(source) at an origin of 0.
+	void AppendRebasedDebugDraw(DebugDrawList& target, const DebugDrawList& source, const glm::dvec3& origin);
+
+	// A ray. Camera pixel rays (ComputeViewPixelRay) are in the render space of their camera's snapshot (M68, relative to its
+	// Origin; ToWorldRay takes one into world space) and normalized; SceneRaycast takes a world-space ray and also accepts and
+	// normalizes non-unit directions.
 	struct RenderRay
 	{
 		glm::vec3 Origin = glm::vec3(0.0f);
@@ -322,9 +377,11 @@ namespace Engine {
 	// The view's camera (§8.2 "view, projection (reverse-Z), position, viewport, exposure").
 	struct CameraData
 	{
-		glm::mat4 View = glm::mat4(1.0f);       // world -> view: the inverse of the camera's rendered world matrix, scale removed
+		// Render space -> view (M68: relative to the snapshot's Origin): the inverse of the camera's rendered world matrix, scale
+		// removed, its translation from the camera's rendered position less the Origin.
+		glm::mat4 View = glm::mat4(1.0f);
 		glm::mat4 Projection = glm::mat4(1.0f); // view -> clip, reverse-Z (§8.3); ComputeReverseZProjection
-		glm::vec3 Position = glm::vec3(0.0f);   // world space
+		glm::vec3 Position = glm::vec3(0.0f);   // render space (M68: the camera's rendered position less the snapshot's Origin)
 		RenderProjection ProjectionKind = RenderProjection::Perspective;
 		float VerticalFov = 60.0f;      // degrees, perspective
 		float OrthographicSize = 10.0f; // half the view height in metres, orthographic
@@ -413,7 +470,9 @@ namespace Engine {
 	// (Shared/InstanceRecord.h), and draws whose mesh, submesh, material and pipeline agree share an instanced draw.
 	struct MeshDrawItem
 	{
-		glm::mat4 World = glm::mat4(1.0f); // the rendered (interpolated, §5.2) world matrix
+		// The rendered (interpolated, §5.2) world matrix; M68: in render space (its translation the precise rendered translation
+		// less the snapshot's Origin, rounded once), but in a static cell (RenderStaticSet.h), where it is absolute.
+		glm::mat4 World = glm::mat4(1.0f);
 		// M23 (C23.1): the item's world matrix at the previous frame's render, for motion vectors (M26's TAA): the instance
 		// record's PreviousWorld. Empty means no motion (the record takes World). M26 (C26.1, decision 11): extraction still
 		// leaves it empty; the view's RenderViewHistory fills it from the item's World at the view's previous rendered frame,
@@ -466,7 +525,7 @@ namespace Engine {
 		RenderLightType Type = RenderLightType::Directional;
 		glm::vec3 Color = glm::vec3(1.0f); // linear; radiance scale = Color * Intensity (§8.5 artist units)
 		float Intensity = 1.0f;
-		glm::vec3 Position = glm::vec3(0.0f);               // world space (point, spot)
+		glm::vec3 Position = glm::vec3(0.0f);               // render space (point, spot)
 		glm::vec3 Direction = glm::vec3(0.0f, 0.0f, -1.0f); // world space, unit: where the light shines (its local -Z)
 		float Range = 10.0f;                                // metres (point, spot)
 		float InnerConeAngle = 20.0f;                       // degrees (spot)
@@ -627,7 +686,8 @@ namespace Engine {
 	// One SpriteRenderer to draw (M21, C21.1; Docs/Decisions/0032-m21-contract.md decisions 3 and 4), from render extraction.
 	// The renderer resolves the sheet's frame (its texel rectangle and pivot) and the texture through the AssetManager and its
 	// GpuResourceCache, so extraction never touches assets, and draws the sprite in the Sprites stage as one QuadBatcher quad
-	// in world space (Asset/SpriteGeometry.h gives its corners), depth-tested against the opaque meshes without writing depth.
+	// in render space (M68: relative to the snapshot's Origin; Asset/SpriteGeometry.h gives its corners from World),
+	// depth-tested against the opaque meshes without writing depth.
 	// A texture that is missing or fails to load (Texture, or the sheet's) draws its placeholder, the Missing checker, whole
 	// over the sprite's quad (the frame's, or the placeholder's 64 x 64 texels centred); a sheet that is missing or fails to
 	// load, or an out-of-range Frame, draws nothing (Scene/Components/SpriteRendererComponent.h states the one rule, which
@@ -669,8 +729,10 @@ namespace Engine {
 	struct Light2DItem
 	{
 		RenderLight2DType Type = RenderLight2DType::Point;
-		glm::vec3 Position = glm::vec3(0.0f); // the rendered world position; a Point light lights in the plane z = Position.z
-		glm::vec3 Color = glm::vec3(1.0f);    // linear
+		// The rendered position in render space (M68: less the snapshot's Origin); a Point light lights in the plane
+		// z = Position.z.
+		glm::vec3 Position = glm::vec3(0.0f);
+		glm::vec3 Color = glm::vec3(1.0f); // linear
 		float Intensity = 1.0f;
 		float Radius = 5.0f;  // Point: world units
 		float Falloff = 0.5f; // Point: [0, 1]
@@ -730,10 +792,11 @@ namespace Engine {
 		bool operator==(const ParticleDrawState&) const = default;
 	};
 
-	// One live particle to draw (decision 7): a quad in world space, by its emitter's alignment (M33).
+	// One live particle to draw (decision 7): a quad in render space (M68: relative to the snapshot's Origin), by its emitter's
+	// alignment (M33).
 	struct ParticleItem
 	{
-		glm::vec3 Position = glm::vec3(0.0f); // world space, at the extraction's alpha between the particle's last two steps
+		glm::vec3 Position = glm::vec3(0.0f); // render space, at the extraction's alpha between the particle's last two steps
 		float Size = 0.1f;                    // the quad's side, metres
 		// Linear RGB, straight alpha; multiplies the texture. M33: its RGB times the look's Intensity, so it may exceed 1.
 		glm::vec4 Color = glm::vec4(1.0f);
@@ -1098,7 +1161,7 @@ namespace Engine {
 		float DetailNormalStrength = 0.5f;
 		float DetailScale = 4.0f; // metres
 		// The detail normals' offset at the view's time: DetailDrift * time in the water's local X and Z, each wrapped into
-		// [0, DetailScale) in double precision.
+		// [0, WaterDetailCommonPeriod x DetailScale) in double precision (WrapWaterDetailDrift; M68).
 		glm::vec2 DetailOffset = glm::vec2(0.0f);
 		glm::vec3 UnderwaterColor = glm::vec3(0.07f, 0.30f, 0.33f);
 		float UnderwaterVisibility = 15.0f; // metres
@@ -1115,6 +1178,19 @@ namespace Engine {
 		uint32_t LayerMask = DefaultRenderLayerMask;
 	};
 
+	// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3H): the water's three detail layers' common period, in
+	// DetailScale (Passes/Water.slang): the first layer's tile is DetailScale, the foam's twice it (WaterFoamTiling), and the
+	// second layer, scaled by 1.7 and drifting at 0.75 of the first's, turns by (0.8, 0.6), so a shift of 34 DetailScale moves
+	// the first by 34 tiles, the foam by 17, the second's drift by 15 and its turned frame by (16p - 12q, 12p + 16q) tiles for
+	// a shift of (34p, 34q) DetailScale: whole tiles of every layer, which a wrap or a lattice step therefore never shows.
+	inline constexpr double WaterDetailCommonPeriod = 34.0;
+
+	// M68 (decision 3H, the drift's wrap fix): the detail drift of `speed` (m/s) at `time` (s) for a water of `detailScale`
+	// (m): speed x time wrapped into [0, WaterDetailCommonPeriod x detailScale) in double, rounded once (0 where it rounds up to
+	// the period, or for a non-finite or non-positive input). Before M68 it wrapped at detailScale, where the foam and the
+	// second layer jumped by 0.5 and 0.44 of their tiles. Pure.
+	[[nodiscard]] float WrapWaterDetailDrift(float speed, float detailScale, double time);
+
 	// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decisions 3A and 3D; ADR 0060's phase-9 ledger: after
 	// M49's foliage types): the bounds of a CameraTarget, shared by its registration and the renderer: a texture view's width
 	// and height in pixels, and the largest UpdateInterval.
@@ -1129,17 +1205,23 @@ namespace Engine {
 		Full    // the view's post with the texture view's own TAA and exposure history, shadows and planar reflections
 	};
 
+	struct RenderSnapshot;
+
 	// M52 (decision 3D): one texture view of the snapshot: a camera with a CameraTarget whose image a drawn raw image shows
 	// (UiDrawItem::TextureView indexes it). Camera is the target camera's CameraData at its rendered pose, made for Width x
 	// Height with its LayerMask, its temporal inputs empty (the renderer's texture view keeps its own camera history). A
 	// renderer draws the first MaxTextureViewsPerView of them (Renderer/TextureViews.h), each on its interval.
 	struct TextureViewItem
 	{
-		CameraData Camera{};
+		CameraData Camera{};         // M68: in the render space of Snapshot when it is set, else of the parent snapshot
 		uint32_t Width = 256;        // MinTextureViewSize to MaxTextureViewSize
 		uint32_t Height = 256;       // MinTextureViewSize to MaxTextureViewSize
 		uint32_t UpdateInterval = 1; // 1 to MaxTextureViewInterval
 		RenderTextureViewPath Path = RenderTextureViewPath::Simple;
+		// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3J): null, the view renders its parent's snapshot;
+		// set, a snapshot of its own (a camera farther than RenderTextureViewOwnOriginDistance from the parent's Origin): a full
+		// extraction from its camera at its own Origin, without texture views or Screen UI, which the view renders instead.
+		Ref<const RenderSnapshot> Snapshot{};
 	};
 
 	// M49 (Docs/Decisions/0068-m49-scatter.md decision 3E): one layer of a Foliage as its instances draw: the FoliageLayer's
@@ -1175,6 +1257,10 @@ namespace Engine {
 		// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3D): false when the Foliage entity or an ancestor holds the
 		// tag NoDecals, which every instance takes as the LayerMask (Renderer/RenderFoliage.h).
 		bool ReceiveDecals = true;
+		// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3C): World's translation is relative to Cell times
+		// StaticCellSize (the Foliage's precise rendered translation less it, in [0, StaticCellSize) on each axis), so the item,
+		// which the renderer caches by its bits, does not change with the snapshot's Origin; (0, 0, 0): World is absolute.
+		glm::ivec3 Cell = glm::ivec3(0);
 	};
 
 	// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decisions 3D and 3E): a view draws at most MaxDecalsPerView decals, the
@@ -1250,9 +1336,10 @@ namespace Engine {
 		uint32_t LayerMask = DefaultRenderLayerMask; // the entity's render layer
 	};
 
-	// M59 (decision 3D): one point of a trail's ribbon, head first: its world position, its width (Width times the WidthKeys'
-	// factor) and colour (Color times the ColorKeys' colour, RGB times Intensity, straight alpha) at its age or its distance
-	// from the head over the trail's length (CurveAxis), and its distance from the head along the trail, metres.
+	// M59 (decision 3D): one point of a trail's ribbon, head first: its position in render space (M68: relative to the
+	// snapshot's Origin), its width (Width times the WidthKeys' factor) and colour (Color times the ColorKeys' colour, RGB
+	// times Intensity, straight alpha) at its age or its distance from the head over the trail's length (CurveAxis), and its
+	// distance from the head along the trail, metres.
 	struct TrailPointItem
 	{
 		glm::vec3 Position = glm::vec3(0.0f);
@@ -1379,14 +1466,37 @@ namespace Engine {
 		// VolumetricFog of the entity whose Fog the view takes, which a Lit main view lights in its froxel volume; probe captures
 		// clear it with the Fog, so a bake is unchanged.
 		RenderVolumetricFog VolumetricFog{};
+		// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3C; after M64's VolumetricFog): the render origin, a
+		// multiple of RenderOriginGrid on every axis, to which every position and matrix of the snapshot's own members is
+		// relative (the file comment's render space); 0 in a snapshot built by hand, the meaning before M68.
+		glm::dvec3 Origin = glm::dvec3(0.0);
+		// M68 (decision 3C): the world position render space's zero stands for in the patterns anchored to the world (the wind's
+		// gusts, the clouds, the water's coarse levels and detail frame, the weather's fold, the sky's altitude, the cascades'
+		// texel grid): render extraction sets it to Origin; it differs only where a test places a scene's coordinates away from
+		// the world's (the far-twin goldens) or a later floating origin offsets the scene.
+		glm::dvec3 AnchorOrigin = glm::dvec3(0.0);
 	};
 
 	// World ray through pixel centre (x + 0.5, y + 0.5), top-left origin, in Camera.ViewportWidth/Height: scene pixels (M18:
-	// a view pixel maps to them through MapViewPixelToScenePixel first).
+	// a view pixel maps to them through MapViewPixelToScenePixel first). M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md
+	// decision 3K): in the render space of the camera's snapshot, so a caller that raycasts the scene takes it into world
+	// space with ToWorldRay and its snapshot's Origin; one that meets the snapshot's own items keeps it.
 	// Perspective starts at Position; orthographic starts on the near plane and uses constant forward direction.
 	// Pure, thread-safe, deterministic (DetMath). InvalidArgument: non-finite/singular camera, invalid clip range,
 	// zero extent or pixel outside [0, width) x [0, height). No viewport or GPU state is read.
 	[[nodiscard]] Result<RenderRay> ComputeViewPixelRay(const CameraData& camera, uint32_t x, uint32_t y);
+
+	// M68 (decision 3K): `ray`, in the render space of a snapshot whose Origin is `origin`, in world space: its origin plus
+	// `origin` in double, rounded once to float; its direction unchanged (at an origin of 0, the ray itself). Pure.
+	[[nodiscard]] RenderRay ToWorldRay(const RenderRay& ray, const glm::dvec3& origin);
+
+	// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3L): the render-space point `point` as the camera draws
+	// it, with the vertex shader's float operations: (Projection * View) * point (MakeViewConstants' unjittered
+	// ViewProjection), divided by w and mapped to scene pixels of Camera.ViewportWidth x ViewportHeight (x right and y down
+	// from the top-left corner), and z its view depth, -(View * point).z; empty when that depth is not positive or lies
+	// nearer than Camera.NearClip (a point the near plane clips, which the vertex stage never draws: the camera's own position
+	// among them), or the result is not finite. Test.GetProjectedPosition's projection. Pure, thread-safe.
+	[[nodiscard]] std::optional<glm::vec3> ProjectRenderSpacePoint(const CameraData& camera, const glm::vec3& point);
 
 	// M18 (C18.1, decision 6): the output stage's mapping for a view of `viewWidth` x `viewHeight` (both >= 1, asserted) and
 	// `settings`. The scene resolution is the settings' (a 0 component takes the view's); Scale is the largest integer s >= 1

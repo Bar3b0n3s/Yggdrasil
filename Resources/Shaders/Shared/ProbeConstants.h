@@ -24,7 +24,8 @@ inline constexpr uint32_t IrradianceProbeCoefficientCount = 9;
 #endif
 
 	// One irradiance volume of ProbeConstants, 112 bytes (Common/Probes.slang). Its box is HalfSize.xyz about the origin of its
-	// local space, which WorldToLocal (the inverse of the volume's rendered world matrix) maps world points into; AxisScale.xyz
+	// local space, which WorldToLocal (the inverse of the volume's rendered world matrix, M68: in render space) maps points in
+	// render space (relative to the snapshot's Origin; Renderer/RenderSnapshot.h, §8.2) into; AxisScale.xyz
 	// are the world matrix's column lengths, the metres one local unit spans along each axis, which turn the distance to a face
 	// into metres. HalfSize.w is BlendDistance (metres) and AxisScale.w Intensity. Probes.xyz are its grid's probe counts
 	// (IrradianceVolumeData's CountX, CountY and CountZ, each at least 2) and Probes.w the index in IrradianceProbes (t13 of set

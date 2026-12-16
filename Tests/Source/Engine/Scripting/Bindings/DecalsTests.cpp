@@ -53,7 +53,8 @@ namespace Engine {
 			tracks.AddComponent<DecalSetComponent>(DecalSetComponent{ .Capacity = 3, .Size = glm::vec3(0.25f, 0.5f, 0.75f), .Lifetime = 1.0f });
 			Entity wake = scene.CreateEntity("Wake");
 			wake.AddComponent<TrailComponent>(TrailComponent{ .Interval = 0.0f });
-			wake.AddComponent<WorldTransformComponent>(WorldTransformComponent{ .Matrix = glm::translate(glm::mat4(1.0f), glm::vec3(1.0f, 0.0f, 0.0f)) });
+			wake.AddComponent<WorldTransformComponent>(
+				WorldTransformComponent{ .Matrix = glm::translate(glm::mat4(1.0f), glm::vec3(1.0f, 0.0f, 0.0f)), .Translation = glm::dvec3(1.0, 0.0, 0.0) });
 			static_cast<void>(scene.CreateEntity("Plain"));
 			REQUIRE(fixture.Start());
 			const uint64_t revision = scene.GetRevision();

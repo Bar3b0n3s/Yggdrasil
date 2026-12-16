@@ -8,10 +8,12 @@
 #include "Engine/Scene/Components/RuntimeComponents.h"
 #include "Engine/Scene/Components/TrailComponent.h"
 #include "Engine/Scene/Components/TrailStateComponent.h"
+#include "Engine/Scene/Components/TransformComponent.h"
 #include "Engine/Scene/DecalSets.h"
 #include "Engine/Scene/Entity.h"
 #include "Engine/Scene/ParticleSystem.h"
 #include "Engine/Scene/Scene.h"
+#include "Engine/Scene/TransformSystem.h"
 #include "Support/SceneTestFixture.h"
 
 #include <entt/entity/registry.hpp>
@@ -19,6 +21,9 @@
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <cstdint>
+#include <optional>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 // Trails (M59, Docs/Decisions/0080-m59-decals-and-trails.md decision 3C): the Particles phase's recording through
@@ -31,7 +36,7 @@ namespace Engine {
 		constexpr float FixedDelta = 0.25f; // a coarse step, so the tests' times stay exact in binary
 
 		// Puts `entity` at `position` this tick and `previous` the tick before, as the frame's transform update and step 0's copy
-		// leave them.
+		// leave them (M68: with their precise translations, a root's float translation).
 		void Pose(Entity entity, const glm::vec3& position, const glm::vec3& previous)
 		{
 			if (!entity.HasComponent<WorldTransformComponent>())
@@ -39,7 +44,9 @@ namespace Engine {
 			if (!entity.HasComponent<PreviousWorldTransformComponent>())
 				entity.AddComponent<PreviousWorldTransformComponent>();
 			entity.GetComponent<WorldTransformComponent>().Matrix = glm::translate(glm::mat4(1.0f), position);
+			entity.GetComponent<WorldTransformComponent>().Translation = glm::dvec3(position);
 			entity.GetComponent<PreviousWorldTransformComponent>().Matrix = glm::translate(glm::mat4(1.0f), previous);
+			entity.GetComponent<PreviousWorldTransformComponent>().Translation = glm::dvec3(previous);
 		}
 
 		std::vector<glm::vec3> PointPositions(const Entity& entity)
@@ -218,6 +225,107 @@ namespace Engine {
 			CHECK(EvaluateTrailWidth(trail, 1.0f) == 0.0f);
 			CHECK(EvaluateTrailWidth(trail, 7.0f) == 0.0f);
 			CHECK(EvaluateTrailColor(trail, 0.5f) == glm::vec4(1.0f, 1.0f, 1.0f, 0.5f));
+		}
+
+		// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3I): a trail records its points relative to its
+		// Anchor, from its entity's precise translation. A rotor tip, a child of a rotor 21.2 km out, keeps its points within
+		// 0.01 mm of the tip's precise path (the float world matrix rounds it to a millimetre there); a root trail at home keeps
+		// an Anchor of 0 and records its float translations bit for bit, as before M68; a jet crossing anchor cells keeps every
+		// point where it was recorded, the points shifted by each move of the anchor exactly.
+		TEST_CASE("TrailSystem: a trail's points are recorded relative to its anchor, bit-identical at home and as precise far out")
+		{
+			Test::SceneTestFixture fixture(1, true);
+			Scene& scene = fixture.GetScene();
+			Entity rotor = scene.CreateEntity("Rotor");
+			Entity tip = scene.CreateEntity("Tip", rotor);
+			tip.Patch<TransformComponent>([](TransformComponent& transform)
+			{
+				transform.Translation = glm::vec3(4.0f, 0.0f, 0.0f);
+			});
+			tip.AddComponent<TrailComponent>(TrailComponent{ .Lifetime = 60.0f, .Interval = 0.0f, .MaxPoints = 64 });
+			Entity wake = scene.CreateEntity("Wake");
+			wake.AddComponent<TrailComponent>(TrailComponent{ .Lifetime = 60.0f, .Interval = 0.0f, .MaxPoints = 64 });
+			Entity jet = scene.CreateEntity("Jet");
+			jet.AddComponent<TrailComponent>(TrailComponent{ .Lifetime = 60.0f, .Interval = 0.0f, .MaxPoints = 64 });
+			ParticleSystem system(FixedDelta);
+			std::vector<glm::dvec3> tipPath;
+			std::vector<glm::vec3> wakePath;
+			std::vector<glm::vec3> jetPath;
+			for (uint64_t tick = 1; tick <= 12; ++tick)
+			{
+				// The session's step 0 copy, then this tick's poses.
+				for (const auto [entity, world] : scene.GetRegistry().view<WorldTransformComponent>().each())
+					scene.GetRegistry().emplace_or_replace<PreviousWorldTransformComponent>(entity, world.Matrix, world.Translation);
+				const auto at = static_cast<float>(tick);
+				rotor.Patch<TransformComponent>([at](TransformComponent& transform)
+				{
+					transform.Translation = glm::vec3(15000.0f + 0.37f * at, 40.0f, 15000.0f - 0.29f * at);
+					transform.Rotation = TransformSystem::QuaternionFromEulerDegrees(glm::vec3(0.0f, 23.0f * at, 0.0f));
+				});
+				wake.Patch<TransformComponent>([at](TransformComponent& transform)
+				{
+					transform.Translation = glm::vec3(10.0f + 0.37f * at, 2.0f, -5.0f - 0.29f * at);
+				});
+				jet.Patch<TransformComponent>([at](TransformComponent& transform)
+				{
+					transform.Translation = glm::vec3(15000.0f + 61.5f * at, 300.25f, 7900.0f);
+				});
+				TransformSystem::Update(scene);
+				system.Step(scene, tick);
+				tipPath.push_back(tip.GetComponent<WorldTransformComponent>().Translation);
+				wakePath.push_back(glm::vec3(wake.GetComponent<WorldTransformComponent>().Matrix[3]));
+				jetPath.push_back(glm::vec3(jet.GetComponent<WorldTransformComponent>().Matrix[3]));
+			}
+
+			// The tip, far out: within 0.01 mm of its precise path.
+			const TrailStateComponent& tipState = tip.GetComponent<TrailStateComponent>();
+			CHECK(tipState.Anchor == glm::dvec3(15104.0, 0.0, 15104.0));
+			REQUIRE(tipState.Points.size() == tipPath.size());
+			for (size_t index = 0; index < tipPath.size(); ++index)
+			{
+				CAPTURE(index);
+				CHECK(glm::length(tipState.Anchor + glm::dvec3(tipState.Points[index].Position) - tipPath[index]) < 1e-5);
+			}
+
+			// The wake, at home: anchor 0 and its float translations bit for bit.
+			const TrailStateComponent& wakeState = wake.GetComponent<TrailStateComponent>();
+			CHECK(wakeState.Anchor == glm::dvec3(0.0));
+			CHECK(PointPositions(wake) == wakePath);
+			CHECK(wakeState.LastPosition == wakePath.back());
+
+			// The jet, 61.5 m a tick from 15 km: its anchor moved, and every point is still where it was recorded, exactly.
+			const TrailStateComponent& jetState = jet.GetComponent<TrailStateComponent>();
+			CHECK(jetState.Anchor.x > 15104.0);
+			REQUIRE(jetState.Points.size() == jetPath.size());
+			for (size_t index = 0; index < jetPath.size(); ++index)
+			{
+				CAPTURE(index);
+				CHECK(jetState.Anchor + glm::dvec3(jetState.Points[index].Position) == glm::dvec3(jetPath[index]));
+			}
+			CHECK(jetState.Anchor + glm::dvec3(jetState.LastPosition) == glm::dvec3(jetPath.back()));
+			// The digest hashes the anchor away from home only: the jet's state with an anchor of 0 hashes otherwise than the
+			// jet's, and so does the wake's with only its anchor moved to a grid point, while an exact copy of the wake's hashes
+			// as the wake's. At home the anchor is left out, so a home trail's digest is that of its points alone, as before
+			// M68: DUST_DIGEST (Decals.test.luau), which the feature suite reads, pins one committed before M68.
+			const auto copyTrail = [&scene](std::string_view name, Entity source, const glm::dvec3& anchor)
+			{
+				Entity copy = scene.CreateEntity(name);
+				copy.AddComponent<TrailComponent>(source.GetComponent<TrailComponent>());
+				TrailStateComponent state = source.GetComponent<TrailStateComponent>();
+				state.Anchor = anchor;
+				copy.AddComponent<TrailStateComponent>(std::move(state));
+				return copy;
+			};
+			const Entity jetHome = copyTrail("JetHome", jet, glm::dvec3(0.0));
+			const Entity wakeMoved = copyTrail("WakeMoved", wake, glm::dvec3(256.0, 0.0, 0.0));
+			const Entity wakeCopy = copyTrail("WakeCopy", wake, glm::dvec3(0.0));
+			const std::optional<uint64_t> jetDigest = FindTrailDigest(jet);
+			const std::optional<uint64_t> wakeDigest = FindTrailDigest(wake);
+			REQUIRE(jetDigest.has_value());
+			REQUIRE(wakeDigest.has_value());
+			CHECK(FindTrailDigest(jetHome) != jetDigest);
+			CHECK(FindTrailDigest(wakeMoved) != wakeDigest);
+			CHECK(FindTrailDigest(wakeCopy) == wakeDigest);
 		}
 	}
 

@@ -2622,6 +2622,7 @@ Its milestone end is phase 14's batch gate: M70's `CI.py --require-clang-cl` (no
 - "Shadows: a cascade far from the origin is the cascade at home, and its texel grid holds across an origin move"
 - "TemporalHistory: an origin move rebases the previous camera, worlds, particles and waters, and a still item keeps zero motion while the origin stays"
 - "RenderAnchoring: the gusts, the clouds, the water's levels and detail frame, the weather's fold and the sky's altitude are one absolute field at two origins"
+- "RenderAnchoring: the precipitation face's cache key is one absolute key at two origins"
 - "WaterGeometry: the detail drift wraps on the layers' common period, so the foam and the second layer never jump" (fails on `f33b9b52`)
 - "WaterGeometry: a water's detail coordinates stay within the lattice's reach at any distance from its frame"
 - "SkyLighting: the image-based light takes its clouds under the camera, stepped"
@@ -2637,13 +2638,14 @@ Its milestone end is phase 14's batch gate: M70's `CI.py --require-clang-cl` (no
 - "SceneRenderer: the prepass, the forward pass and the selection mask place a far static item at the same depth bits" (gpu)
 - "SceneRenderer: a static cell straddling the frustum's edge at 100 km is drawn" (gpu)
 - "GpuResourceCache: an origin move rebuilds no foliage cell and rewrites no static record" (gpu)
-- "ShadowPass: the static shadow cache hits while the origin stays and redraws once when it moves" (gpu)
-- "ShadowPass: an origin move's frame draws no more shadow work than a frame with the cache cleared, and the next frame hits again" (gpu)
-- "SceneRenderer: a world rendered at two origins a grid step apart draws the same image" (gpu)
+- "ShadowPass: an origin move reuses every cached shadow map and draws the same shadows" (gpu)
+- "ShadowPass: an origin move's frame draws the shadow work of a frame that keeps its origin" (gpu)
+- "SceneRenderer: a world rendered at two origins a grid step apart draws the same image" (gpu; without waters and rain)
+- "SceneRenderer: waters and rain at two origins a grid step apart differ only by their vertices' rounding" (gpu)
 - "VolumetricFog: an origin move reprojects the volume's history" (gpu)
 - "TextureViews: a texture view far from its parent's origin renders its own snapshot as precisely as a near one" (gpu)
 - "SceneRenderer: a renderer drawing far from the origin recovers from a device loss with the same image" (gpu)
-- `Golden: LargeWorld`, its four twins and the 24 far twins each byte-identical to its same-run reference; every other golden passes unchanged (78 at the base).
+- `Golden: LargeWorld`, its four twins and the 24 far twins each byte-identical to its same-run reference; every other golden passes unchanged (78 at the base), but the 21 that the sky's and the skybox's view ray from the point at infinity moved, re-baselined by the lead's decision (a precision fix; `Docs/Decisions/0092-m68-camera-relative-rendering.md`, the W68.3 record's part 1b).
 - `test_large_world.py` passes; the `LargeWorld` suite passes in the editor, Release and Dist; `LargeWorld.replay` and every committed replay verify at their hashes in Debug, Release and Dist.
 - Perf.py's `foliage/Landfall26kCorner/gpuMs` within 3.0 ms (warning-only), the origin move's frame printed; `foliage/Landfall26k/*`, `lod/Forest/gpuMs` and `staticScenery/20000Entities/cpuMs` re-read.
 

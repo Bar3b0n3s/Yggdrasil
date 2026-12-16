@@ -9,6 +9,7 @@
 #include "Engine/Scene/Components/TerrainComponent.h"
 #include "Engine/Scene/Entity.h"
 #include "Engine/Scene/Scene.h"
+#include "Support/GoldenFarTwin.h"
 #include "Support/GoldenImage.h"
 #include "Support/GoldenScene.h"
 #include "Support/HeadlessGpuFixture.h"
@@ -134,6 +135,7 @@ namespace Engine {
 			CHECK(changed > 5000);
 			CHECK(CaptureTerrain(gpu, true).Picture.Pixels == splatted.Picture.Pixels);
 			ENGINE_CHECK_GOLDEN(TerrainGoldenScene, splatted.Picture, gpu.GetDevice().GetInfo().DeviceClass);
+			Test::CheckCornerTwin(gpu, TerrainGoldenScene);
 		}
 	}
 

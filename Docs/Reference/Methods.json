@@ -40821,6 +40821,23 @@
 								"type": "integer",
 								"minimum": 0,
 								"maximum": 4294967295
+							},
+							"renderOrigin": {
+								"description": "The render origin of the view's last render: the world point its camera-relative rendering is relative to, a multiple of 256 m on every axis, kept while the camera stays within 256 m of it on every axis; (0, 0, 0) near the world origin.",
+								"type": "array",
+								"prefixItems": [
+									{
+										"type": "number"
+									},
+									{
+										"type": "number"
+									},
+									{
+										"type": "number"
+									}
+								],
+								"minItems": 3,
+								"maxItems": 3
 							}
 						},
 						"additionalProperties": false

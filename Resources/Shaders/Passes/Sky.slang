@@ -250,9 +250,14 @@ float GetCloudDensity(float2 position)
 	return value / 0.96875;
 }
 
-// The cloud layer seen along `direction` from `eye` (world metres) at `offset`: its colour (rgb, premultiplied) and coverage
-// (a). Clouds is the coverage; the layer is lit by the Sun and the Moon light through the transmittance at its height and by
-// the sky's ambient (the zenith's radiance), and fades toward the horizon.
+// The cloud layer seen along `direction` from `eye` at `offset`: its colour (rgb, premultiplied) and coverage (a). M68
+// (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3H): the eye's x and z are in render space (relative to the
+// snapshot's Origin) and its height is the world's, in metres (the render-space height plus SkyConstants::AnchorHeight);
+// `offset` holds the layer's drift plus the anchor's world x and z (CloudOffset, folded together in double on the CPU), so
+// the layer stays where it is in the world whatever the render origin. The image-based light's cube looks from x and z 0
+// with Dispatch.CloudOffset, which holds its camera's world x and z stepped to SkyCloudLightingDistanceStep. Clouds is the
+// coverage; the layer is lit by the Sun and the Moon light through the transmittance at its height and by the sky's ambient
+// (the zenith's radiance), and fades toward the horizon.
 float4 EvaluateClouds(float3 direction, float3 eye, float2 offset, float r)
 {
 	if (Sky.CloudCoverage <= 0.0 || direction.y <= 0.0 || eye.y >= Sky.CloudHeight)
@@ -611,7 +616,7 @@ float4 PSMain(SkyVaryings input) : SV_Target0
 	if (View.ProjectionKind == ProjectionKindOrthographic)
 		ray = UnprojectSky(float2(0.0), 0.0) - UnprojectSky(float2(0.0), 1.0);
 	else
-		ray = UnprojectSky(input.Ndc, 0.5) - UnprojectSky(input.Ndc, 1.0);
+		ray = mul(View.InverseViewProjection, float4(input.Ndc, 0.0, 1.0)).xyz; // the pixel's point at infinity (Skybox.slang)
 	const float3 direction = normalize(ray);
 	const float r = Sky.BottomRadius + Sky.CameraAltitude;
 	float3 radiance = SampleSkyView(direction, r);
@@ -630,7 +635,8 @@ float4 PSMain(SkyVaryings input) : SV_Target0
 	}
 	else
 		radiance += EvaluateSkyGround(r);
-	const float4 clouds = EvaluateClouds(direction, Fog.CameraPosition, Sky.CloudOffset, r);
+	// M68: the eye's world height is its render-space height plus the anchor's (x + 0 at an anchor of 0).
+	const float4 clouds = EvaluateClouds(direction, float3(Fog.CameraPosition.x, Fog.CameraPosition.y + Sky.AnchorHeight, Fog.CameraPosition.z), Sky.CloudOffset, r);
 	radiance = (radiance * (1.0 - clouds.a) + clouds.rgb) * Sky.Intensity;
 	radiance = min(radiance, float3(SkyMaxHalf, SkyMaxHalf, SkyMaxHalf));
 	if (Fog.Enabled != 0 && Fog.FogSkybox != 0)

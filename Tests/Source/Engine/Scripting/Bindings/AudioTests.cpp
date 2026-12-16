@@ -56,6 +56,7 @@ namespace Engine {
 			[[nodiscard]] uint64_t ComputeStateHash() const override { return 0; }
 			[[nodiscard]] ScriptExtractionState GetLastExtraction() const override { return {}; }
 			[[nodiscard]] std::optional<glm::vec3> GetExtractedPosition(UUID /*entity*/) const override { return std::nullopt; }
+			[[nodiscard]] std::optional<glm::vec3> GetProjectedPosition(UUID /*entity*/) const override { return std::nullopt; }
 			void OnDebugBreak() override {}
 		};
 

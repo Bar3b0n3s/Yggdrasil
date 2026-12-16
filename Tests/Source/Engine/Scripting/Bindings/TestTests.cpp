@@ -102,6 +102,10 @@ namespace Engine {
 			{
 				return entity == PositionedEntity ? std::optional(glm::vec3(1, 2, 3)) : std::nullopt;
 			}
+			std::optional<glm::vec3> GetProjectedPosition(UUID entity) const override
+			{
+				return entity == PositionedEntity ? std::optional(glm::vec3(160.5f, 90.25f, 4)) : std::nullopt;
+			}
 			void OnDebugBreak() override { ++Breaks; }
 		};
 
@@ -288,6 +292,8 @@ local extraction=Test.GetLastExtraction()
 assert(extraction.Alpha==0.25 and extraction.Frame==19)
 assert(Test.GetExtractedPosition(Scene.FindByName("Visible"))==vector.create(1,2,3))
 assert(Test.GetExtractedPosition(Scene.FindByName("Hidden"))==nil)
+assert(Test.GetProjectedPosition(Scene.FindByName("Visible"))==vector.create(160.5,90.25,4))
+assert(Test.GetProjectedPosition(Scene.FindByName("Hidden"))==nil)
 local errors=Test.GetScriptErrors()
 assert(#errors==1 and errors[1].line==7 and errors[1].jsonPointer=="/Expect/1/Luau")
 assert(errors[1].traceback[1]["function"]=="predicate")
@@ -897,7 +903,8 @@ return Test.GetStateHash()=="0000000000001234"
 		{
 			Test::ScriptTestFixture fixture;
 			REQUIRE(fixture.Start());
-			const std::array<std::string_view, 34> names{ "Suite", "Case", "Expect", "ExpectEqual", "ExpectNear", "Fail", "Skip", "WaitTicks", "WaitUntil", "ExpectScriptError", "CaptureAudio", "InjectAction", "InjectKey", "InjectMouse", "InjectGamepad", "InjectMouseMove", "InjectScroll", "InjectText", "InjectSignal", "Screenshot", "ReloadScript", "GetStateHash", "GetLastExtraction", "GetExtractedPosition", "GetScriptErrors", "GetAudioClipDigest", "GetPoseDigest", "GetParticleDigest", "SetSaveData", "GetMusic", "GetAudioSource", "GetReverb", "GetDecalSetDigest", "GetTrailDigest" };
+			// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3L): GetProjectedPosition after GetExtractedPosition.
+			const std::array<std::string_view, 35> names{ "Suite", "Case", "Expect", "ExpectEqual", "ExpectNear", "Fail", "Skip", "WaitTicks", "WaitUntil", "ExpectScriptError", "CaptureAudio", "InjectAction", "InjectKey", "InjectMouse", "InjectGamepad", "InjectMouseMove", "InjectScroll", "InjectText", "InjectSignal", "Screenshot", "ReloadScript", "GetStateHash", "GetLastExtraction", "GetExtractedPosition", "GetProjectedPosition", "GetScriptErrors", "GetAudioClipDigest", "GetPoseDigest", "GetParticleDigest", "SetSaveData", "GetMusic", "GetAudioSource", "GetReverb", "GetDecalSetDigest", "GetTrailDigest" };
 			const auto modules = fixture.GetApi().GetModules();
 			const auto found = std::find_if(modules.begin(), modules.end(), [](const auto& group)
 			{

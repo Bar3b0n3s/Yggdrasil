@@ -321,6 +321,28 @@ namespace Engine {
 			}
 		}
 
+		// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3K): a view's render origin reaches its summary after
+		// M67's counters, exact (a multiple of 256 m), and (0, 0, 0) for a view near the world origin; the result names it.
+		TEST_CASE("StatsGet: the view summary reports the render origin")
+		{
+			RenderStats stats;
+			stats.Available = true;
+			stats.RenderOrigin = glm::dvec3(24576.0, -256.0, 99840.0);
+			const auto summary = MakeStatsViewSummary("game", stats);
+			CHECK(summary.RenderOrigin == glm::vec3(24576.0f, -256.0f, 99840.0f));
+			CHECK(MakeStatsViewSummary("scene", RenderStats{ .Available = true }).RenderOrigin == glm::vec3(0.0f));
+
+			Test::AutomationFixture setup("StatsRenderOrigin");
+			const Result<Json> got = setup.Call("stats.get", Json::object());
+			REQUIRE_MESSAGE(got, (got ? "" : got.error().ToString()));
+			REQUIRE((*got)["views"].size() == 2);
+			for (const Json& view : (*got)["views"])
+			{
+				REQUIRE(view.contains("renderOrigin"));
+				CHECK(view["renderOrigin"] == Json::array({ 0.0, 0.0, 0.0 }));
+			}
+		}
+
 		// M61 (Docs/Decisions/0082-m61-weather.md decision 3J): a view's precipitation drops, splashes and lit particles reach
 		// its summary, and the session's last Particles phase's contacts its particleCollisions: an emitter whose ParticleWorld
 		// plane lies above it kills each particle at its first step, so every phase counts contacts, and none once play stops.

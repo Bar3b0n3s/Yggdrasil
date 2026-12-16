@@ -128,6 +128,7 @@ namespace Engine {
 				const auto snapshot = ExtractRenderSnapshot(*scene, { .Camera = RenderCameraSource::Explicit, .ExplicitCamera = editor.GetSceneViewCamera(), .Width = Viewport.Image.Width, .Height = Viewport.Image.Height });
 				REQUIRE(snapshot.has_value());
 				Viewport.Image.Camera = snapshot->Camera;
+				Viewport.Image.Origin = snapshot->Origin; // M68: the render space of Camera, as the host keeps it
 			}
 
 			[[nodiscard]] Status Frame(const std::function<void()>& before = {})
@@ -385,22 +386,22 @@ namespace Engine {
 			ScenePanelHarness test("SceneOrbit");
 			const ImVec2 origin = ScenePanelHarness::SceneWindow()->Pos;
 			const ExplicitRenderCamera initial = test.Camera();
-			const float distance = glm::length(initial.Position - initial.Target);
+			const auto distance = static_cast<float>(glm::length(initial.Position - initial.Target));
 			test.MoveTo(test.Center());
 			ImGui::GetIO().AddKeyEvent(ImGuiMod_Alt, true);
 			test.FrameOk();
 			ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, true);
 			test.FrameOk();
-			glm::vec3 previous = test.Camera().Position;
+			glm::vec3 previous(test.Camera().Position);
 			for (int frame = 1; frame <= 30; ++frame)
 			{
 				CAPTURE(frame);
 				test.MoveTo(ImVec2(test.Center().x + 6.0f * static_cast<float>(frame), test.Center().y + 2.0f * static_cast<float>(frame)));
 				const ExplicitRenderCamera& camera = test.Camera();
-				CHECK(camera.Position != previous);
+				CHECK(glm::vec3(camera.Position) != previous);
 				CHECK(camera.Target == initial.Target);
 				CHECK(glm::length(camera.Position - camera.Target) == doctest::Approx(distance).epsilon(1e-4));
-				previous = camera.Position;
+				previous = glm::vec3(camera.Position);
 			}
 			ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, false);
 			test.FrameOk();
@@ -452,8 +453,8 @@ namespace Engine {
 			test.FrameOk();
 			const ExplicitRenderCamera flown = test.Camera();
 			const glm::vec3 forward = glm::normalize(panned.Target - panned.Position);
-			CHECK(glm::dot(flown.Position - panned.Position, forward) > 0.1f);
-			CHECK(glm::length(glm::normalize(flown.Target - flown.Position) - forward) < 1.0e-4f);
+			CHECK(glm::dot(glm::vec3(flown.Position - panned.Position), forward) > 0.1f);
+			CHECK(glm::length(glm::normalize(glm::vec3(flown.Target - flown.Position)) - forward) < 1.0e-4f);
 			CHECK(test.Viewport.Clicks.empty());
 		}
 
@@ -466,7 +467,7 @@ namespace Engine {
 			REQUIRE(test.GetEditor().GetViewportState().GetOptions().Mode2D);
 			const ExplicitRenderCamera flat = test.Camera();
 			CHECK(flat.Projection == RenderProjection::Orthographic);
-			CHECK(flat.Position == glm::vec3(flat.Target.x, flat.Target.y, EditorCamera::Make2DDistance));
+			CHECK(flat.Position == glm::dvec3(flat.Target.x, flat.Target.y, EditorCamera::Make2DDistance));
 			CHECK(flat.Target.z == 0.0f);
 			test.RefreshCamera();
 
@@ -684,7 +685,7 @@ namespace Engine {
 			press(ImGuiKey_F);
 			test.GetContext().Actions.Pump();
 			test.FrameOk();
-			CHECK(test.Camera().Target == glm::vec3(4.0f, 1.0f, -3.0f));
+			CHECK(glm::vec3(test.Camera().Target) == glm::vec3(4.0f, 1.0f, -3.0f));
 			// Unhovered, the same keys reach neither the gizmo nor the camera.
 			test.MoveTo(ImVec2(test.Viewport.Rectangle.Min.x - 5.0f, test.Viewport.Rectangle.Min.y - 5.0f));
 			press(ImGuiKey_E);
@@ -822,7 +823,8 @@ namespace Engine {
 				const auto ray = ComputeOutputPixelRayInterval(image.Camera, mapping, pixel.x, pixel.y);
 				REQUIRE(ray.has_value());
 				REQUIRE(ray->has_value());
-				const std::optional<glm::ivec2> cell = IntersectTilemapCell((*ray)->Ray, glm::mat4(1.0f), glm::vec2(1.0f));
+				// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3K): the ray in world space, as the brush takes it.
+				const std::optional<glm::ivec2> cell = IntersectTilemapCell(ToWorldRay((*ray)->Ray, image.Origin), glm::mat4(1.0f), glm::vec2(1.0f));
 				REQUIRE(cell.has_value());
 				return *cell;
 			};
@@ -987,8 +989,10 @@ namespace Engine {
 			const auto ray = ComputeOutputPixelRayInterval(image.Camera, mapping, pixel->X, pixel->Y);
 			REQUIRE(ray.has_value());
 			REQUIRE(ray->has_value());
-			const std::optional<glm::ivec2> shown = IntersectTilemapCell((*ray)->Ray, ComputeRenderedWorldMatrix(entity, image.Alpha), glm::vec2(1.0f));
-			const std::optional<glm::ivec2> current = IntersectTilemapCell((*ray)->Ray, ComputeRenderedWorldMatrix(entity, 1.0f), glm::vec2(1.0f));
+			// M68 (decision 3K): the ray in world space, as the brush takes it.
+			const RenderRay world = ToWorldRay((*ray)->Ray, image.Origin);
+			const std::optional<glm::ivec2> shown = IntersectTilemapCell(world, ComputeRenderedWorldMatrix(entity, image.Alpha), glm::vec2(1.0f));
+			const std::optional<glm::ivec2> current = IntersectTilemapCell(world, ComputeRenderedWorldMatrix(entity, 1.0f), glm::vec2(1.0f));
 			REQUIRE(shown.has_value());
 			REQUIRE(current.has_value());
 			REQUIRE(*shown != *current);

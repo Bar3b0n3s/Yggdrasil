@@ -188,6 +188,12 @@ namespace Engine {
 				// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3E): DrawFlagNoDecals for an item tagged NoDecals.
 				InstanceRecord record = MakeMeshInstanceRecord(item, (item.ReceiveShadows ? DrawFlagReceiveShadows : 0U) | (item.ReceiveDecals ? 0U : DrawFlagNoDecals));
 				record.EntityId = StaticPickIdBase + first + static_cast<uint32_t>(index);
+				// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3E): cell-anchored from the item's precise
+				// translation, so the record is the same for every view and origin (Common/RenderSpace.slang rebases it).
+				const StaticRecordAnchor anchor = ComputeStaticRecordAnchor(GetStaticItemTranslation(cell, index));
+				record.Cell = anchor.Cell;
+				record.World[3] = glm::vec4(anchor.Offset, 1.0f);
+				record.PreviousWorld[3] = glm::vec4(anchor.Offset, 1.0f);
 				records.push_back(record);
 			}
 		}
@@ -1153,6 +1159,7 @@ namespace Engine {
 		struct FoliageCellsEntry
 		{
 			UUID Entity{};
+			glm::ivec3 Cell = glm::ivec3(0); // M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3C): the item's
 			glm::mat4 World = glm::mat4(1.0f);
 			std::vector<FoliageLayerItem> Layers{};
 			uint32_t LayerMask = DefaultRenderLayerMask;
@@ -2573,8 +2580,9 @@ namespace Engine {
 		std::vector<FoliageCellsEntry>& builds = found->second.Cells;
 		const auto build = std::ranges::find_if(builds, [&item](const FoliageCellsEntry& cells)
 		{
-			return cells.Entity == item.Entity && std::memcmp(&cells.World, &item.World, sizeof(glm::mat4)) == 0 && cells.Layers == item.Layers
-				&& cells.LayerMask == item.LayerMask && cells.ReceiveDecals == item.ReceiveDecals;
+			// M68 (decision 3C): keyed by the item's Cell and its World relative to it, which no render origin changes.
+			return cells.Entity == item.Entity && cells.Cell == item.Cell && std::memcmp(&cells.World, &item.World, sizeof(glm::mat4)) == 0
+				&& cells.Layers == item.Layers && cells.LayerMask == item.LayerMask && cells.ReceiveDecals == item.ReceiveDecals;
 		});
 		if (build != builds.end())
 		{
@@ -2583,6 +2591,7 @@ namespace Engine {
 		}
 		FoliageCellsEntry& made = builds.emplace_back();
 		made.Entity = item.Entity;
+		made.Cell = item.Cell; // M68
 		made.World = item.World;
 		made.Layers = item.Layers;
 		made.LayerMask = item.LayerMask;

@@ -9,6 +9,7 @@
 #include "Engine/Scene/Components/TerrainComponent.h"
 #include "Engine/Scene/Entity.h"
 #include "Engine/Scene/Scene.h"
+#include "Support/GoldenFarTwin.h"
 #include "Support/GoldenImage.h"
 #include "Support/GoldenScene.h"
 #include "Support/HeadlessGpuFixture.h"
@@ -120,6 +121,7 @@ namespace Engine {
 			CHECK(changed > 10000);
 			CHECK(CaptureTerrainScene(gpu, "TerrainShadows").Pixels == shadowed.Pixels);
 			ENGINE_CHECK_GOLDEN("TerrainShadows", shadowed, gpu.GetDevice().GetInfo().DeviceClass);
+			Test::CheckCornerTwin(gpu, "TerrainShadows");
 		}
 
 		// The hole's samples straddle local x = 16 m, the edge between chunk (0, 0), drawn at level 0 from the camera, and

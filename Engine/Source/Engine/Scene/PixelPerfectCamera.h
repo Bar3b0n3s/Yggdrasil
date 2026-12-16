@@ -34,4 +34,10 @@ namespace Engine {
 	// `position` (finite). Pure, deterministic (IEEE-exact operations only).
 	[[nodiscard]] PixelPerfectView ComputePixelPerfectView(const PixelPerfectCameraComponent& camera, const glm::vec3& position);
 
+	// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3H): ComputePixelPerfectView's Position for the precise
+	// (double) world position `position`, snapped in double and not rounded, so render extraction makes it relative to its
+	// origin once and the pixel grid stays the world's far from the origin; float(result) is ComputePixelPerfectView's
+	// Position for float(position). Pure.
+	[[nodiscard]] glm::dvec3 SnapPixelPerfectPosition(const PixelPerfectCameraComponent& camera, const glm::dvec3& position);
+
 }

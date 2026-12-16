@@ -995,6 +995,25 @@
 			"Renderer": "none"
 		},
 		{
+			"File": "LargeWorld.jsonl",
+			"IdSeed": 6501,
+			"Renderer": "none"
+		},
+		{
+			"File": "LargeWorldReplay.jsonl",
+			"IdSeed": 6502,
+			"Renderer": "none"
+		},
+		{
+			"File": "GoldenLargeWorld.jsonl",
+			"IdSeed": 6503,
+			"Renderer": "none",
+			"GoldenDirectories": [
+				"Assets/Materials/GoldenLargeWorld",
+				"Assets/Scenes/GoldenLargeWorld"
+			]
+		},
+		{
 			"File": "Suites.jsonl",
 			"IdSeed": 1515,
 			"Renderer": "none"

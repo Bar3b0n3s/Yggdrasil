@@ -5,6 +5,7 @@
 #include "Engine/Renderer/RenderSnapshot.h"
 #include "Engine/Renderer/RenderStaticSet.h"
 #include "Engine/Renderer/UiDrawList.h"
+#include "Support/GoldenFarTwin.h"
 #include "Support/GoldenImage.h"
 #include "Support/GoldenScene.h"
 #include "Support/HeadlessGpuFixture.h"
@@ -118,6 +119,7 @@ namespace Engine {
 			CHECK(everyLayer.Pixels != image.Pixels);
 			CHECK(CaptureCameraTargetsScene(gpu).Pixels == image.Pixels);
 			ENGINE_CHECK_GOLDEN("CameraTargets", image, gpu.GetDevice().GetInfo().DeviceClass);
+			Test::CheckCornerTwin(gpu, CameraTargetsGoldenScene);
 		}
 	}
 

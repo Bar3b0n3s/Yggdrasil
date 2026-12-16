@@ -105,6 +105,7 @@ namespace Engine {
 			uint64_t FirstTick = 0; // the first tick it steps at this phase
 			uint64_t Steps = 0;     // how many
 			glm::mat4 World{ 1.0f };
+			glm::dvec3 Translation{ 0.0 }; // M68: the emitter's precise world translation (its anchor's input)
 			const ParticleLookComponent* Look = nullptr;
 			const ParticleWorldComponent* ParticleWorld = nullptr;
 			ParticleEmitterState* SubEmitter = nullptr; // the state its contacts queue on, or null

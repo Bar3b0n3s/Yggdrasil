@@ -847,6 +847,50 @@ namespace Engine {
 			static_cast<void>(left);
 			static_cast<void>(reused);
 		}
+
+		// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3C): a cell carries each item's precise translation
+		// (its entity's WorldTransformComponent::Translation, in item order) beside its absolute float World; a precise
+		// translation that moves while the float matrix keeps its bits (a child 21.2 km out moved by a tenth of a millimetre)
+		// publishes the cell again; a cell built by hand, without Translations, gives each item its World's translation.
+		TEST_CASE("RenderStaticCache: a static cell carries each item's precise translation")
+		{
+			Test::SceneTestFixture fixture;
+			Scene& scene = fixture.GetScene();
+			const Entity yard = CreateStaticRoot(scene, "Yard");
+			SetTranslation(yard, glm::vec3(21200.0f, 0.0f, 0.0f));
+			const Entity rack = scene.CreateEntity("Rack", yard);
+			SetTranslation(rack, glm::vec3(0.0001f, 0.0f, 0.0f));
+			const Entity crate = CreateMesh(scene, "Crate", rack, glm::vec3(0.7f, 0.0f, 0.0f));
+			const Entity drum = CreateMesh(scene, "Drum", rack, glm::vec3(3.3f, 0.25f, 1.5f));
+			const Ref<const RenderStaticSet> set = UpdateAndRefresh(scene);
+			REQUIRE(set->Cells.size() == 1);
+			const Ref<const RenderStaticCell> cell = set->Cells[0];
+			REQUIRE(cell->Items.size() == 2);
+			REQUIRE(cell->Translations.size() == 2);
+			CHECK(cell->Translations[0] == crate.GetComponent<WorldTransformComponent>().Translation);
+			CHECK(cell->Translations[1] == drum.GetComponent<WorldTransformComponent>().Translation);
+			CHECK(GetStaticItemTranslation(*cell, 1) == cell->Translations[1]);
+			// The World stays the absolute float matrix; the precise translation holds what it rounds.
+			CHECK(cell->Items[0].World == crate.GetComponent<WorldTransformComponent>().Matrix);
+			CHECK(glm::dvec3(glm::vec3(cell->Items[0].World[3])) != cell->Translations[0]);
+
+			// The rack moves by a tenth of a millimetre: the crate's float matrix keeps its bits, its precise translation moves,
+			// and the cell is published again with it.
+			const glm::mat4 before = crate.GetComponent<WorldTransformComponent>().Matrix;
+			SetTranslation(rack, glm::vec3(0.0002f, 0.0f, 0.0f));
+			const Ref<const RenderStaticSet> moved = UpdateAndRefresh(scene);
+			REQUIRE(crate.GetComponent<WorldTransformComponent>().Matrix == before);
+			REQUIRE(moved->Cells.size() == 1);
+			CHECK(moved->Cells[0] != cell);
+			CHECK(moved->Cells[0]->Version != cell->Version);
+			CHECK(moved->Cells[0]->Translations[0] == crate.GetComponent<WorldTransformComponent>().Translation);
+			CHECK(moved->Cells[0]->Translations[0] != cell->Translations[0]);
+
+			// A cell built by hand has none: each item's translation is its World's.
+			RenderStaticCell handmade;
+			handmade.Items.push_back(MeshDrawItem{ .World = glm::translate(glm::mat4(1.0f), glm::vec3(1.5f, 2.0f, -3.25f)) });
+			CHECK(GetStaticItemTranslation(handmade, 0) == glm::dvec3(1.5, 2.0, -3.25));
+		}
 	}
 
 }

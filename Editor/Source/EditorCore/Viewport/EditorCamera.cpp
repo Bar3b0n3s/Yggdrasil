@@ -82,8 +82,9 @@ namespace Engine {
 			else
 				position = target - forward * std::clamp(distance * factor, 0.0001, 1.0e20);
 		}
-		candidate.Position = glm::vec3(position);
-		candidate.Target = glm::vec3(target);
+		// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3K): the navigated pose stays double.
+		candidate.Position = position;
+		candidate.Target = target;
 		ENGINE_TRY(validator.SetCamera(candidate));
 		return candidate;
 	}
@@ -101,8 +102,8 @@ namespace Engine {
 			candidate.OrthographicSize = static_cast<float>(distance * tangent);
 		}
 		candidate.Projection = RenderProjection::Orthographic;
-		candidate.Target = glm::vec3(camera.Target.x, camera.Target.y, 0.0f);
-		candidate.Position = glm::vec3(camera.Target.x, camera.Target.y, Make2DDistance);
+		candidate.Target = glm::dvec3(camera.Target.x, camera.Target.y, 0.0);
+		candidate.Position = glm::dvec3(camera.Target.x, camera.Target.y, static_cast<double>(Make2DDistance));
 		candidate.NearClip = 0.1f;
 		candidate.FarClip = 2.0f * Make2DDistance;
 		ENGINE_TRY(validator.SetCamera(candidate));
@@ -124,8 +125,8 @@ namespace Engine {
 			const double unitsPerPixel = 2.0 * static_cast<double>(candidate.OrthographicSize) / static_cast<double>(viewHeight);
 			const glm::dvec2 offset(-static_cast<double>(input.PointerDelta.x) * unitsPerPixel, static_cast<double>(input.PointerDelta.y) * unitsPerPixel);
 			const glm::dvec2 target = glm::dvec2(candidate.Target.x, candidate.Target.y) + offset;
-			candidate.Target = glm::vec3(static_cast<float>(target.x), static_cast<float>(target.y), 0.0f);
-			candidate.Position = glm::vec3(candidate.Target.x, candidate.Target.y, Make2DDistance);
+			candidate.Target = glm::dvec3(target.x, target.y, 0.0);
+			candidate.Position = glm::dvec3(target.x, target.y, static_cast<double>(Make2DDistance));
 		}
 		if (input.Wheel != 0.0f)
 		{
@@ -183,8 +184,8 @@ namespace Engine {
 		if (camera.Projection == RenderProjection::Orthographic)
 			distance = depthExtent + std::max(halfHeight, depthPadding);
 		ExplicitRenderCamera candidate = camera;
-		candidate.Target = glm::vec3(center);
-		candidate.Position = glm::vec3(center - forward * distance);
+		candidate.Target = center;
+		candidate.Position = center - forward * distance;
 		candidate.OrthographicSize = static_cast<float>(halfHeight);
 		// Widen the clip range just enough to contain the framed bounds and keep the rest of the user's range: framing
 		// must never clip the surrounding scene, and later zooming out must not clip the framed bounds either.

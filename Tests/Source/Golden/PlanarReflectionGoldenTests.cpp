@@ -2,6 +2,7 @@
 #include "Engine/Graphics/GraphicsDevice.h"
 #include "Engine/Graphics/Image.h"
 #include "Engine/Renderer/RenderSnapshot.h"
+#include "Support/GoldenFarTwin.h"
 #include "Support/GoldenImage.h"
 #include "Support/GoldenScene.h"
 #include "Support/HeadlessGpuFixture.h"
@@ -87,6 +88,7 @@ namespace Engine {
 			CHECK(changed > 10000);
 			CHECK(CapturePlanarReflectionScene(gpu, "PlanarReflections").Pixels == mirrored.Pixels);
 			ENGINE_CHECK_GOLDEN("PlanarReflections", mirrored, gpu.GetDevice().GetInfo().DeviceClass);
+			Test::CheckCornerTwin(gpu, "PlanarReflections");
 		}
 	}
 

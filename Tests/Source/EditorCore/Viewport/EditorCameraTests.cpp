@@ -81,9 +81,9 @@ namespace Engine {
 					const glm::vec3 maximum(9.0f, 6.0f, 18.0f);
 					const auto fitted = EditorCamera::FrameBounds(camera, minimum, maximum, static_cast<float>(size.x) / size.y);
 					REQUIRE(fitted.has_value());
-					CHECK(fitted->Target == (minimum + maximum) * 0.5f);
+					CHECK(glm::vec3(fitted->Target) == (minimum + maximum) * 0.5f);
 					CHECK(glm::length(glm::normalize(fitted->Target - fitted->Position) - glm::normalize(camera.Target - camera.Position)) < 1.0e-5f);
-					const glm::mat4 view = glm::lookAt(fitted->Position, fitted->Target, glm::vec3(0.0f, 1.0f, 0.0f));
+					const glm::mat4 view = glm::lookAt(glm::vec3(fitted->Position), glm::vec3(fitted->Target), glm::vec3(0.0f, 1.0f, 0.0f));
 					const glm::mat4 matrix = ComputeReverseZProjection(projection, fitted->VerticalFov, fitted->OrthographicSize,
 												 fitted->NearClip, fitted->FarClip, size.x, size.y)
 						* view;
@@ -114,7 +114,7 @@ namespace Engine {
 			CHECK(fitted->FarClip >= camera.FarClip);
 			// A ground plane or another object 50 m behind the framed cube is still inside the range.
 			const glm::vec3 forward = glm::normalize(fitted->Target - fitted->Position);
-			const float behind = glm::dot((fitted->Target + forward * 50.0f) - fitted->Position, forward);
+			const float behind = glm::dot((glm::vec3(fitted->Target) + forward * 50.0f) - glm::vec3(fitted->Position), forward);
 			CHECK(behind > fitted->NearClip);
 			CHECK(behind < fitted->FarClip);
 			// Zooming out (wheel away) never pushes the framed cube beyond the far plane.
@@ -129,7 +129,7 @@ namespace Engine {
 			for (int corner = 0; corner < 8; ++corner)
 			{
 				const glm::vec3 point((corner & 1) ? maximum.x : minimum.x, (corner & 2) ? maximum.y : minimum.y, (corner & 4) ? maximum.z : minimum.z);
-				const float depth = glm::dot(point - zoomed.Position, direction);
+				const float depth = glm::dot(point - glm::vec3(zoomed.Position), direction);
 				CHECK(depth > zoomed.NearClip);
 				CHECK(depth < zoomed.FarClip);
 			}
@@ -158,7 +158,7 @@ namespace Engine {
 			const auto panned = EditorCamera::Navigate(camera, { .PointerDelta = { 10.0f, 0.0f }, .Pan = true });
 			REQUIRE(panned.has_value());
 			// Dragging the image to the right moves the camera along the image's left: the axes agree.
-			CHECK(glm::dot(glm::normalize(panned->Position - camera.Position), renderedRight) == doctest::Approx(-1.0f).epsilon(1e-3));
+			CHECK(glm::dot(glm::normalize(glm::vec3(panned->Position - camera.Position)), renderedRight) == doctest::Approx(-1.0f).epsilon(1e-3));
 		}
 
 		TEST_CASE("EditorCamera: a point bound and a vertical view are handled without nonfinite output")
@@ -198,8 +198,8 @@ namespace Engine {
 			const Result<ExplicitRenderCamera> flat = EditorCamera::Make2D(perspective);
 			REQUIRE_MESSAGE(flat.has_value(), flat.error().ToString());
 			CHECK(flat->Projection == RenderProjection::Orthographic);
-			CHECK(flat->Target == glm::vec3(4.0f, 1.0f, 0.0f));
-			CHECK(flat->Position == glm::vec3(4.0f, 1.0f, EditorCamera::Make2DDistance));
+			CHECK(glm::vec3(flat->Target) == glm::vec3(4.0f, 1.0f, 0.0f));
+			CHECK(glm::vec3(flat->Position) == glm::vec3(4.0f, 1.0f, EditorCamera::Make2DDistance));
 			CHECK(flat->OrthographicSize > 0.0f);
 
 			// Orbit and fly are ignored; pan moves both points in X and Y; the wheel zooms.
@@ -233,7 +233,7 @@ namespace Engine {
 			const Result<ExplicitRenderCamera> flat = EditorCamera::Make2D(side);
 			REQUIRE(flat.has_value());
 			CHECK(flat->OrthographicSize == 3.5f);
-			CHECK(flat->Target == glm::vec3(0.0f, 2.0f, 0.0f));
+			CHECK(glm::vec3(flat->Target) == glm::vec3(0.0f, 2.0f, 0.0f));
 			const Result<ExplicitRenderCamera> again = EditorCamera::Make2D(*flat);
 			REQUIRE(again.has_value());
 			CHECK(again->Position == flat->Position);
@@ -250,7 +250,7 @@ namespace Engine {
 			const Result<ExplicitRenderCamera> made = EditorCamera::Navigate2D(ahead, {}, 360.0f);
 			REQUIRE(made.has_value());
 			CHECK(made->Projection == RenderProjection::Orthographic);
-			CHECK(made->Position == glm::vec3(0.0f, 0.0f, EditorCamera::Make2DDistance));
+			CHECK(glm::vec3(made->Position) == glm::vec3(0.0f, 0.0f, EditorCamera::Make2DDistance));
 
 			// Invalid cameras, views and input are refused.
 			const Result<ExplicitRenderCamera> coincident = EditorCamera::Make2D({ .Position = glm::vec3(1.0f), .Target = glm::vec3(1.0f) });
@@ -262,6 +262,58 @@ namespace Engine {
 			const Result<ExplicitRenderCamera> infinite = EditorCamera::Navigate2D(*flat, { .Wheel = std::numeric_limits<float>::infinity() }, 360.0f);
 			REQUIRE_FALSE(infinite.has_value());
 			CHECK(infinite.error().GetCode() == ErrorCode::InvalidArgument);
+		}
+
+		// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3K): the editor camera's pose stays double through
+		// every navigation, so orbiting a metre and a half from a point 35 km out keeps its target bit for bit and its distance
+		// to a nanometre, and moves far smaller than a float's step there (3.9 mm) survive: panning, framing and 2D panning.
+		TEST_CASE("EditorCamera: navigation 35 km out keeps its double precision")
+		{
+			ExplicitRenderCamera camera;
+			camera.Position = glm::dvec3(35000.123456789, 12.5, -20000.987654321);
+			camera.Target = camera.Position + glm::dvec3(0.75, -0.3, -1.0);
+			const double distance = glm::length(camera.Target - camera.Position);
+			ExplicitRenderCamera orbiting = camera;
+			for (int step = 0; step < 100; ++step)
+			{
+				EditorCameraInput input;
+				input.Orbit = true;
+				input.PointerDelta = glm::vec2(0.37f, -0.21f);
+				const Result<ExplicitRenderCamera> next = EditorCamera::Navigate(orbiting, input);
+				REQUIRE(next.has_value());
+				orbiting = *next;
+				CHECK(orbiting.Target == camera.Target);
+				CHECK(std::abs(glm::length(orbiting.Target - orbiting.Position) - distance) < 1.0e-9);
+			}
+			CHECK(glm::length(orbiting.Position - camera.Position) > 0.01);
+			// A twentieth of a pixel's pan: about 0.13 mm, the same on both ends.
+			EditorCameraInput pan;
+			pan.Pan = true;
+			pan.PointerDelta = glm::vec2(0.05f, 0.0f);
+			const Result<ExplicitRenderCamera> panned = EditorCamera::Navigate(camera, pan);
+			REQUIRE(panned.has_value());
+			const glm::dvec3 moved = panned->Target - camera.Target;
+			CHECK(glm::length(moved) == doctest::Approx(0.05 * distance * 0.002).epsilon(1.0e-6));
+			CHECK(glm::length((panned->Position - camera.Position) - moved) < 1.0e-9);
+			// Framing a far box centres the target on it exactly.
+			const glm::vec3 minimum(35010.5f, 2.0f, -20010.25f);
+			const glm::vec3 maximum(35011.5f, 3.0f, -20009.75f);
+			const Result<ExplicitRenderCamera> framed = EditorCamera::FrameBounds(camera, minimum, maximum, 16.0f / 9.0f);
+			REQUIRE(framed.has_value());
+			CHECK(framed->Target == (glm::dvec3(minimum) + glm::dvec3(maximum)) * 0.5);
+			// The 2D camera keeps its target and pans by a fraction of a millimetre far out.
+			Result<ExplicitRenderCamera> flat = EditorCamera::Make2D(camera);
+			REQUIRE(flat.has_value());
+			CHECK(flat->Target.x == camera.Target.x);
+			CHECK(flat->Target.y == camera.Target.y);
+			flat->OrthographicSize = 1.0f;
+			EditorCameraInput pan2D;
+			pan2D.Pan = true;
+			pan2D.PointerDelta = glm::vec2(0.5f, 0.0f);
+			const Result<ExplicitRenderCamera> slid = EditorCamera::Navigate2D(*flat, pan2D, 360.0f);
+			REQUIRE(slid.has_value());
+			CHECK(std::abs((flat->Target.x - slid->Target.x) - 0.5 * 2.0 / 360.0) < 1.0e-9);
+			CHECK(slid->Position.x == slid->Target.x);
 		}
 	}
 
