@@ -3024,30 +3024,79 @@ namespace Engine {
 				const glm::dvec3 anchor = floorWorld->GetRopeCableAnchor(coiled);
 				coilNearest = std::min(coilNearest, closest(points, anchor, points, anchor, true));
 			}
-			MESSAGE("the coil's nearest centrelines: ", coilNearest, " (two radii ", 2.0f * coilSettings.Radius, ")");
-			CHECK(coilNearest >= coilSettings.Radius);
 			// The pile at rest gains no energy from its own contacts, which push its links apart whole, never restoring an overlap
 			// they began a substep with as two cables' do (the lead's decision at the W70.4 physics review's finding 9): the
-			// cable's kinetic energy, settled by tick 600 under 0.05 mJ (its most over ticks 500 to 599, 0.020 mJ measured), never
-			// passes that level over the next 1,200 ticks (0.014 mJ at most, falling to a stir of 0.003 mJ).
+			// cable's kinetic energy, settled by tick 600 under 0.05 mJ (its most over ticks 500 to 599), never passes that level
+			// over the next 1,200 ticks. It stays awake and walks slowly toward its hanging part's pull, by design (decision 3D,
+			// ADR 0094's W70.4 rest fixes: the one-pass solve order, the floor's friction before the rope contacts in each
+			// substep): from tick 600, over each 30-tick window, the centroid of the points lying on the floor (within a
+			// millimetre of their radius above it at both ends of the window) moves at most 0.6 mm/s (0.53 measured), and no such
+			// point moves faster than 8 mm/s relative to it (6.68 measured); the links more than two apart are never closer than
+			// a radius, every 10th tick of the run. Any worsening fails.
 			std::vector<glm::vec3> previous = floorWorld->GetRopePoints(coiled);
+			std::vector<glm::vec3> windowStart = GetRopePointsFrom(*floorWorld, coiled, glm::vec3(0.0f));
 			double settled = 0.0;
 			double rested = 0.0;
+			float drift = 0.0f;
+			float shuffle = 0.0f;
+			const auto liesOnFloor = [&coilSettings](const glm::vec3& point)
+			{
+				return std::abs(point.y - coilSettings.Radius) <= 1.0e-3f;
+			};
 			for (uint32_t tick = 180; tick < 1800; ++tick)
 			{
 				REQUIRE(floorWorld->Step(FixedDelta, 1).has_value());
 				const std::vector<glm::vec3> points = floorWorld->GetRopePoints(coiled);
+				if (tick % 10 == 0)
+				{
+					const glm::dvec3 anchor = floorWorld->GetRopeCableAnchor(coiled);
+					coilNearest = std::min(coilNearest, closest(points, anchor, points, anchor, true));
+				}
 				const double energy = GetCableKineticEnergy(previous, points, coilSettings.MassPerMetre);
 				previous = points;
 				if (tick >= 500 && tick < 600)
 					settled = std::max(settled, energy);
 				else if (tick >= 600)
 					rested = std::max(rested, energy);
+				if (tick < 600 || (tick - 600) % 30 != 0)
+					continue;
+				const std::vector<glm::vec3> lying = GetRopePointsFrom(*floorWorld, coiled, glm::vec3(0.0f));
+				REQUIRE(lying.size() == windowStart.size());
+				if (tick > 600)
+				{
+					glm::dvec3 sum(0.0);
+					size_t count = 0;
+					for (size_t index = 0; index < lying.size(); ++index)
+					{
+						if (liesOnFloor(lying[index]) && liesOnFloor(windowStart[index]))
+						{
+							sum += glm::dvec3(lying[index] - windowStart[index]);
+							++count;
+						}
+					}
+					REQUIRE(count > 0);
+					const glm::vec3 moved(sum / static_cast<double>(count));
+					constexpr float Window = 30.0f * FixedDelta;
+					drift = std::max(drift, glm::length(moved) / Window);
+					for (size_t index = 0; index < lying.size(); ++index)
+					{
+						if (liesOnFloor(lying[index]) && liesOnFloor(windowStart[index]))
+							shuffle = std::max(shuffle, glm::length(lying[index] - windowStart[index] - moved) / Window);
+					}
+				}
+				windowStart = lying;
 			}
+			MESSAGE("the coil's nearest centrelines: ", coilNearest, " (two radii ", 2.0f * coilSettings.Radius, "); its floor centroid's drift ", drift,
+				" m/s, its floor points' motion about it ", shuffle, " m/s");
+			CHECK(coilNearest >= coilSettings.Radius);
 			CAPTURE(settled);
 			CAPTURE(rested);
+			CAPTURE(drift);
+			CAPTURE(shuffle);
 			CHECK(settled < 5.0e-5);
 			CHECK(rested <= settled);
+			CHECK(drift <= 6.0e-4f);
+			CHECK(shuffle <= 8.0e-3f);
 		}
 
 		TEST_CASE("PhysicsWorld: SetBodyMass changes a Dynamic body's mass in place, keeping its handle, contacts, joints and ropes")
