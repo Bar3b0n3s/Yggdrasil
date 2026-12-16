@@ -340,6 +340,13 @@ island 40 m high, its camera 2 m over the ground at the centre looking level amo
 behind it with four cascades out to 200 m, and measures terrain/Shadows400m/gpuMs (budget 0.5 ms): the game view's
 TerrainShadows row (Skerries' brief S05), printing the view's chunks, shadow chunks and shadow draws beside it; captured
 only when the game view drew the island's chunks and shadow chunks.
+The "joints" part (M69, Docs/Decisions/0093-m69-joints-ii.md decision 3K), in the --renderer none editor, opens the
+copy's Assets/Scenes/Mechanisms.scene (the sacristy lock, the funicular, the sluice, the sling, the bail, the cone
+pendulum, the drawer and the mine cart), adds a clock train of JOINTS_CLOCK_GEARS gears on hinges to the world, each
+coupled to the one before by a GearJoint of ratio -1 at VelocitySteps JOINTS_CLOCK_STEPS, the first driven at 20 rad/s
+by its Velocity motor, and starts the funicular's drum and the cart; in a lockstep session, the play.step time per tick
+of JOINTS_CHUNKS calls of SCENE_CHUNK_TICKS ticks (600 ticks) with render "None" after a warm-up is
+joints/Mechanisms/tickMs (budget 1.0 ms).
 
 A GPU sample (Docs/Decisions/0073-phase-10-setup-follow-ups.md decision 1 item 3 and its p10s-perf record) is the game
 view's GPU rows after a play.step of a run of rendered ticks under sustained load, LOOK_SAMPLE_TICKS of them in the look
@@ -515,7 +522,16 @@ for index = 0, {NAVIGATION_TOWN_AGENTS - 1} do
 end
 return replans"""
 CAPTURE_PARTS = ("playCopy", "scenes", "navigation", "replay", "look", "staticScenery", "water", "subScenes", "foliage",
-                 "audio", "animation", "terrain", "photo", "decals", "weather", "volumetric")
+                 "audio", "animation", "terrain", "photo", "decals", "weather", "volumetric", "joints")
+# M69 (Docs/Decisions/0093-m69-joints-ii.md decision 3K; phase 14's ledger: the part joints, after the earlier landers'
+# parts, before M70's): FeatureTest's Mechanisms scene with a clock train beside its machines, in a --renderer none
+# editor's lockstep ticks.
+JOINTS_METRIC = "joints/Mechanisms/tickMs"
+JOINTS_SCENE = "Assets/Scenes/Mechanisms.scene"
+JOINTS_CLOCK_GEARS = 20
+JOINTS_CLOCK_STEPS = 30  # each clock coupling's VelocitySteps
+JOINTS_CLOCK_SPEED = 20.0 * 180.0 / math.pi  # degrees per second: 20 rad/s
+JOINTS_CHUNKS = 20  # play.step calls of SCENE_CHUNK_TICKS ticks: 600 ticks
 # M57 (Docs/Decisions/0077-m57-ik-and-additive-layers.md decision 3L; phase 10's ledger: the part animation, after the
 # parts before it): 100 walking IkRig instances on a slope, with and without their AnimatorIks, in a --renderer none
 # editor's lockstep ticks.
@@ -1510,10 +1526,10 @@ class Capture:
         self.metrics.append(metric)
         self.console.print(f"  playCopy/1000Entities: median {metric.median:.2f} ms over {metric.samples} cycles")
 
-    def step_chunks(self, client: Any, render: str) -> list[float]:
-        """SCENE_CHUNKS play.step calls of SCENE_CHUNK_TICKS ticks; each call's time per tick, in ms."""
+    def step_chunks(self, client: Any, render: str, chunks: int = SCENE_CHUNKS) -> list[float]:
+        """`chunks` play.step calls of SCENE_CHUNK_TICKS ticks; each call's time per tick, in ms."""
         samples: list[float] = []
-        for _ in range(SCENE_CHUNKS):
+        for _ in range(chunks):
             started = time.perf_counter()
             result = self.call(client, "play.step", {"ticks": SCENE_CHUNK_TICKS, "render": render},
                                timeout=STEP_TIMEOUT_SECONDS)
@@ -2980,6 +2996,32 @@ class Capture:
         self.metrics.append(metric)
         self.console.print(f"  {WATER_BUOYANCY_METRIC}: median {metric.median:.3f} ms per tick")
 
+    def joints(self, client: Any) -> None:
+        """joints/Mechanisms/tickMs (module docstring); an engine error makes it a warning."""
+        playing = False
+        try:
+            self.call(client, "scene.open", {"path": JOINTS_SCENE, "discardChanges": True},
+                      timeout=STEP_TIMEOUT_SECONDS)
+            self.call(client, "edit.batch", {"label": "Perf: a clock train", "ops": joints_clock_ops()},
+                      timeout=STEP_TIMEOUT_SECONDS)
+            self.call(client, "play.start", {"lockstep": True})
+            playing = True
+            self.call(client, "play.step", {"ticks": WARM_UP_TICKS, "render": "None"}, timeout=STEP_TIMEOUT_SECONDS)
+            metric = perf.summarize(JOINTS_METRIC, "ms", self.step_chunks(client, "None", JOINTS_CHUNKS))
+        except (self.engine_client.EngineError, ValueError) as error:
+            engine_error = isinstance(error, self.engine_client.EngineError)
+            detail = f"{error.method}: {error.detail}" if engine_error else str(error)
+            self.warnings.append(f"{JOINTS_METRIC}: {detail}; not captured")
+            return
+        finally:
+            if playing:
+                try:
+                    self.call(client, "play.stop", {})
+                except self.engine_client.EngineError as error:
+                    self.warnings.append(f"{JOINTS_METRIC}: play.stop failed: {error.detail}")
+        self.metrics.append(metric)
+        self.console.print(f"  {JOINTS_METRIC}: median {metric.median:.3f} ms per tick")
+
     def audio_zones(self, client: Any, code: str | None) -> list[float]:
         """The durations, in ms, of the AUDIO_PULL_ZONE zones of an AUDIO_PROFILE_FRAMES-frame profiler capture of the
         active scene's session played in real time, `code` evaluated in it first (ValueError for a trace without
@@ -4350,6 +4392,32 @@ def water_buoyancy_ops() -> list[dict[str, Any]]:
     return ops
 
 
+def joints_clock_ops() -> list[dict[str, Any]]:
+    """The edit.batch ops of joints/Mechanisms/tickMs's additions to the Mechanisms scene: a Clock group of
+    JOINTS_CLOCK_GEARS 1 kg spheres 1 m apart behind the lock, each on a HingeJoint about Z to the world, each after the
+    first coupled to the one before by a GearJoint (ratio -1, VelocitySteps JOINTS_CLOCK_STEPS) on its own entity, the
+    first driven at JOINTS_CLOCK_SPEED; and the funicular's drum and the mine cart set going."""
+    ops: list[dict[str, Any]] = [{"method": "entity.create",
+                                  "params": {"name": "Clock", "components": {"Transform": {}}}}]
+    for index in range(JOINTS_CLOCK_GEARS):
+        hinge: dict[str, Any] = {"Axis": [0, 0, 1]}
+        if index == 0:
+            hinge.update({"Motor": "Velocity", "MotorTargetVelocity": JOINTS_CLOCK_SPEED, "MotorMaxTorque": 1000})
+        ops.append({"method": "entity.create", "params": {"name": f"Gear{index:02}", "parent": "/Clock", "components": {
+            "Transform": {"Translation": [float(index), 2.0, -6.0]}, "RigidBody": {"Type": "Dynamic", "Mass": 1},
+            "SphereCollider": {"Radius": 0.4}, "HingeJoint": hinge}}})
+        if index > 0:
+            coupling = {"Hinge": f"/Clock/Gear{index:02}", "ConnectedHinge": f"/Clock/Gear{index - 1:02}", "Ratio": -1,
+                        "VelocitySteps": JOINTS_CLOCK_STEPS}
+            ops.append({"method": "entity.create", "params": {"name": f"Mesh{index:02}", "parent": "/Clock",
+                                                               "components": {"GearJoint": coupling}}})
+    ops.append({"method": "entity.update", "params": {"entity": "/Funicular/Drum",
+                                                       "components": {"HingeJoint": {"MotorTargetVelocity": 60}}}})
+    ops.append({"method": "entity.update", "params": {"entity": "/Mine/Cart", "components": {
+        "PathJoint": {"Motor": "Velocity", "MotorTargetVelocity": 2}}}})
+    return ops
+
+
 def audio_ops(effects: bool) -> list[dict[str, Any]]:
     """The edit.batch ops of the audio part's scenes: a primary listener at the origin and AUDIO_VOICES looping
     spatial voices of AUDIO_CLIP on a square grid AUDIO_SPACING apart around it, alternately in Sfx and Ambience; with
@@ -5171,10 +5239,13 @@ def capture_perf(config: str, output: Path, gpu_optional: bool, console: Console
                     capture.animation(client)
                 if "weather" in parts:
                     capture.weather_world(client, project_file.parent)
+                if "joints" in parts:
+                    capture.joints(client)
 
             if "playCopy" in parts or "scenes" in parts:
                 run_editor(capture, editor, project_file, renderer, root / "UserData", measure)
-            if any(part in parts for part in ("navigation", "replay", "water", "audio", "animation", "weather")):
+            cpu_parts = ("navigation", "replay", "water", "audio", "animation", "weather", "joints")
+            if any(part in parts for part in cpu_parts):
                 run_editor(capture, editor, project_file, "none", root / "ReplayUserData", measure_cpu)
             if "look" in parts and renderer == "vulkan":
                 def look(client: Any, _pid: int) -> None:

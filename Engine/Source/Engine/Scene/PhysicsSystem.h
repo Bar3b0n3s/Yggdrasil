@@ -183,6 +183,18 @@
 //     created; Broken written false mends it at the next synchronization, at its kept frames.
 //   - FlushDestroyed removes the joints of entities that left play: a destroyed entity's joint and frames go; a disabled
 //     one's joint goes and its frames stay for its return.
+//   - M69 (Docs/Decisions/0093-m69-joints-ii.md decisions 3D and 3E): the twelve joint components. Point, swing-twist, cone
+//     and six-DOF joints keep frames as a hinge does; a path joint keeps its path in its connected body's space and the
+//     fraction its body rides at (it attaches at the path point nearest its anchor at every creation); a pulley keeps its two
+//     world fixed points and, for a MaxLength of -1, the length it was formed at, and reads its anchors at each creation as a
+//     distance joint does. A coupling (GearJoint, RackAndPinionJoint) is synchronized after every plain joint, in UUID order:
+//     it is in force while both joints it names are, made with its kept phase (copied from the world after every step and
+//     before every destruction, so a body made again keeps the train's phase and its counted turns), and meshes again where
+//     its joints are when its names, its ratio or a named joint's frames change, when it is mended, and (the world's
+//     PhysicsWorld::SetPose) when a body of it is placed. Priorities: the plain joints in force by UUID rank, then the
+//     couplings by UUID rank, then the vehicles. The hash's joint part is one function of each entry with kept state
+//     (State::AppendJointEntryHash): its UUID, then its kept frames, path and fraction, fixed points and formed length, or
+//     phase.
 //
 // M44 (Docs/Decisions/0062-m44-wheeled-vehicles.md decision 3; Architecture §9.11; the work in Scene/PhysicsSystemVehicles.cpp):
 // wheeled vehicles.
@@ -410,14 +422,35 @@ namespace Engine {
 		float Distance = 0.0f;
 		float Force = 0.0f;
 		float Torque = 0.0f;
-		// A hinge's or slider's motor (Off for the other types).
+		// A hinge's or slider's motor (Off for the other types). M69: a path's motor too.
 		PhysicsJointMotor Motor = PhysicsJointMotor::Off;
 		// While Created, the joint in world space as the bodies hold it (PhysicsJointState::Point, ConnectedPoint and Axis): its
-		// point on its body and on the connected body, and a hinge's or slider's axis; zero otherwise. The debug view draws them
-		// in play.
+		// point on its body and on the connected body, and a hinge's or slider's axis (M69: a swing-twist's, cone's or six-DOF's
+		// twist axis; a coupling's two points are its two joints' points on their bodies); zero otherwise. The debug view draws
+		// them in play.
 		glm::vec3 Point = glm::vec3(0.0f);
 		glm::vec3 ConnectedPoint = glm::vec3(0.0f);
 		glm::vec3 Axis = glm::vec3(0.0f);
+		// M69 (Docs/Decisions/0093-m69-joints-ii.md decisions 3F and 3G), while Created, each zero outside its type: Angle also
+		// carries a cone's angle in degrees; a swing-twist's twist and swings about Y and Z in degrees; a six-DOF's translation
+		// in metres and rotation in degrees about X, Y and Z; a path's position along it and its length in metres; a pulley's
+		// length in metres; a gear's phase error in degrees and a rack's in metres.
+		float Twist = 0.0f;
+		glm::vec2 Swing = glm::vec2(0.0f);
+		glm::vec3 Translation = glm::vec3(0.0f);
+		glm::vec3 Rotation = glm::vec3(0.0f);
+		float PathPosition = 0.0f;
+		float PathLength = 0.0f;
+		float Length = 0.0f;
+		float Error = 0.0f;
+		// M69 (decision 3H), while Created, what the debug view draws of the new types, zero or empty otherwise: a swing-twist's,
+		// cone's or six-DOF's normal axis (Y) as ConnectedBody holds it; a path's points in world space where ConnectedBody holds
+		// them now, and whether it loops (a read of a path joint allocates them); a pulley's two fixed points.
+		glm::vec3 Normal = glm::vec3(0.0f);
+		std::vector<PhysicsJointPathPoint> Path{};
+		bool PathLooping = false;
+		glm::vec3 FixedPoint = glm::vec3(0.0f);
+		glm::vec3 ConnectedFixedPoint = glm::vec3(0.0f);
 	};
 
 	// M44 (Docs/Decisions/0062-m44-wheeled-vehicles.md decision 3): one wheel of a PhysicsVehicleReport, after the last step.
@@ -901,8 +934,8 @@ namespace Engine {
 		void AppendEntityState(UUID entity, FingerprintBody body, std::vector<std::byte>& bytes) const;
 
 		// --- Joints (M37, Docs/Decisions/0054-m37-joints.md; Scene/PhysicsSystemJoints.cpp) ---------------------------------
-		// The joint of `entity` (its HingeJoint, SliderJoint, DistanceJoint or FixedJoint) as scripts (HingeJoint:GetAngle and
-		// the others) and physics.jointInfo read it; nullopt when the entity does not exist or holds no joint component.
+		// The joint of `entity` (any of its twelve joint components) as the joint proxies' reads and physics.jointInfo read it;
+		// nullopt when the entity does not exist or holds no joint component.
 		[[nodiscard]] std::optional<PhysicsJointReport> GetJointInfo(UUID entity) const;
 		// The joints that broke at the last PostStep, in UUID order of their entities (cleared at the start of each PostStep;
 		// what tests and observability read).

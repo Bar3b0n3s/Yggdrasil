@@ -441,6 +441,98 @@ namespace Engine {
 			CHECK(invalid.GetMatchCount() >= 1);
 		}
 
+		TEST_CASE("PhysicsMethods: physics.jointInfo reports a gear's error, a pulley's length and a six-DOF joint's translation and rotation in play")
+		{
+			// M69 (Docs/Decisions/0093-m69-joints-ii.md decision 3G): a motored gear turning a pendulum arm's gear at ratio -1, two
+			// equal weights on a pulley over two fixed points 2 m above them, a slab on a six-DOF joint driven along X at 1 m/s with
+			// every other axis fixed, an arm on a swing-twist joint twisted by its motor at 90 deg/s, a rod fallen into its 30 degree
+			// cone, and a cart driven along a straight path at 1 m/s.
+			Test::AutomationFixture setup("PhysicsJointInfoNew");
+			REQUIRE(setup.Call("edit.batch", ParsePhysicsMethodJson(R"({"label":"Joints","ops":[
+				{"method":"entity.create","params":{"name":"Driver","components":{"Transform":{"Translation":[0,2,0]},
+					"RigidBody":{"Type":"Dynamic"},"SphereCollider":{"Radius":0.2},
+					"HingeJoint":{"Axis":[0,0,1],"Motor":"Velocity","MotorTargetVelocity":90}}}},
+				{"method":"entity.create","params":{"name":"Driven","components":{"Transform":{"Translation":[1.3,2,0]},
+					"RigidBody":{"Type":"Dynamic"},"BoxCollider":{"HalfExtents":[0.3,0.05,0.05]},
+					"HingeJoint":{"Anchor":[-0.3,0,0],"Axis":[0,0,1]}}}},
+				{"method":"entity.create","params":{"name":"Mesh","components":{"GearJoint":{"Hinge":"/Driver","ConnectedHinge":"/Driven","Ratio":-1}}}},
+				{"method":"entity.create","params":{"name":"Counterweight","components":{"Transform":{"Translation":[7,2,0]},
+					"RigidBody":{"Type":"Dynamic"},"BoxCollider":{"HalfExtents":[0.2,0.2,0.2]}}}},
+				{"method":"entity.create","params":{"name":"Load","components":{"Transform":{"Translation":[5,2,0]},
+					"RigidBody":{"Type":"Dynamic"},"BoxCollider":{"HalfExtents":[0.2,0.2,0.2]},
+					"PulleyJoint":{"ConnectedBody":"/Counterweight","FixedPoint":[0,2,0],"ConnectedFixedPoint":[2,2,0]}}}},
+				{"method":"entity.create","params":{"name":"Slab","components":{"Transform":{"Translation":[10.5,2,0]},
+					"RigidBody":{"Type":"Dynamic"},"BoxCollider":{"HalfExtents":[0.5,0.05,0.25]},
+					"SixDofJoint":{"Anchor":[-0.5,0,0],"TranslationX":{"Motor":"Velocity","MotorTargetVelocity":1},
+						"TranslationY":{"Mode":"Fixed"},"TranslationZ":{"Mode":"Fixed"},"RotationX":{"Mode":"Fixed"},
+						"RotationY":{"Mode":"Fixed"},"RotationZ":{"Mode":"Fixed"}}}}},
+				{"method":"entity.create","params":{"name":"Arm","components":{"Transform":{"Translation":[15.5,2,0]},
+					"RigidBody":{"Type":"Dynamic"},"BoxCollider":{"HalfExtents":[0.5,0.05,0.05]},
+					"SwingTwistJoint":{"Anchor":[-0.5,0,0],"NormalHalfConeAngle":5,"PlaneHalfConeAngle":5,"TwistMinAngle":-90,"TwistMaxAngle":90,
+						"TwistMotor":"Velocity","MotorTargetAngularVelocity":[90,0,0]}}}},
+				{"method":"entity.create","params":{"name":"Rod","components":{"Transform":{"Translation":[20.5,2,0]},
+					"RigidBody":{"Type":"Dynamic"},"BoxCollider":{"HalfExtents":[0.5,0.05,0.05]},
+					"ConeJoint":{"Anchor":[-0.5,0,0],"HalfConeAngle":30}}}},
+				{"method":"entity.create","params":{"name":"Cart","components":{"Transform":{"Translation":[25,2,0]},
+					"RigidBody":{"Type":"Dynamic","GravityFactor":0},"BoxCollider":{"HalfExtents":[0.2,0.2,0.2]},
+					"PathJoint":{"Points":[{"Position":[0,0,0],"Tangent":[4,0,0]},{"Position":[4,0,0],"Tangent":[4,0,0]}],
+						"Motor":"Velocity","MotorTargetVelocity":1}}}}]})"))
+					.has_value());
+			REQUIRE(setup.Call("play.start", Json{ { "lockstep", true }, { "seed", 3 } }).has_value());
+			StepPhysicsScene(setup, 30);
+			const auto read = [&setup](std::string_view path)
+			{
+				Result<Json> info = setup.Call("physics.jointInfo", Json{ { "entity", path } });
+				REQUIRE_MESSAGE(info.has_value(), info.error().ToString());
+				CHECK((*info)["created"] == Json(true));
+				return std::move(*info);
+			};
+			const auto number = [](const Json& value)
+			{
+				return JsonReader(value).ReadFloat().value_or(std::numeric_limits<float>::quiet_NaN());
+			};
+
+			// The gear meshes, carrying the arm's weight to the driver; a coupling has no body of its own; the other types'
+			// members stay 0.
+			const Json mesh = read("/Mesh");
+			CHECK(mesh["type"] == Json("Gear"));
+			CHECK(mesh["body"].is_null());
+			CHECK(mesh["connectedBody"].is_null());
+			CHECK(std::abs(number(mesh["error"])) < 1.0f);
+			CHECK(number(mesh["torque"]) > 0.0f);
+			CHECK(mesh["length"] == Json(0.0));
+			CHECK(mesh["translation"] == Json::array({ 0.0, 0.0, 0.0 }));
+			CHECK(mesh["motor"] == Json("Off"));
+			// The pulley's rope keeps the length it was formed at, first segment plus Ratio times the second.
+			const Json load = read("/Load");
+			CHECK(load["type"] == Json("Pulley"));
+			CHECK(number(load["length"]) == doctest::Approx(4.0f).epsilon(0.01));
+			CHECK(number(load["force"]) > 1.0f);
+			CHECK(load["error"] == Json(0.0));
+			// Half a second at 1 m/s along X, every other axis held.
+			const Json slab = read("/Slab");
+			CHECK(slab["type"] == Json("SixDof"));
+			CHECK(number(slab["translation"][0]) == doctest::Approx(0.5f).epsilon(0.2));
+			CHECK(std::abs(number(slab["translation"][1])) < 0.01f);
+			CHECK(std::abs(number(slab["translation"][2])) < 0.01f);
+			for (size_t axis = 0; axis < 3; ++axis)
+				CHECK(std::abs(number(slab["rotation"][axis])) < 1.0f);
+			CHECK(number(slab["torque"]) > 0.0f);
+			// The swing-twist arm's twist and swings, the cone's angle, the cart's place along its path.
+			const Json arm = read("/Arm");
+			CHECK(arm["type"] == Json("SwingTwist"));
+			CHECK(std::abs(number(arm["twist"])) == doctest::Approx(45.0f).epsilon(0.33));
+			CHECK(std::abs(number(arm["swing"][0])) < 7.0f);
+			CHECK(std::abs(number(arm["swing"][1])) < 7.0f);
+			const Json rod = read("/Rod");
+			CHECK(rod["type"] == Json("Cone"));
+			CHECK(number(rod["angle"]) == doctest::Approx(30.0f).epsilon(0.17));
+			const Json cart = read("/Cart");
+			CHECK(cart["type"] == Json("Path"));
+			CHECK(number(cart["pathPosition"]) == doctest::Approx(0.5f).epsilon(0.2));
+			CHECK(cart["motor"] == Json("Velocity"));
+		}
+
 		TEST_CASE("PhysicsMethods: physics.jointInfo needs a play session and an entity with a joint")
 		{
 			Test::AutomationFixture setup("PhysicsJointInfoErrors");

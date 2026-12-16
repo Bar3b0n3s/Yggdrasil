@@ -7,6 +7,8 @@
 #include "Engine/Physics/Private/PhysicsCollisionGroups.h"
 #include "Engine/Physics/Private/PhysicsContactListener.h"
 #include "Engine/Physics/Private/PhysicsEdgeRemoval.h"
+#include "Engine/Physics/Private/PhysicsJointCoupling.h"
+#include "Engine/Physics/Private/PhysicsJointPath.h"
 #include "Engine/Physics/Private/PhysicsLayerFilters.h"
 
 // Jolt/Jolt.h must be included before any other Jolt header (Vendor/JoltPhysics/VENDOR.md).
@@ -16,6 +18,7 @@
 #include <Jolt/Physics/Body/BodyID.h>
 #include <Jolt/Physics/Body/BodyLockInterface.h>
 #include <Jolt/Physics/Collision/Shape/Shape.h>
+#include <Jolt/Physics/Constraints/PathConstraintPathHermite.h>
 #include <Jolt/Physics/Constraints/TwoBodyConstraint.h>
 #include <Jolt/Physics/PhysicsSystem.h>
 #include <Jolt/Physics/Vehicle/VehicleCollisionTester.h>
@@ -50,15 +53,35 @@ namespace Engine {
 
 		// One live joint of a PhysicsWorld (M37, PhysicsWorldJoints.cpp). Jolt's body 1 is the connected body (the world's
 		// fixed body for none) and its body 2 the joint's body, so a hinge's angle and a slider's position are the joint's
-		// body's motion relative to what it is joined to.
+		// body's motion relative to what it is joined to. M69 (Docs/Decisions/0093-m69-joints-ii.md decision 3B): a coupling's
+		// Body and ConnectedBody are its first and second joint's bodies (the pair CollideConnected keeps apart); its bodies
+		// are the coupling's own (PhysicsJointCoupling::HasBody).
 		struct PhysicsJointRecord
 		{
-			JPH::Ref<JPH::TwoBodyConstraint> Constraint{};
+			// M69: what it was made from (its frames relative to the body origins, a path's points, a pulley's fixed points, a
+			// coupling's joints), so a setting Jolt cannot change in place makes it again on the same handle, a coupling copies
+			// a joint's frames, and the readings find a pulley's fixed points.
+			PhysicsJointDescription Description{};
+			// M69: a path joint's Hermite path, which its constraint references (embedded, so that reference never deletes it;
+			// destroyed after the constraint, declared before it), and its arc length.
+			Scope<JPH::PathConstraintPathHermite> Path{};
+			PhysicsJointPathTable PathTable{};
+			// Jolt's constraint, every type but the couplings (M69: a Constraint, which a coupling's record leaves empty).
+			JPH::Ref<JPH::Constraint> Constraint{};
+			// M69: a gear's or rack and pinion's coupling (embedded, as the vehicles' constraints are).
+			Scope<PhysicsJointCoupling> Coupling{};
 			PhysicsJointType Type = PhysicsJointType::Hinge;
 			JPH::BodyID Body{};
 			// Invalid for the world.
 			JPH::BodyID ConnectedBody{};
 			PhysicsJointSettings Settings{};
+			// M69: a pulley's maximum length as the world resolved it (a MaxLength of -1: the length at creation).
+			float PulleyMaxLength = 0.0f;
+
+			// The constraint the system holds: the coupling or Jolt's.
+			[[nodiscard]] JPH::Constraint& GetConstraint() const { return Coupling != nullptr ? static_cast<JPH::Constraint&>(*Coupling) : *Constraint; }
+			// Jolt's two-body constraint of every type but the couplings.
+			[[nodiscard]] JPH::TwoBodyConstraint& GetTwoBodyConstraint() const { return static_cast<JPH::TwoBodyConstraint&>(*Constraint); }
 		};
 
 		// Whether the live joints `joints` hold `body` (Docs/Decisions/0067-phase-9-setup-skerries-follow-ups.md, the p9s-s19
@@ -67,7 +90,8 @@ namespace Engine {
 		// bodies (a rope bridge's middle plank, held through its neighbours to the world). A body joined only to Dynamic
 		// bodies is not held, one whose translation is locked included. Reads the bodies' motion types through `locks` (the
 		// world's no-lock interface): main thread, between steps (PhysicsWorldJoints.cpp;
-		// CharacterContactRecorder::IsHeld, M55: then the water).
+		// CharacterContactRecorder::IsHeld, M55: then the water). M69: every type but the couplings, which hold nothing of
+		// their own; a pulley's fixed points are in the world, so a pulley holds both its bodies.
 		[[nodiscard]] bool IsHeldByJoints(const std::map<uint32_t, PhysicsJointRecord>& joints, const JPH::BodyLockInterface& locks, const JPH::BodyID& body);
 
 		// One live vehicle of a PhysicsWorld (M44, PhysicsWorldVehicles.cpp). The world owns Jolt's reference-counted objects,
@@ -137,11 +161,21 @@ namespace Engine {
 
 		// --- Joints (M37; defined in PhysicsWorldJoints.cpp) ------------------------------------------------------------
 		// Destroys every joint of `body` (DestroyBody calls it before it removes the body), waking the bodies they joined.
+		// M69: every coupling over the body first.
 		void DestroyJointsOf(const JPH::BodyID& body);
 		// Tells every joint of `body` that its centre of mass moved by `deltaCenterOfMass` in body space (SetShape).
 		void NotifyJointsShapeChanged(const JPH::BodyID& body, JPH::Vec3Arg deltaCenterOfMass);
-		// Removes every joint from the system without waking anything (the world's destructor, before its bodies).
+		// Removes every joint from the system without waking anything (the world's destructor, before its bodies; M69: the
+		// couplings first).
 		void DestroyAllJoints();
+		// M69: marks every coupling over `body` (a coupled joint's body or connected body) to mesh again where its joints are at
+		// its next velocity setup (SetPose: a placed body).
+		void NotifyJointsPlaced(const JPH::BodyID& body);
+		// M69: destroys every coupling that names `joint` (before the joint goes), waking its bodies.
+		void DestroyCouplingsOf(uint32_t joint);
+		// M69: removes the joint `found` names from the system and the tables, waking its bodies unless `wake` is false; the
+		// caller refreshes the simulation shape filter.
+		void RemoveJoint(std::map<uint32_t, Detail::PhysicsJointRecord>::iterator found, bool wake);
 
 		// --- Vehicles (M44; defined in PhysicsWorldVehicles.cpp) ---------------------------------------------------------
 		// Removes a vehicle's step listener and constraint from the system (its record is erased by the caller).

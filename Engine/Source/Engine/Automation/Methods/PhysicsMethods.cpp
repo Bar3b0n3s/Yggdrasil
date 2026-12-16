@@ -190,7 +190,8 @@ namespace Engine {
 			{
 				return std::unexpected(Utils::MakeParamError(ErrorCode::NotFound, "/entity",
 					std::format("entity '{}' ({}) has no joint", entity.GetName(), entity.GetUUID().ToString()),
-					"a joint is a HingeJoint, SliderJoint, DistanceJoint or FixedJoint component; physics.bodyInfo reports bodies"));
+					"a joint is a HingeJoint, SliderJoint, DistanceJoint, FixedJoint, PointJoint, SwingTwistJoint, ConeJoint, SixDofJoint, PathJoint, "
+					"PulleyJoint, GearJoint or RackAndPinionJoint component; physics.bodyInfo reports bodies"));
 			}
 
 			PhysicsJointInfoResult result;
@@ -207,6 +208,14 @@ namespace Engine {
 			result.Torque = report->Torque;
 			result.Motor = Utils::ToJointMotorMode(report->Motor);
 			result.Tick = ToAutomationCounter(session->GetTick());
+			// M69.
+			result.Twist = report->Twist;
+			result.Swing = report->Swing;
+			result.Translation = report->Translation;
+			result.Rotation = report->Rotation;
+			result.PathPosition = report->PathPosition;
+			result.Length = report->Length;
+			result.Error = report->Error;
 			return result;
 		}
 
@@ -345,16 +354,17 @@ namespace Engine {
 			.Field("entity", &PhysicsJointInfoResult::Entity, "The joint's entity.")
 			.Field("type", &PhysicsJointInfoResult::Type, "Which joint component the entity holds.")
 			.Field("body", &PhysicsJointInfoResult::Body,
-				"The owner of the joint's body, the RigidBody at or above the joint's entity, as {id, name, path}; null when the joint has none.")
+				"The owner of the joint's body, the RigidBody at or above the joint's entity, as {id, name, path}; null when the joint has none "
+				"and for a gear or rack and pinion, which joins two joints rather than bodies.")
 			.Field("connectedBody", &PhysicsJointInfoResult::ConnectedBody,
 				"The owner of the body the joint joins its body to, as {id, name, path}; null when it joins the world (or the end resolves to "
-				"no body).")
+				"no body) and for a gear or rack and pinion.")
 			.Field("created", &PhysicsJointInfoResult::Created,
 				"Whether the joint is in force; false for a joint that is refused (PHYSICS_JOINT_INVALID), broken, disabled or not made yet.")
 			.Field("broken", &PhysicsJointInfoResult::Broken, "The component's Broken: the joint broke (or was written broken) and joins nothing.")
 			.Field("angle", &PhysicsJointInfoResult::Angle,
-				"A hinge's angle in degrees from the pose it was made in, after the last physics step; 0 for the other types and while not "
-				"in force.")
+				"A hinge's angle in degrees from the pose it was made in, or a cone joint's angle between its axes, after the last physics step; "
+				"0 for the other types and while not in force.")
 			.Field("position", &PhysicsJointInfoResult::Position,
 				"A slider's position in metres along its axis from the pose it was made in, after the last physics step; 0 otherwise.")
 			.Field("distance", &PhysicsJointInfoResult::Distance,
@@ -363,8 +373,29 @@ namespace Engine {
 				"The force the joint applied over the last collision step, in newtons, as the break test measures it; 0 while not in force.")
 			.Field("torque", &PhysicsJointInfoResult::Torque,
 				"The torque the joint applied over the last collision step, in newton metres; 0 for a distance joint and while not in force.")
-			.Field("motor", &PhysicsJointInfoResult::Motor, "A hinge's or slider's motor; Off for distance and fixed joints.")
-			.Field("tick", &PhysicsJointInfoResult::Tick, "The play session's tick when the joint was read.");
+			.Field("motor", &PhysicsJointInfoResult::Motor, "A hinge's, slider's or path joint's motor; Off for the other types.")
+			.Field("tick", &PhysicsJointInfoResult::Tick, "The play session's tick when the joint was read.")
+			// M69 (Docs/Decisions/0093-m69-joints-ii.md decision 3G).
+			.Field("twist", &PhysicsJointInfoResult::Twist,
+				"A swing-twist joint's twist in degrees about its twist axis from the pose it was made in, after the last physics step; 0 "
+				"otherwise.")
+			.Field("swing", &PhysicsJointInfoResult::Swing,
+				"A swing-twist joint's swing in degrees about its Y axis and its Z axis from the pose it was made in, after the last physics "
+				"step; 0 otherwise.")
+			.Field("translation", &PhysicsJointInfoResult::Translation,
+				"A six-DOF joint's translation in metres along its X, Y and Z axes from the pose it was made in, after the last physics step; 0 "
+				"otherwise.")
+			.Field("rotation", &PhysicsJointInfoResult::Rotation,
+				"A six-DOF joint's rotation in degrees from the pose it was made in, its twist about X and swing about Y and Z, after the last "
+				"physics step; 0 otherwise.")
+			.Field("pathPosition", &PhysicsJointInfoResult::PathPosition,
+				"Where a path joint's body rides, in metres along its path from the first point, after the last physics step; 0 otherwise.")
+			.Field("length", &PhysicsJointInfoResult::Length,
+				"A pulley joint's rope length in metres (the connected side's segment plus Ratio times its own), after the last physics step; 0 "
+				"otherwise.")
+			.Field("error", &PhysicsJointInfoResult::Error,
+				"How far a coupling is out of mesh after the last physics step: a gear joint's phase error in degrees, a rack and pinion's in "
+				"metres; 0 otherwise.");
 
 		// M44 (Docs/Decisions/0062-m44-wheeled-vehicles.md decision 3).
 		registry.Struct<PhysicsVehicleInfoParams>("PhysicsVehicleInfoParams", "The params of physics.vehicleInfo.")
@@ -432,9 +463,10 @@ namespace Engine {
 		methods.Add(
 			{
 				.Name = "physics.jointInfo",
-				.Description = "Reports the joint (HingeJoint, SliderJoint, DistanceJoint or FixedJoint) of an entity of the play scene: the "
-							   "bodies it joins, whether it is in force or broken, its angle, position or distance, its force and torque of the "
-							   "last physics step and its motor. Needs a play session.",
+				.Description = "Reports the joint (any of the twelve joint components) of an entity of the play scene: the bodies it joins, "
+							   "whether it is in force or broken, its type's reading (an angle, position, distance, twist and swing, translation "
+							   "and rotation, path position, length or coupling error), its force and torque of the last physics step and its "
+							   "motor. Needs a play session.",
 				.RequiredParams = { "entity" },
 				.AvailableInRuntime = true,
 				.AllowedInBatch = true,

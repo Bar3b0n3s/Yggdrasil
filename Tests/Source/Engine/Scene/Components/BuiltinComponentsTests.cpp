@@ -60,8 +60,9 @@ namespace Engine {
 			// (Docs/Decisions/0082-m61-weather.md decision 3A) 93; phase 12's: M64's VolumetricFog
 			// (Docs/Decisions/0086-m64-volumetric-light.md decision 3A) 94; phase 14's in train order: M73's NavPassage and
 			// NavAccess (Docs/Decisions/0097-m73-doors-that-change-paths.md decision 3A) 96, then M72's AudioOccluder, AudioRoom,
-			// AudioPortal and AudioOcclusion (Docs/Decisions/0096-m72-sound-through-walls-and-group-pitch.md decision 3E) 100.
-			static_assert(BuiltinComponents::Size == 100);
+			// AudioPortal and AudioOcclusion (Docs/Decisions/0096-m72-sound-through-walls-and-group-pitch.md decision 3E) 100,
+			// then M69's eight joints (Docs/Decisions/0093-m69-joints-ii.md decision 3A) 108.
+			static_assert(BuiltinComponents::Size == 108);
 			size_t count = 0;
 			ForEachType(BuiltinComponents{}, [&count]<typename T>()
 			{
@@ -542,7 +543,8 @@ namespace Engine {
 					++exclusions;
 				}
 			}
-			CHECK(exclusions == 38);
+			// M69: the twelve joint components exclude each other (12 x 11), where M37's four did (4 x 3).
+			CHECK(exclusions == 158);
 			const ComponentInfo* canvas = registry->FindComponent<UiCanvasComponent>();
 			const ComponentInfo* rect = registry->FindComponent<UiRectComponent>();
 			REQUIRE(canvas != nullptr);
@@ -987,6 +989,15 @@ namespace Engine {
 				"SliderJoint",
 				"DistanceJoint",
 				"FixedJoint",
+				// M69 (Docs/Decisions/0093-m69-joints-ii.md decision 3A): ADR 0091's phase 14 ledger, after FixedJoint.
+				"PointJoint",
+				"SwingTwistJoint",
+				"ConeJoint",
+				"SixDofJoint",
+				"PathJoint",
+				"PulleyJoint",
+				"GearJoint",
+				"RackAndPinionJoint",
 				// M44 (Docs/Decisions/0062-m44-wheeled-vehicles.md decision 3): ADR 0060's phase-8 ledger's Vehicles category after
 				// Joints.
 				"WheeledVehicle",

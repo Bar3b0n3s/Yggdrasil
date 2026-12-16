@@ -7,10 +7,18 @@
 #include "Engine/Physics/PhysicsDiagnostics.h"
 #include "Engine/Physics/PhysicsEngine.h"
 #include "Engine/Scene/Components/BoxColliderComponent.h"
+#include "Engine/Scene/Components/ConeJointComponent.h"
 #include "Engine/Scene/Components/DistanceJointComponent.h"
 #include "Engine/Scene/Components/FixedJointComponent.h"
+#include "Engine/Scene/Components/GearJointComponent.h"
 #include "Engine/Scene/Components/HingeJointComponent.h"
+#include "Engine/Scene/Components/PathJointComponent.h"
+#include "Engine/Scene/Components/PointJointComponent.h"
+#include "Engine/Scene/Components/PulleyJointComponent.h"
+#include "Engine/Scene/Components/RackAndPinionJointComponent.h"
+#include "Engine/Scene/Components/SixDofJointComponent.h"
 #include "Engine/Scene/Components/SliderJointComponent.h"
+#include "Engine/Scene/Components/SwingTwistJointComponent.h"
 #include "Engine/Scene/Components/TransformComponent.h"
 #include "Engine/Scene/PhysicsJoints.h"
 #include "Engine/Scene/Scene.h"
@@ -23,6 +31,7 @@
 #include <algorithm>
 #include <cmath>
 #include <format>
+#include <functional>
 #include <numbers>
 #include <optional>
 #include <span>
@@ -35,7 +44,10 @@
 // PhysicsSystem.h's M37 paragraph): joints made after their bodies, the authored pose as a hinge's zero, kept frames across
 // body rebuilds and frames formed again, in-place changes, CollideConnected, breaking and mending, every body removal
 // path, PHYSICS_JOINT_INVALID at run time, the state hash's joint part, two histories stepping alike, and random joints and
-// edits never reaching a Jolt assert. Through PlaySession (lockstep ticks, Play mode).
+// edits never reaching a Jolt assert. Through PlaySession (lockstep ticks, Play mode). M69 (Docs/Decisions/0093-m69-joints-ii.md
+// decisions 3D and 3E): the couplings' kept phase (formed after their hinges, kept across a body made again, gone and back
+// with their joints, slipped and mended, re-meshed at a teleport), a path's attachment and a pulley's formed length, and the
+// M37 cases extended to the twelve types.
 
 namespace Engine {
 
@@ -164,6 +176,44 @@ namespace Engine {
 				previous = entity;
 			}
 		}
+
+		// M69: a 1 kg sphere gear of `radius` turning about Z on a HingeJoint to `frame` (the world when invalid), with
+		// `hinge` patched in.
+		Entity AddGear(Scene& scene, std::string_view name, const glm::vec3& position, float radius, UUID frame = {},
+			const std::function<void(HingeJointComponent&)>& hinge = {})
+		{
+			Entity gear = Test::AddSphereBody(scene, name, position, radius, BodyType::Dynamic);
+			HingeJointComponent component{ .ConnectedBody = frame, .Axis = glm::vec3(0.0f, 0.0f, 1.0f) };
+			if (hinge)
+				hinge(component);
+			gear.AddComponent<HingeJointComponent>(component);
+			return gear;
+		}
+
+		// M69: a GearJoint coupling `first`'s hinge to `second`'s at `ratio`, on an entity of its own.
+		Entity AddGearCoupling(Scene& scene, std::string_view name, Entity first, Entity second, float ratio)
+		{
+			Entity coupling = scene.CreateEntity(name);
+			coupling.AddComponent<GearJointComponent>(GearJointComponent{ .Hinge = first.GetUUID(), .ConnectedHinge = second.GetUUID(), .Ratio = ratio });
+			return coupling;
+		}
+
+		// M69: a hinge's angle in radians, unwrapped from its readings after each tick (the branch nearest the last reading:
+		// the gears here turn well under half a turn a tick).
+		struct HingeTurns
+		{
+			double Angle = 0.0;
+			float Last = 0.0f;
+
+			void Update(float degrees)
+			{
+				const float radians = degrees * JointDegreesToRadians;
+				double moved = static_cast<double>(radians) - static_cast<double>(Last);
+				moved -= 2.0 * std::numbers::pi * std::floor(moved / (2.0 * std::numbers::pi) + 0.5);
+				Angle += moved;
+				Last = radians;
+			}
+		};
 
 	}
 
@@ -584,6 +634,36 @@ namespace Engine {
 				Test::RunTicks(*session, 30);
 				CHECK_FALSE(GetJoint(*session, "/C").Created);
 			}
+			SUBCASE("a coupling goes before the joints it names, whichever path removes them")
+			{
+				// M69: two gears meshed, then one gear's body made again, the other's entity destroyed, and the session's end.
+				Scene& runtime = session->GetScene();
+				Entity first = AddGear(runtime, "First", glm::vec3(4.0f, 3.0f, 0.0f), 0.2f, UUID(), [](HingeJointComponent& hinge)
+				{
+					hinge.Motor = JointMotorMode::Velocity;
+					hinge.MotorTargetVelocity = 90.0f;
+				});
+				Entity second = AddGear(runtime, "Second", glm::vec3(5.0f, 3.0f, 0.0f), 0.2f);
+				static_cast<void>(AddGearCoupling(runtime, "Mesh", second, first, -1.0f));
+				Test::RunTicks(*session, 10);
+				REQUIRE(GetJoint(*session, "/Mesh").Created);
+				Test::PatchRigidBody(Find(*session, "/Second"), [](RigidBodyComponent& body)
+				{
+					body.Mass = 2.0f;
+				});
+				Test::RunTicks(*session, 10);
+				CHECK(GetJoint(*session, "/Mesh").Created);
+				// Its named hinge gone, the coupling names nothing: one PHYSICS_JOINT_INVALID ("hinge"), as M37's joint whose
+				// connected entity is destroyed reports.
+				const Test::ExpectLog dangling(LogLevel::Error, "PHYSICS_JOINT_INVALID");
+				session->GetScene().DestroyEntity(Find(*session, "/Second"));
+				Test::RunTicks(*session, 10);
+				CHECK_FALSE(GetJoint(*session, "/Mesh").Created);
+				CHECK(GetJoint(*session, "/First").Created);
+				const uint32_t worlds = PhysicsEngine::GetLiveWorldCount();
+				session.reset();
+				CHECK(PhysicsEngine::GetLiveWorldCount() == worlds - 1);
+			}
 			SUBCASE("the session's end destroys the joints before the bodies")
 			{
 				// PhysicsWorld::DestroyBody destroys a body's joints first ("PhysicsWorld: destroying a body destroys its joints
@@ -655,6 +735,69 @@ namespace Engine {
 			Find(*session, "/Post").RemoveComponent<FixedJointComponent>();
 			Test::RunTicks(*session, 1);
 			CHECK(HashPhysics(*session) == without);
+
+			// M69: each new type's kept state, on static bodies (nothing moves): a point joint's frames, a path's points and
+			// fraction, a pulley's fixed points and formed length, a coupling's phase over two static gears.
+			Scene& runtime = session->GetScene();
+			Entity left = Test::AddBoxBody(runtime, "Left", glm::vec3(-2.0f, 1.0f, 0.0f), glm::vec3(0.25f), BodyType::Static);
+			Entity right = Test::AddBoxBody(runtime, "Right", glm::vec3(2.0f, 1.0f, 0.0f), glm::vec3(0.25f), BodyType::Static);
+			left.AddComponent<HingeJointComponent>(HingeJointComponent{ .Axis = glm::vec3(0.0f, 0.0f, 1.0f) });
+			right.AddComponent<HingeJointComponent>(HingeJointComponent{ .Axis = glm::vec3(0.0f, 0.0f, 1.0f) });
+			Test::RunTicks(*session, 1);
+			const uint64_t hinges = HashPhysics(*session);
+			const auto addsAndGoes = [&session, hinges](const std::function<void(Entity)>& add, const std::function<void(Entity)>& remove, std::string_view path)
+			{
+				CAPTURE(path);
+				add(Find(*session, path));
+				Test::RunTicks(*session, 1);
+				REQUIRE(GetJoint(*session, path).Created);
+				CHECK(HashPhysics(*session) != hinges);
+				remove(Find(*session, path));
+				Test::RunTicks(*session, 1);
+				CHECK(HashPhysics(*session) == hinges);
+			};
+			Entity mesh = runtime.CreateEntity("Mesh");
+			static_cast<void>(mesh);
+			addsAndGoes([&left, &right](Entity entity)
+			{
+				entity.AddComponent<GearJointComponent>(GearJointComponent{ .Hinge = left.GetUUID(), .ConnectedHinge = right.GetUUID(), .Ratio = -2.0f });
+			}, [](Entity entity)
+			{
+				entity.RemoveComponent<GearJointComponent>();
+			}, "/Mesh");
+			addsAndGoes([](Entity entity)
+			{
+				entity.AddComponent<PointJointComponent>();
+			}, [](Entity entity)
+			{
+				entity.RemoveComponent<PointJointComponent>();
+			}, "/Post");
+			addsAndGoes([](Entity entity)
+			{
+				entity.AddComponent<PathJointComponent>();
+			}, [](Entity entity)
+			{
+				entity.RemoveComponent<PathJointComponent>();
+			}, "/Post");
+			addsAndGoes([&left](Entity entity)
+			{
+				entity.AddComponent<PulleyJointComponent>(PulleyJointComponent{ .ConnectedBody = left.GetUUID(), .FixedPoint = glm::vec3(0.0f, 2.0f, 0.0f), .ConnectedFixedPoint = glm::vec3(-2.0f, 2.0f, 0.0f) });
+			}, [](Entity entity)
+			{
+				entity.RemoveComponent<PulleyJointComponent>();
+			}, "/Post");
+			// A coupling broken keeps nothing: mended, it meshes where its gears are.
+			Find(*session, "/Mesh").AddComponent<GearJointComponent>(GearJointComponent{ .Hinge = left.GetUUID(), .ConnectedHinge = right.GetUUID(), .Ratio = -2.0f });
+			Test::RunTicks(*session, 1);
+			const uint64_t meshed = HashPhysics(*session);
+			CHECK(meshed != hinges);
+			Find(*session, "/Mesh").Patch<GearJointComponent>([](GearJointComponent& gear)
+			{
+				gear.Broken = true;
+			});
+			Test::RunTicks(*session, 1);
+			CHECK_FALSE(GetJoint(*session, "/Mesh").Created);
+			CHECK(HashPhysics(*session) == hinges);
 		}
 
 		TEST_CASE("PhysicsJoints: one state reached through two histories steps identically")
@@ -665,9 +808,22 @@ namespace Engine {
 			{
 				Test::SceneTestFixture fixture;
 				AddChain(fixture.GetScene());
+				// M69: a driven gear meshed with another, whose coupling history B also removes and adds back.
+				Entity driver = AddGear(fixture.GetScene(), "Driver", glm::vec3(3.0f, 2.0f, 0.0f), 0.2f, UUID(), [](HingeJointComponent& hinge)
+				{
+					hinge.Motor = JointMotorMode::Velocity;
+					hinge.MotorTargetVelocity = 200.0f;
+				});
+				Entity driven = AddGear(fixture.GetScene(), "Driven", glm::vec3(3.6f, 2.0f, 0.0f), 0.2f);
+				static_cast<void>(AddGearCoupling(fixture.GetScene(), "Mesh", driven, driver, -1.5f));
 				Scope<PlaySession> session = StartSession(fixture);
 				if (readd)
 				{
+					Entity mesh = Find(*session, "/Mesh");
+					const GearJointComponent gear = mesh.GetComponent<GearJointComponent>();
+					mesh.RemoveComponent<GearJointComponent>();
+					session->GetPhysics().SynchronizeBodies();
+					mesh.AddComponent<GearJointComponent>(gear);
 					// The joint made first (the smallest entity UUID): Jolt moves the last joint into its place when it goes, and
 					// holds it last when it comes back.
 					Entity first = Find(*session, "/Link0");
@@ -709,7 +865,8 @@ namespace Engine {
 		TEST_CASE("PhysicsSystem: random joints and edits never reach a Jolt assert")
 		{
 			// Random joints of every type with every field drawn wild, between random bodies, and random edits each tick: the
-			// world refuses what Jolt would assert on (a PHYSICS_JOINT_INVALID diagnostic), and nothing else happens.
+			// world refuses what Jolt would assert on (a PHYSICS_JOINT_INVALID diagnostic), and nothing else happens. M69: the
+			// twelve types, a coupling naming any body's entity (whatever joint it holds, if any).
 			Random random(0x10147);
 			Test::SceneTestFixture fixture;
 			Scene& scene = fixture.GetScene();
@@ -740,9 +897,27 @@ namespace Engine {
 				const int chosen = pick(static_cast<int64_t>(bodies.size()));
 				return chosen == static_cast<int>(bodies.size()) ? UUID() : bodies[static_cast<size_t>(chosen)].GetUUID();
 			};
-			const auto addJoint = [&random, &pick, &wild, &connect](Entity entity)
+			// M69: a path of 1 to 3 points drawn wild (degenerate ones among them), and a whole number of solver steps, at times
+			// past Jolt's 255.
+			const auto wildPoints = [&pick, &wild]()
 			{
-				switch (pick(3))
+				std::vector<PathJointPoint> points;
+				const int count = 1 + pick(2);
+				for (int index = 0; index < count; ++index)
+				{
+					points.push_back(PathJointPoint{ .Position = glm::vec3(wild(), wild(), wild()),
+						.Tangent = pick(3) == 0 ? glm::vec3(0.0f) : glm::vec3(wild(), wild(), wild()),
+						.Normal = glm::vec3(wild(), wild(), wild()) });
+				}
+				return points;
+			};
+			const auto wildSteps = [&pick]()
+			{
+				return static_cast<uint32_t>(pick(300));
+			};
+			const auto addJoint = [&random, &pick, &wild, &connect, &wildPoints, &wildSteps](Entity entity)
+			{
+				switch (pick(11))
 				{
 					case 0:
 						entity.AddComponent<HingeJointComponent>(HingeJointComponent{ .ConnectedBody = connect(),
@@ -760,7 +935,12 @@ namespace Engine {
 							.MotorDamping = wild(),
 							.CollideConnected = random.NextBool(),
 							.BreakForce = std::abs(wild()),
-							.BreakTorque = std::abs(wild()) });
+							.BreakTorque = std::abs(wild()),
+							.LimitFrequency = std::abs(wild()),
+							.LimitDamping = wild(),
+							.MotorDirection = static_cast<JointMotorDirection>(pick(2)),
+							.VelocitySteps = wildSteps(),
+							.PositionSteps = wildSteps() });
 						break;
 					case 1:
 						entity.AddComponent<SliderJointComponent>(SliderJointComponent{ .ConnectedBody = connect(),
@@ -775,7 +955,11 @@ namespace Engine {
 							.MotorTargetPosition = wild(),
 							.MotorMaxForce = wild(),
 							.MotorFrequency = wild(),
-							.MotorDamping = wild() });
+							.MotorDamping = wild(),
+							.LimitFrequency = std::abs(wild()),
+							.LimitDamping = wild(),
+							.MotorDirection = static_cast<JointMotorDirection>(pick(2)),
+							.VelocitySteps = wildSteps() });
 						break;
 					case 2:
 						entity.AddComponent<DistanceJointComponent>(DistanceJointComponent{ .ConnectedBody = connect(),
@@ -787,11 +971,112 @@ namespace Engine {
 							.Damping = wild(),
 							.BreakForce = std::abs(wild()) });
 						break;
-					default:
+					case 3:
 						entity.AddComponent<FixedJointComponent>(FixedJointComponent{ .ConnectedBody = connect(),
 							.Anchor = glm::vec3(wild(), wild(), wild()),
 							.BreakForce = std::abs(wild()),
 							.BreakTorque = std::abs(wild()) });
+						break;
+					// M69: the eight new types, every field drawn wild.
+					case 4:
+						entity.AddComponent<PointJointComponent>(PointJointComponent{ .ConnectedBody = connect(), .Anchor = glm::vec3(wild(), wild(), wild()), .BreakForce = std::abs(wild()), .PositionSteps = wildSteps() });
+						break;
+					case 5:
+						entity.AddComponent<SwingTwistJointComponent>(SwingTwistJointComponent{ .ConnectedBody = connect(),
+							.Anchor = glm::vec3(wild(), wild(), wild()),
+							.SwingType = static_cast<JointSwingType>(pick(1)),
+							.NormalHalfConeAngle = wild() * 200.0f,
+							.PlaneHalfConeAngle = wild() * 200.0f,
+							.TwistMinAngle = wild() * 200.0f,
+							.TwistMaxAngle = wild() * 200.0f,
+							.MaxFrictionTorque = wild(),
+							.SwingMotor = static_cast<JointMotorMode>(pick(2)),
+							.TwistMotor = static_cast<JointMotorMode>(pick(2)),
+							.MotorTargetRotation = glm::quat(wild(), wild(), wild(), wild()),
+							.MotorTargetAngularVelocity = glm::vec3(wild(), wild(), wild()),
+							.MotorMaxTorque = wild(),
+							.MotorFrequency = wild(),
+							.MotorDamping = wild(),
+							.BreakTorque = std::abs(wild()) });
+						break;
+					case 6:
+						entity.AddComponent<ConeJointComponent>(ConeJointComponent{ .ConnectedBody = connect(),
+							.Anchor = glm::vec3(wild(), wild(), wild()),
+							.Axis = glm::vec3(wild(), wild(), wild()),
+							.HalfConeAngle = wild() * 200.0f });
+						break;
+					case 7:
+					{
+						const auto translation = [&pick, &wild]()
+						{
+							return SixDofTranslationAxis{ .Mode = static_cast<SixDofAxisMode>(pick(2)),
+								.LowerLimit = wild(),
+								.UpperLimit = wild(),
+								.LimitFrequency = wild(),
+								.LimitDamping = wild(),
+								.MaxFriction = wild(),
+								.Motor = static_cast<JointMotorMode>(pick(2)),
+								.MotorDirection = static_cast<JointMotorDirection>(pick(2)),
+								.MotorTargetVelocity = wild(),
+								.MotorTargetPosition = wild() };
+						};
+						const auto rotation = [&pick, &wild]()
+						{
+							return SixDofRotationAxis{ .Mode = static_cast<SixDofAxisMode>(pick(2)),
+								.LowerAngle = wild() * 200.0f,
+								.UpperAngle = wild() * 200.0f,
+								.MaxFriction = wild(),
+								.Motor = static_cast<JointMotorMode>(pick(2)),
+								.MotorDirection = static_cast<JointMotorDirection>(pick(2)),
+								.MotorTargetVelocity = wild(),
+								.MotorTargetAngle = wild() * 200.0f };
+						};
+						entity.AddComponent<SixDofJointComponent>(SixDofJointComponent{ .ConnectedBody = connect(),
+							.Anchor = glm::vec3(wild(), wild(), wild()),
+							.SwingType = static_cast<JointSwingType>(pick(1)),
+							.TranslationX = translation(),
+							.TranslationY = translation(),
+							.TranslationZ = translation(),
+							.RotationX = rotation(),
+							.RotationY = rotation(),
+							.RotationZ = rotation(),
+							.MotorMaxForce = wild(),
+							.MotorMaxTorque = wild(),
+							.MotorFrequency = wild(),
+							.MotorDamping = wild() });
+						break;
+					}
+					case 8:
+						entity.AddComponent<PathJointComponent>(PathJointComponent{ .ConnectedBody = connect(),
+							.Anchor = glm::vec3(wild(), wild(), wild()),
+							.Points = wildPoints(),
+							.Looping = random.NextBool(),
+							.Rotation = static_cast<PathJointRotation>(pick(5)),
+							.MaxFrictionForce = wild(),
+							.Motor = static_cast<JointMotorMode>(pick(2)),
+							.MotorDirection = static_cast<JointMotorDirection>(pick(2)),
+							.MotorTargetVelocity = wild(),
+							.MotorTargetPosition = wild() * 100.0f,
+							.MotorMaxForce = wild(),
+							.MotorFrequency = wild(),
+							.MotorDamping = wild() });
+						break;
+					case 9:
+						entity.AddComponent<PulleyJointComponent>(PulleyJointComponent{ .ConnectedBody = connect(),
+							.Anchor = glm::vec3(wild(), wild(), wild()),
+							.ConnectedAnchor = glm::vec3(wild(), wild(), wild()),
+							.FixedPoint = glm::vec3(wild(), wild(), wild()),
+							.ConnectedFixedPoint = glm::vec3(wild(), wild(), wild()),
+							.Ratio = wild(),
+							.MinLength = wild(),
+							.MaxLength = pick(1) == 0 ? -1.0f : wild() });
+						break;
+					case 10:
+						// Small ratios too (the W69.1 review's watch item: a light second body at |Ratio| near 0.01).
+						entity.AddComponent<GearJointComponent>(GearJointComponent{ .Hinge = connect(), .ConnectedHinge = connect(), .Ratio = random.NextBool() ? wild() : static_cast<float>(random.RangeDouble(-0.012, 0.012)), .BreakTorque = std::abs(wild()) });
+						break;
+					default:
+						entity.AddComponent<RackAndPinionJointComponent>(RackAndPinionJointComponent{ .Hinge = connect(), .Slider = connect(), .MetresPerTurn = wild(), .BreakForce = std::abs(wild()) });
 						break;
 				}
 			};
@@ -805,6 +1090,23 @@ namespace Engine {
 					entity.RemoveComponent<DistanceJointComponent>();
 				if (entity.HasComponent<FixedJointComponent>())
 					entity.RemoveComponent<FixedJointComponent>();
+				// M69.
+				if (entity.HasComponent<PointJointComponent>())
+					entity.RemoveComponent<PointJointComponent>();
+				if (entity.HasComponent<SwingTwistJointComponent>())
+					entity.RemoveComponent<SwingTwistJointComponent>();
+				if (entity.HasComponent<ConeJointComponent>())
+					entity.RemoveComponent<ConeJointComponent>();
+				if (entity.HasComponent<SixDofJointComponent>())
+					entity.RemoveComponent<SixDofJointComponent>();
+				if (entity.HasComponent<PathJointComponent>())
+					entity.RemoveComponent<PathJointComponent>();
+				if (entity.HasComponent<PulleyJointComponent>())
+					entity.RemoveComponent<PulleyJointComponent>();
+				if (entity.HasComponent<GearJointComponent>())
+					entity.RemoveComponent<GearJointComponent>();
+				if (entity.HasComponent<RackAndPinionJointComponent>())
+					entity.RemoveComponent<RackAndPinionJointComponent>();
 			};
 			const Test::ExpectLog invalid(LogLevel::Error, "PHYSICS_JOINT_INVALID");
 			const Test::ExpectLog locked(LogLevel::Error, "PHYSICS_");
@@ -848,6 +1150,488 @@ namespace Engine {
 				Test::RunTicks(*session, 1);
 			}
 			CHECK(session->GetTick() == 120);
+		}
+
+		TEST_CASE("PhysicsJoints: a coupling formed after its hinges meshes where its gears are and keeps that phase")
+		{
+			// Gear A turns on its own for half a second; the GearJoint added then meshes B with A where both stand, so B's turns
+			// from that moment are -2 times A's.
+			Test::SceneTestFixture fixture;
+			Scene& scene = fixture.GetScene();
+			static_cast<void>(AddGear(scene, "A", glm::vec3(0.0f, 2.0f, 0.0f), 0.2f, UUID(), [](HingeJointComponent& hinge)
+			{
+				hinge.Motor = JointMotorMode::Velocity;
+				hinge.MotorTargetVelocity = 120.0f;
+			}));
+			static_cast<void>(AddGear(scene, "B", glm::vec3(1.0f, 2.0f, 0.0f), 0.2f));
+			Scope<PlaySession> session = StartSession(fixture);
+			Test::RunTicks(*session, 30);
+			REQUIRE(std::abs(GetJoint(*session, "/A").Angle) > 10.0f);
+			static_cast<void>(AddGearCoupling(session->GetScene(), "Mesh", Find(*session, "/B"), Find(*session, "/A"), -2.0f));
+			Test::RunTicks(*session, 1);
+			REQUIRE(GetJoint(*session, "/Mesh").Created);
+			CHECK(std::abs(GetJoint(*session, "/Mesh").Error) < 0.05f);
+			HingeTurns a{ .Last = GetJoint(*session, "/A").Angle * JointDegreesToRadians };
+			HingeTurns b{ .Last = GetJoint(*session, "/B").Angle * JointDegreesToRadians };
+			for (int tick = 0; tick < 240; ++tick)
+			{
+				Test::RunTicks(*session, 1);
+				a.Update(GetJoint(*session, "/A").Angle);
+				b.Update(GetJoint(*session, "/B").Angle);
+			}
+			CHECK(a.Angle > 6.0);
+			CHECK(b.Angle == doctest::Approx(-2.0 * a.Angle).epsilon(1.0e-3));
+			CHECK(std::abs(GetJoint(*session, "/Mesh").Error) < 0.05f);
+		}
+
+		TEST_CASE("PhysicsJoints: a coupled gear's body created again keeps the train's phase and its counted turns")
+		{
+			// Two gears hinged to a static frame, meshed and driven through two turns: the frame's body made again (a RigidBody
+			// change) makes both hinges and the coupling again, the coupling from its kept phase, so the physics block (every
+			// body untouched, the frame's pose exact) hashes as before, turns and all.
+			Test::SceneTestFixture fixture;
+			Scene& scene = fixture.GetScene();
+			Entity frame = Test::AddBoxBody(scene, "Frame", glm::vec3(0.0f, 2.0f, -1.0f), glm::vec3(1.0f, 0.5f, 0.1f), BodyType::Static);
+			Entity a = AddGear(scene, "A", glm::vec3(0.0f, 2.0f, 0.0f), 0.2f, frame.GetUUID(), [](HingeJointComponent& hinge)
+			{
+				hinge.Motor = JointMotorMode::Velocity;
+				hinge.MotorTargetVelocity = 180.0f;
+			});
+			Entity b = AddGear(scene, "B", glm::vec3(0.6f, 2.0f, 0.0f), 0.2f, frame.GetUUID());
+			static_cast<void>(AddGearCoupling(scene, "Mesh", b, a, -1.5f));
+			Scope<PlaySession> session = StartSession(fixture);
+			Test::RunTicks(*session, 300);
+			REQUIRE(GetJoint(*session, "/Mesh").Created);
+			const uint64_t before = HashPhysics(*session);
+			Test::PatchRigidBody(Find(*session, "/Frame"), [](RigidBodyComponent& body)
+			{
+				body.Friction = 0.25f;
+			});
+			session->GetPhysics().SynchronizeBodies();
+			REQUIRE(GetJoint(*session, "/A").Created);
+			REQUIRE(GetJoint(*session, "/Mesh").Created);
+			CHECK(HashPhysics(*session) == before);
+			// And it keeps meshing from there.
+			Test::RunTicks(*session, 60);
+			CHECK(std::abs(GetJoint(*session, "/Mesh").Error) < 0.05f);
+		}
+
+		TEST_CASE("PhysicsJoints: a coupling whose named joint is not in force is not in force, and returns with it")
+		{
+			Test::SceneTestFixture fixture;
+			Scene& scene = fixture.GetScene();
+			Entity a = AddGear(scene, "A", glm::vec3(0.0f, 2.0f, 0.0f), 0.2f);
+			Entity b = AddGear(scene, "B", glm::vec3(1.0f, 2.0f, 0.0f), 0.2f);
+			// B weightless, so it stays where its hinge left it while the hinge is broken.
+			Test::PatchRigidBody(b, [](RigidBodyComponent& body)
+			{
+				body.GravityFactor = 0.0f;
+			});
+			static_cast<void>(AddGearCoupling(scene, "Mesh", b, a, -1.0f));
+			Test::RecordingPhysicsListener listener;
+			Scope<PlaySession> session = StartSession(fixture, &listener);
+			Test::RunTicks(*session, 2);
+			REQUIRE(GetJoint(*session, "/Mesh").Created);
+			// B's hinge broken: the coupling is not in force, without a diagnostic; mended, both return.
+			Find(*session, "/B").Patch<HingeJointComponent>([](HingeJointComponent& hinge)
+			{
+				hinge.Broken = true;
+			});
+			Test::RunTicks(*session, 2);
+			CHECK_FALSE(GetJoint(*session, "/B").Created);
+			CHECK_FALSE(GetJoint(*session, "/Mesh").Created);
+			Find(*session, "/B").Patch<HingeJointComponent>([](HingeJointComponent& hinge)
+			{
+				hinge.Broken = false;
+			});
+			Test::RunTicks(*session, 2);
+			CHECK(GetJoint(*session, "/B").Created);
+			CHECK(GetJoint(*session, "/Mesh").Created);
+			// B's hinge broken again while A turns half a turn alone: mended, the coupling meshes where the gears are then, with
+			// no error to make up (its phase from before would turn the train back by that half turn).
+			Find(*session, "/B").Patch<HingeJointComponent>([](HingeJointComponent& hinge)
+			{
+				hinge.Broken = true;
+			});
+			Find(*session, "/A").Patch<HingeJointComponent>([](HingeJointComponent& hinge)
+			{
+				hinge.Motor = JointMotorMode::Velocity;
+				hinge.MotorTargetVelocity = 180.0f;
+			});
+			Test::RunTicks(*session, 60);
+			Find(*session, "/A").Patch<HingeJointComponent>([](HingeJointComponent& hinge)
+			{
+				hinge.Motor = JointMotorMode::Off;
+			});
+			Find(*session, "/B").Patch<HingeJointComponent>([](HingeJointComponent& hinge)
+			{
+				hinge.Broken = false;
+			});
+			Test::RunTicks(*session, 1);
+			REQUIRE(GetJoint(*session, "/Mesh").Created);
+			CHECK(std::abs(GetJoint(*session, "/Mesh").Error) < 5.0f);
+			// A's entity disabled and enabled again: the same.
+			Find(*session, "/A").SetActive(false);
+			Test::RunTicks(*session, 2);
+			CHECK_FALSE(GetJoint(*session, "/Mesh").Created);
+			Find(*session, "/A").SetActive(true);
+			Test::RunTicks(*session, 2);
+			CHECK(GetJoint(*session, "/Mesh").Created);
+
+			// The W69.2 review's finding 1. (a) B's hinge broken by the physics: B given its weight and a strong angular damping
+			// (its body made again) while A's motor turns the pair, then B's hinge a BreakForce below that weight, so it breaks
+			// at that tick's step; nothing is written until B is mended a quarter turn of A later (B, damped, has stopped
+			// meanwhile), and the coupling meshes where the gears are then.
+			Test::PatchRigidBody(Find(*session, "/B"), [](RigidBodyComponent& body)
+			{
+				body.GravityFactor = 1.0f;
+				body.AngularDamping = 20.0f;
+			});
+			Find(*session, "/A").Patch<HingeJointComponent>([](HingeJointComponent& hinge)
+			{
+				hinge.Motor = JointMotorMode::Velocity;
+				hinge.MotorTargetVelocity = 180.0f;
+			});
+			Test::RunTicks(*session, 10);
+			REQUIRE(GetJoint(*session, "/Mesh").Created);
+			Find(*session, "/B").Patch<HingeJointComponent>([](HingeJointComponent& hinge)
+			{
+				hinge.BreakForce = 0.01f;
+			});
+			Test::RunTicks(*session, 30);
+			REQUIRE(Find(*session, "/B").GetComponent<HingeJointComponent>().Broken);
+			CHECK_FALSE(GetJoint(*session, "/Mesh").Created);
+			Find(*session, "/B").Patch<HingeJointComponent>([](HingeJointComponent& hinge)
+			{
+				hinge.BreakForce = 0.0f;
+				hinge.Broken = false;
+			});
+			Test::RunTicks(*session, 1);
+			REQUIRE(GetJoint(*session, "/Mesh").Created);
+			CHECK(std::abs(GetJoint(*session, "/Mesh").Error) < 5.0f);
+			Find(*session, "/A").Patch<HingeJointComponent>([](HingeJointComponent& hinge)
+			{
+				hinge.Motor = JointMotorMode::Off;
+			});
+			const auto turnA = [&session]()
+			{
+				Find(*session, "/A").Patch<HingeJointComponent>([](HingeJointComponent& hinge)
+				{
+					hinge.Motor = JointMotorMode::Velocity;
+					hinge.MotorTargetVelocity = 180.0f;
+				});
+				Test::RunTicks(*session, 30);
+				Find(*session, "/A").Patch<HingeJointComponent>([](HingeJointComponent& hinge)
+				{
+					hinge.Motor = JointMotorMode::Off;
+				});
+			};
+			// (b) The coupling's own entity disabled while A turns a quarter turn, then enabled: the same.
+			Find(*session, "/Mesh").SetActive(false);
+			Test::RunTicks(*session, 1);
+			const std::optional<PhysicsJointReport> disabled = session->GetPhysics().GetJointInfo(Find(*session, "/Mesh").GetUUID());
+			CHECK((!disabled.has_value() || !disabled->Created));
+			turnA();
+			Find(*session, "/Mesh").SetActive(true);
+			Test::RunTicks(*session, 1);
+			REQUIRE(GetJoint(*session, "/Mesh").Created);
+			CHECK(std::abs(GetJoint(*session, "/Mesh").Error) < 5.0f);
+			CHECK(session->GetPhysics().GetDiagnostics().empty());
+		}
+
+		TEST_CASE("PhysicsJoints: a gear coupling slips above its BreakTorque, and mended meshes where its gears then are")
+		{
+			// A drives B, which a wedge (a FixedJoint on a child of B) holds: the coupling's torque passes its BreakTorque, so it
+			// slips (Broken, OnJointBreak) and A runs on alone. Mended after the wedge is gone, it meshes where the gears are then:
+			// no error to make up, and B follows A from there.
+			Test::SceneTestFixture fixture;
+			Scene& scene = fixture.GetScene();
+			Entity a = AddGear(scene, "A", glm::vec3(0.0f, 2.0f, 0.0f), 0.2f, UUID(), [](HingeJointComponent& hinge)
+			{
+				hinge.Motor = JointMotorMode::Velocity;
+				hinge.MotorTargetVelocity = 90.0f;
+				hinge.MotorMaxTorque = 50.0f;
+			});
+			Entity b = AddGear(scene, "B", glm::vec3(1.0f, 2.0f, 0.0f), 0.2f);
+			Entity wedge = scene.CreateEntity("Wedge", b);
+			wedge.AddComponent<FixedJointComponent>();
+			Entity mesh = AddGearCoupling(scene, "Mesh", b, a, -1.0f);
+			mesh.Patch<GearJointComponent>([](GearJointComponent& gear)
+			{
+				gear.BreakTorque = 5.0f;
+			});
+			JointListener listener;
+			Scope<PlaySession> session = StartSession(fixture, &listener);
+			Test::RunTicks(*session, 60);
+			CHECK(Find(*session, "/Mesh").GetComponent<GearJointComponent>().Broken);
+			REQUIRE(listener.GetBreaks().size() == 1);
+			CHECK(listener.GetBreaks()[0].Joint == Find(*session, "/Mesh").GetUUID());
+			CHECK(listener.GetBreaks()[0].Torque > 5.0f);
+			CHECK(std::abs(GetJoint(*session, "/A").Angle) > 20.0f);
+			// The wedge out and the gear mended: it meshes where A and B stand now.
+			Find(*session, "/B/Wedge").RemoveComponent<FixedJointComponent>();
+			Find(*session, "/Mesh").Patch<GearJointComponent>([](GearJointComponent& gear)
+			{
+				gear.Broken = false;
+				gear.BreakTorque = 0.0f;
+			});
+			Test::RunTicks(*session, 1);
+			REQUIRE(GetJoint(*session, "/Mesh").Created);
+			CHECK(std::abs(GetJoint(*session, "/Mesh").Error) < 0.5f);
+			HingeTurns aTurns{ .Last = GetJoint(*session, "/A").Angle * JointDegreesToRadians };
+			HingeTurns bTurns{ .Last = GetJoint(*session, "/B").Angle * JointDegreesToRadians };
+			for (int tick = 0; tick < 120; ++tick)
+			{
+				Test::RunTicks(*session, 1);
+				aTurns.Update(GetJoint(*session, "/A").Angle);
+				bTurns.Update(GetJoint(*session, "/B").Angle);
+			}
+			CHECK(aTurns.Angle > 2.0);
+			CHECK(bTurns.Angle == doctest::Approx(-aTurns.Angle).epsilon(0.01));
+		}
+
+		TEST_CASE("PhysicsJoints: a teleported gear re-meshes where it is placed and the train does not turn back")
+		{
+			// A, driven at 1 rad/s, is placed 200 degrees further about its hinge: the coupling meshes again there, so over the
+			// next 120 ticks A turns as its motor drives it (2 rad) and B with it; counting from before the placement, the
+			// coupling would turn the train back by most of a turn.
+			Test::SceneTestFixture fixture;
+			Scene& scene = fixture.GetScene();
+			static_cast<void>(AddGear(scene, "A", glm::vec3(0.0f, 2.0f, 0.0f), 0.2f, UUID(), [](HingeJointComponent& hinge)
+			{
+				hinge.Motor = JointMotorMode::Velocity;
+				hinge.MotorTargetVelocity = glm::degrees(1.0f);
+				hinge.MotorMaxTorque = 20.0f;
+			}));
+			Entity b = AddGear(scene, "B", glm::vec3(1.0f, 2.0f, 0.0f), 0.2f);
+			static_cast<void>(b);
+			Scope<PlaySession> session = StartSession(fixture);
+			static_cast<void>(AddGearCoupling(session->GetScene(), "Mesh", Find(*session, "/B"), Find(*session, "/A"), -1.0f));
+			Test::RunTicks(*session, 30);
+			REQUIRE(GetJoint(*session, "/Mesh").Created);
+			const glm::quat turned = glm::angleAxis(glm::radians(200.0f), glm::vec3(0.0f, 0.0f, 1.0f)) * TransformSystem::GetWorldRotation(Find(*session, "/A"));
+			REQUIRE(session->GetPhysics().Teleport(Find(*session, "/A").GetUUID(), Test::GetWorldPosition(*session, "/A"), turned).has_value());
+			HingeTurns a{ .Last = GetJoint(*session, "/A").Angle * JointDegreesToRadians };
+			HingeTurns bTurns{ .Last = GetJoint(*session, "/B").Angle * JointDegreesToRadians };
+			for (int tick = 0; tick < 120; ++tick)
+			{
+				Test::RunTicks(*session, 1);
+				a.Update(GetJoint(*session, "/A").Angle);
+				bTurns.Update(GetJoint(*session, "/B").Angle);
+			}
+			CHECK(a.Angle == doctest::Approx(2.0).epsilon(0.05));
+			CHECK(bTurns.Angle == doctest::Approx(-a.Angle).epsilon(0.05));
+		}
+
+		TEST_CASE("PhysicsJoints: a path joint attaches its body at the path point nearest its anchor at every creation")
+		{
+			// A weightless ball of 0.3 m beside a straight 4 m track in the world (points at x = 0, 2, 4), its anchor 0.2 m off the
+			// track over x = 1: it attaches at the track's point at x = 1, 1 m along it. Its rotation held (Rotation Fixed), so
+			// the motor's pull at that point cannot spin it (Jolt's path motor forms its spring from the body's mass at that
+			// point, rotation included, so a far point on a light body softens it). Driven to 3 m and made again there (a
+			// RigidBody change), it rides on from where it is.
+			Test::SceneTestFixture fixture;
+			Scene& scene = fixture.GetScene();
+			Entity ball = Test::AddSphereBody(scene, "Ball", glm::vec3(1.0f, 2.0f, 0.2f), 0.3f, BodyType::Dynamic);
+			Test::PatchRigidBody(ball, [](RigidBodyComponent& body)
+			{
+				body.GravityFactor = 0.0f;
+			});
+			Entity track = scene.CreateEntity("Track", ball);
+			PathJointComponent path;
+			path.Anchor = glm::vec3(0.0f);
+			path.Points = { PathJointPoint{ .Position = glm::vec3(-1.0f, 0.0f, -0.2f), .Tangent = glm::vec3(2.0f, 0.0f, 0.0f) },
+				PathJointPoint{ .Position = glm::vec3(1.0f, 0.0f, -0.2f), .Tangent = glm::vec3(2.0f, 0.0f, 0.0f) },
+				PathJointPoint{ .Position = glm::vec3(3.0f, 0.0f, -0.2f), .Tangent = glm::vec3(2.0f, 0.0f, 0.0f) } };
+			path.Rotation = PathJointRotation::Fixed;
+			track.AddComponent<PathJointComponent>(path);
+			Scope<PlaySession> session = StartSession(fixture);
+			Test::RunTicks(*session, 1);
+			const PhysicsJointReport attached = GetJoint(*session, "/Ball/Track");
+			REQUIRE(attached.Created);
+			CHECK(attached.PathLength == doctest::Approx(4.0).epsilon(0.01));
+			CHECK(attached.PathPosition == doctest::Approx(1.0).epsilon(0.01));
+			Find(*session, "/Ball/Track").Patch<PathJointComponent>([](PathJointComponent& joint)
+			{
+				joint.Motor = JointMotorMode::Position;
+				joint.MotorTargetPosition = 3.0f;
+				joint.MotorFrequency = 3.0f;
+			});
+			Test::RunTicks(*session, 180);
+			CHECK(GetJoint(*session, "/Ball/Track").PathPosition == doctest::Approx(3.0).epsilon(0.02));
+			const glm::vec3 there = Test::GetWorldPosition(*session, "/Ball");
+			Test::PatchRigidBody(Find(*session, "/Ball"), [](RigidBodyComponent& body)
+			{
+				body.Mass = 2.0f;
+			});
+			session->GetPhysics().SynchronizeBodies();
+			const PhysicsJointReport again = GetJoint(*session, "/Ball/Track");
+			REQUIRE(again.Created);
+			CHECK(again.PathPosition == doctest::Approx(3.0).epsilon(0.02));
+			Test::RunTicks(*session, 30);
+			CHECK(glm::length(Test::GetWorldPosition(*session, "/Ball") - there) < 0.05f);
+		}
+
+		TEST_CASE("PhysicsJoints: a pulley whose MaxLength is -1 keeps the length it was formed at")
+		{
+			// Two balls on one rope over two fixed points 2 m above them: formed at 4 m. Thrown up (the rope slack) and its body
+			// made again while it is (a RigidBody change), the rope's maximum stays 4 m, so the balls hang back at it.
+			Test::SceneTestFixture fixture;
+			Scene& scene = fixture.GetScene();
+			Entity left = Test::AddSphereBody(scene, "Left", glm::vec3(-1.0f, 2.0f, 0.0f), 0.1f, BodyType::Dynamic);
+			Entity right = Test::AddSphereBody(scene, "Right", glm::vec3(1.0f, 2.0f, 0.0f), 0.1f, BodyType::Dynamic);
+			right.AddComponent<PulleyJointComponent>(PulleyJointComponent{ .ConnectedBody = left.GetUUID(),
+				.FixedPoint = glm::vec3(0.0f, 2.0f, 0.0f),
+				.ConnectedFixedPoint = glm::vec3(-2.0f, 2.0f, 0.0f) });
+			// A second pair made with MaxLength 5 and written -1 in play: -1 keeps the maximum in force, 5 m, through a body
+			// made again while its rope is slack.
+			Entity left5 = Test::AddSphereBody(scene, "Left5", glm::vec3(9.0f, 2.0f, 0.0f), 0.1f, BodyType::Dynamic);
+			Entity right5 = Test::AddSphereBody(scene, "Right5", glm::vec3(11.0f, 2.0f, 0.0f), 0.1f, BodyType::Dynamic);
+			right5.AddComponent<PulleyJointComponent>(PulleyJointComponent{ .ConnectedBody = left5.GetUUID(),
+				.FixedPoint = glm::vec3(0.0f, 2.0f, 0.0f),
+				.ConnectedFixedPoint = glm::vec3(-2.0f, 2.0f, 0.0f),
+				.MaxLength = 5.0f });
+			Scope<PlaySession> session = StartSession(fixture);
+			Test::RunTicks(*session, 60);
+			CHECK(GetJoint(*session, "/Right").Length == doctest::Approx(4.0).epsilon(0.005));
+			CHECK(GetJoint(*session, "/Right5").Length == doctest::Approx(5.0).epsilon(0.005));
+			Find(*session, "/Right5").Patch<PulleyJointComponent>([](PulleyJointComponent& pulley)
+			{
+				pulley.MaxLength = -1.0f;
+			});
+			Test::RunTicks(*session, 2);
+			REQUIRE(session->GetPhysics().SetLinearVelocity(Find(*session, "/Left5").GetUUID(), glm::vec3(0.0f, 4.0f, 0.0f)).has_value());
+			REQUIRE(session->GetPhysics().SetLinearVelocity(Find(*session, "/Right5").GetUUID(), glm::vec3(0.0f, 4.0f, 0.0f)).has_value());
+			Test::RunTicks(*session, 10);
+			REQUIRE(GetJoint(*session, "/Right5").Length < 4.5f);
+			Test::PatchRigidBody(Find(*session, "/Right5"), [](RigidBodyComponent& body)
+			{
+				body.Mass = 1.5f;
+			});
+			Test::RunTicks(*session, 120);
+			CHECK(GetJoint(*session, "/Right5").Length == doctest::Approx(5.0).epsilon(0.005));
+			REQUIRE(session->GetPhysics().SetLinearVelocity(Find(*session, "/Left").GetUUID(), glm::vec3(0.0f, 4.0f, 0.0f)).has_value());
+			REQUIRE(session->GetPhysics().SetLinearVelocity(Find(*session, "/Right").GetUUID(), glm::vec3(0.0f, 4.0f, 0.0f)).has_value());
+			Test::RunTicks(*session, 10);
+			REQUIRE(GetJoint(*session, "/Right").Length < 3.5f);
+			Test::PatchRigidBody(Find(*session, "/Right"), [](RigidBodyComponent& body)
+			{
+				body.Mass = 1.5f;
+			});
+			Test::RunTicks(*session, 120);
+			CHECK(GetJoint(*session, "/Right").Length == doctest::Approx(4.0).epsilon(0.005));
+		}
+
+		TEST_CASE("PhysicsJoints: a joint component swapped for another type in one tick is made as the new type")
+		{
+			// The W69.2 review's finding 1: a distance joint removed and a point joint added on the same entity in one tick, with
+			// the same ConnectedBody, is made as a point joint from the poses then. Its settings never reach the distance
+			// constraint in place, which would pull the bob onto the post's centre (a zero-length rope).
+			Test::SceneTestFixture fixture;
+			Scene& scene = fixture.GetScene();
+			Entity post = Test::AddBoxBody(scene, "Post", glm::vec3(0.0f, 3.0f, 0.0f), glm::vec3(0.1f), BodyType::Static);
+			Entity bob = Test::AddSphereBody(scene, "Bob", glm::vec3(1.0f, 3.0f, 0.0f), 0.1f, BodyType::Dynamic);
+			bob.AddComponent<DistanceJointComponent>(DistanceJointComponent{ .ConnectedBody = post.GetUUID(), .MinDistance = 0.5f, .MaxDistance = 1.0f });
+			Scope<PlaySession> session = StartSession(fixture);
+			Test::RunTicks(*session, 2);
+			REQUIRE(GetJoint(*session, "/Bob").Created);
+			Entity live = Find(*session, "/Bob");
+			const glm::vec3 there = Test::GetWorldPosition(*session, "/Bob");
+			live.RemoveComponent<DistanceJointComponent>();
+			live.AddComponent<PointJointComponent>(PointJointComponent{ .ConnectedBody = Find(*session, "/Post").GetUUID() });
+			Test::RunTicks(*session, 60);
+			const PhysicsJointReport point = GetJoint(*session, "/Bob");
+			REQUIRE(point.Created);
+			CHECK(point.Type == PhysicsJointType::Point);
+			CHECK(glm::length(Test::GetWorldPosition(*session, "/Bob") - there) < 0.05f);
+		}
+
+		TEST_CASE("PhysicsJoints: a path the world refuses in its connected body's space is reported as the path's")
+		{
+			// The W69.2 review's finding 4: points 2 mm apart in an entity scaled 0.4 pass the composition (in the entity's space)
+			// but are 0.8 mm apart in the world, below MinPhysicsJointPathSpacing: the session names the subject "path".
+			Test::SceneTestFixture fixture;
+			Scene& scene = fixture.GetScene();
+			Entity ball = Test::AddSphereBody(scene, "Ball", glm::vec3(0.0f, 2.0f, 0.0f), 0.1f, BodyType::Dynamic);
+			Entity track = scene.CreateEntity("Track", ball);
+			track.Patch<TransformComponent>([](TransformComponent& transform)
+			{
+				transform.Scale = glm::vec3(0.4f);
+			});
+			PathJointComponent path;
+			path.Points = { PathJointPoint{ .Position = glm::vec3(0.0f), .Tangent = glm::vec3(0.002f, 0.0f, 0.0f) },
+				PathJointPoint{ .Position = glm::vec3(0.002f, 0.0f, 0.0f), .Tangent = glm::vec3(0.002f, 0.0f, 0.0f) } };
+			track.AddComponent<PathJointComponent>(path);
+			const Test::ExpectLog invalid(LogLevel::Error, "PHYSICS_JOINT_INVALID");
+			Scope<PlaySession> session = StartSession(fixture);
+			Test::RunTicks(*session, 1);
+			CHECK_FALSE(GetJoint(*session, "/Ball/Track").Created);
+			const auto& diagnostics = session->GetPhysics().GetDiagnostics();
+			REQUIRE(diagnostics.size() == 1);
+			CHECK(diagnostics[0].Subject == "path");
+		}
+
+		TEST_CASE("PhysicsJoints: a coupling's ratio written in play meshes it again where its gears are")
+		{
+			Test::SceneTestFixture fixture;
+			Scene& scene = fixture.GetScene();
+			Entity a = AddGear(scene, "A", glm::vec3(0.0f, 2.0f, 0.0f), 0.2f, UUID(), [](HingeJointComponent& hinge)
+			{
+				hinge.Motor = JointMotorMode::Velocity;
+				hinge.MotorTargetVelocity = 90.0f;
+			});
+			Entity b = AddGear(scene, "B", glm::vec3(1.0f, 2.0f, 0.0f), 0.2f);
+			static_cast<void>(AddGearCoupling(scene, "Mesh", b, a, -1.0f));
+			Scope<PlaySession> session = StartSession(fixture);
+			Test::RunTicks(*session, 30);
+			Find(*session, "/Mesh").Patch<GearJointComponent>([](GearJointComponent& gear)
+			{
+				gear.Ratio = -2.0f;
+			});
+			Test::RunTicks(*session, 1);
+			REQUIRE(GetJoint(*session, "/Mesh").Created);
+			CHECK(std::abs(GetJoint(*session, "/Mesh").Error) < 1.0f);
+			HingeTurns aTurns{ .Last = GetJoint(*session, "/A").Angle * JointDegreesToRadians };
+			HingeTurns bTurns{ .Last = GetJoint(*session, "/B").Angle * JointDegreesToRadians };
+			for (int tick = 0; tick < 60; ++tick)
+			{
+				Test::RunTicks(*session, 1);
+				aTurns.Update(GetJoint(*session, "/A").Angle);
+				bTurns.Update(GetJoint(*session, "/B").Angle);
+			}
+			CHECK(bTurns.Angle == doctest::Approx(-2.0 * aTurns.Angle).epsilon(0.02));
+			CHECK(std::abs(GetJoint(*session, "/Mesh").Error) < 0.1f);
+		}
+
+		TEST_CASE("PhysicsJoints: a swing-twist's motor target written every tick changes the joint in place")
+		{
+			// A weightless box on a swing-twist joint whose twist motor's target angular velocity a script would write each
+			// tick: written here each tick, +60 deg/s for 30 ticks, then -60 deg/s; the twist follows each (made again every tick,
+			// the joint would restart its motor from rest each time and lag).
+			Test::SceneTestFixture fixture;
+			Scene& scene = fixture.GetScene();
+			Entity box = Test::AddBoxBody(scene, "Box", glm::vec3(0.0f, 2.0f, 0.0f), glm::vec3(0.2f), BodyType::Dynamic);
+			Test::PatchRigidBody(box, [](RigidBodyComponent& body)
+			{
+				body.GravityFactor = 0.0f;
+			});
+			box.AddComponent<SwingTwistJointComponent>(SwingTwistJointComponent{ .TwistMinAngle = -90.0f, .TwistMaxAngle = 90.0f, .TwistMotor = JointMotorMode::Velocity });
+			Scope<PlaySession> session = StartSession(fixture);
+			const auto drive = [&session](float speed, int ticks)
+			{
+				for (int tick = 0; tick < ticks; ++tick)
+				{
+					Find(*session, "/Box").Patch<SwingTwistJointComponent>([speed](SwingTwistJointComponent& joint)
+					{
+						joint.MotorTargetAngularVelocity = glm::vec3(speed, 0.0f, 0.0f);
+					});
+					Test::RunTicks(*session, 1);
+				}
+			};
+			drive(60.0f, 30);
+			CHECK(GetJoint(*session, "/Box").Twist == doctest::Approx(30.0).epsilon(0.05));
+			drive(-60.0f, 30);
+			CHECK(std::abs(GetJoint(*session, "/Box").Twist) < 1.5f);
 		}
 
 		TEST_CASE("PhysicsSystem: a DistanceJoint's new Anchor or ConnectedAnchor applies at the next synchronization")

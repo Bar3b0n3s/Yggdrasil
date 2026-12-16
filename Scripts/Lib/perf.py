@@ -128,7 +128,8 @@ BUDGETS = {"playCopy/1000Entities": 30.0, "fog/Fog/gpuCostMs": 0.5, "navigation/
            "navigation/Town45/switchTickMs": 1.5,
            "audio/Occlusion40/updateMs": 0.5, "audio/Audibility25/tickMs": 0.25,
            "fingerprint/Town275/tickMs": 0.5, "fingerprint/Lens12/tickMs": 0.1, "replay/Town35MinExact/MiB": 8.0,
-           "foliage/Landfall26kCorner/gpuMs": 3.0}
+           "foliage/Landfall26kCorner/gpuMs": 3.0,
+           "joints/Mechanisms/tickMs": 1.0}
 # The GPU's working state (module docstring): the reference row, the percentile of its readings that is its fast value,
 # the ratio above the fast value that marks a slow-state sample, the share of a metric's samples that must be kept for
 # its median to be the working state's, and how close a cost's two sets' kept reference medians must lie (a share of

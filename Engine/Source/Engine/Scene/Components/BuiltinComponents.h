@@ -24,6 +24,7 @@
 #include "Engine/Scene/Components/CharacterControllerComponent.h"
 #include "Engine/Scene/Components/CircleCollider2DComponent.h"
 #include "Engine/Scene/Components/ColliderSurfaceComponent.h"
+#include "Engine/Scene/Components/ConeJointComponent.h"
 #include "Engine/Scene/Components/DecalComponent.h"
 #include "Engine/Scene/Components/DecalSetComponent.h"
 #include "Engine/Scene/Components/DirectionalLightComponent.h"
@@ -32,6 +33,7 @@
 #include "Engine/Scene/Components/FixedJointComponent.h"
 #include "Engine/Scene/Components/FogComponent.h"
 #include "Engine/Scene/Components/FoliageComponent.h"
+#include "Engine/Scene/Components/GearJointComponent.h"
 #include "Engine/Scene/Components/HingeJointComponent.h"
 #include "Engine/Scene/Components/IDComponent.h"
 #include "Engine/Scene/Components/IrradianceVolumeComponent.h"
@@ -51,13 +53,17 @@
 #include "Engine/Scene/Components/ParticleEmitterComponent.h"
 #include "Engine/Scene/Components/ParticleLookComponent.h"
 #include "Engine/Scene/Components/ParticleWorldComponent.h"
+#include "Engine/Scene/Components/PathJointComponent.h"
 #include "Engine/Scene/Components/PixelPerfectCameraComponent.h"
 #include "Engine/Scene/Components/PlanarReflectionComponent.h"
+#include "Engine/Scene/Components/PointJointComponent.h"
 #include "Engine/Scene/Components/PointLightComponent.h"
 #include "Engine/Scene/Components/PolygonCollider2DComponent.h"
 #include "Engine/Scene/Components/PostProcessComponent.h"
 #include "Engine/Scene/Components/PrefabInstanceComponent.h"
 #include "Engine/Scene/Components/PrefabLinkComponent.h"
+#include "Engine/Scene/Components/PulleyJointComponent.h"
+#include "Engine/Scene/Components/RackAndPinionJointComponent.h"
 #include "Engine/Scene/Components/ReflectionProbeComponent.h"
 #include "Engine/Scene/Components/RelationshipComponent.h"
 #include "Engine/Scene/Components/RenderDistanceComponent.h"
@@ -65,6 +71,7 @@
 #include "Engine/Scene/Components/RigidBody2DComponent.h"
 #include "Engine/Scene/Components/RigidBodyComponent.h"
 #include "Engine/Scene/Components/ScriptComponent.h"
+#include "Engine/Scene/Components/SixDofJointComponent.h"
 #include "Engine/Scene/Components/SkinnedMeshComponent.h"
 #include "Engine/Scene/Components/SkyComponent.h"
 #include "Engine/Scene/Components/SliderJointComponent.h"
@@ -74,6 +81,7 @@
 #include "Engine/Scene/Components/SpriteRendererComponent.h"
 #include "Engine/Scene/Components/StaticComponent.h"
 #include "Engine/Scene/Components/SubSceneComponent.h"
+#include "Engine/Scene/Components/SwingTwistJointComponent.h"
 #include "Engine/Scene/Components/TagsComponent.h"
 #include "Engine/Scene/Components/TerrainColliderComponent.h"
 #include "Engine/Scene/Components/TerrainComponent.h"
@@ -188,8 +196,10 @@ namespace Engine {
 		// phase 14 ledger).
 		NavigationComponent, NavModifierComponent, NavLinkComponent, NavAgentComponent, NavObstacleComponent, NavPassageComponent, NavAccessComponent,
 		// Joints (Registration/JointsRegistration.cpp; M37, Docs/Decisions/0054-m37-joints.md decision 1). ADR 0052's phase-6
-		// ledger: a sixteenth category after Navigation, in landing order.
-		HingeJointComponent, SliderJointComponent, DistanceJointComponent, FixedJointComponent,
+		// ledger: a sixteenth category after Navigation, in landing order. M69's eight (Docs/Decisions/0093-m69-joints-ii.md
+		// decision 3A) after FixedJoint (ADR 0091's phase 14 ledger).
+		HingeJointComponent, SliderJointComponent, DistanceJointComponent, FixedJointComponent, PointJointComponent, SwingTwistJointComponent,
+		ConeJointComponent, SixDofJointComponent, PathJointComponent, PulleyJointComponent, GearJointComponent, RackAndPinionJointComponent,
 		// Vehicles (Registration/VehiclesRegistration.cpp; M44, Docs/Decisions/0062-m44-wheeled-vehicles.md decision 3). ADR
 		// 0060's phase-8 ledger: a seventeenth category after Joints, the first of phase 8's four new categories.
 		WheeledVehicleComponent, VehicleWheelComponent,

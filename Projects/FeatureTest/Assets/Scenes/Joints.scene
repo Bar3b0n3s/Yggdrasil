@@ -220,7 +220,9 @@
 					"Damping": 0,
 					"CollideConnected": false,
 					"BreakForce": 0,
-					"Broken": false
+					"Broken": false,
+					"VelocitySteps": 0,
+					"PositionSteps": 0
 				}
 			}
 		},
@@ -278,7 +280,9 @@
 					"Damping": 0,
 					"CollideConnected": true,
 					"BreakForce": 0,
-					"Broken": false
+					"Broken": false,
+					"VelocitySteps": 0,
+					"PositionSteps": 0
 				}
 			}
 		},
@@ -336,7 +340,9 @@
 					"Damping": 0,
 					"CollideConnected": false,
 					"BreakForce": 1e+06,
-					"Broken": false
+					"Broken": false,
+					"VelocitySteps": 0,
+					"PositionSteps": 0
 				}
 			}
 		},
@@ -394,7 +400,9 @@
 					"Damping": 0.6,
 					"CollideConnected": false,
 					"BreakForce": 0,
-					"Broken": false
+					"Broken": false,
+					"VelocitySteps": 0,
+					"PositionSteps": 0
 				}
 			}
 		},
@@ -459,7 +467,12 @@
 					"CollideConnected": false,
 					"BreakForce": 0,
 					"BreakTorque": 0,
-					"Broken": false
+					"Broken": false,
+					"LimitFrequency": 0,
+					"LimitDamping": 0,
+					"MotorDirection": "Both",
+					"VelocitySteps": 0,
+					"PositionSteps": 0
 				}
 			}
 		},
@@ -616,7 +629,12 @@
 					"CollideConnected": true,
 					"BreakForce": 0,
 					"BreakTorque": 0,
-					"Broken": false
+					"Broken": false,
+					"LimitFrequency": 0,
+					"LimitDamping": 0,
+					"MotorDirection": "Both",
+					"VelocitySteps": 0,
+					"PositionSteps": 0
 				}
 			}
 		},
@@ -679,7 +697,9 @@
 					"CollideConnected": false,
 					"BreakForce": 400,
 					"BreakTorque": 300,
-					"Broken": false
+					"Broken": false,
+					"VelocitySteps": 0,
+					"PositionSteps": 0
 				}
 			}
 		},
@@ -778,7 +798,9 @@
 					"CollideConnected": true,
 					"BreakForce": 0,
 					"BreakTorque": 0,
-					"Broken": true
+					"Broken": true,
+					"VelocitySteps": 0,
+					"PositionSteps": 0
 				}
 			}
 		},
@@ -850,7 +872,12 @@
 					"CollideConnected": true,
 					"BreakForce": 1e+07,
 					"BreakTorque": 1e+07,
-					"Broken": true
+					"Broken": true,
+					"LimitFrequency": 0,
+					"LimitDamping": 0,
+					"MotorDirection": "Both",
+					"VelocitySteps": 0,
+					"PositionSteps": 0
 				}
 			}
 		},
@@ -883,7 +910,12 @@
 					"CollideConnected": false,
 					"BreakForce": 1e+07,
 					"BreakTorque": 1e+07,
-					"Broken": true
+					"Broken": true,
+					"LimitFrequency": 0,
+					"LimitDamping": 0,
+					"MotorDirection": "Both",
+					"VelocitySteps": 0,
+					"PositionSteps": 0
 				}
 			}
 		},
@@ -909,7 +941,9 @@
 					"Damping": 0,
 					"CollideConnected": false,
 					"BreakForce": 0,
-					"Broken": true
+					"Broken": true,
+					"VelocitySteps": 0,
+					"PositionSteps": 0
 				}
 			}
 		},

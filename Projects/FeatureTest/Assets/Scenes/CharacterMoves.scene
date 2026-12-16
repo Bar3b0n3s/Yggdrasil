@@ -406,7 +406,12 @@
 					"CollideConnected": false,
 					"BreakForce": 0,
 					"BreakTorque": 0,
-					"Broken": false
+					"Broken": false,
+					"LimitFrequency": 0,
+					"LimitDamping": 0,
+					"MotorDirection": "Both",
+					"VelocitySteps": 0,
+					"PositionSteps": 0
 				}
 			}
 		},
@@ -471,7 +476,12 @@
 					"CollideConnected": false,
 					"BreakForce": 0,
 					"BreakTorque": 0,
-					"Broken": false
+					"Broken": false,
+					"LimitFrequency": 0,
+					"LimitDamping": 0,
+					"MotorDirection": "Both",
+					"VelocitySteps": 0,
+					"PositionSteps": 0
 				}
 			}
 		},
@@ -536,7 +546,12 @@
 					"CollideConnected": false,
 					"BreakForce": 0,
 					"BreakTorque": 0,
-					"Broken": false
+					"Broken": false,
+					"LimitFrequency": 0,
+					"LimitDamping": 0,
+					"MotorDirection": "Both",
+					"VelocitySteps": 0,
+					"PositionSteps": 0
 				}
 			}
 		},
@@ -601,7 +616,12 @@
 					"CollideConnected": false,
 					"BreakForce": 0,
 					"BreakTorque": 0,
-					"Broken": false
+					"Broken": false,
+					"LimitFrequency": 0,
+					"LimitDamping": 0,
+					"MotorDirection": "Both",
+					"VelocitySteps": 0,
+					"PositionSteps": 0
 				}
 			}
 		},
@@ -666,7 +686,12 @@
 					"CollideConnected": false,
 					"BreakForce": 0,
 					"BreakTorque": 0,
-					"Broken": false
+					"Broken": false,
+					"LimitFrequency": 0,
+					"LimitDamping": 0,
+					"MotorDirection": "Both",
+					"VelocitySteps": 0,
+					"PositionSteps": 0
 				}
 			}
 		},
@@ -731,7 +756,12 @@
 					"CollideConnected": false,
 					"BreakForce": 0,
 					"BreakTorque": 0,
-					"Broken": false
+					"Broken": false,
+					"LimitFrequency": 0,
+					"LimitDamping": 0,
+					"MotorDirection": "Both",
+					"VelocitySteps": 0,
+					"PositionSteps": 0
 				}
 			}
 		},
@@ -796,7 +826,12 @@
 					"CollideConnected": false,
 					"BreakForce": 0,
 					"BreakTorque": 0,
-					"Broken": false
+					"Broken": false,
+					"LimitFrequency": 0,
+					"LimitDamping": 0,
+					"MotorDirection": "Both",
+					"VelocitySteps": 0,
+					"PositionSteps": 0
 				}
 			}
 		},
@@ -861,7 +896,12 @@
 					"CollideConnected": false,
 					"BreakForce": 0,
 					"BreakTorque": 0,
-					"Broken": false
+					"Broken": false,
+					"LimitFrequency": 0,
+					"LimitDamping": 0,
+					"MotorDirection": "Both",
+					"VelocitySteps": 0,
+					"PositionSteps": 0
 				}
 			}
 		},
@@ -926,7 +966,12 @@
 					"CollideConnected": false,
 					"BreakForce": 0,
 					"BreakTorque": 0,
-					"Broken": false
+					"Broken": false,
+					"LimitFrequency": 0,
+					"LimitDamping": 0,
+					"MotorDirection": "Both",
+					"VelocitySteps": 0,
+					"PositionSteps": 0
 				}
 			}
 		},
@@ -991,7 +1036,12 @@
 					"CollideConnected": false,
 					"BreakForce": 0,
 					"BreakTorque": 0,
-					"Broken": false
+					"Broken": false,
+					"LimitFrequency": 0,
+					"LimitDamping": 0,
+					"MotorDirection": "Both",
+					"VelocitySteps": 0,
+					"PositionSteps": 0
 				}
 			}
 		},
@@ -1056,7 +1106,12 @@
 					"CollideConnected": false,
 					"BreakForce": 0,
 					"BreakTorque": 0,
-					"Broken": false
+					"Broken": false,
+					"LimitFrequency": 0,
+					"LimitDamping": 0,
+					"MotorDirection": "Both",
+					"VelocitySteps": 0,
+					"PositionSteps": 0
 				}
 			}
 		},
@@ -1121,7 +1176,12 @@
 					"CollideConnected": false,
 					"BreakForce": 0,
 					"BreakTorque": 0,
-					"Broken": false
+					"Broken": false,
+					"LimitFrequency": 0,
+					"LimitDamping": 0,
+					"MotorDirection": "Both",
+					"VelocitySteps": 0,
+					"PositionSteps": 0
 				}
 			}
 		},
@@ -1186,7 +1246,12 @@
 					"CollideConnected": false,
 					"BreakForce": 0,
 					"BreakTorque": 0,
-					"Broken": false
+					"Broken": false,
+					"LimitFrequency": 0,
+					"LimitDamping": 0,
+					"MotorDirection": "Both",
+					"VelocitySteps": 0,
+					"PositionSteps": 0
 				}
 			}
 		},
@@ -1219,7 +1284,12 @@
 					"CollideConnected": false,
 					"BreakForce": 0,
 					"BreakTorque": 0,
-					"Broken": false
+					"Broken": false,
+					"LimitFrequency": 0,
+					"LimitDamping": 0,
+					"MotorDirection": "Both",
+					"VelocitySteps": 0,
+					"PositionSteps": 0
 				}
 			}
 		},

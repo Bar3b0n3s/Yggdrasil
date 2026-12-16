@@ -54,7 +54,7 @@ from Lib import paths, vendor_cache
 # which names it, so the shard's timeout mostly bounds a process that hangs outside a case and can be generous: five
 # times the expected time, and at least ten times a shard's measured work (SHARD_SECONDS), which also covers the process
 # start and the fixed setup that the per-case costs leave out. A case that raises its own limit (SetTestCaseTimeLimit:
-# six cases to 600 s, 3,000 s under that scale) can meet its shard's timeout first, and the shard's detail names it
+# seven cases to 600 s, 3,000 s under that scale) can meet its shard's timeout first, and the shard's detail names it
 # from the log.
 SHARD_TIMEOUT_FACTOR = 5.0
 SHARD_MINIMUM_TIMEOUT_SECONDS = 1200.0

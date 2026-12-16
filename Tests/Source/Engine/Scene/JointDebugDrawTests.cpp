@@ -7,10 +7,20 @@
 #include "Engine/Core/Time.h"
 #include "Engine/Scene/ColliderDebugDraw.h"
 #include "Engine/Scene/Components/CameraComponent.h"
+#include "Engine/Scene/Components/ConeJointComponent.h"
 #include "Engine/Scene/Components/DistanceJointComponent.h"
 #include "Engine/Scene/Components/FixedJointComponent.h"
+#include "Engine/Scene/Components/GearJointComponent.h"
 #include "Engine/Scene/Components/HingeJointComponent.h"
+#include "Engine/Scene/Components/PathJointComponent.h"
+#include "Engine/Scene/Components/PointJointComponent.h"
+#include "Engine/Scene/Components/PulleyJointComponent.h"
+#include "Engine/Scene/Components/RackAndPinionJointComponent.h"
+#include "Engine/Scene/Components/SixDofJointComponent.h"
+#include "Engine/Scene/Components/SliderJointComponent.h"
+#include "Engine/Scene/Components/SwingTwistJointComponent.h"
 #include "Engine/Scene/Components/TransformComponent.h"
+#include "Engine/Scene/PhysicsJoints.h"
 #include "Engine/Scene/PhysicsSystem.h"
 #include "Engine/Scene/RenderAnnotations.h"
 #include "Engine/Scene/RenderExtraction.h"
@@ -23,15 +33,21 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
+#include <numbers>
 #include <optional>
 #include <set>
+#include <span>
+#include <string>
+#include <string_view>
 #include <tuple>
 #include <variant>
 #include <vector>
 
 // The joints' debug view (M37, Docs/Decisions/0054-m37-joints.md decision 11): the colour of each state, the records of an
 // edit scene (from the components, refusals included) and of a play session (where the bodies hold the joints, at the
-// view's alpha), their lines, and the Colliders flag's hook in AppendRenderAnnotations.
+// view's alpha), their lines, and the Colliders flag's hook in AppendRenderAnnotations. M69 (Docs/Decisions/0093-m69-joints-ii.md
+// decision 3H): the eight new types' shapes, in an edit scene and in play.
 
 namespace Engine {
 
@@ -64,6 +80,88 @@ namespace Engine {
 			Entity post = Test::AddBoxBody(scene, "Post", glm::vec3(15.0f, 5.0f, 0.0f), glm::vec3(0.1f), BodyType::Static);
 			Entity bob = Test::AddSphereBody(scene, "Bob", glm::vec3(15.0f, 3.0f, 0.0f), 0.1f, BodyType::Dynamic);
 			bob.AddComponent<DistanceJointComponent>(DistanceJointComponent{ .ConnectedBody = post.GetUUID(), .MinDistance = 0.0f, .MaxDistance = 2.0f });
+		}
+
+		// M69: a ball on a point joint, a bucket on a swing-twist joint authored broken, a rod in a 30 degree cone about -Y, a
+		// drawer on a six-DOF joint, a cart on a straight 2 m path to the world, a load and its counterweight on a pulley over two
+		// fixed points, a gear pair on a falling frame and a pinion with its rack, each coupled, a gear coupling naming no hinge
+		// (refused), a bead on a path a falling rail holds, and a shoulder on a swing-twist joint in force. No gravity reaches
+		// the path's cart, so it stays at the path's start.
+		void AddNewJointsScene(Scene& scene)
+		{
+			Entity ball = Test::AddSphereBody(scene, "Ball", glm::vec3(0.0f, 2.0f, 0.0f), 0.1f, BodyType::Dynamic);
+			ball.AddComponent<PointJointComponent>(PointJointComponent{ .Anchor = glm::vec3(0.0f, 0.5f, 0.0f) });
+			Entity bucket = Test::AddBoxBody(scene, "Bucket", glm::vec3(3.0f, 2.0f, 0.0f), glm::vec3(0.25f), BodyType::Dynamic);
+			bucket.AddComponent<SwingTwistJointComponent>(SwingTwistJointComponent{ .Broken = true });
+			Entity rod = Test::AddBoxBody(scene, "Rod", glm::vec3(6.0f, 2.0f, 0.0f), glm::vec3(0.05f, 0.5f, 0.05f), BodyType::Dynamic);
+			rod.AddComponent<ConeJointComponent>(ConeJointComponent{ .Anchor = glm::vec3(0.0f, 0.5f, 0.0f), .Axis = glm::vec3(0.0f, -1.0f, 0.0f), .HalfConeAngle = 30.0f });
+			Entity drawer = Test::AddBoxBody(scene, "Drawer", glm::vec3(9.0f, 2.0f, 0.0f), glm::vec3(0.3f, 0.1f, 0.3f), BodyType::Dynamic);
+			SixDofJointComponent slide;
+			slide.RotationX = SixDofRotationAxis{ .Mode = SixDofAxisMode::Fixed };
+			slide.RotationY = SixDofRotationAxis{ .Mode = SixDofAxisMode::Fixed };
+			slide.RotationZ = SixDofRotationAxis{ .Mode = SixDofAxisMode::Fixed };
+			drawer.AddComponent<SixDofJointComponent>(slide);
+			Entity cart = Test::AddBoxBody(scene, "Cart", glm::vec3(12.0f, 1.0f, 0.0f), glm::vec3(0.2f), BodyType::Dynamic);
+			PathJointComponent track;
+			track.Points = { PathJointPoint{ .Position = glm::vec3(0.0f), .Tangent = glm::vec3(2.0f, 0.0f, 0.0f) },
+				PathJointPoint{ .Position = glm::vec3(2.0f, 0.0f, 0.0f), .Tangent = glm::vec3(2.0f, 0.0f, 0.0f) } };
+			cart.AddComponent<PathJointComponent>(track);
+			Test::PatchRigidBody(cart, [](RigidBodyComponent& body)
+			{
+				body.GravityFactor = 0.0f;
+			});
+			Entity counterweight = Test::AddBoxBody(scene, "Counterweight", glm::vec3(17.0f, 2.0f, 0.0f), glm::vec3(0.2f), BodyType::Dynamic);
+			Entity load = Test::AddBoxBody(scene, "Load", glm::vec3(15.0f, 2.0f, 0.0f), glm::vec3(0.2f), BodyType::Dynamic);
+			load.AddComponent<PulleyJointComponent>(PulleyJointComponent{ .ConnectedBody = counterweight.GetUUID(),
+				.FixedPoint = glm::vec3(0.0f, 1.0f, 0.0f),
+				.ConnectedFixedPoint = glm::vec3(2.0f, 1.0f, 0.0f) });
+			const auto hinged = [&scene](std::string_view name, const glm::vec3& position, UUID frame)
+			{
+				Entity gear = Test::AddSphereBody(scene, name, position, 0.2f, BodyType::Dynamic);
+				gear.AddComponent<HingeJointComponent>(HingeJointComponent{ .ConnectedBody = frame, .Axis = glm::vec3(0.0f, 0.0f, 1.0f) });
+				return gear;
+			};
+			Entity frame = Test::AddBoxBody(scene, "Frame", glm::vec3(20.5f, 2.0f, -1.0f), glm::vec3(0.75f, 0.1f, 0.1f), BodyType::Dynamic);
+			Entity first = hinged("First", glm::vec3(20.0f, 2.0f, 0.0f), frame.GetUUID());
+			Entity second = hinged("Second", glm::vec3(21.0f, 2.0f, 0.0f), frame.GetUUID());
+			Entity mesh = scene.CreateEntity("Mesh");
+			mesh.AddComponent<GearJointComponent>(GearJointComponent{ .Hinge = first.GetUUID(), .ConnectedHinge = second.GetUUID() });
+			Entity pinion = hinged("Pinion", glm::vec3(24.0f, 2.0f, 0.0f), UUID());
+			Entity rack = Test::AddBoxBody(scene, "Rack", glm::vec3(24.0f, 1.0f, 0.0f), glm::vec3(0.5f, 0.05f, 0.05f), BodyType::Dynamic);
+			rack.AddComponent<SliderJointComponent>(SliderJointComponent{});
+			Entity winch = scene.CreateEntity("Winch");
+			winch.AddComponent<RackAndPinionJointComponent>(RackAndPinionJointComponent{ .Hinge = pinion.GetUUID(), .Slider = rack.GetUUID() });
+			Entity loose = scene.CreateEntity("Loose");
+			loose.Patch<TransformComponent>([](TransformComponent& transform)
+			{
+				transform.Translation = glm::vec3(30.0f, 2.0f, 0.0f);
+			});
+			loose.AddComponent<GearJointComponent>(GearJointComponent{});
+			Entity rail = Test::AddBoxBody(scene, "Rail", glm::vec3(35.0f, 2.5f, 0.0f), glm::vec3(1.0f, 0.1f, 0.1f), BodyType::Dynamic);
+			Entity bead = Test::AddSphereBody(scene, "Bead", glm::vec3(35.0f, 2.0f, 0.0f), 0.1f, BodyType::Dynamic);
+			PathJointComponent wire{ .ConnectedBody = rail.GetUUID() };
+			wire.Points = { PathJointPoint{ .Position = glm::vec3(0.0f), .Tangent = glm::vec3(2.0f, 0.0f, 0.0f) },
+				PathJointPoint{ .Position = glm::vec3(2.0f, 0.0f, 0.0f), .Tangent = glm::vec3(2.0f, 0.0f, 0.0f) } };
+			bead.AddComponent<PathJointComponent>(wire);
+			Entity shoulder = Test::AddBoxBody(scene, "Shoulder", glm::vec3(40.0f, 2.0f, 0.0f), glm::vec3(0.3f, 0.1f, 0.1f), BodyType::Dynamic);
+			shoulder.AddComponent<SwingTwistJointComponent>(SwingTwistJointComponent{ .Anchor = glm::vec3(-0.3f, 0.0f, 0.0f) });
+			TransformSystem::Update(scene);
+		}
+
+		// The lines AppendJointDebugDraw draws for `shape`: its cross, its axis, a six-DOF's two other axes or a cone's four rim
+		// lines, the line to its connected point (but a pulley's) and its path's segments.
+		size_t CountJointLines(const JointDebugShape& shape)
+		{
+			size_t lines = 3;
+			if (shape.Axis != glm::vec3(0.0f))
+				++lines;
+			if (shape.Axis != glm::vec3(0.0f) && shape.Normal != glm::vec3(0.0f))
+				lines += shape.Type == PhysicsJointType::SixDof ? 2 : (shape.Type == PhysicsJointType::Cone ? 4 : 0);
+			if (shape.ConnectedPoint != shape.Point && shape.Type != PhysicsJointType::Pulley)
+				++lines;
+			if (!shape.Path.empty())
+				lines += shape.Path.size() - 1;
+			return lines;
 		}
 
 	}
@@ -266,6 +364,183 @@ namespace Engine {
 			REQUIRE(atStep != nullptr);
 			CHECK(IsNear(atStep->Point, report->Point));
 			CHECK(report->Point.x - rope->Point.x == doctest::Approx(0.1f).epsilon(0.01));
+		}
+
+		TEST_CASE("JointDebugDraw: each new joint type draws its shape in its state's colour")
+		{
+			Test::SceneTestFixture fixture;
+			AddNewJointsScene(fixture.GetScene());
+			const Scene& scene = fixture.GetScene();
+			const std::vector<JointDebugShape> edit = BuildJointDebugDraw(scene, PhysicsLayerTable(), nullptr);
+			// The eight new types' joints, the three hinges and the slider the couplings join, the refused coupling, the bead's
+			// path and the shoulder's swing-twist.
+			REQUIRE(edit.size() == 15);
+			const auto shapeOf = [](const std::vector<JointDebugShape>& shapes, const Scene& where, std::string_view path)
+			{
+				const JointDebugShape* shape = FindJointShape(shapes, Test::GetEntityId(where, path));
+				REQUIRE_MESSAGE(shape != nullptr, std::string(path));
+				return *shape;
+			};
+
+			// From the components: the point joint's cross alone; the broken swing-twist's twist axis (its entity's X axis).
+			const JointDebugShape ball = shapeOf(edit, scene, "/Ball");
+			CHECK(ball.Type == PhysicsJointType::Point);
+			CHECK(ball.State == JointDebugState::InForce);
+			CHECK(IsNear(ball.Point, glm::vec3(0.0f, 2.5f, 0.0f)));
+			CHECK(ball.Axis == glm::vec3(0.0f));
+			CHECK(ball.Path.empty());
+			const JointDebugShape bucket = shapeOf(edit, scene, "/Bucket");
+			CHECK(bucket.State == JointDebugState::Broken);
+			CHECK(IsNear(bucket.Axis, glm::vec3(1.0f, 0.0f, 0.0f)));
+			// The cone: its axis, a normal across it and its half angle; the six-DOF joint: its X and Y axes.
+			const JointDebugShape rod = shapeOf(edit, scene, "/Rod");
+			CHECK(IsNear(rod.Axis, glm::vec3(0.0f, -1.0f, 0.0f)));
+			CHECK(glm::length(rod.Normal) == doctest::Approx(1.0f));
+			CHECK(glm::dot(rod.Normal, rod.Axis) == doctest::Approx(0.0f).epsilon(1.0e-5));
+			CHECK(rod.Angle == doctest::Approx(std::numbers::pi_v<float> / 6.0f));
+			const JointDebugShape drawer = shapeOf(edit, scene, "/Drawer");
+			CHECK(IsNear(drawer.Axis, glm::vec3(1.0f, 0.0f, 0.0f)));
+			CHECK(IsNear(drawer.Normal, glm::vec3(0.0f, 1.0f, 0.0f)));
+			// The path's curve, JointDebugPathSegments a span, through its points; the pulley's rope over its fixed points.
+			const JointDebugShape cart = shapeOf(edit, scene, "/Cart");
+			REQUIRE(cart.Path.size() == JointDebugPathSegments + 1);
+			CHECK(IsNear(cart.Path.front(), glm::vec3(12.0f, 1.0f, 0.0f)));
+			CHECK(IsNear(cart.Path[JointDebugPathSegments / 2], glm::vec3(13.0f, 1.0f, 0.0f)));
+			CHECK(IsNear(cart.Path.back(), glm::vec3(14.0f, 1.0f, 0.0f)));
+			const JointDebugShape load = shapeOf(edit, scene, "/Load");
+			REQUIRE(load.Path.size() == 4);
+			CHECK(IsNear(load.Path[0], glm::vec3(15.0f, 2.0f, 0.0f)));
+			CHECK(IsNear(load.Path[1], glm::vec3(15.0f, 3.0f, 0.0f)));
+			CHECK(IsNear(load.Path[2], glm::vec3(17.0f, 3.0f, 0.0f)));
+			CHECK(IsNear(load.Path[3], glm::vec3(17.0f, 2.0f, 0.0f)));
+			// The couplings: a line between their joints; one naming no hinge is refused, at its own entity.
+			const JointDebugShape mesh = shapeOf(edit, scene, "/Mesh");
+			CHECK(mesh.State == JointDebugState::InForce);
+			CHECK(IsNear(mesh.Point, glm::vec3(20.0f, 2.0f, 0.0f)));
+			CHECK(IsNear(mesh.ConnectedPoint, glm::vec3(21.0f, 2.0f, 0.0f)));
+			const JointDebugShape winch = shapeOf(edit, scene, "/Winch");
+			CHECK(IsNear(winch.Point, glm::vec3(24.0f, 2.0f, 0.0f)));
+			CHECK(IsNear(winch.ConnectedPoint, glm::vec3(24.0f, 1.0f, 0.0f)));
+			const JointDebugShape loose = shapeOf(edit, scene, "/Loose");
+			CHECK(loose.State == JointDebugState::Refused);
+			CHECK(IsNear(loose.Point, glm::vec3(30.0f, 2.0f, 0.0f)));
+
+			// Each shape's lines, in its state's colour.
+			for (const JointDebugShape& shape : edit)
+			{
+				CAPTURE(GetPhysicsJointComponentName(shape.Type));
+				DebugDrawList list;
+				AppendJointDebugDraw(std::span(&shape, 1), list);
+				const auto commands = list.GetCommands();
+				CHECK(commands.size() == CountJointLines(shape));
+				for (const DebugDrawCommand& command : commands)
+				{
+					REQUIRE(std::holds_alternative<DebugLine>(command.Shape));
+					CHECK(command.Color == GetJointDebugColor(shape.State));
+					CHECK(command.Depth == DebugDepthMode::OnTop);
+				}
+			}
+			// The cone's rim lines leave its point at its half angle about its axis; the six-DOF joint's third axis is Z.
+			{
+				DebugDrawList list;
+				AppendJointDebugDraw(std::span(&rod, 1), list);
+				const auto commands = list.GetCommands();
+				REQUIRE(commands.size() == 8);
+				for (size_t index = 4; index < 8; ++index)
+				{
+					const DebugLine& rim = std::get<DebugLine>(commands[index].Shape);
+					CHECK(IsNear(rim.From, rod.Point));
+					const glm::vec3 out = glm::normalize(rim.To - rim.From);
+					CHECK(glm::dot(out, rod.Axis) == doctest::Approx(std::sqrt(3.0f) / 2.0f).epsilon(1.0e-4));
+				}
+				DebugDrawList axes;
+				AppendJointDebugDraw(std::span(&drawer, 1), axes);
+				REQUIRE(axes.GetCommands().size() == 6);
+				const DebugLine& third = std::get<DebugLine>(axes.GetCommands()[5].Shape);
+				CHECK(IsNear(glm::normalize(third.To - third.From), glm::vec3(0.0f, 0.0f, 1.0f)));
+			}
+
+			// In play: where the bodies hold them. The path (to the world) stays where it was formed, the pulley's fixed points
+			// where they were, the gear's line between its turning gears' hinge points; the refused coupling is drawn refused.
+			const Test::ExpectLog invalid(LogLevel::Error, "PHYSICS_JOINT_INVALID");
+			Result<Scope<PlaySession>> session = Test::StartPhysicsSession(fixture, Test::MakePhysicsSessionSpecification(fixture));
+			REQUIRE(session.has_value());
+			Test::RunTicks(**session, 30);
+			const Scene& runtime = (*session)->GetScene();
+			const PhysicsSystem& physics = (*session)->GetPhysics();
+			const std::vector<JointDebugShape> play = BuildJointDebugDraw(runtime, PhysicsLayerTable(), &physics);
+			REQUIRE(play.size() == 15);
+			const JointDebugShape playedCart = shapeOf(play, runtime, "/Cart");
+			REQUIRE(playedCart.Path.size() == JointDebugPathSegments + 1);
+			CHECK(IsNear(playedCart.Path.front(), glm::vec3(12.0f, 1.0f, 0.0f)));
+			CHECK(IsNear(playedCart.Path.back(), glm::vec3(14.0f, 1.0f, 0.0f)));
+			CHECK(playedCart.State == JointDebugState::InForce);
+			const JointDebugShape playedLoad = shapeOf(play, runtime, "/Load");
+			REQUIRE(playedLoad.Path.size() == 4);
+			CHECK(IsNear(playedLoad.Path[1], glm::vec3(15.0f, 3.0f, 0.0f)));
+			CHECK(IsNear(playedLoad.Path[2], glm::vec3(17.0f, 3.0f, 0.0f)));
+			CHECK(IsNear(playedLoad.Path[0], playedLoad.Point));
+			CHECK(IsNear(playedLoad.Path[3], playedLoad.ConnectedPoint));
+			const JointDebugShape playedRod = shapeOf(play, runtime, "/Rod");
+			CHECK(playedRod.State == JointDebugState::InForce);
+			CHECK(glm::dot(playedRod.Normal, playedRod.Axis) == doctest::Approx(0.0f).epsilon(1.0e-4));
+			CHECK(playedRod.Angle == doctest::Approx(std::numbers::pi_v<float> / 6.0f));
+			const JointDebugShape playedDrawer = shapeOf(play, runtime, "/Drawer");
+			CHECK(glm::length(playedDrawer.Normal) == doctest::Approx(1.0f).epsilon(1.0e-4));
+			const JointDebugShape playedMesh = shapeOf(play, runtime, "/Mesh");
+			CHECK(playedMesh.State == JointDebugState::InForce);
+			const std::optional<PhysicsJointReport> first = physics.GetJointInfo(Test::GetEntityId(runtime, "/First"));
+			const std::optional<PhysicsJointReport> second = physics.GetJointInfo(Test::GetEntityId(runtime, "/Second"));
+			REQUIRE(first.has_value());
+			REQUIRE(second.has_value());
+			CHECK(IsNear(playedMesh.Point, first->Point));
+			CHECK(IsNear(playedMesh.ConnectedPoint, second->Point));
+			CHECK(shapeOf(play, runtime, "/Bucket").State == JointDebugState::Broken);
+			CHECK(shapeOf(play, runtime, "/Loose").State == JointDebugState::Refused);
+			// A swing-twist joint in force draws its twist axis and no normal.
+			const JointDebugShape playedShoulder = shapeOf(play, runtime, "/Shoulder");
+			CHECK(playedShoulder.State == JointDebugState::InForce);
+			CHECK(glm::length(playedShoulder.Axis) == doctest::Approx(1.0f).epsilon(1.0e-4));
+			CHECK(playedShoulder.Normal == glm::vec3(0.0f));
+			// The bead's path rides its rail, fallen with it: its first point stays 0.5 m below the rail's origin.
+			const JointDebugShape playedBead = shapeOf(play, runtime, "/Bead");
+			REQUIRE(playedBead.Path.size() == JointDebugPathSegments + 1);
+			const glm::vec3 rail = Test::GetWorldPosition(**session, "/Rail");
+			CHECK(rail.y < 2.0f);
+			CHECK(IsNear(playedBead.Path.front(), rail + glm::vec3(0.0f, -0.5f, 0.0f), 1.0e-2f));
+
+			// A coupling whose named hinge is broken waits out of force without a diagnostic: drawn broken, not refused (the W69.3
+			// review's finding 4).
+			{
+				(*session)->GetScene().FindEntityByPath("/First").Patch<HingeJointComponent>([](HingeJointComponent& hinge)
+				{
+					hinge.Broken = true;
+				});
+				Test::RunTicks(**session, 1);
+				const std::vector<JointDebugShape> waiting = BuildJointDebugDraw(runtime, PhysicsLayerTable(), &physics);
+				CHECK(shapeOf(waiting, runtime, "/First").State == JointDebugState::Broken);
+				CHECK(shapeOf(waiting, runtime, "/Mesh").State == JointDebugState::Broken);
+				(*session)->GetScene().FindEntityByPath("/First").Patch<HingeJointComponent>([](HingeJointComponent& hinge)
+				{
+					hinge.Broken = false;
+				});
+				Test::RunTicks(**session, 1);
+			}
+			// At a view's alpha between two steps, the coupling's points ride its joints' bodies' drawn poses (as the hinges' own
+			// records do), and the bead's path its rail's, half a step behind where the bodies are held.
+			constexpr float ViewAlpha = 0.5f;
+			(*session)->FixedStep();
+			(*session)->FrameUpdate(FrameTime{ .DeltaTime = 1.0 / 120.0, .UnscaledDeltaTime = 1.0 / 120.0, .Alpha = ViewAlpha, .FrameIndex = 1 });
+			const std::vector<JointDebugShape> atView = BuildJointDebugDraw(runtime, PhysicsLayerTable(), &physics, ViewAlpha);
+			const JointDebugShape viewMesh = shapeOf(atView, runtime, "/Mesh");
+			CHECK(IsNear(viewMesh.Point, shapeOf(atView, runtime, "/First").Point));
+			CHECK(IsNear(viewMesh.ConnectedPoint, shapeOf(atView, runtime, "/Second").Point));
+			const std::optional<PhysicsJointReport> held = physics.GetJointInfo(Test::GetEntityId(runtime, "/Mesh"));
+			REQUIRE(held.has_value());
+			CHECK(glm::length(viewMesh.Point - held->Point) > 1.0e-2f);
+			const glm::vec3 railDrawn = glm::vec3(ComputeRenderedWorldMatrix(runtime.FindEntityByPath("/Rail"), ViewAlpha)[3]);
+			CHECK(IsNear(shapeOf(atView, runtime, "/Bead").Path.front(), railDrawn + glm::vec3(0.0f, -0.5f, 0.0f), 1.0e-2f));
+			CHECK(glm::length(railDrawn - Test::GetWorldPosition(**session, "/Rail")) > 1.0e-2f);
 		}
 
 		TEST_CASE("RenderAnnotations: the Colliders flag appends each joint's lines after the colliders")

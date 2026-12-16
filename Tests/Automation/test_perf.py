@@ -2790,6 +2790,40 @@ class PerfTests(unittest.TestCase):
         self.assertNotIn("EulerAngles", camera["Transform"])
         self.assertTrue(components["Rendering"]["PostProcess"]["BloomEnabled"])
 
+    def test_the_joints_part_drives_a_clock_train_beside_the_mechanisms_against_its_budget(self) -> None:
+        # M69 (Docs/Decisions/0093-m69-joints-ii.md decision 3K): joints/Mechanisms/tickMs, the median tick of 600
+        # lockstep ticks of FeatureTest's Mechanisms scene with a 20-gear clock train (VelocitySteps 30) driven at
+        # 20 rad/s beside its machines (budget 1.0 ms). The part follows the volumetric part, and its budget the entry
+        # before it (phase 14's ledger: M68's entries come between at the landing).
+        self.assertEqual(Perf.CAPTURE_PARTS[Perf.CAPTURE_PARTS.index("volumetric") + 1], "joints")
+        budgets = list(perf.BUDGETS)
+        self.assertEqual(budgets[budgets.index(Perf.VOLUMETRIC_ULTRA_METRIC) + 1], Perf.JOINTS_METRIC)
+        self.assertEqual(perf.BUDGETS[Perf.JOINTS_METRIC], 1.0)
+        self.assertEqual(Perf.JOINTS_SCENE, "Assets/Scenes/Mechanisms.scene")
+        self.assertEqual(Perf.JOINTS_CHUNKS * Perf.SCENE_CHUNK_TICKS, 600)
+        ops = Perf.joints_clock_ops()
+        created = {op["params"]["name"]: op["params"] for op in ops if op["method"] == "entity.create"}
+        gears = [name for name, params in created.items() if "HingeJoint" in params["components"]]
+        meshes = [params["components"]["GearJoint"] for params in created.values()
+                  if "GearJoint" in params["components"]]
+        self.assertEqual(len(gears), Perf.JOINTS_CLOCK_GEARS)
+        self.assertEqual(Perf.JOINTS_CLOCK_GEARS, 20)
+        self.assertEqual(len(meshes), Perf.JOINTS_CLOCK_GEARS - 1)
+        for mesh in meshes:
+            self.assertEqual((mesh["Ratio"], mesh["VelocitySteps"]), (-1, Perf.JOINTS_CLOCK_STEPS))
+        self.assertEqual(Perf.JOINTS_CLOCK_STEPS, 30)
+        driver = created["Gear00"]["components"]["HingeJoint"]
+        self.assertEqual(driver["Motor"], "Velocity")
+        self.assertAlmostEqual(driver["MotorTargetVelocity"] * math.pi / 180.0, 20.0)
+        # Each coupling names the gear before its own: a train, not a star.
+        for index, mesh in enumerate(meshes, start=1):
+            self.assertEqual((mesh["Hinge"], mesh["ConnectedHinge"]),
+                             (f"/Clock/Gear{index:02}", f"/Clock/Gear{index - 1:02}"))
+        # The funicular's drum and the mine cart are set going.
+        updated = {op["params"]["entity"]: op["params"]["components"] for op in ops if op["method"] == "entity.update"}
+        self.assertGreater(updated["/Funicular/Drum"]["HingeJoint"]["MotorTargetVelocity"], 0)
+        self.assertEqual(updated["/Mine/Cart"]["PathJoint"]["Motor"], "Velocity")
+
     def test_the_volumetric_costs_alternate_five_sets_in_one_session_and_need_the_volume_and_the_rain(self) -> None:
         # The Layers8 fix's form: the Medium, Low, High, Ultra and baseline sets alternate run by run in one session,
         # Mist's VolumetricFog set Medium, Low, High and Ultra and removed in the play scene before each run (M66,

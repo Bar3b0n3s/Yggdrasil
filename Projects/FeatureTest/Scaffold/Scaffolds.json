@@ -1014,6 +1014,16 @@
 			]
 		},
 		{
+			"File": "Mechanisms.jsonl",
+			"IdSeed": 6601,
+			"Renderer": "none"
+		},
+		{
+			"File": "MechanismsReplay.jsonl",
+			"IdSeed": 6602,
+			"Renderer": "none"
+		},
+		{
 			"File": "Suites.jsonl",
 			"IdSeed": 1515,
 			"Renderer": "none"

@@ -6,13 +6,16 @@
 
 #include <glm/glm.hpp>
 
+#include <cstdint>
+
 namespace Engine {
 
 	// Registry name "SliderJoint" (M37, Architecture §5.3, §9.10; Docs/Decisions/0054-m37-joints.md decision 1): joins the
 	// body of the RigidBody at or above the entity to ConnectedBody's body (null: the world) so it only moves along Axis
-	// through Anchor, without turning. Requires Transform; excludes HingeJoint, DistanceJoint and FixedJoint. Anchor (m) and
+	// through Anchor, without turning. Requires Transform; excludes the eleven other joint components. Anchor (m) and
 	// Axis in the entity's space; positions in metres (the authored pose is position 0); forces in N. JointMotorMode is
-	// HingeJointComponent.h's.
+	// HingeJointComponent.h's. M69 (Docs/Decisions/0093-m69-joints-ii.md decision 3A) appends the joint tuning, as
+	// HingeJoint's.
 	struct SliderJointComponent
 	{
 		UUID ConnectedBody{}; // EntityRef
@@ -32,6 +35,11 @@ namespace Engine {
 		float BreakForce = 0.0f; // N; 0 never breaks
 		float BreakTorque = 0.0f;
 		bool Broken = false;
+		float LimitFrequency = 0.0f; // Hz, [0, 1000]; 0 rigid limits
+		float LimitDamping = 0.0f;   // [0, 1000]
+		JointMotorDirection MotorDirection = JointMotorDirection::Both;
+		uint32_t VelocitySteps = 0; // [0, 255]
+		uint32_t PositionSteps = 0; // [0, 255]
 	};
 
 }
