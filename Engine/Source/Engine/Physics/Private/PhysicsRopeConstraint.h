@@ -124,6 +124,10 @@ namespace Engine::Detail {
 		// the last setup or RefreshDirections.
 		void ComputeSegmentRates(std::vector<float>& rates) const;
 
+		// Whether any body of the path (its ends' and its runs') is Dynamic: a path of Static and Kinematic bodies only is never
+		// active (IsActive), so Jolt never solves it.
+		[[nodiscard]] bool HasDynamicBody() const;
+
 		[[nodiscard]] JPH::EConstraintSubType GetSubType() const override { return JPH::EConstraintSubType::User2; }
 		[[nodiscard]] bool IsActive() const override;
 		void NotifyShapeChanged(const JPH::BodyID& body, JPH::Vec3Arg deltaCenterOfMass) override;

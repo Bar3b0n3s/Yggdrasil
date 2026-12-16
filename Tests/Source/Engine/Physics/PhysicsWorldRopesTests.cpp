@@ -264,20 +264,30 @@ namespace Engine {
 			REQUIRE(post.World->Step(FixedDelta, 1).has_value());
 		}
 
-		// The FeatureTest capstan in a crosswind: a static bar 0.8 m wide, 0.4 m deep and 1 m long (its friction `barFriction`), two
-		// 10 kg boxes (0.3 m, linear damping 1) hanging from a 3 m cable over it, settled for 300 ticks, then the air blowing at
-		// `wind` m/s along the bar (+Z) at every point. The largest distance from the bar's middle along Z of a cable point on
-		// the bar's top (within 0.3 m of its middle across it) over the 1,200 windy ticks.
-		float BlowAcrossBar(float wind, float barFriction)
+		// The FeatureTest capstan: a bar 0.8 m wide, 0.4 m deep and 1 m long (its top 5.2 m up, its friction `barFriction`, of
+		// motion type `barType`) above a ground, and two 10 kg boxes (0.3 m, linear damping 1) hanging from a 3 m cable over it
+		// (radius 1 cm, spacing 0.1 m, friction 0.2), its start's winch at `winchSpeed` m/s.
+		struct BarCapstan
 		{
-			Scope<PhysicsWorld> world = CreateWorld();
-			CreateBody(*world, glm::vec3(0.0f, -0.5f, 0.0f), PhysicsMotionType::Static, 1.0f, BoxShapeGeometry{ .HalfExtents = glm::vec3(50.0f, 0.5f, 50.0f) });
+			Scope<PhysicsWorld> World;
+			BodyHandle Bar{};
+			RopeHandle Rope{};
+		};
+
+		BarCapstan MakeBarCapstan(float barFriction, PhysicsMotionType barType = PhysicsMotionType::Static, float winchSpeed = 0.0f)
+		{
+			BarCapstan capstan;
+			capstan.World = CreateWorld();
+			PhysicsWorld& world = *capstan.World;
+			CreateBody(world, glm::vec3(0.0f, -0.5f, 0.0f), PhysicsMotionType::Static, 1.0f, BoxShapeGeometry{ .HalfExtents = glm::vec3(50.0f, 0.5f, 50.0f) });
 			BodyDescription bar;
 			bar.Shape = CreateShape(BoxShapeGeometry{ .HalfExtents = glm::vec3(0.4f, 0.2f, 0.5f) });
-			bar.MotionType = PhysicsMotionType::Static;
+			bar.MotionType = barType;
 			bar.Pose.Position = glm::vec3(0.0f, 5.0f, 0.0f);
 			bar.Friction = barFriction;
-			REQUIRE(world->CreateBody(bar).has_value());
+			Result<BodyHandle> created = world.CreateBody(bar);
+			REQUIRE_MESSAGE(created.has_value(), created.error().ToString());
+			capstan.Bar = *created;
 			const auto createLoad = [&world](float x)
 			{
 				BodyDescription description;
@@ -285,7 +295,7 @@ namespace Engine {
 				description.Pose.Position = glm::vec3(x, 5.3f, 0.0f);
 				description.Mass = 10.0f;
 				description.LinearDamping = 1.0f;
-				Result<BodyHandle> body = world->CreateBody(description);
+				Result<BodyHandle> body = world.CreateBody(description);
 				REQUIRE_MESSAGE(body.has_value(), body.error().ToString());
 				return *body;
 			};
@@ -295,17 +305,31 @@ namespace Engine {
 			settings.Radius = 0.01f;
 			settings.SegmentLength = 0.1f;
 			settings.Friction = 0.2f;
+			settings.WinchSpeed = winchSpeed;
 			PhysicsRopeDescription description = MakeRope(left, right, settings);
 			description.Anchor = glm::vec3(0.15f, 0.0f, 0.0f);
 			description.End.ConnectedAnchor = glm::vec3(-0.15f, 0.0f, 0.0f);
-			const RopeHandle rope = CreateRope(*world, description);
-			StepWorld(*world, 300);
+			capstan.Rope = CreateRope(world, description);
+			return capstan;
+		}
+
+		// The capstan in a crosswind: the bar Static, settled for 300 ticks, then the air blowing at `wind` m/s along the bar (+Z)
+		// at every point while the start's winch steps each tick at `winchSpeed` m/s. The largest distance from the bar's middle
+		// along Z of a cable point on the bar's top (within 0.3 m of its middle across it) over the 1,200 windy ticks.
+		float BlowAcrossBar(float wind, float barFriction, float winchSpeed = 0.0f)
+		{
+			BarCapstan capstan = MakeBarCapstan(barFriction, PhysicsMotionType::Static, winchSpeed);
+			PhysicsWorld& world = *capstan.World;
+			const RopeHandle rope = capstan.Rope;
+			StepWorld(world, 300);
 			float farthest = 0.0f;
 			for (uint32_t tick = 0; tick < 1200; ++tick)
 			{
-				REQUIRE(world->SetRopeAir(rope, std::vector<glm::vec3>(world->GetRopePoints(rope).size(), glm::vec3(0.0f, 0.0f, wind))).has_value());
-				REQUIRE(world->Step(FixedDelta, 1).has_value());
-				for (const glm::vec3& point : GetRopePointsFrom(*world, rope, glm::vec3(0.0f)))
+				REQUIRE(world.SetRopeAir(rope, std::vector<glm::vec3>(world.GetRopePoints(rope).size(), glm::vec3(0.0f, 0.0f, wind))).has_value());
+				if (winchSpeed != 0.0f)
+					REQUIRE(world.StepRopeWinch(rope, FixedDelta).has_value());
+				REQUIRE(world.Step(FixedDelta, 1).has_value());
+				for (const glm::vec3& point : GetRopePointsFrom(world, rope, glm::vec3(0.0f)))
 				{
 					if (std::abs(point.x) < 0.3f && point.y > 5.1f)
 						farthest = std::max(farthest, std::abs(point.z));
@@ -2754,7 +2778,7 @@ namespace Engine {
 			// ticks from the slide's). The bound was 2 ticks (0.104 m on 2 measured) until a sticking run's contacts held the cable
 			// across it by Coulomb's cone of its press (W70.4's lateral creep fix, the lead's decision): static friction holds the
 			// wound turns along the post's axis while a run sticks, so the whip stretches the corner links differently. It stays
-			// within 0.25 m (0.198 m measured); the bodies gain at most 0.33 J in a tick (0.193 J measured). Its slide reads 1.049
+			// within 0.25 m (0.198 m measured); the bodies gain at most 0.5 J in a tick (0.193 J measured). Its slide reads 1.049
 			// times the heavy pull, and 0.990 on the tick its pulled body's contact with the post forms.
 			const FreeWoundRun run = RunFreeWoundPost(0.03f, 0.045f);
 			CAPTURE(run.Sliding);
@@ -3793,7 +3817,7 @@ namespace Engine {
 			// and falling onto it. Only the body that holds an end can hold it inside it, so the floor keeps its contacts with the
 			// links beside the ends: after the fall every inner point rests within a millimetre of its radius above the floor
 			// through 900 ticks. Without that rule the floor dropped the links beside an end, which sank deeper, so it dropped the
-			// next ones: the cable sank 0.16 to 0.5 m into the floor.
+			// next ones: the cable sank 0.35 to 0.51 m into the floor.
 			for (const float pressed : { 0.0f, 0.01f, 0.02f })
 			{
 				CAPTURE(pressed);
@@ -4045,6 +4069,175 @@ namespace Engine {
 					REQUIRE(state.PathLength > 2.0f * BarHalf.x + 1.0f);
 			}
 			CHECK(touching > 800);
+		}
+
+		TEST_CASE("PhysicsWorldRopes: a slack line between two loads on a terrain or a mesh floor forms above it, rests there and never drags them through")
+		{
+			// The W70.4 physics review's finding 3: the slack line formed into the floor (its catenary dips about 1 m below the
+			// loads) on a terrain's height field and on a static triangle mesh, surfaces without an inside. Each point whose link
+			// from the point before runs into the surface for more than four radii moves onto it, so from its first step every
+			// inner point lies above the surface by its radius, less a millimetre, and the boxes stay on it through 600 ticks (the
+			// radius and the boxes' 0.15 m measured on both). Without the fix the line lay 1.25 m (the terrain) and 1.21 m (the
+			// mesh) below the surface.
+			// The back ray from a point beneath the surface hit the entered triangle from behind, its chord read nothing, and the
+			// line stayed below the surface, where no contact reaches it (a contact meets front faces only).
+			const auto formOn = [](const PhysicsShapeGeometry& ground, const glm::vec3& groundAt)
+			{
+				Scope<PhysicsWorld> world = CreateWorld();
+				CreateBody(*world, groundAt, PhysicsMotionType::Static, 1.0f, ground);
+				const auto createLoad = [&world](float x)
+				{
+					BodyDescription description;
+					description.Shape = CreateShape(BoxShapeGeometry{ .HalfExtents = glm::vec3(0.15f) });
+					description.Pose.Position = glm::vec3(x, 0.15f, 0.0f);
+					description.Mass = 10.0f;
+					Result<BodyHandle> body = world->CreateBody(description);
+					REQUIRE_MESSAGE(body.has_value(), body.error().ToString());
+					return *body;
+				};
+				const BodyHandle left = createLoad(0.0f);
+				const BodyHandle right = createLoad(2.0f);
+				PhysicsRopeSettings settings = MakeSettings(3.4f);
+				settings.Radius = 0.01f;
+				settings.SegmentLength = 0.1f;
+				PhysicsRopeDescription description = MakeRope(left, right, settings);
+				description.Anchor = glm::vec3(0.15f, 0.0f, 0.0f);
+				description.End.ConnectedAnchor = glm::vec3(-0.15f, 0.0f, 0.0f);
+				const RopeHandle rope = CreateRope(*world, description);
+				float lowest = std::numeric_limits<float>::max();
+				float lowestLoad = std::numeric_limits<float>::max();
+				for (uint32_t tick = 0; tick < 600; ++tick)
+				{
+					const std::vector<glm::vec3> points = GetRopePointsFrom(*world, rope, glm::vec3(0.0f));
+					for (size_t index = 1; index + 1 < points.size(); ++index)
+						lowest = std::min(lowest, points[index].y);
+					REQUIRE(world->Step(FixedDelta, 1).has_value());
+					lowestLoad = std::min({ lowestLoad, world->GetPose(left).Position.y, world->GetPose(right).Position.y });
+				}
+				CAPTURE(lowest);
+				CAPTURE(lowestLoad);
+				CHECK(lowest > settings.Radius - 1.0e-3f);
+				CHECK(lowestLoad > 0.14f);
+			};
+			SUBCASE("a terrain's height field")
+			{
+				// Flat at height 0, 32 m square, centred on the loads.
+				constexpr uint32_t Samples = 33;
+				formOn(HeightFieldShapeGeometry{ .Heights = std::vector<float>(Samples * Samples, 0.0f), .SampleCount = Samples, .CellSize = glm::vec2(1.0f) },
+					glm::vec3(-15.0f, 0.0f, -16.0f));
+			}
+			SUBCASE("a static mesh")
+			{
+				// Two triangles at height 0, 20 m square, facing up.
+				formOn(MeshShapeGeometry{ .Vertices = { glm::vec3(-10.0f, 0.0f, -10.0f), glm::vec3(10.0f, 0.0f, -10.0f), glm::vec3(10.0f, 0.0f, 10.0f), glm::vec3(-10.0f, 0.0f, 10.0f) },
+						   .Indices = { 0, 3, 2, 0, 2, 1 } },
+					glm::vec3(0.0f));
+			}
+		}
+
+		TEST_CASE("PhysicsWorldRopes: a rope between kinematic and static bodies returns its material excess")
+		{
+			// The W70.4 physics review's finding 4: the sleeping load's case with the load replaced by a static anchor, its start
+			// a kinematic beam, its pusher reaching 0.3 m past the line and its spacing 0.5 m (a wrap's layout events leave
+			// millimetres there). A kinematic pusher wraps the cable and withdraws, leaving the load path's material excess; Jolt
+			// never solves a path without a Dynamic body, and the cable, still a moving one, returns the excess: within a
+			// millimetre 120 ticks after the withdrawal (2.80 mm at the withdrawal, 0.84 mm after it, measured). Gated on Jolt's
+			// solve, the return never ran on such a path, and the excess stayed in its spring readings for good (6.78 mm).
+			Scope<PhysicsWorld> world = CreateWorld();
+			const BodyHandle beam = CreateBody(*world, glm::vec3(0.0f, 10.0f, 0.0f), PhysicsMotionType::Kinematic, 1.0f, BoxShapeGeometry{ .HalfExtents = glm::vec3(0.2f) });
+			const BodyHandle anchor = CreateBody(*world, glm::vec3(0.0f, 0.0f, 0.0f), PhysicsMotionType::Static, 1.0f, SphereShapeGeometry{ .Radius = 0.2f });
+			const BodyHandle pusher = CreateBody(*world, glm::vec3(1.0f, 5.0f, 0.0f), PhysicsMotionType::Kinematic, 1.0f, BoxShapeGeometry{ .HalfExtents = glm::vec3(0.1f, 0.1f, 0.5f) });
+			PhysicsRopeSettings settings = MakeSettings(10.0f);
+			settings.Stiffness = 1.0e7f;
+			settings.Friction = 0.0f;
+			settings.Radius = 0.02f;
+			settings.SegmentLength = 0.5f;
+			const RopeHandle rope = CreateRope(*world, MakeRope(beam, anchor, settings));
+			uint32_t wrapped = 0;
+			for (uint32_t tick = 0; tick < 240; ++tick)
+			{
+				const float x = tick < 120 ? 1.0f - 1.3f * static_cast<float>(tick + 1) / 120.0f : -0.3f + 1.3f * static_cast<float>(tick - 119) / 120.0f;
+				world->MoveKinematic(pusher, PhysicsPose{ .Position = glm::vec3(x, 5.0f, 0.0f) }, FixedDelta);
+				REQUIRE(world->Step(FixedDelta, 1).has_value());
+				wrapped = std::max(wrapped, world->GetRopeState(rope).Wraps);
+			}
+			REQUIRE(wrapped >= 1);
+			const float withdrawn = world->GetRopeState(rope).MaterialExcess;
+			StepWorld(*world, 120);
+			const float returned = world->GetRopeState(rope).MaterialExcess;
+			CAPTURE(withdrawn);
+			CAPTURE(returned);
+			CHECK(std::abs(withdrawn) >= 0.002f);
+			CHECK(std::abs(returned) <= 0.001f);
+		}
+
+		TEST_CASE("PhysicsWorldRopes: a cable let go of beside a floor, or pinned below its top, stays on the floor")
+		{
+			// The W70.4 physics review's finding 7. The floor case's cable (its ends 2 cm into the floor under two boxes' inner
+			// edges) rests for 300 ticks; then its end is let go of, and through 600 ticks every inner point stays above the floor
+			// by its radius, less a millimetre. Its twin pins the end at a world point 2 cm below the floor's top instead of on the
+			// second box. Only an end's own body holds it inside: a free end's, the body it was let go from (the box, which its
+			// point lies outside), and nothing an end at a world point: 0.19 mm under the radius at the lowest after the letting go,
+			// none for the world point (measured). Held inside by any body, the floor dropped the links beside either end, and the
+			// cable sank through it: 0.19 m and 0.62 m under the floor's top.
+			const auto settle = [](bool worldPoint, bool letGo)
+			{
+				constexpr float Pressed = 0.02f;
+				Scope<PhysicsWorld> world = CreateWorld();
+				CreateBody(*world, glm::vec3(0.0f, -0.5f, 0.0f), PhysicsMotionType::Static, 1.0f, BoxShapeGeometry{ .HalfExtents = glm::vec3(50.0f, 0.5f, 50.0f) });
+				const auto createLoad = [&world](float x)
+				{
+					BodyDescription description;
+					description.Shape = CreateShape(BoxShapeGeometry{ .HalfExtents = glm::vec3(0.15f) });
+					description.Pose.Position = glm::vec3(x, 0.15f, 0.0f);
+					description.Mass = 10.0f;
+					description.LinearDamping = 1.0f;
+					Result<BodyHandle> body = world->CreateBody(description);
+					REQUIRE_MESSAGE(body.has_value(), body.error().ToString());
+					return *body;
+				};
+				const BodyHandle left = createLoad(0.0f);
+				const BodyHandle right = worldPoint ? BodyHandle() : createLoad(1.5f);
+				PhysicsRopeSettings settings = MakeSettings(1.8f);
+				settings.Radius = 0.01f;
+				settings.SegmentLength = 0.1f;
+				settings.Friction = 0.2f;
+				PhysicsRopeDescription description = MakeRope(left, right, settings, glm::vec3(1.35f, -Pressed, 0.0f));
+				description.Anchor = glm::vec3(0.15f, -0.15f - Pressed, 0.0f);
+				if (!worldPoint)
+					description.End.ConnectedAnchor = glm::vec3(-0.15f, -0.15f - Pressed, 0.0f);
+				description.Points = { glm::dvec3(0.15, -Pressed, 0.0), glm::dvec3(0.15, 0.3, 0.0), glm::dvec3(1.35, 0.3, 0.0), glm::dvec3(1.35, -Pressed, 0.0) };
+				const RopeHandle rope = CreateRope(*world, description);
+				StepWorld(*world, 300);
+				if (letGo)
+					REQUIRE(world->SetRopeEnd(rope, PhysicsRopeEndDescription{ .Attached = false }).has_value());
+				float lowest = std::numeric_limits<float>::max();
+				for (uint32_t tick = 0; tick < 600; ++tick)
+				{
+					REQUIRE(world->Step(FixedDelta, 1).has_value());
+					const std::vector<glm::vec3> points = GetRopePointsFrom(*world, rope, glm::vec3(0.0f));
+					for (size_t index = 1; index + 1 < points.size(); ++index)
+						lowest = std::min(lowest, points[index].y);
+				}
+				return lowest;
+			};
+			const float letGo = settle(false, true);
+			const float pinned = settle(true, false);
+			CAPTURE(letGo);
+			CAPTURE(pinned);
+			CHECK(letGo > 0.01f - 1.0e-3f);
+			CHECK(pinned > 0.01f - 1.0e-3f);
+		}
+
+		TEST_CASE("PhysicsWorldRopes: a taut cable over a bar holds against a crosswind below mu times its press while its winch pays out")
+		{
+			// The W70.4 physics review's finding 6, coverage: the hold case with its start's winch paying out at 0.1 m/s through
+			// the windy ticks, a new cable point every 60 ticks. The press reads each sticking run where its material lies now, as
+			// the pull does (a winch's split shifts every point after the first by one): over 1,200 ticks no point on the bar's
+			// top moves 5 cm along it (0.9 mm measured; 4.8 mm with the press on the old points, which this slow winch cannot tell
+			// apart). Faster, the material paid out crosses the bar and its run slides: a sliding run has no cone across it, its
+			// side friction its own contacts' (decision 3D), and at 0.5 m/s the cable drifts 0.63 m along the bar (0.60 m before the fix).
+			CHECK(BlowAcrossBar(8.0f, 0.5f, 0.1f) < 0.05f);
 		}
 	}
 

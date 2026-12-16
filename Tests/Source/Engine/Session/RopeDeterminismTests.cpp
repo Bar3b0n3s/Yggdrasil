@@ -28,10 +28,11 @@ namespace Engine {
 		// change keeps each span's strain, and the material excess that leaves is hashed), its projections commit and its
 		// folds-and-runs commit (the folds' cable is hashed), its material-excess commit (each span returns its excess, a slack
 		// segment keeps its slack, the backstop), its runs'-edges commit (a body's contact on a link's pinned half, and the
-		// end-inside rule read by the end's point) and W70.4's floor fix (an end held inside only by the body that holds it, and
-		// only deeper than the radius and the body's reach), each verified equal in Debug and Release. A change of physics or of the scene
-		// that legitimately changes the simulation updates it with the reason in the change's review (§13.6 "Re-recording").
-		constexpr uint64_t CommittedRopesHash = 0x99336c9022b696a0;
+		// end-inside rule read by the end's point), W70.4's floor fix (an end held inside only by the body that holds it, and
+		// only deeper than the radius and the body's reach) and the W70.4 physics review's fixes, part 1 (the body a free end was
+		// let go from, hashed), each verified equal in Debug and Release. A change of physics or of the scene that legitimately
+		// changes the simulation updates it with the reason in the change's review (§13.6 "Re-recording").
+		constexpr uint64_t CommittedRopesHash = 0xd1270b3680835b22;
 
 		constexpr uint32_t RopeTicks = 600;
 

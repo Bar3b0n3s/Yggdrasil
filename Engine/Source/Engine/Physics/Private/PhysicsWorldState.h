@@ -127,6 +127,7 @@ namespace Engine {
 			bool Continues = false;
 			// Whether it continues the run of the step before over the same material (its entry and exit at the same points of
 			// it): a run whose extent hopped has its load path moved by the hop this step, so its pull waits (PullRopeRuns).
+			// Hashed with Slips: it compares with a run the state no longer holds.
 			bool Steady = false;
 		};
 
@@ -209,6 +210,10 @@ namespace Engine {
 			JPH::BodyID ConnectedBody{};
 			glm::vec3 ConnectedAnchor = glm::vec3(0.0f);
 			bool Attached = false;
+			// The body a free end was let go from (SetRopeEnd, a break), while the end's point lies inside it: the one body that
+			// holds a free end inside it (GatherRopeContacts); invalid once the point leaves it, and for an attached end. Hashed
+			// by its owner's UUID.
+			JPH::BodyID ReleasedFrom{};
 			PhysicsRopeSettings Settings{};
 			uint32_t Priority = 0;
 			// The winch's speed now (m/s, positive pays out).
@@ -400,8 +405,9 @@ namespace Engine {
 		[[nodiscard]] bool GetRopeEnds(const Detail::PhysicsRopeRecord& record, glm::dvec3& start, glm::dvec3& end) const;
 		// Forms `record`'s cable again at rest between its ends now.
 		void FormRopeCable(Detail::PhysicsRopeRecord& record) const;
-		// After every formation of `record`'s cable (RopeCable::Form): each point but a pinned end's that lies inside a body other
-		// than its ends' own moves out of it (PhysicsWorldRopes.cpp).
+		// After every formation of `record`'s cable (RopeCable::Form): each point after the first, but a pinned end's, whose link
+		// from the point before it runs through a body other than its ends' own for more than four radii moves onto the face that
+		// link enters by (PhysicsWorldRopes.cpp).
 		void ClearRopeFormation(Detail::PhysicsRopeRecord& record) const;
 		// Wakes `record`'s cable and its bodies.
 		void WakeRope(Detail::PhysicsRopeRecord& record);

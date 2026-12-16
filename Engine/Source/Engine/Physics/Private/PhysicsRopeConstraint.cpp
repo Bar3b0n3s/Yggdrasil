@@ -237,6 +237,14 @@ namespace Engine::Detail {
 		return tensions;
 	}
 
+	bool RopeConstraint::HasDynamicBody() const
+	{
+		bool anyDynamic = m_Start.Body->IsDynamic() || m_End.Body->IsDynamic();
+		for (const RopePathRun& run : m_Runs)
+			anyDynamic = anyDynamic || run.Entry.Body->IsDynamic();
+		return anyDynamic;
+	}
+
 	bool RopeConstraint::IsActive() const
 	{
 		if (!JPH::Constraint::IsActive())

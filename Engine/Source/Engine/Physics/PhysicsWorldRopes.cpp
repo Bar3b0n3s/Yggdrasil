@@ -27,6 +27,7 @@
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
 #include <Jolt/Physics/Collision/Shape/SubShapeIDPair.h>
+#include <Jolt/Physics/PhysicsSettings.h>
 
 #include <algorithm>
 #include <array>
@@ -269,16 +270,60 @@ namespace Engine {
 		// W70.4): a wrap under about 130 degrees.
 		constexpr float RopeRunPullCone = 0.75f;
 
-		// Whether `contact` lies along `run`: on its links from its entry to its exit point, or at an edge (its entry its exit)
-		// on the two links that meet there.
-		[[nodiscard]] bool IsRopeContactOnRun(const Detail::PhysicsRopeRecord& record, const Detail::PhysicsRopeRun& run,
+		// Whether `relative` (a point less `body`'s centre of mass, in world axes) lies inside `body` at least `depth` (> 0) deep:
+		// the body's shape holds it (Shape::CollidePoint) and a sphere of radius `depth` there lies within the body (it sinks in
+		// by twice its radius, to Jolt's collision tolerance). A point on the surface, or less than `depth` inside it, lies
+		// outside: CollidePoint alone counts a point on a box's face, or within Jolt's tolerance of a convex shape's, as inside.
+		// A height field holds no point: it has no inside. Whether a free end still lies inside the body it was let go from
+		// (GatherRopeContacts).
+		[[nodiscard]] bool IsRopePointInside(const JPH::Body& body, const glm::vec3& relative, float depth)
+		{
+			const JPH::Mat44 frame = JPH::Mat44::sRotation(body.GetRotation());
+			JPH::AnyHitCollisionCollector<JPH::CollidePointCollector> holds;
+			body.GetShape()->CollidePoint(frame.Multiply3x3Transposed(Detail::ToJolt(relative)), JPH::SubShapeIDCreator(), holds);
+			if (!holds.HadHit())
+				return false;
+			JPH::SphereShape sphere(depth);
+			sphere.SetEmbedded();
+			const JPH::CollideShapeSettings settings;
+			JPH::AllHitCollisionCollector<JPH::CollideShapeCollector> hits;
+			JPH::CollisionDispatch::sCollideShapeVsShape(&sphere, body.GetShape(), JPH::Vec3::sOne(), JPH::Vec3::sOne(), JPH::Mat44::sTranslation(Detail::ToJolt(relative)),
+				frame, JPH::SubShapeIDCreator(), JPH::SubShapeIDCreator(), settings, hits);
+			return std::any_of(hits.mHits.begin(), hits.mHits.end(), [depth](const JPH::CollideShapeResult& hit)
+			{
+				return hit.mPenetrationDepth > 2.0f * depth - JPH::cDefaultCollisionTolerance;
+			});
+		}
+
+		// The cable point `fromEnd` of `cable`'s material from its end lies at (the nearest spacing; signed: material beyond the
+		// cable's start lies before point 0).
+		[[nodiscard]] int64_t GetRopePointAt(const Detail::RopeCable& cable, float fromEnd)
+		{
+			const auto steps = static_cast<int64_t>(std::floor(fromEnd / cable.GetSpacing() + 0.5f));
+			return static_cast<int64_t>(cable.GetPoints().size()) - 1 - steps;
+		}
+
+		// Where `run`'s entry and exit points lie on `cable` now (signed, as GetRopePointAt): its entry at the material it was
+		// found at (EntryFromEnd), its exit its extent after it. A winch's split or merge at the start, or a new spacing, since
+		// the run was found moves them along the cable with its material; the press and the pull both read a run through it (the
+		// W70.4 physics review's finding 6: the press read the run's old points, one off after each winch insertion).
+		[[nodiscard]] std::pair<int64_t, int64_t> MapRopeRun(const Detail::RopeCable& cable, const Detail::PhysicsRopeRun& run)
+		{
+			const int64_t entry = GetRopePointAt(cable, run.EntryFromEnd);
+			return { entry, entry + (static_cast<int64_t>(run.Exit) - static_cast<int64_t>(run.Entry)) };
+		}
+
+		// Whether `contact` lies along a run on `body` from the cable point `entry` to `exit` (MapRopeRun's): on its links from
+		// its entry to its exit point, or at an edge (its entry its exit) on the two links that meet there.
+		[[nodiscard]] bool IsRopeContactOnRun(const Detail::PhysicsRopeRecord& record, const JPH::BodyID& body, int64_t entry, int64_t exit,
 			const Detail::RopeBodyContact& contact)
 		{
-			if (record.ContactBodies[contact.Target] != run.Body)
+			if (record.ContactBodies[contact.Target] != body)
 				return false;
-			if (run.Entry == run.Exit)
-				return contact.Link + 1 == run.Entry || contact.Link == run.Entry;
-			return contact.Link >= run.Entry && contact.Link < run.Exit;
+			const auto link = static_cast<int64_t>(contact.Link);
+			if (entry == exit)
+				return link + 1 == entry || link == entry;
+			return link >= entry && link < exit;
 		}
 
 	}
@@ -398,13 +443,16 @@ namespace Engine {
 	// A cable formed through a body (the rest catenary of a slack line between two loads on a floor dips into the floor, or
 	// through it) would be pushed out of it by its contacts the shortest way, which for a point deeper than half a floor's
 	// thickness, or beneath it, is out of its underside, and the load path then dragged the loads through the floor after it.
-	// So each point but a pinned end's whose link from the point before it runs through a body other than its ends' own for
-	// more than four radii (to the point inside it, or through it to the point beyond) moves onto the face that link enters by: along that face's normal to its plane plus the radius and a hair, at rest. The point before
-	// it is out already, so the cable lies on the side it came from, keeping its layout along the face (a line formed into a
+	// So each point after the first, but a pinned end's, whose link from the point before it runs through a body other than its
+	// ends' own for more than four radii (to the point inside it or beneath its surface, or through it to the point beyond)
+	// moves onto the face that link enters by: along that face's normal to its plane plus the radius and a hair, at rest. The
+	// first point has no link before it and stays (the start's attachment, or where a free start's cable began). The point
+	// before is out already, so the cable lies on the side it came from, keeping its layout along the face (a line formed into a
 	// floor lies on it). Three passes over the cable, for a point a first move put into another body; the cable's constraints
 	// settle the rest (its links shorter than their material are slack). The bodies are the rope's layer's, sensors skipped,
-	// in canonical order (RopeCandidate); the ray is cast in each body's frame from the point before, its pose relative to the
-	// body formed in double. Main thread.
+	// in canonical order (RopeCandidate); the rays are cast in each body's frame from the point before and back from the point,
+	// against front faces only with convex shapes solid (a height field or a mesh has no inside: a point beneath one has no
+	// front face toward the point before), its pose relative to the body formed in double. Main thread.
 	void PhysicsWorld::State::ClearRopeFormation(Detail::PhysicsRopeRecord& record) const
 	{
 		if (!record.Settings.Collide)
@@ -419,6 +467,9 @@ namespace Engine {
 		const JPH::BodyLockInterfaceNoLock& locks = System->GetBodyLockInterfaceNoLock();
 		const Utils::RopeBroadPhaseLayerFilter broadPhaseFilter;
 		const Utils::RopeObjectLayerFilter objectFilter(Specification.Layers, record.Settings.Layer);
+		JPH::RayCastSettings raySettings;
+		raySettings.SetBackFaceMode(JPH::EBackFaceMode::IgnoreBackFaces);
+		raySettings.mTreatConvexAsSolid = true;
 		for (uint32_t pass = 0; pass < 3; ++pass)
 		{
 			bool moved = false;
@@ -454,14 +505,26 @@ namespace Engine {
 					const JPH::Quat inverse = body.GetRotation().Conjugated();
 					const JPH::Vec3 origin = inverse * Detail::ToJolt(glm::vec3(before - center));
 					const JPH::Vec3 direction = inverse * Detail::ToJolt(glm::vec3(placed - before));
+					// Front faces only, a convex shape solid (the W70.4 physics review's finding 3): a height field's or a mesh's
+					// triangles are surfaces without an inside, and the back ray from a point beneath a terrain hit the triangle the
+					// forward ray entered by, from behind, so its chord read nothing however deep the point lay.
+					const auto cast = [&body, &raySettings](const JPH::Vec3& from, const JPH::Vec3& along, JPH::RayCastResult& hit)
+					{
+						JPH::ClosestHitCollisionCollector<JPH::CastRayCollector> collector;
+						body.GetShape()->CastRay(JPH::RayCast{ from, along }, raySettings, JPH::SubShapeIDCreator(), collector);
+						if (!collector.HadHit())
+							return false;
+						hit = collector.mHit;
+						return true;
+					};
 					JPH::RayCastResult hit;
-					if (!body.GetShape()->CastRay(JPH::RayCast{ origin, direction }, JPH::SubShapeIDCreator(), hit))
+					if (!cast(origin, direction, hit))
 						continue;
 					// The link's chord through the body: from where it enters to the point, or to where it leaves when the point lies
-					// beyond it. A chord of a few radii is a link cutting an edge or corner the cable bends round, which the contacts
-					// keep it off.
+					// beyond it (no front face toward the point before: it lies inside the body, or beneath a surface). A chord of a
+					// few radii is a link cutting an edge or corner the cable bends round, which the contacts keep it off.
 					JPH::RayCastResult back;
-					const float leaves = body.GetShape()->CastRay(JPH::RayCast{ origin + direction, -direction }, JPH::SubShapeIDCreator(), back) ? back.mFraction : 0.0f;
+					const float leaves = cast(origin + direction, -direction, back) ? back.mFraction : 0.0f;
 					if (static_cast<double>(1.0f - hit.mFraction - leaves) * glm::length(placed - before) <= 4.0 * static_cast<double>(radius))
 						continue;
 					const JPH::Vec3 entry = origin + direction * hit.mFraction;
@@ -503,6 +566,9 @@ namespace Engine {
 	{
 		for (auto& [handle, record] : Ropes)
 		{
+			// A free end let go from the destroyed body hangs free of it.
+			if (record.ReleasedFrom == body)
+				record.ReleasedFrom = JPH::BodyID();
 			if (record.Body != body && !(record.Attached && record.ConnectedBody == body))
 				continue;
 			RemoveRopeConstraint(record);
@@ -786,6 +852,7 @@ namespace Engine {
 				record.BreakTension = record.MaxTension;
 				RemoveRopeConstraint(record);
 				record.Attached = false;
+				record.ReleasedFrom = record.ConnectedBody;
 				record.ConnectedBody = JPH::BodyID();
 				record.Broke = true;
 				record.Sleeping = false;
@@ -893,9 +960,10 @@ namespace Engine {
 				const Detail::PhysicsRopeRun& held = record.Runs[run];
 				if (held.Slips || !(record.RunPresses[run] > 0.0f))
 					continue;
-				const auto onRun = [&record, &held](const Detail::RopeBodyContact& contact)
+				const auto [from, to] = MapRopeRun(record.Cable, held);
+				const auto onRun = [&record, &held, from, to](const Detail::RopeBodyContact& contact)
 				{
-					return IsRopeContactOnRun(record, held, contact);
+					return IsRopeContactOnRun(record, held.Body, from, to, contact);
 				};
 				const auto count = std::count_if(record.Contacts.begin(), record.Contacts.end(), onRun);
 				if (count == 0)
@@ -1049,10 +1117,9 @@ namespace Engine {
 		const Detail::RopeCable& cable = record.Cable;
 		const std::vector<glm::vec3>& points = cable.GetPoints();
 		const size_t count = points.size();
-		const auto pointAt = [&cable, count](float fromEnd)
+		const auto pointAt = [&cable](float fromEnd)
 		{
-			const auto steps = static_cast<int64_t>(std::floor(fromEnd / cable.GetSpacing() + 0.5f));
-			return static_cast<int64_t>(count) - 1 - steps;
+			return GetRopePointAt(cable, fromEnd);
 		};
 		std::vector<float> shape;
 		for (size_t run = 0; run < record.Runs.size(); ++run)
@@ -1062,13 +1129,9 @@ namespace Engine {
 			if (held.Node >= 0 || !held.Steady || !(pulls.x > 0.0f) || !(pulls.y > 0.0f) || held.Entry > held.Exit)
 				continue;
 			// Its points now, from the material it was found at (a winch's new point moves them along the cable).
-			Detail::PhysicsRopeRun mapped = held;
-			const int64_t entry = pointAt(held.EntryFromEnd);
-			const int64_t exit = entry + (static_cast<int64_t>(held.Exit) - static_cast<int64_t>(held.Entry));
+			const auto [entry, exit] = MapRopeRun(cable, held);
 			if (entry < 1 || exit > static_cast<int64_t>(count) - 2)
 				continue;
-			mapped.Entry = static_cast<uint32_t>(entry);
-			mapped.Exit = static_cast<uint32_t>(exit);
 			// The nodes either side: the runs before and after it (a rope wrap's node included), else the cable's ends.
 			int64_t first = 0;
 			int64_t last = static_cast<int64_t>(count) - 1;
@@ -1086,7 +1149,7 @@ namespace Engine {
 			uint32_t contacts = 0;
 			for (const Detail::RopeBodyContact& contact : record.Contacts)
 			{
-				if (IsRopeContactOnRun(record, mapped, contact))
+				if (IsRopeContactOnRun(record, held.Body, entry, exit, contact))
 				{
 					normals += contact.Normal;
 					++contacts;
@@ -1171,8 +1234,15 @@ namespace Engine {
 			if (!(low > 0.0f) || !(shortening > 0.0f))
 				continue;
 			// The mean pull over the way to the statics, on the cable between the nodes, and the way.
-			const float force = tension * shortening / low;
-			record.Pulls.push_back(Detail::RopeRunPull{ .First = static_cast<uint32_t>(first), .Entry = static_cast<uint32_t>(entry), .Exit = static_cast<uint32_t>(exit), .Last = static_cast<uint32_t>(last), .Direction = sign * a, .Force = force, .Reach = low });
+			Detail::RopeRunPull pull;
+			pull.First = static_cast<uint32_t>(first);
+			pull.Entry = static_cast<uint32_t>(entry);
+			pull.Exit = static_cast<uint32_t>(exit);
+			pull.Last = static_cast<uint32_t>(last);
+			pull.Direction = sign * a;
+			pull.Force = tension * shortening / low;
+			pull.Reach = low;
+			record.Pulls.push_back(pull);
 		}
 	}
 
@@ -1181,6 +1251,22 @@ namespace Engine {
 		record.Contacts.clear();
 		record.ContactBodies.clear();
 		record.ContactColliders.clear();
+		// A free end's point that left the body it was let go from (within a radius of its surface, or out of it) is no longer
+		// that body's to hold: its contacts hold the cable out of it from then on.
+		if (!record.ReleasedFrom.IsInvalid())
+		{
+			const JPH::Body* released = Utils::FindRopeBody(*System, record.ReleasedFrom);
+			bool holds = released != nullptr && end == nullptr && record.Settings.Collide;
+			if (holds)
+			{
+				const JPH::RVec3 centreOfMass = released->GetCenterOfMassPosition();
+				const glm::dvec3 endPoint = record.Cable.GetWorldPoint(record.Cable.GetPoints().size() - 1);
+				const glm::dvec3 relative = endPoint - glm::dvec3(centreOfMass.GetX(), centreOfMass.GetY(), centreOfMass.GetZ());
+				holds = IsRopePointInside(*released, glm::vec3(relative), record.Settings.Radius);
+			}
+			if (!holds)
+				record.ReleasedFrom = JPH::BodyID();
+		}
 		if (!record.Settings.Collide)
 			return;
 		const Detail::RopeCable& cable = record.Cable;
@@ -1269,11 +1355,12 @@ namespace Engine {
 			// presses on the surface, never touch it, nor do their points. The others do (a skid's edge, a floor under a dropped
 			// end). The end's point itself lies inside such a body (Shape::CollidePoint), deeper than the radius and the body's
 			// reach: a body the end only lies beside or on holds nothing, however deep its edge cuts the end's link (read by depth
-			// alone, a box's edge 2.5 cm from a pinned end let the cable's last links fall through the box's top). An end a body
-			// holds (the start always, the connected end while it is attached to a body) is held inside that body alone: another
-			// body its attachment is pressed into (a load resting on a floor, its attachment on its face a centimetre into the
-			// floor) holds nothing. Without either rule the floor dropped the links beside the end, which sank deeper, so it
-			// dropped the next ones, and the cable fell through it.
+			// alone, a box's edge 2.5 cm from a pinned end let the cable's last links fall through the box's top). Only the end's
+			// own body holds it (the start's; the connected end's while it is attached to a body; a free end's, the body it was let
+			// go from), never an end at a world point: another body its attachment is pressed into (a load resting on a floor, its
+			// attachment on its face a centimetre into the floor; a ground anchor below the floor's top) holds nothing. Without
+			// either rule the floor dropped the links beside the end, which sank deeper, so it dropped the next ones, and the cable
+			// fell through it.
 			const size_t firstContact = record.Contacts.size();
 			std::vector<float> depths(links, -std::numeric_limits<float>::max());
 			std::vector<float> pointDepths(links + 1, -std::numeric_limits<float>::max());
@@ -1390,10 +1477,13 @@ namespace Engine {
 				body.GetShape()->CollidePoint(bodyFrame.Multiply3x3Transposed(Detail::ToJolt(relative)), JPH::SubShapeIDCreator(), collector);
 				return collector.HadHit();
 			};
-			const bool startHeld = !record.Body.IsInvalid();
-			const bool endHeld = end != nullptr && !record.ConnectedBody.IsInvalid();
+			// The one body that may hold each end inside it: the start's own; the connected end's own while it is attached to a
+			// body; for a free end, the body it was let go from (ReleasedFrom). No body holds an end at a world point, nor a start
+			// whose body was destroyed (the W70.4 physics review's finding 7: held by any body, a ground anchor below a floor's top
+			// or a let-go end pressed into a floor sank through it as the end-held one did).
+			const bool holdsEnd = end != nullptr ? isEnd : (!record.ReleasedFrom.IsInvalid() && candidate.Body == record.ReleasedFrom);
 			size_t keepFrom = 0;
-			if (links > 0 && (isStart || !startHeld) && depths[0] > inside && holdsInside(0))
+			if (links > 0 && isStart && depths[0] > inside && holdsInside(0))
 			{
 				while (keepFrom < links && depths[keepFrom] > inside)
 					++keepFrom;
@@ -1401,7 +1491,7 @@ namespace Engine {
 					++keepFrom;
 			}
 			size_t keepTo = links;
-			if (links > 0 && (isEnd || !endHeld) && depths[links - 1] > inside && holdsInside(links))
+			if (links > 0 && holdsEnd && depths[links - 1] > inside && holdsInside(links))
 			{
 				while (keepTo > keepFrom && depths[keepTo - 1] > inside)
 					--keepTo;
@@ -2014,9 +2104,9 @@ namespace Engine {
 						break;
 					}
 					const float keep = 1.01f * spacing;
-					const auto pointAt = [&cable, count](float fromEnd)
+					const auto pointAt = [&cable](float fromEnd)
 					{
-						return static_cast<uint32_t>(count - 1) - static_cast<uint32_t>(std::floor(fromEnd / cable.GetSpacing() + 0.5f));
+						return static_cast<uint32_t>(GetRopePointAt(cable, fromEnd));
 					};
 					if (std::abs(old.EntryFromEnd - run.EntryFromEnd) <= keep && old.EntryFromEnd < cable.GetMaterialFromEnd(0))
 					{
@@ -2616,10 +2706,12 @@ namespace Engine {
 			const double stiffness = record.Settings.Stiffness;
 			const double weight = static_cast<double>(record.Settings.MassPerMetre) * static_cast<double>(record.Settings.Length)
 				* static_cast<double>(glm::length(Detail::ToGlm(System->GetGravity())));
-			// Only while Jolt solves the load path (its constraint is active: a Dynamic body of it awake): a sleeping load's path
-			// would read the returned material as a growing spring pull each step, and meet it as one stretch step when it woke
-			// (the W70.3 physics review's finding 2).
-			const bool solving = record.Constraint->IsActive();
+			// Unless a Dynamic body of the load path sleeps (its constraint inactive while one of them is Dynamic): a sleeping load's
+			// path would read the returned material as a growing spring pull each step, and meet it as one stretch step when it
+			// woke (the W70.3 physics review's finding 2). A path of Kinematic and Static bodies alone (a crane to an anchor, a line
+			// between posts), which Jolt never solves, is a moving cable all the same and returns its excess: gated by Jolt's
+			// solve, it kept every layout event's excess in its spring readings for good (the W70.4 physics review's finding 4).
+			const bool solving = record.Constraint->IsActive() || !record.Constraint->HasDynamicBody();
 			size_t first = 0;
 			while (first < materials.size())
 			{
@@ -2799,6 +2891,11 @@ namespace Engine {
 
 		state.RemoveRopeConstraint(record);
 		const glm::dvec3 cableEnd = record.Cable.GetWorldPoint(record.Cable.GetPoints().size() - 1);
+		// An end let go of keeps the body it held (until its point leaves it); one attached, or still free, keeps nothing new.
+		if (record.Attached && !end.Attached)
+			record.ReleasedFrom = record.ConnectedBody;
+		else if (end.Attached)
+			record.ReleasedFrom = JPH::BodyID();
 		record.Attached = end.Attached;
 		record.ConnectedBody = connected != nullptr && connected != &JPH::Body::sFixedToWorld ? connected->GetID() : JPH::BodyID();
 		record.ConnectedAnchor = end.ConnectedAnchor;
@@ -3067,6 +3164,9 @@ namespace Engine {
 		const Detail::PhysicsRopeRecord& record = found->second;
 		Detail::AppendRopeHashValue(bytes, std::bit_cast<uint32_t>(record.WinchSpeed));
 		Detail::AppendRopeHashValue(bytes, static_cast<uint8_t>(record.Attached ? 1 : 0));
+		// The body a free end was let go from while it still holds the end inside it (its owner's UUID, 0 without one).
+		const JPH::Body* releasedFrom = record.ReleasedFrom.IsInvalid() ? nullptr : Utils::FindRopeBody(*m_State->System, record.ReleasedFrom);
+		Detail::AppendRopeHashValue(bytes, releasedFrom != nullptr ? releasedFrom->GetUserData() : uint64_t{ 0 });
 		Detail::AppendRopeHashValue(bytes, static_cast<uint8_t>(record.Sleeping ? 1 : 0));
 		Detail::AppendRopeHashValue(bytes, record.StillTicks);
 		Detail::AppendRopeHashValue(bytes, static_cast<uint32_t>(record.StillFrom.size()));
@@ -3098,7 +3198,9 @@ namespace Engine {
 			}
 			for (const float value : { run.Arc, run.Theta, run.Mu, run.EntryFromEnd, run.ExitFromEnd, run.Flow })
 				Detail::AppendRopeHashValue(bytes, std::bit_cast<uint32_t>(value));
-			Detail::AppendRopeHashValue(bytes, static_cast<uint8_t>(run.Slips ? 1 : 0));
+			// Its stick state, and whether it continued the last step's run over the same material (the next step's pull reads it;
+			// the W70.4 physics review's finding 5).
+			Detail::AppendRopeHashValue(bytes, static_cast<uint8_t>((run.Slips ? 1 : 0) | (run.Steady ? 2 : 0)));
 			Detail::AppendRopeHashValue(bytes, std::bit_cast<uint8_t>(run.Direction));
 			Detail::AppendRopeHashValue(bytes, run.SlowSteps);
 		}
