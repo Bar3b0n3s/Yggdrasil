@@ -34,6 +34,8 @@ namespace Engine {
 
 		constexpr float FixedDelta = 1.0f / 60.0f;
 		constexpr float Gravity = 9.81f;
+		// The load path's material excess's backstop (decision 3C): a layout's carry never leaves more than 3 % of Length.
+		constexpr float RopeExcessBackstop = 0.03f;
 
 		Scope<PhysicsWorld> CreateWorld()
 		{
@@ -156,6 +158,8 @@ namespace Engine {
 		// The wound post's helix laid tight: its corners at the half width plus the cable's radius (its 0.1 m chords then cut the
 		// corners, so the first steps push them out).
 		constexpr double WoundTightCorner = 0.27;
+		// The helix laid loose: its corners 2 cm outside the tight lay, clear of the post (its chords' sagitta inside them).
+		constexpr double WoundLooseCorner = 0.29;
 
 		struct WoundPost
 		{
@@ -2039,6 +2043,107 @@ namespace Engine {
 			CHECK(slipRatio(0.0f) < 1.02f);
 		}
 
+		// The rail variant's run through tick 600: the wound post (MakeWoundPost) at `ratio` times its hold, its pulled body on a
+		// rail along the post's face (translation X only, WoundRailZ), its helix's corners `corner` off the post's centre.
+		struct WoundSlide
+		{
+			bool Holds = false;
+			std::vector<float> Positions{};
+			bool Slack = false;
+			float Expected = 0.0f;
+			float Fastest = 0.0f;
+			float Strongest = 0.0f;
+			float TakeUp = -1.0f;
+			bool Arrived = false;
+			float HeldDrift = 0.0f;
+			uint32_t Wraps = 0;
+			// The bodies' kinetic energy less the pulls' work so far, largest; with the cable's from tick 30; the bodies' through
+			// the arrival less their energy when it began and the pulls' work since; the bodies' gain in one tick less the pulls'
+			// work in it; the bodies' and the cable's from tick 0.
+			double BodiesExcess = -std::numeric_limits<double>::max();
+			double SystemExcess = -std::numeric_limits<double>::max();
+			double ArrivalExcess = -std::numeric_limits<double>::max();
+			double TickGain = -std::numeric_limits<double>::max();
+			double WholeExcess = -std::numeric_limits<double>::max();
+			// The load path's material excess: its largest size and its largest move in a tick; the rope's Length.
+			float LargestExcess = 0.0f;
+			float LargestChange = 0.0f;
+			float Length = 0.0f;
+		};
+
+		WoundSlide SlideWoundPost(float ratio, double corner)
+		{
+			WoundSlide slide;
+			WoundPost post = MakeWoundPost(ratio, PhysicsDofs::TranslationX, WoundRailZ, corner);
+			PhysicsWorld& world = *post.World;
+			slide.Expected = post.Acceleration;
+			float settled = 0.0f;
+			float pulledFrom = world.GetPose(post.Pulled).Position.x;
+			float heldFrom = world.GetPose(post.Held).Position.x;
+			std::vector<glm::vec3> cableFrom = GetRopePointsFrom(world, post.Rope, glm::vec3(0.0f));
+			double work = 0.0;
+			double arrivalEnergy = 0.0;
+			double arrivalWork = 0.0;
+			double bodiesBefore = 0.0;
+			float materialExcess = 0.0f;
+			for (uint32_t tick = 0; tick < 600; ++tick)
+			{
+				if (tick == 300)
+					settled = world.GetPose(post.Held).Position.x;
+				StepWoundPost(post);
+				slide.Positions.push_back(world.GetPose(post.Held).Position.x);
+				// The pulls' work, the bodies' kinetic energy and the cable's.
+				const float pulledAt = world.GetPose(post.Pulled).Position.x;
+				const float heldAt = world.GetPose(post.Held).Position.x;
+				const double tickWork = static_cast<double>(-WoundPull * (pulledAt - pulledFrom)) + static_cast<double>(post.Hold * (heldAt - heldFrom));
+				work += tickWork;
+				pulledFrom = pulledAt;
+				heldFrom = heldAt;
+				const glm::vec3 pulledVelocity = world.GetLinearVelocity(post.Pulled);
+				const glm::vec3 heldVelocity = world.GetLinearVelocity(post.Held);
+				const double bodies = 0.5 * static_cast<double>(WoundMass)
+					* (static_cast<double>(glm::dot(pulledVelocity, pulledVelocity)) + static_cast<double>(glm::dot(heldVelocity, heldVelocity)));
+				const std::vector<glm::vec3> cableAt = GetRopePointsFrom(world, post.Rope, glm::vec3(0.0f));
+				const double cable = GetCableKineticEnergy(cableFrom, cableAt, post.MassPerMetre);
+				cableFrom = cableAt;
+				slide.BodiesExcess = std::max(slide.BodiesExcess, bodies - work);
+				slide.TickGain = std::max(slide.TickGain, bodies - bodiesBefore - tickWork);
+				bodiesBefore = bodies;
+				slide.WholeExcess = std::max(slide.WholeExcess, bodies + cable - work);
+				if (tick >= 30)
+					slide.SystemExcess = std::max(slide.SystemExcess, bodies + cable - work);
+
+				const PhysicsRopeState state = world.GetRopeState(post.Rope);
+				slide.LargestChange = std::max(slide.LargestChange, std::abs(state.MaterialExcess - materialExcess));
+				materialExcess = state.MaterialExcess;
+				slide.LargestExcess = std::max(slide.LargestExcess, std::abs(state.MaterialExcess));
+				if (tick >= 60 && tick <= 180 && (state.Tension <= 0.0f || glm::length(state.End.Force) < 0.5f * WoundPull))
+					slide.Slack = true;
+				const float time = static_cast<float>(tick + 1) * FixedDelta;
+				const float fastest = std::max(glm::length(pulledVelocity), glm::length(heldVelocity));
+				if (tick >= 60)
+					slide.Fastest = std::max(slide.Fastest, fastest / (post.Acceleration * time));
+				else
+					slide.TakeUp = std::max(slide.TakeUp, fastest - 1.2f * post.Acceleration * time);
+				if (!slide.Arrived && pulledAt >= WoundArrival)
+				{
+					slide.Arrived = true;
+					arrivalEnergy = bodies;
+					arrivalWork = work;
+				}
+				if (slide.Arrived)
+					slide.ArrivalExcess = std::max(slide.ArrivalExcess, bodies - arrivalEnergy - (work - arrivalWork));
+				else if (tick >= 60)
+					slide.Strongest = std::max(slide.Strongest, glm::length(state.End.Force) / post.Hold);
+			}
+			slide.Wraps = world.GetRopeState(post.Rope).Wraps;
+			slide.Length = world.GetRopeState(post.Rope).Length;
+			slide.HeldDrift = std::abs(slide.Positions[599] - slide.Positions[499]);
+			// Holding: once the cable has taken up its first pull, the held body stays within 5 cm over the last 300 ticks.
+			slide.Holds = std::abs(world.GetPose(post.Held).Position.x - settled) < 0.05f;
+			return slide;
+		}
+
 		TEST_CASE("PhysicsWorldRopes: a cable wound twice round a post holds e^(4 pi mu) times its free end's pull")
 		{
 			// The wound post (MakeWoundPost), its pulled body on a rail along the post's face (translation X only), so it reaches
@@ -2068,93 +2173,14 @@ namespace Engine {
 			// 0.285 J over the pulls' work at tick 0, under 0.01 J from tick 30. The fixture's start is not a resting state, so the
 			// window starts at the first tick from which the bound holds with a margin. At tick 600 the cable is still wound and the
 			// held body at rest.
-			struct Slide
-			{
-				bool Holds = false;
-				std::vector<float> Positions{};
-				bool Slack = false;
-				float Expected = 0.0f;
-				float Fastest = 0.0f;
-				float Strongest = 0.0f;
-				float TakeUp = -1.0f;
-				bool Arrived = false;
-				float HeldDrift = 0.0f;
-				uint32_t Wraps = 0;
-				double BodiesExcess = -std::numeric_limits<double>::max();
-				double SystemExcess = -std::numeric_limits<double>::max();
-				double ArrivalExcess = -std::numeric_limits<double>::max();
-				double TickGain = -std::numeric_limits<double>::max();
-			};
 			const auto holds = [](float ratio)
 			{
-				Slide slide;
-				WoundPost post = MakeWoundPost(ratio, PhysicsDofs::TranslationX, WoundRailZ, WoundTightCorner);
-				PhysicsWorld& world = *post.World;
-				slide.Expected = post.Acceleration;
-				float settled = 0.0f;
-				float pulledFrom = world.GetPose(post.Pulled).Position.x;
-				float heldFrom = world.GetPose(post.Held).Position.x;
-				std::vector<glm::vec3> cableFrom = GetRopePointsFrom(world, post.Rope, glm::vec3(0.0f));
-				double work = 0.0;
-				double arrivalEnergy = 0.0;
-				double arrivalWork = 0.0;
-				double bodiesBefore = 0.0;
-				for (uint32_t tick = 0; tick < 600; ++tick)
-				{
-					if (tick == 300)
-						settled = world.GetPose(post.Held).Position.x;
-					StepWoundPost(post);
-					slide.Positions.push_back(world.GetPose(post.Held).Position.x);
-					// The pulls' work, the bodies' kinetic energy and the cable's.
-					const float pulledAt = world.GetPose(post.Pulled).Position.x;
-					const float heldAt = world.GetPose(post.Held).Position.x;
-					const double tickWork = static_cast<double>(-WoundPull * (pulledAt - pulledFrom)) + static_cast<double>(post.Hold * (heldAt - heldFrom));
-					work += tickWork;
-					pulledFrom = pulledAt;
-					heldFrom = heldAt;
-					const glm::vec3 pulledVelocity = world.GetLinearVelocity(post.Pulled);
-					const glm::vec3 heldVelocity = world.GetLinearVelocity(post.Held);
-					const double bodies = 0.5 * static_cast<double>(WoundMass)
-						* (static_cast<double>(glm::dot(pulledVelocity, pulledVelocity)) + static_cast<double>(glm::dot(heldVelocity, heldVelocity)));
-					const std::vector<glm::vec3> cableAt = GetRopePointsFrom(world, post.Rope, glm::vec3(0.0f));
-					const double cable = GetCableKineticEnergy(cableFrom, cableAt, post.MassPerMetre);
-					cableFrom = cableAt;
-					slide.BodiesExcess = std::max(slide.BodiesExcess, bodies - work);
-					slide.TickGain = std::max(slide.TickGain, bodies - bodiesBefore - tickWork);
-					bodiesBefore = bodies;
-					if (tick >= 30)
-						slide.SystemExcess = std::max(slide.SystemExcess, bodies + cable - work);
-
-					const PhysicsRopeState state = world.GetRopeState(post.Rope);
-					if (tick >= 60 && tick <= 180 && (state.Tension <= 0.0f || glm::length(state.End.Force) < 0.5f * WoundPull))
-						slide.Slack = true;
-					const float time = static_cast<float>(tick + 1) * FixedDelta;
-					const float fastest = std::max(glm::length(pulledVelocity), glm::length(heldVelocity));
-					if (tick >= 60)
-						slide.Fastest = std::max(slide.Fastest, fastest / (post.Acceleration * time));
-					else
-						slide.TakeUp = std::max(slide.TakeUp, fastest - 1.2f * post.Acceleration * time);
-					if (!slide.Arrived && pulledAt >= WoundArrival)
-					{
-						slide.Arrived = true;
-						arrivalEnergy = bodies;
-						arrivalWork = work;
-					}
-					if (slide.Arrived)
-						slide.ArrivalExcess = std::max(slide.ArrivalExcess, bodies - arrivalEnergy - (work - arrivalWork));
-					else if (tick >= 60)
-						slide.Strongest = std::max(slide.Strongest, glm::length(state.End.Force) / post.Hold);
-				}
-				slide.Wraps = world.GetRopeState(post.Rope).Wraps;
-				slide.HeldDrift = std::abs(slide.Positions[599] - slide.Positions[499]);
-				// Holding: once the cable has taken up its first pull, the held body stays within 5 cm over the last 300 ticks.
-				slide.Holds = std::abs(world.GetPose(post.Held).Position.x - settled) < 0.05f;
-				return slide;
+				return SlideWoundPost(ratio, WoundTightCorner);
 			};
-			const Slide holding = holds(0.9f);
+			const WoundSlide holding = holds(0.9f);
 			CHECK(holding.Holds);
 			CHECK(holding.Wraps >= 1u);
-			const Slide slipping = holds(1.1f);
+			const WoundSlide slipping = holds(1.1f);
 			// It slid until the pulled body reached the post's corner (and so held over the last 300 ticks, stopped there).
 			CHECK(slipping.Arrived);
 			for (uint32_t tick = 61; tick <= 180; ++tick)
@@ -2173,13 +2199,41 @@ namespace Engine {
 			CHECK(slipping.Strongest <= 1.2f);
 			CHECK(slipping.Wraps >= 1u);
 			CHECK(slipping.HeldDrift < 0.01f);
-			for (const Slide* slide : { &holding, &slipping })
+			for (const WoundSlide* slide : { &holding, &slipping })
 			{
 				CHECK(slide->BodiesExcess <= 0.01);
 				CHECK(slide->SystemExcess <= 0.01);
 				CHECK(slide->TickGain <= 0.5);
 			}
 			CHECK(slipping.ArrivalExcess <= 0.01);
+		}
+
+		TEST_CASE("PhysicsWorldRopes: a slack span stays slack as a sticking run's edge hops")
+		{
+			// The W70.3 physics review's finding 4, in the rail variant at 1.1 times its hold with its helix laid loose
+			// (WoundLooseCorner: the cable 1.9 cm off the post's faces, longer than its tight wrap, so it starts slack). Its runs
+			// stick while both their sides are slack, and as the pulls draw the cable onto the post a sticking run's exit hops 0.35 m
+			// of material in one step (tick 3). On the same layout a slack segment keeps its slack across such a hop: following the
+			// break's move along the cable, the held side read taut by most of it, and at EA 10^6 the bodies went 750 J over the
+			// pulls' work, 271 J in one tick. The hop's 0.35 m goes into the load path's material excess, which the backstop holds
+			// at 3 % of Length (0.319 m, on a slack segment, so no step) until the slide returns it. Read through tick 600: the
+			// bodies' kinetic energy never passes the pulls' work by 0.01 J (-0.052 J measured), nor gains 0.5 J over it in a tick
+			// (0.029 J); with the cable's from tick 0, by 0.15 J (0.125 J: the take-up of the loose lay, against the tight lay's
+			// 0.285 J at tick 0); the excess stays within the backstop; at tick 600 the cable is still wound and the held body at
+			// rest. A design where a box tilted under a slack cable made no hop at a sharp bend: an edge hops where a bend appears or
+			// vanishes, so the path's error there is nearly nothing.
+			const WoundSlide slide = SlideWoundPost(1.1f, WoundLooseCorner);
+			CAPTURE(slide.BodiesExcess);
+			CAPTURE(slide.WholeExcess);
+			CAPTURE(slide.TickGain);
+			CAPTURE(slide.LargestExcess);
+			CHECK(slide.Arrived);
+			CHECK(slide.BodiesExcess <= 0.01);
+			CHECK(slide.WholeExcess <= 0.15);
+			CHECK(slide.TickGain <= 0.5);
+			CHECK(slide.LargestExcess <= RopeExcessBackstop * slide.Length + 1.0e-5f);
+			CHECK(slide.Wraps >= 1u);
+			CHECK(slide.HeldDrift < 0.01f);
 		}
 
 		// The free variant's run through tick 600: the wound post at 1.1 times its hold (MakeWoundPost), its pulled body free and
@@ -2307,8 +2361,8 @@ namespace Engine {
 			// but the excess's moves: in the whip, as the body swings round the post and the cable comes off it, the cable's links
 			// round the post's corners are stretched far past its material (a link at a corner by 20 to 80 % through the free
 			// variant's slide), its geometry and its material part by more than a run's arc can carry, and the excess moves by up
-			// to 0.16 m on at most 2 ticks (0.143 m on 2 measured, ticks 408 and 413; no link strain separates those ticks from
-			// the slide's). It stays within 0.25 m (0.181 m measured); the bodies gain at most 0.38 J in a tick.
+			// to 0.16 m on at most 2 ticks (0.104 m on 2 measured; no link strain separates those ticks from the slide's). It
+			// stays within 0.25 m (0.228 m measured); the bodies gain at most 0.33 J in a tick.
 			const FreeWoundRun run = RunFreeWoundPost(0.03f);
 			CAPTURE(run.Sliding);
 			CAPTURE(run.BodiesExcess);
@@ -2946,62 +3000,235 @@ namespace Engine {
 		// more than 5 mm above the largest of the first three (1.40 cm against 1.29 cm), and within 1 mm once the load rests after
 		// them (a hand's drag settling its swing). Without the return (the transients commit's measurement) the excess grew by
 		// about a centimetre a cycle: 1.6 cm in the first, 6.7 cm in the sixth and 6 cm at rest.
-		TEST_CASE("PhysicsWorldRopes: a cable wrapped and unwrapped round a post again and again keeps its material")
+		// The D-cycles run (the lead's case): no gravity; a kinematic driver circles a static post (half width 0.25 m, its surface's
+		// Friction `postFriction`) 1 m out, sweeping 210 degrees and back every 12 s, and its cable (EA 10^4 N, the rope's
+		// Friction `friction`) runs to a 20 kg load pulled away at 200 N: six cycles, then 300 ticks of rest, a hand's drag
+		// settling the load's swing. Tied off (`tiedOff`), the cable from the driver first winds one and three quarter turns round
+		// a second post riding beside it on its ray (half width 0.15 m, its surface's Friction 2), then runs to the load. Its
+		// readings: each cycle's largest material excess (PhysicsRopeState::MaterialExcess, the model's geometric error) and the
+		// rest's, the excess at the end, its largest move in a tick, the cycles' wraps, whether the cable stayed taut, the load's
+		// fastest speed and the largest span tension.
+		struct WrapCycles
 		{
+			std::vector<float> Largest{};
+			float Rest = 0.0f;
+			float LargestChange = 0.0f;
+			uint32_t Wrapped = 0;
+			bool Taut = true;
+			float Fastest = 0.0f;
+			float Strongest = 0.0f;
+			float Length = 0.0f;
+		};
+
+		constexpr uint32_t WrapCycleCount = 6;
+
+		WrapCycles RunWrapCycles(float friction, float postFriction, bool tiedOff)
+		{
+			WrapCycles cycles;
 			Result<Scope<PhysicsWorld>> created = PhysicsWorld::Create(PhysicsWorldSpecification{ .Gravity = glm::vec3(0.0f) });
 			REQUIRE(created.has_value());
 			Scope<PhysicsWorld> world = std::move(*created);
-			CreateBody(*world, glm::vec3(0.0f), PhysicsMotionType::Static, 1.0f, BoxShapeGeometry{ .HalfExtents = glm::vec3(0.25f, 2.0f, 0.25f) });
+			const auto createPost = [&world](const PhysicsShapeGeometry& geometry, PhysicsMotionType type, const PhysicsPose& pose, float surface)
+			{
+				BodyDescription post;
+				post.Shape = CreateShape(geometry);
+				post.MotionType = type;
+				post.Pose = pose;
+				post.Friction = surface;
+				post.AllowSleeping = false;
+				Result<BodyHandle> body = world->CreateBody(post);
+				REQUIRE(body.has_value());
+				return *body;
+			};
+			createPost(BoxShapeGeometry{ .HalfExtents = glm::vec3(0.25f, 2.0f, 0.25f) }, PhysicsMotionType::Static, PhysicsPose{}, postFriction);
 			constexpr float Radius = 1.0f;
 			constexpr float Pull = 200.0f;
-			const auto place = [](float angle)
+			const auto place = [](float angle, float radius)
 			{
-				return glm::vec3(Radius * DetMath::Cos(angle), 0.0f, Radius * DetMath::Sin(angle));
+				return glm::vec3(radius * DetMath::Cos(angle), 0.0f, radius * DetMath::Sin(angle));
 			};
 			constexpr float From = 0.5f * std::numbers::pi_v<float>;
 			constexpr float Sweep = 210.0f / 180.0f * std::numbers::pi_v<float>;
-			const BodyHandle driver = CreateBody(*world, place(From), PhysicsMotionType::Kinematic, 1.0f, SphereShapeGeometry{ .Radius = 0.02f });
+			const BodyHandle driver = CreateBody(*world, place(From, Radius), PhysicsMotionType::Kinematic, 1.0f, SphereShapeGeometry{ .Radius = 0.02f });
 			const BodyHandle load = CreateBody(*world, glm::vec3(3.0f, 0.0f, 0.0f), PhysicsMotionType::Dynamic, 20.0f, SphereShapeGeometry{ .Radius = 0.05f });
-			PhysicsRopeSettings settings = MakeSettings(glm::length(glm::vec3(3.0f, 0.0f, 0.0f) - place(From)));
-			settings.Friction = 0.0f;
+			// The tie-off's post rides with the driver: its centre TieRadius out on the driver's ray (its near corners 9 cm beyond
+			// the driver), its faces along and across the ray.
+			constexpr float TieHalfWidth = 0.15f;
+			constexpr float TieRadius = Radius + TieHalfWidth + 0.02f + 0.09f;
+			const auto tiePose = [&place](float angle)
+			{
+				return PhysicsPose{ .Position = place(angle, TieRadius), .Rotation = glm::angleAxis(-angle, glm::vec3(0.0f, 1.0f, 0.0f)) };
+			};
+			BodyHandle tie{};
+			PhysicsRopeSettings settings = MakeSettings(1.0f);
+			settings.Friction = friction;
 			settings.Radius = 0.02f;
 			settings.SegmentLength = 0.1f;
 			settings.Stiffness = 1.0e4f;
-			const RopeHandle rope = CreateRope(*world, MakeRope(driver, load, settings));
+			PhysicsRopeDescription description = MakeRope(driver, load, settings);
+			if (tiedOff)
+			{
+				tie = createPost(BoxShapeGeometry{ .HalfExtents = glm::vec3(TieHalfWidth, 2.0f, TieHalfWidth) }, PhysicsMotionType::Kinematic, tiePose(From), 2.0f);
+				// In the tie-off post's frame (out along the driver's ray, across it, up): from the driver, round the post's corners
+				// (its half width plus the cable's radius), each 2.5 cm below the last, then out to the load.
+				const glm::dvec3 centre(place(From, TieRadius));
+				const glm::dvec3 out(place(From, 1.0f));
+				const glm::dvec3 across(-DetMath::Sin(From), 0.0, DetMath::Cos(From));
+				constexpr double Corner = static_cast<double>(TieHalfWidth) + 0.02;
+				description.Points.push_back(glm::dvec3(place(From, Radius)));
+				double y = 0.0;
+				for (uint32_t corner = 0; corner < 7; ++corner)
+				{
+					constexpr std::array<glm::dvec2, 4> Sides = { glm::dvec2(-1.0, 1.0), glm::dvec2(1.0, 1.0), glm::dvec2(1.0, -1.0), glm::dvec2(-1.0, -1.0) };
+					const glm::dvec2 side = Sides[corner % 4];
+					description.Points.push_back(centre + Corner * side.x * out + Corner * side.y * across + glm::dvec3(0.0, y, 0.0));
+					y -= 0.025;
+				}
+				description.Points.push_back(glm::dvec3(3.0, 0.0, 0.0));
+				double length = 0.0;
+				for (size_t point = 1; point < description.Points.size(); ++point)
+					length += glm::length(description.Points[point] - description.Points[point - 1]);
+				description.Settings.Length = static_cast<float>(length);
+			}
+			else
+				description.Settings.Length = glm::length(glm::vec3(3.0f, 0.0f, 0.0f) - place(From, Radius));
+			cycles.Length = description.Settings.Length;
+			const RopeHandle rope = CreateRope(*world, description);
 			constexpr uint32_t Period = 720;
-			constexpr uint32_t Cycles = 6;
-			constexpr uint32_t Driven = Cycles * Period + Period / 2;
+			constexpr uint32_t Driven = WrapCycleCount * Period + Period / 2;
 			constexpr uint32_t Rest = 300;
 			constexpr float Hand = 80.0f;
-			// Each cycle's largest material excess, and the cycles' wraps.
-			std::vector<float> largest(Cycles + 1, 0.0f);
-			uint32_t wrapped = 0;
+			cycles.Largest.assign(WrapCycleCount + 1, 0.0f);
 			uint32_t wraps = 0;
 			float excess = 0.0f;
 			for (uint32_t tick = 0; tick < Driven + Rest; ++tick)
 			{
 				const float phase = 2.0f * std::numbers::pi_v<float> * static_cast<float>(std::min(tick, Driven)) / static_cast<float>(Period);
-				world->MoveKinematic(driver, PhysicsPose{ .Position = place(From + Sweep * 0.5f * (1.0f - DetMath::Cos(phase))) }, FixedDelta);
+				const float angle = From + Sweep * 0.5f * (1.0f - DetMath::Cos(phase));
+				world->MoveKinematic(driver, PhysicsPose{ .Position = place(angle, Radius) }, FixedDelta);
+				if (tiedOff)
+					world->MoveKinematic(tie, tiePose(angle), FixedDelta);
 				world->AddForce(load, glm::vec3(Pull, 0.0f, 0.0f));
 				if (tick >= Driven)
 					world->AddForce(load, -Hand * world->GetLinearVelocity(load));
 				REQUIRE(world->Step(FixedDelta, 1).has_value());
 				const PhysicsRopeState state = world->GetRopeState(rope);
-				REQUIRE(state.MaxTension > 0.0f);
+				cycles.Taut = cycles.Taut && state.MaxTension > 0.0f;
+				cycles.Strongest = std::max(cycles.Strongest, state.MaxTension);
+				cycles.Fastest = std::max(cycles.Fastest, glm::length(world->GetLinearVelocity(load)));
+				cycles.LargestChange = std::max(cycles.LargestChange, std::abs(state.MaterialExcess - excess));
 				excess = state.MaterialExcess;
-				float& cycle = largest[std::min(tick / Period, Cycles)];
+				float& cycle = cycles.Largest[std::min(tick / Period, WrapCycleCount)];
 				cycle = std::max(cycle, std::abs(excess));
-				wrapped += state.Wraps > wraps ? 1u : 0u;
+				cycles.Wrapped += state.Wraps > wraps ? 1u : 0u;
 				wraps = state.Wraps;
 			}
-			CHECK(wrapped >= Cycles);
-			for (uint32_t cycle = 0; cycle <= Cycles; ++cycle)
+			cycles.Rest = excess;
+			return cycles;
+		}
+
+		TEST_CASE("PhysicsWorldRopes: a cable wrapped and unwrapped round a post again and again keeps its material")
+		{
+			const WrapCycles cycles = RunWrapCycles(0.0f, 0.5f, false);
+			CHECK(cycles.Taut);
+			CHECK(cycles.Wrapped >= WrapCycleCount);
+			for (uint32_t cycle = 0; cycle <= WrapCycleCount; ++cycle)
 			{
 				CAPTURE(cycle);
-				CHECK(largest[cycle] <= 0.025f);
+				CHECK(cycles.Largest[cycle] <= 0.025f);
 			}
-			CHECK(largest[Cycles - 1] <= std::max({ largest[0], largest[1], largest[2] }) + 0.005f);
-			CHECK(std::abs(excess) <= 0.001f);
+			CHECK(cycles.Largest[WrapCycleCount - 1] <= std::max({ cycles.Largest[0], cycles.Largest[1], cycles.Largest[2] }) + 0.005f);
+			CHECK(std::abs(cycles.Rest) <= 0.001f);
+		}
+
+		TEST_CASE("PhysicsWorldRopes: a span sliding round a post returns its material excess while a tie-off holds")
+		{
+			// The D-cycles case's twin (the W70.3 physics review's finding 3): the rope's Friction 0.5, tied off round the post
+			// riding with the driver (mu 1 over about 10 radians: it sticks), its free span sliding round the frictionless post. A
+			// sticking run splits the load path into spans, and each span returns its own excess while its runs slide: with the
+			// rope-wide gate (nothing returned while any run sticks) the tie-off kept the free span's excess, 8.4 mm at the end of
+			// the rest; per span, 0.6 mm. Through the cycles the excess moves by up to 3.5 cm a tick (the main post's run forming
+			// and going on a cable whose tie-off's edges hop round its corners) and stays within the backstop, 3 % of Length (5.3 cm
+			// measured against 16.2), and the 20 kg load never moves faster than 4.5 m/s (4.0 measured; the untied frictionless
+			// run's 3.8; a yank launched the transients record's load at 18.9 m/s).
+			const WrapCycles cycles = RunWrapCycles(0.5f, 0.0f, true);
+			CAPTURE(cycles.Rest);
+			CAPTURE(cycles.LargestChange);
+			CAPTURE(cycles.Fastest);
+			CHECK(cycles.Wrapped >= WrapCycleCount);
+			for (uint32_t cycle = 0; cycle <= WrapCycleCount; ++cycle)
+			{
+				CAPTURE(cycle);
+				CHECK(cycles.Largest[cycle] <= RopeExcessBackstop * cycles.Length);
+			}
+			CHECK(cycles.LargestChange <= 0.045f);
+			CHECK(cycles.Fastest <= 4.5f);
+			CHECK(std::abs(cycles.Rest) <= 0.001f);
+		}
+
+		TEST_CASE("PhysicsWorldRopes: a short rope swung over an edge keeps its material excess within its backstop")
+		{
+			// A 1 kg ball on a 1.02 m frictionless rope (0.1 m spacing) from a table's top over its edge, swung out at 3 m/s: the
+			// cable wraps and unwraps the edge as the ball swings, and each layout leaves its few millimetres of the model's error
+			// in the load path's material excess. On so short a rope they pass the backstop, 3 % of Length (3.06 cm): without it the
+			// excess reaches 3.14 cm. With it the excess reaches the backstop within a millimetre (81 ticks) and never passes it.
+			// What passes the backstop steps the stretch (the path less Length and the excess): on a tick at the backstop the
+			// stretch moves by no more than an ordinary tick's largest move plus the excess's largest move in a tick, the most that
+			// can pass it (3.9 mm measured, against 7.1 and 7.8 mm), and the ball never gains 0.5 J of energy in a tick (0.05 J).
+			Scope<PhysicsWorld> world = CreateWorld();
+			CreateBody(*world, glm::vec3(0.0f, 0.9f, 0.0f), PhysicsMotionType::Static, 1.0f, BoxShapeGeometry{ .HalfExtents = glm::vec3(0.3f, 0.1f, 0.3f) });
+			const BodyHandle start = CreateBody(*world, glm::vec3(0.0f, 1.02f, 0.0f), PhysicsMotionType::Static, 1.0f, SphereShapeGeometry{ .Radius = 0.01f });
+			constexpr float Mass = 1.0f;
+			const BodyHandle ball = CreateBody(*world, glm::vec3(0.3f, 0.3f, 0.0f), PhysicsMotionType::Dynamic, Mass, SphereShapeGeometry{ .Radius = 0.05f });
+			PhysicsRopeSettings settings = MakeSettings(1.0f);
+			settings.Friction = 0.0f;
+			settings.Radius = 0.01f;
+			settings.SegmentLength = 0.1f;
+			PhysicsRopeDescription description = MakeRope(start, ball, settings);
+			description.Points = { glm::dvec3(0.0, 1.02, 0.0), glm::dvec3(0.31, 1.01, 0.0), glm::dvec3(0.3, 0.3, 0.0) };
+			description.Settings.Length = static_cast<float>(glm::length(description.Points[1] - description.Points[0]) + glm::length(description.Points[2] - description.Points[1]));
+			settings.Length = description.Settings.Length;
+			const RopeHandle rope = CreateRope(*world, description);
+			world->SetLinearVelocity(ball, glm::vec3(3.0f, 0.0f, 0.0f));
+			const auto energy = [&world, ball]()
+			{
+				const glm::vec3 velocity = world->GetLinearVelocity(ball);
+				return 0.5 * static_cast<double>(Mass) * static_cast<double>(glm::dot(velocity, velocity))
+					+ static_cast<double>(Mass * Gravity * world->GetPose(ball).Position.y);
+			};
+			const float backstop = RopeExcessBackstop * settings.Length;
+			float largest = 0.0f;
+			float excess = 0.0f;
+			float stretch = 0.0f;
+			uint32_t held = 0;
+			float heldStep = 0.0f;
+			float freeStep = 0.0f;
+			float largestChange = 0.0f;
+			double ballBefore = energy();
+			double tickGain = -std::numeric_limits<double>::max();
+			for (uint32_t tick = 0; tick < 600; ++tick)
+			{
+				REQUIRE(world->Step(FixedDelta, 1).has_value());
+				const PhysicsRopeState state = world->GetRopeState(rope);
+				const double ballEnergy = energy();
+				tickGain = std::max(tickGain, ballEnergy - ballBefore);
+				ballBefore = ballEnergy;
+				largest = std::max(largest, std::abs(state.MaterialExcess));
+				largestChange = std::max(largestChange, std::abs(state.MaterialExcess - excess));
+				// The path's stretch over its material: the path less the cable's Length and the excess (one span: its runs slide).
+				const float now = state.PathLength - state.Length - state.MaterialExcess;
+				const bool atBackstop = std::abs(state.MaterialExcess) >= backstop - 1.0e-3f;
+				held += atBackstop ? 1u : 0u;
+				float& step = atBackstop ? heldStep : freeStep;
+				if (tick > 0)
+					step = std::max(step, std::abs(now - stretch));
+				stretch = now;
+				excess = state.MaterialExcess;
+			}
+			CHECK(held > 0u);
+			CHECK(largest <= backstop + 1.0e-6f);
+			CHECK(heldStep <= freeStep + largestChange);
+			CHECK(tickGain <= 0.5);
 		}
 
 		// The W70.2 review's finding 11: a run's and a fold's points live in their body's centre-of-mass space, so a moved centre of

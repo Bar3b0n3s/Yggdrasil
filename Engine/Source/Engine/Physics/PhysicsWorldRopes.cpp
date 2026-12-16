@@ -2199,11 +2199,13 @@ namespace Engine {
 		// only to its corner cutting and chords (centimetres where a run's end hops points), which a stiff span reads as a step
 		// (1.03 m on a 5.4 m span read 115 kN; 1.85 cm on one, 4 kN): that difference now stays with the path's material. The
 		// same layout keeps each segment's own; a new one takes the old segments' strains over its material between its breaks.
-		// A slack segment keeps the material above unless that would make it taut. Not after a run's body went (its segments
-		// merged before the call): the cable lost its support there, and its path its length. Nor from a path no layout made
-		// (the rope's creation, an end attached, a rebuild or a cable formed again: ClearRopePath and AddRopeConstraint's
-		// straight path of the whole Length, through whatever the cable lies over): the cable as it lies is the only measure
-		// of its material then.
+		// On the same layout a slack segment keeps its slack, its material moving with its path: a break hopping along the cable
+		// never makes it taut (in a loosely wound cable's take-up a sticking run's exit hopped 0.35 m of material in one step, and
+		// its slack side read taut by most of it). On a new layout a slack segment keeps the material above unless that would
+		// make it taut. Not after a run's body went (its segments merged before the call): the cable lost its support there,
+		// and its path its length. Nor from a path no layout made (the rope's creation, an end attached, a rebuild or a cable
+		// formed again: ClearRopePath and AddRopeConstraint's straight path of the whole Length, through whatever the cable lies
+		// over): the cable as it lies is the only measure of its material then.
 		const std::vector<float>& oldMaterials = record.Materials;
 		const std::vector<float>& oldBreaks = record.BreakFromEnd;
 		if (!oldMaterials.empty() && oldMaterials.size() == before.size() && oldBreaks.size() == before.size() + 1 && (!sameLayout || materials.size() == before.size()))
@@ -2246,43 +2248,66 @@ namespace Engine {
 				const double strain = sameLayout ? strains[segment] : strainOver(breaks[segment], breaks[segment + 1]);
 				if (strain > 0.0)
 					materials[segment] = std::max(static_cast<float>(static_cast<double>(after[segment]) / (1.0 + strain)), 1.0e-4f);
-				else if (!sameLayout)
+				else if (sameLayout)
+					materials[segment] = std::max(after[segment] + (oldMaterials[segment] - before[segment]), 1.0e-4f);
+				else
 					materials[segment] = std::max(materials[segment], after[segment]);
 			}
 		}
 
-		// What the carry left in the path's material returns to its cable's through the first segment (decision 3C as amended:
-		// a Length the winch, its stops and physics.ropeInfo read must not drift by the model's centimetres per change), over
-		// RopeSettleTime, capped so the step it adds to the first segment's tension stays a hundredth of it (the cable going back
-		// to its true length). Only while the cable moves along its path: no run sticks (the cable is free or its runs slide) or
-		// the winch moves it. A sticking run holds its sides' material, and a capstan hold never creeps; the layout changes that
-		// make the excess happen only in motion, so it returns in the states that made it.
-		double excess = -(static_cast<double>(breaks.front()) - static_cast<double>(breaks.back()));
-		for (const float material : materials)
-			excess += material;
-		const bool moves = record.WinchSpeed != 0.0f || std::all_of(runs.begin(), runs.end(), [](const Detail::RopePathRun& run)
+		// What the carry left in the path's material returns to its cable's (decision 3C as amended: a Length the winch, its stops
+		// and PhysicsRopeState::MaterialExcess read must not drift by the model's centimetres per change), span by span (the
+		// segments joined by sliding runs) through each span's first segment, over RopeSettleTime, capped so the step it adds to
+		// that segment's tension stays a hundredth of the larger of it and the cable's weight, and at RopeSettleStep (the cable
+		// going back to its true length; in a stiff taut cable that is micrometres a step, so the excess waits for a slack or
+		// sliding phase). Only while the cable moves along the span: its runs slide, or it is a lone segment no sticking run
+		// bounds, or the winch moves the first. A sticking run holds its sides' material, and a capstan hold never creeps; a span
+		// the cable slides through returns its excess whatever another span's run holds (a cable tied off round a post while its
+		// free span wraps and unwraps another). The carry never leaves more than RopeExcessCap of Length: the backstop, which
+		// steps the stretch by what passes it (a short coarse cable swung over an edge, a frictional or loosely wound one).
+		const auto spanExcess = [&materials, &breaks](size_t first, size_t last)
 		{
-			return run.Slips;
-		});
-		if (deltaTime > 0.0f && moves && !materials.empty() && excess != 0.0)
+			double sum = -(static_cast<double>(breaks[first]) - static_cast<double>(breaks[last + 1]));
+			for (size_t segment = first; segment <= last; ++segment)
+				sum += materials[segment];
+			return sum;
+		};
+		const double cap = static_cast<double>(Detail::RopeExcessCap) * static_cast<double>(record.Settings.Length);
+		const double total = materials.empty() ? 0.0 : spanExcess(0, materials.size() - 1);
+		if (std::abs(total) > cap && !materials.empty())
+			materials.front() = std::max(static_cast<float>(static_cast<double>(materials.front()) - (total - std::copysign(cap, total))), 1.0e-4f);
+		if (deltaTime > 0.0f && !materials.empty())
 		{
 			std::vector<float> lengths;
 			Detail::RopeConstraint::ComputeSegmentLengths(start, end, runs, lengths);
-			const double first = materials.front();
-			const double length = lengths.empty() ? first : static_cast<double>(lengths.front());
 			const double stiffness = record.Settings.Stiffness;
-			const double tension = stiffness * std::max(length - first, 0.0) / first;
 			const double weight = static_cast<double>(record.Settings.MassPerMetre) * static_cast<double>(record.Settings.Length)
 				* static_cast<double>(glm::length(Detail::ToGlm(System->GetGravity())));
-			double step = excess * std::min(1.0, static_cast<double>(deltaTime) / static_cast<double>(Detail::RopeSettleTime));
-			// Material the first segment loses while it stays slack changes no tension.
-			const double room = step > 0.0 ? std::max(first - length, 0.0) : 0.0;
-			const double limit = std::min(static_cast<double>(Detail::RopeSettleStep),
-				room + static_cast<double>(Detail::RopeSettleTension) * std::max(tension, weight) * first / stiffness);
-			step = std::clamp(step, -limit, limit);
-			materials.front() = std::max(static_cast<float>(first - step), 1.0e-4f);
-			excess -= first - static_cast<double>(materials.front());
+			size_t first = 0;
+			while (first < materials.size())
+			{
+				size_t last = first;
+				while (last < runs.size() && runs[last].Slips)
+					++last;
+				const bool bounded = first > 0 || last < runs.size();
+				const double spanDelta = spanExcess(first, last);
+				if ((last > first || !bounded || (first == 0 && record.WinchSpeed != 0.0f)) && spanDelta != 0.0 && first < lengths.size())
+				{
+					const double material = materials[first];
+					const double length = lengths[first];
+					const double tension = stiffness * std::max(length - material, 0.0) / material;
+					double step = spanDelta * std::min(1.0, static_cast<double>(deltaTime) / static_cast<double>(Detail::RopeSettleTime));
+					// Material the segment loses while it stays slack changes no tension.
+					const double room = step > 0.0 ? std::max(material - length, 0.0) : 0.0;
+					const double limit = std::min(static_cast<double>(Detail::RopeSettleStep),
+						room + static_cast<double>(Detail::RopeSettleTension) * std::max(tension, weight) * material / stiffness);
+					step = std::clamp(step, -limit, limit);
+					materials[first] = std::max(static_cast<float>(material - step), 1.0e-4f);
+				}
+				first = last + 1;
+			}
 		}
+		const double excess = materials.empty() ? 0.0 : spanExcess(0, materials.size() - 1);
 		record.MaterialExcess = static_cast<float>(excess);
 		record.Materials = materials;
 		record.BreakFromEnd = std::move(breaks);

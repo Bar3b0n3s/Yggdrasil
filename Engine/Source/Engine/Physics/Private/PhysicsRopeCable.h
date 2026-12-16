@@ -264,14 +264,18 @@ namespace Engine::Detail {
 	inline constexpr float RopeStickSpeed = 1.0e-3f;
 	inline constexpr uint8_t RopeStickSteps = 3;
 
-	// The load path's material excess (PhysicsRopeRecord::MaterialExcess, decision 3C as amended by the transients commit) returns
-	// to its cable's through the first segment while the cable moves along its path (no run sticks, or the winch moves it), with
-	// this time constant (s), by at most RopeSettleStep (m) a step and never by more than changes the first segment's tension by
-	// RopeSettleTension of the larger of it and the cable's weight (material the segment can lose while it stays slack apart),
-	// so it moves the load quasi-statically.
+	// The load path's material excess (PhysicsRopeRecord::MaterialExcess, decision 3C as amended by the transients and
+	// material-excess commits) returns to its cable's span by span (the segments joined by sliding runs), each through its first
+	// segment while its cable moves along it (its runs slide; a lone segment while no sticking run bounds it, or the winch moves
+	// the first), with this time constant (s), by at most RopeSettleStep (m) a step and never by more than changes that segment's
+	// tension by RopeSettleTension of the larger of its tension and the cable's weight (material the segment can lose while it
+	// stays slack apart), so it moves the load quasi-statically. A layout's carry never leaves more than RopeExcessCap of Length
+	// (the backstop: the excess is the model's geometric error, a few centimetres an event while the cable's links are resolved
+	// and slide freely, more after a whip, while a frictional run holds it or as a slack span's sticking run hops its edges).
 	inline constexpr float RopeSettleTime = 1.0f;
 	inline constexpr float RopeSettleStep = 1.0e-3f;
 	inline constexpr float RopeSettleTension = 0.01f;
+	inline constexpr float RopeExcessCap = 0.03f;
 
 	// One side of a rope wrap's node (decision 3C): the node's neighbours on a rope's load path (world space), the rest of
 	// that span's length (the parts that do not move with the node), the span's material, its stiffness EA and its material
