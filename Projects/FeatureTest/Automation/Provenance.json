@@ -11444,7 +11444,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/AudioOcclusion.replay",
-			"XXH64": "140e09688c282608",
+			"XXH64": "99789e91a3c8726e",
 			"Method": "input.record",
 			"RequestId": 3,
 			"Client": "batch",
@@ -11452,7 +11452,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/AudioOcclusion.replay.meta",
-			"XXH64": "db858b702f82a230",
+			"XXH64": "b1ae67dd703eb95e",
 			"Method": "input.record",
 			"RequestId": 3,
 			"Client": "batch",
@@ -11748,7 +11748,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/Navigation.replay",
-			"XXH64": "788d98c63c89abaa",
+			"XXH64": "e8afe2bd5795e47a",
 			"Method": "input.record",
 			"RequestId": 8,
 			"Client": "batch",
@@ -11764,7 +11764,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/NavigationCrowd.replay",
-			"XXH64": "e28e8168c13e8d5c",
+			"XXH64": "f28a8042f6be3a69",
 			"Method": "test.run",
 			"RequestId": 4,
 			"Client": "batch",
@@ -11780,7 +11780,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/NavigationLinks.replay",
-			"XXH64": "c0d956ff1f04d2ea",
+			"XXH64": "d2f2eb794fd7148c",
 			"Method": "input.record",
 			"RequestId": 8,
 			"Client": "batch",
@@ -11796,7 +11796,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/NavigationPassages.replay",
-			"XXH64": "a27fbf24016e5e9d",
+			"XXH64": "ff8a909fc9e82f77",
 			"Method": "test.run",
 			"RequestId": 4,
 			"Client": "batch",
@@ -11804,7 +11804,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/NavigationPassages.replay.meta",
-			"XXH64": "7cdccebd09c8956f",
+			"XXH64": "c353d58fdd4b99b3",
 			"Method": "test.run",
 			"RequestId": 4,
 			"Client": "batch",
@@ -13204,7 +13204,7 @@
 		},
 		{
 			"Path": "FeatureTest.eproj",
-			"XXH64": "0dc6f4cd19ab9634",
+			"XXH64": "fd0e20626a619b31",
 			"Method": "project.setSettings",
 			"RequestId": 1,
 			"Client": "batch",

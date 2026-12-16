@@ -480,11 +480,11 @@ class PerfTests(unittest.TestCase):
     def test_the_replay_part_fingerprints_a_town_against_its_two_budgets(self) -> None:
         """M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decision 3J): the fingerprint town, its
         script, its two metrics, the call's in-script time, interleaved with the call-free chunks, and their budgets
-        after M66's (phase 14's ledger)."""
+        after M72's (phase 14's ledger, in train order)."""
         self.assertEqual(perf.BUDGETS[Perf.FINGERPRINT_TOWN_METRIC], 0.5)
         self.assertEqual(perf.BUDGETS[Perf.FINGERPRINT_LENS_METRIC], 0.1)
         budgets = list(perf.BUDGETS)
-        self.assertEqual(budgets[budgets.index(Perf.VOLUMETRIC_ULTRA_METRIC) + 1], Perf.FINGERPRINT_TOWN_METRIC)
+        self.assertEqual(budgets[budgets.index(Perf.AUDIO_AUDIBILITY_METRIC) + 1], Perf.FINGERPRINT_TOWN_METRIC)
         self.assertEqual(budgets[budgets.index(Perf.FINGERPRINT_TOWN_METRIC) + 1], Perf.FINGERPRINT_LENS_METRIC)
         ops = Perf.fingerprint_town_ops()
         names = [op["params"]["name"] for op in ops]
