@@ -33,7 +33,8 @@ inline constexpr uint32_t ShaderLightNoShadowSlot = 0xFFFFFFFF;
 	// RenderQualitySettings::MaxShadedLights entries in CullLights' order (Renderer/RenderPrepare.h; directional lights first), of which
 	// ViewConstants::LightCount are valid. Written once per view by the scene renderer from the snapshot's LightData (§8.5
 	// artist units):
-	//   - Position (world space; point and spot) and Direction (world space, unit: where the light shines, its local -Z);
+	//   - Position (render space, M68: relative to the snapshot's Origin, Renderer/RenderSnapshot.h, §8.2; point and spot) and
+	//     Direction (world space, unit: where the light shines, its local -Z);
 	//   - Radiance = Color * Intensity;
 	//   - InverseRangeSquared = 1 / Range² of the windowed inverse-square falloff (point and spot; 0 for directional lights);
 	//   - SourceRadius widens the specular lobe (representative point, point and spot);

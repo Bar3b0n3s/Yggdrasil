@@ -23,7 +23,8 @@ inline constexpr float ParticleVelocityAlpha = 0.5f;
 	// Docs/Decisions/0048-m33-particle-look.md decision 4): four per particle quad, drawn as two triangles through a static
 	// index buffer (0, 1, 2, 0, 2, 3 per quad, corners in the order top-left, top-right, bottom-right, bottom-left). The C++
 	// input layout and Particles.slang's vertex input both follow it member by member (locations 0 to 4):
-	//   Position:         the corner in world space, transformed by ViewConstants::ViewProjection;
+	//   Position:         the corner in render space (M68: relative to the snapshot's Origin; Renderer/RenderSnapshot.h,
+	//                     §8.2), transformed by ViewConstants::ViewProjection;
 	//   PreviousPosition: the same corner where the particle was drawn in the view's previous render (Position when it has
 	//                     no previous position), transformed by ViewConstants::PreviousViewProjection for its motion;
 	//   Color:            linear RGB (times the look's Intensity, so above 1 for HDR) and straight alpha, multiplying the

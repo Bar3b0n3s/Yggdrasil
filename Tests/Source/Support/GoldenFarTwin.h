@@ -38,9 +38,11 @@ namespace Engine {
 		};
 
 		// Renders the far twin of the golden scene `name` at CornerTwinOffset and its same-run reference with `options` (the
-		// home render's, without its InspectSnapshot, whose checks are the home render's) and checks that the two are
+		// home render's, its InspectSnapshot replaced: its checks are the home render's) and checks that the twin rendered at
+		// the corner (its snapshot's Origin the reference's plus CornerTwinOffset, its AnchorOrigin the reference's Origin, so
+		// a twin left at home fails even where its scene has no world-anchored pattern) and that the two images are
 		// byte-identical, naming the bytes that differ otherwise.
-		void CheckCornerTwin(HeadlessGpuFixture& gpu, std::string_view name, GoldenSceneOptions options = {});
+		void CheckCornerTwin(HeadlessGpuFixture& gpu, std::string_view name, const GoldenSceneOptions& options = {});
 
 		// The same for a golden whose options depend on the frame (a PrepareScene that places runtime data): the twin
 		// renders makeOptions' options for its frame, the reference those for the reference's.

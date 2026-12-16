@@ -73,7 +73,7 @@ inline constexpr uint32_t ProjectionKindOrthographic = 1;
 		// Particles.slang), the mirror's plane moved PlanarReflectionClipBias towards its reflecting side; (0, 0, 0, 1),
 		// a distance of 1 at every vertex, clips nothing, which every other view sets. The fog of a mirror view starts at
 		// the view ray's crossing of it (Common/Fog.slang). CascadeDepthPlane: in a mirror view, the main view's depth
-		// plane (dot(CascadeDepthPlane, (p, 1)) is the main camera's view depth of the world point p), by which a mirror view
+		// plane (dot(CascadeDepthPlane, (p, 1)) is the main camera's view depth of the render-space point p), by which a mirror view
 		// chooses the main view's directional shadow cascade (Common/Shadows.slang); unread in every other view.
 		uint32_t ReflectionView = 0;
 		uint32_t Padding5 = 0;

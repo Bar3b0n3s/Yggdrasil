@@ -2644,7 +2644,7 @@ Its milestone end is phase 14's batch gate: M70's `CI.py --require-clang-cl` (no
 - "VolumetricFog: an origin move reprojects the volume's history" (gpu)
 - "TextureViews: a texture view far from its parent's origin renders its own snapshot as precisely as a near one" (gpu)
 - "SceneRenderer: a renderer drawing far from the origin recovers from a device loss with the same image" (gpu)
-- `Golden: LargeWorld`, its four twins and the 24 far twins each byte-identical to its same-run reference; every other golden passes unchanged (78 at the base).
+- `Golden: LargeWorld`, its four twins and the 24 far twins each byte-identical to its same-run reference; every other golden passes unchanged (78 at the base), but the 21 that the sky's and the skybox's view ray from the point at infinity moved, re-baselined by the lead's decision (a precision fix; `Docs/Decisions/0092-m68-camera-relative-rendering.md`, the W68.3 record's part 1b).
 - `test_large_world.py` passes; the `LargeWorld` suite passes in the editor, Release and Dist; `LargeWorld.replay` and every committed replay verify at their hashes in Debug, Release and Dist.
 - Perf.py's `foliage/Landfall26kCorner/gpuMs` within 3.0 ms (warning-only), the origin move's frame printed; `foliage/Landfall26k/*`, `lod/Forest/gpuMs` and `staticScenery/20000Entities/cpuMs` re-read.
 

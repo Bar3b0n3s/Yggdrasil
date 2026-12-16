@@ -244,7 +244,9 @@ namespace Engine {
 	// each command keeps its duration and remaining time); target.Append(source) at an origin of 0.
 	void AppendRebasedDebugDraw(DebugDrawList& target, const DebugDrawList& source, const glm::dvec3& origin);
 
-	// A world-space ray. Camera pixel rays are normalized; SceneRaycast also accepts and normalizes non-unit directions.
+	// A ray. Camera pixel rays (ComputeViewPixelRay) are in the render space of their camera's snapshot (M68, relative to its
+	// Origin; ToWorldRay takes one into world space) and normalized; SceneRaycast takes a world-space ray and also accepts and
+	// normalizes non-unit directions.
 	struct RenderRay
 	{
 		glm::vec3 Origin = glm::vec3(0.0f);
@@ -684,7 +686,8 @@ namespace Engine {
 	// One SpriteRenderer to draw (M21, C21.1; Docs/Decisions/0032-m21-contract.md decisions 3 and 4), from render extraction.
 	// The renderer resolves the sheet's frame (its texel rectangle and pivot) and the texture through the AssetManager and its
 	// GpuResourceCache, so extraction never touches assets, and draws the sprite in the Sprites stage as one QuadBatcher quad
-	// in world space (Asset/SpriteGeometry.h gives its corners), depth-tested against the opaque meshes without writing depth.
+	// in render space (M68: relative to the snapshot's Origin; Asset/SpriteGeometry.h gives its corners from World),
+	// depth-tested against the opaque meshes without writing depth.
 	// A texture that is missing or fails to load (Texture, or the sheet's) draws its placeholder, the Missing checker, whole
 	// over the sprite's quad (the frame's, or the placeholder's 64 x 64 texels centred); a sheet that is missing or fails to
 	// load, or an out-of-range Frame, draws nothing (Scene/Components/SpriteRendererComponent.h states the one rule, which
@@ -726,8 +729,10 @@ namespace Engine {
 	struct Light2DItem
 	{
 		RenderLight2DType Type = RenderLight2DType::Point;
-		glm::vec3 Position = glm::vec3(0.0f); // the rendered world position; a Point light lights in the plane z = Position.z
-		glm::vec3 Color = glm::vec3(1.0f);    // linear
+		// The rendered position in render space (M68: less the snapshot's Origin); a Point light lights in the plane
+		// z = Position.z.
+		glm::vec3 Position = glm::vec3(0.0f);
+		glm::vec3 Color = glm::vec3(1.0f); // linear
 		float Intensity = 1.0f;
 		float Radius = 5.0f;  // Point: world units
 		float Falloff = 0.5f; // Point: [0, 1]
@@ -787,10 +792,11 @@ namespace Engine {
 		bool operator==(const ParticleDrawState&) const = default;
 	};
 
-	// One live particle to draw (decision 7): a quad in world space, by its emitter's alignment (M33).
+	// One live particle to draw (decision 7): a quad in render space (M68: relative to the snapshot's Origin), by its emitter's
+	// alignment (M33).
 	struct ParticleItem
 	{
-		glm::vec3 Position = glm::vec3(0.0f); // world space, at the extraction's alpha between the particle's last two steps
+		glm::vec3 Position = glm::vec3(0.0f); // render space, at the extraction's alpha between the particle's last two steps
 		float Size = 0.1f;                    // the quad's side, metres
 		// Linear RGB, straight alpha; multiplies the texture. M33: its RGB times the look's Intensity, so it may exceed 1.
 		glm::vec4 Color = glm::vec4(1.0f);
@@ -1330,9 +1336,10 @@ namespace Engine {
 		uint32_t LayerMask = DefaultRenderLayerMask; // the entity's render layer
 	};
 
-	// M59 (decision 3D): one point of a trail's ribbon, head first: its world position, its width (Width times the WidthKeys'
-	// factor) and colour (Color times the ColorKeys' colour, RGB times Intensity, straight alpha) at its age or its distance
-	// from the head over the trail's length (CurveAxis), and its distance from the head along the trail, metres.
+	// M59 (decision 3D): one point of a trail's ribbon, head first: its position in render space (M68: relative to the
+	// snapshot's Origin), its width (Width times the WidthKeys' factor) and colour (Color times the ColorKeys' colour, RGB
+	// times Intensity, straight alpha) at its age or its distance from the head over the trail's length (CurveAxis), and its
+	// distance from the head along the trail, metres.
 	struct TrailPointItem
 	{
 		glm::vec3 Position = glm::vec3(0.0f);

@@ -2,6 +2,7 @@
 #include "Support/GoldenFarTwin.h"
 
 #include "Engine/Graphics/Image.h"
+#include "Engine/Renderer/RenderSnapshot.h"
 #include "Support/HeadlessGpuFixture.h"
 
 #include <algorithm>
@@ -9,6 +10,7 @@
 #include <cstdlib>
 #include <format>
 #include <string>
+#include <vector>
 
 namespace Engine {
 
@@ -33,6 +35,38 @@ namespace Engine {
 				CHECK_MESSAGE(differing == 0, described);
 			}
 
+			// The origins of a render's snapshot (a golden render extracts one).
+			struct RenderedOrigins
+			{
+				glm::dvec3 Origin{ 0.0 };
+				glm::dvec3 AnchorOrigin{ 0.0 };
+			};
+
+			// Renders the golden scene `name` with `options`, its InspectSnapshot replaced by one that records the snapshot's
+			// origins in `origins`.
+			[[nodiscard]] Image RenderRecordingOrigins(HeadlessGpuFixture& gpu, std::string_view name, GoldenSceneOptions options, std::vector<RenderedOrigins>& origins)
+			{
+				options.InspectSnapshot = [&origins](const RenderSnapshot& snapshot)
+				{
+					origins.push_back({ .Origin = snapshot.Origin, .AnchorOrigin = snapshot.AnchorOrigin });
+				};
+				const Result<Image> image = RenderGoldenScene(gpu, name, options);
+				REQUIRE_MESSAGE(image.has_value(), image.error().ToString());
+				return *image;
+			}
+
+			// Checks that the twin rendered at the corner (the W68.3 review's finding 7): its snapshot's Origin is the
+			// reference's plus CornerTwinOffset and its AnchorOrigin the reference's Origin, the patterns anchored as at home.
+			void CheckTwinOrigins(std::string_view name, const std::vector<RenderedOrigins>& twin, const std::vector<RenderedOrigins>& reference)
+			{
+				INFO("the origins of the far twin of '" << name << "' against its same-run reference's");
+				REQUIRE(twin.size() == 1);
+				REQUIRE(reference.size() == 1);
+				CHECK(twin.front().Origin == reference.front().Origin + CornerTwinOffset);
+				CHECK(twin.front().AnchorOrigin == reference.front().Origin);
+				CHECK(reference.front().AnchorOrigin == reference.front().Origin);
+			}
+
 		}
 
 		glm::mat4 FarTwinFrame::ToReference(const glm::mat4& world) const
@@ -52,28 +86,29 @@ namespace Engine {
 			return Reference ? glm::vec3(glm::dvec3(twin) - Offset) : twin;
 		}
 
-		void CheckCornerTwin(HeadlessGpuFixture& gpu, std::string_view name, GoldenSceneOptions options)
+		void CheckCornerTwin(HeadlessGpuFixture& gpu, std::string_view name, const GoldenSceneOptions& options)
 		{
-			options.InspectSnapshot = {};
-			const Result<FarTwinImages> images = RenderFarTwin(gpu, name, CornerTwinOffset, std::move(options));
-			REQUIRE_MESSAGE(images.has_value(), images.error().ToString());
-			CheckTwinBytes(name, images->Twin, images->Reference);
+			CheckCornerTwinInFrames(gpu, name, [&options](const FarTwinFrame&)
+			{
+				return options;
+			});
 		}
 
 		void CheckCornerTwinInFrames(HeadlessGpuFixture& gpu, std::string_view name, const std::function<GoldenSceneOptions(const FarTwinFrame&)>& makeOptions)
 		{
-			const auto render = [&gpu, name, &makeOptions](bool reference)
+			const auto render = [&gpu, name, &makeOptions](bool reference, std::vector<RenderedOrigins>& origins)
 			{
 				GoldenSceneOptions options = makeOptions(FarTwinFrame{ .Offset = CornerTwinOffset, .Reference = reference });
-				options.InspectSnapshot = {};
 				options.Offset = CornerTwinOffset;
 				options.OffsetReference = reference;
-				const Result<Image> image = RenderGoldenScene(gpu, name, options);
-				REQUIRE_MESSAGE(image.has_value(), image.error().ToString());
-				return *image;
+				return RenderRecordingOrigins(gpu, name, std::move(options), origins);
 			};
-			const Image twin = render(false);
-			CheckTwinBytes(name, twin, render(true));
+			std::vector<RenderedOrigins> twinOrigins;
+			std::vector<RenderedOrigins> referenceOrigins;
+			const Image twin = render(false, twinOrigins);
+			const Image reference = render(true, referenceOrigins);
+			CheckTwinOrigins(name, twinOrigins, referenceOrigins);
+			CheckTwinBytes(name, twin, reference);
 		}
 
 	}

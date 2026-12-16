@@ -191,8 +191,12 @@ each scene alternating run by run, each FOLIAGE_CORNER_RUN_CHUNKS calls of 30 re
     same): the corner runs' samples of foliage/Landfall26k/gpuMs's rows, captured only when the game view drew part of
     the corner's scatter, the home runs' median printed beside it;
 then, in a session of the corner scene whose camera steps FOLIAGE_ORIGIN_MOVE_STEP m east a tick across its render
-origin's reach (stats.get's renderOrigin), it prints the GPU rows of the frame whose origin moved beside its
-neighbours' (decision 3F's measure: the static shadow cache redraws once on an origin move; no metric). And (M56,
+origin's reach (stats.get's renderOrigin), with layers for the static shadow cache to keep added unsaved before it
+starts (origin_move_ops: the gale removed, FOLIAGE_ORIGIN_MOVE_LAMPS shadowed point lights and as many shadowed spot
+lights ahead of the camera, and rain), it prints the GPU rows of FOLIAGE_ORIGIN_MOVE_PASSES of the frame whose origin
+moved beside its neighbours', with each frame's reused point and spot maps and whether its precipitation face drew
+(decision 3F's measure: the static shadow cache redraws once on an origin move; no metric), and warns that the print is
+void when the move's frame reused a layer or a frame beside it redrew one. And (M56,
 Docs/Decisions/0076-m56-audio-effects-and-ambience.md decision 3L; the "audio" part, in the --renderer none editor,
 whose engine mixes on the main thread without a device) a generated 48 kHz clip (Assets/Perf/Audio64.sfx) looped by 64
 spatial voices, half in Sfx and half in Ambience, on an 8 x 8 grid around a listener, played in real time under a
@@ -739,9 +743,20 @@ FOLIAGE_CAMERA = "/Camera"
 FOLIAGE_ORIGIN_MOVE_START = 240.0  # metres east of the render origin, within its 256 m reach, where the steps start
 FOLIAGE_ORIGIN_MOVE_STEP = 2.0  # metres east a rendered tick: the ninth leaves the reach and moves the origin
 FOLIAGE_ORIGIN_MOVE_TICKS = 20  # rendered ticks of steps: the move's frame and its GPU sample, a few frames later
-FOLIAGE_ORIGIN_MOVE_READS = 6  # stats.get reads after each step, each answered in a frame of its own: they see the GPU
-# rows of the frames from two before the step's to three after it
+FOLIAGE_ORIGIN_MOVE_READS = 6  # stats.get reads after each tick (and one after each step, before it), each answered in
+# a frame of its own: they see the GPU rows of the frames from two before the tick's to three after it
 FOLIAGE_ORIGIN_MOVE_SHOWN = 2  # frames printed on each side of the move's
+# The origin move's layers (the W68.3 review's finding 2): what the static shadow cache keeps and the move redraws,
+# decision 3F's worst case, added unsaved to the corner scene for its session (origin_move_ops).
+FOLIAGE_ORIGIN_MOVE_LAMPS = 16  # shadowed point lights and as many shadowed spot lights: MaxPointShadowLights and
+# MaxSpotShadowLights
+FOLIAGE_ORIGIN_MOVE_LAMP_COLUMNS = 4
+FOLIAGE_ORIGIN_MOVE_LAMP_SPACING = 6.0  # metres between two rows of lamps ahead of the camera, the first 28 m ahead
+FOLIAGE_ORIGIN_MOVE_RAIN_AREA = 30.0  # metres: the rain box's cells of 15 m (half its Area) hold the camera's x from
+# 24,825 to 24,840 m in one, around the move at 24,834 m, so of the frames shown only the move's redraws the
+# precipitation face
+FOLIAGE_ORIGIN_MOVE_PASSES = ("DirectionalShadows", "SpotShadows", "PointShadows", "TerrainShadows",
+                              "PrecipitationOcclusion", "DepthNormal", "ForwardOpaque")
 FOLIAGE_WALKER_SOURCE = """--!strict
 -- Walks Landfall26k's Walker across the island at 6 m/s, through its rocks and trees (Scripts/Perf.py's foliage part:
 -- the play tick with a character's contacts among the foliage bodies).
@@ -1968,13 +1983,20 @@ class Capture:
         return samples, view
 
     def origin_move_views(self, client: Any) -> list[dict[str, Any]]:
-        """The game views of the corner scene's origin move (module docstring): in a lockstep session, after
-        LOOK_WARM_UP_TICKS rendered ticks, the camera is placed FOLIAGE_ORIGIN_MOVE_START m east of its render origin
-        (within its reach) and settles for as many ticks, then steps FOLIAGE_ORIGIN_MOVE_STEP m east before each of
-        FOLIAGE_ORIGIN_MOVE_TICKS rendered ticks, the stats' game view read FOLIAGE_ORIGIN_MOVE_READS times after each
-        (the editor renders its views every frame, so the reads see the frames that follow the step's and, a few frames
-        later, their GPU samples); the session is stopped again."""
+        """The game views of the corner scene's origin move (module docstring): with origin_move_ops' layers added to
+        the scene, unsaved (the W68.3 review's finding 2: layers the static shadow cache keeps, so the move's frame
+        shows their redraw, decision 3F's measure), in a lockstep session, after LOOK_WARM_UP_TICKS rendered ticks, the
+        camera is placed FOLIAGE_ORIGIN_MOVE_START m east of its render origin (within its reach) and settles for as
+        many ticks, then steps FOLIAGE_ORIGIN_MOVE_STEP m east before each of FOLIAGE_ORIGIN_MOVE_TICKS rendered ticks,
+        the stats' game view read once after the step and FOLIAGE_ORIGIN_MOVE_READS times after each tick (the editor
+        renders its views every frame, so the reads see the frames that follow the tick's and, a few frames later, their
+        GPU samples). The read after the step reports the frame the step was made in, which may already render the moved
+        camera: without it that frame went unread, so the first frame seen at the new origin might not have been the
+        move's, whose cache columns would then show reuse. The session is stopped again and the empty scene opened,
+        discarding the layers."""
         self.call(client, "scene.open", {"path": FOLIAGE_CORNER_SCENE, "discardChanges": True},
+                  timeout=STEP_TIMEOUT_SECONDS)
+        self.call(client, "edit.batch", {"label": "Perf: the origin move's layers", "ops": origin_move_ops()},
                   timeout=STEP_TIMEOUT_SECONDS)
         self.call(client, "play.start", {"lockstep": True}, timeout=STEP_TIMEOUT_SECONDS)
         camera = f'Scene.FindByPath("{FOLIAGE_CAMERA}").Transform'
@@ -1992,11 +2014,14 @@ class Capture:
                     f"vector.create({FOLIAGE_ORIGIN_MOVE_STEP}, 0, 0)")
             for _ in range(FOLIAGE_ORIGIN_MOVE_TICKS):
                 self.call(client, "script.eval", {"context": "play", "code": step})
+                views.append(game_view(self.call(client, "stats.get", {})))
                 self.call(client, "play.step", {"ticks": 1, "render": "Every"}, timeout=STEP_TIMEOUT_SECONDS)
                 for _ in range(FOLIAGE_ORIGIN_MOVE_READS):
                     views.append(game_view(self.call(client, "stats.get", {})))
         finally:
             self.call(client, "play.stop", {})
+            self.call(client, "scene.open", {"path": FOLIAGE_EMPTY_SCENE, "discardChanges": True},
+                      timeout=STEP_TIMEOUT_SECONDS)
         return views
 
     def foliage_corner(self, client: Any) -> None:
@@ -2038,13 +2063,16 @@ class Capture:
                   f"{perf.summarize('home', 'ms', [sample.value for sample in home]).median:.3f} ms over "
                   f"{len(home)} samples" if home else f", at the render origin {origin}")
         self.gpu_metric(FOLIAGE_CORNER_METRIC, corner, detail)
-        lines = origin_move_lines(moving, FOLIAGE_PASSES, FOLIAGE_ORIGIN_MOVE_SHOWN)
-        if lines is None:
+        printed = origin_move_lines(moving, FOLIAGE_ORIGIN_MOVE_PASSES, FOLIAGE_ORIGIN_MOVE_SHOWN)
+        if printed is None:
             self.warnings.append(f"{FOLIAGE_CORNER_SCENE}: no frame of the camera's {FOLIAGE_ORIGIN_MOVE_TICKS} steps "
                                  f"moved its render origin with its GPU rows reported; the origin move not printed")
             return
+        lines, void = printed
         for line in lines:
             self.console.print(f"  {FOLIAGE_CORNER_SCENE}: {line}")
+        if void is not None:
+            self.warnings.append(f"{FOLIAGE_CORNER_SCENE}: the origin move's print is void: {void}")
 
     def terrain_samples(self, client: Any, eight: dict[str, Any], four: dict[str, Any]) -> tuple[
             list[perf.GpuSample], list[perf.GpuSample], list[perf.GpuSample], dict[str, Any]]:
@@ -2989,33 +3017,83 @@ def pass_gpu_time(view: dict[str, Any], name: str) -> float | None:
                  if isinstance(entry, dict) and entry.get("name") == name and entry.get("gpuAvailable")), None)
 
 
-def origin_move_lines(views: list[dict[str, Any]], passes: tuple[str, ...], shown: int) -> list[str] | None:
+def pass_draw_calls(view: dict[str, Any], name: str) -> int | None:
+    """The draw calls the pass `name` recorded in `view`'s CPU frame, or None when that frame has no such row."""
+    return next((int(entry.get("drawCalls", 0)) for entry in view.get("passes", [])
+                 if isinstance(entry, dict) and entry.get("name") == name), None)
+
+
+def origin_move_lines(views: list[dict[str, Any]], passes: tuple[str, ...],
+                      shown: int) -> tuple[list[str], str | None] | None:
     """The printed lines of an origin move (M68's corner set, module docstring) from the game views of stats.get reads
-    in order: the first frame seen whose renderOrigin differs from the frame seen before it (the step's own frame, which
-    renders the moved camera first, answers no read, but the read after it reports that frame as the view's last), and
-    the GPU rows of `passes` (each view's delayed GPU sample, by its gpuFrame) of the move's frame and of up to `shown`
-    frames on each side of it, each with their sum. None when no frame moved the origin or the move's frame has no GPU
-    rows."""
+    in order, and why the print is void (None when it is not): the first frame seen whose renderOrigin differs from the
+    frame seen before it, and the GPU rows of `passes` (each view's delayed GPU sample, by its gpuFrame) of the move's
+    frame and of up to `shown` frames on each side of it, each with their sum and the static shadow cache of its CPU
+    frame where a read reported that frame: the point lights whose maps it reused of those it shadowed
+    (cachedPointShadows of shadowedPointLights), the same for the spot lights, and whether its PrecipitationOcclusion
+    row drew. The print measures the redraw only when the move's frame reused no point or spot map and drew the
+    precipitation face, and each shown frame beside it that a read reported reused every one and drew no face (the W68.3
+    review's finding 2; a frame without shadowed point or spot lights, or without the face, has nothing to redraw);
+    otherwise the second item names the frame that breaks it. None when no frame moved the origin or the move's frame
+    has no GPU rows."""
     origins: dict[int, tuple[float, ...]] = {}
     rows: dict[int, list[float]] = {}
+    caches: dict[int, tuple[int, int, int, int, int | None]] = {}
     for view in views:
         if str(view.get("frame") or "").isdigit() and isinstance(view.get("renderOrigin"), list):
-            origins[int(view["frame"])] = tuple(float(value) for value in view["renderOrigin"])
+            frame = int(view["frame"])
+            origins[frame] = tuple(float(value) for value in view["renderOrigin"])
+            caches[frame] = (int(view.get("cachedPointShadows", 0)), int(view.get("shadowedPointLights", 0)),
+                             int(view.get("cachedSpotShadows", 0)), int(view.get("shadowedSpotLights", 0)),
+                             pass_draw_calls(view, "PrecipitationOcclusion"))
         if view.get("gpuAvailable") and str(view.get("gpuFrame") or "").isdigit():
             rows[int(view["gpuFrame"])] = [pass_gpu_time(view, name) or 0.0 for name in passes]
     seen = sorted(origins)
     move = next((frame for before, frame in zip(seen, seen[1:]) if origins[frame] != origins[before]), None)
     if move is None or move not in rows:
         return None
+
+    def describe(frame: int) -> str:
+        if frame not in caches:
+            return "its caches not read"
+        point_cached, point_shadowed, spot_cached, spot_shadowed, precipitation = caches[frame]
+        face = ("no precipitation face" if precipitation is None
+                else "the precipitation face drawn" if precipitation > 0 else "the precipitation face kept")
+        return (f"point maps reused {point_cached} of {point_shadowed}, spot maps {spot_cached} of {spot_shadowed}, "
+                f"{face}")
+
+    def redrew_all(frame: int) -> bool:
+        point_cached, point_shadowed, spot_cached, spot_shadowed, precipitation = caches[frame]
+        return (point_shadowed > 0 and spot_shadowed > 0 and point_cached == 0 and spot_cached == 0
+                and precipitation is not None and precipitation > 0)
+
+    def reused_all(frame: int) -> bool:
+        point_cached, point_shadowed, spot_cached, spot_shadowed, precipitation = caches[frame]
+        return (point_shadowed > 0 and spot_shadowed > 0 and point_cached == point_shadowed
+                and spot_cached == spot_shadowed and precipitation == 0)
+
     before = seen[seen.index(move) - 1]
     lines = [f"the render origin moved from {list(origins[before])} (frame {before}, the last seen there) to "
-             f"{list(origins[move])} at frame {move}; the GPU rows of {', '.join(passes)} and their sum, in ms:"]
+             f"{list(origins[move])} at frame {move}; the GPU rows of {', '.join(passes)} and their sum, in ms, and "
+             f"the static shadow cache of the frame:"]
+    beside: list[int] = []
     for frame in range(move - shown, move + shown + 1):
         if frame in rows:
             values = ", ".join(f"{value:.3f}" for value in rows[frame])
             marker = " (the move)" if frame == move else ""
-            lines.append(f"  frame {frame}{marker}: {values}; {sum(rows[frame]):.3f}")
-    return lines
+            lines.append(f"  frame {frame}{marker}: {values}; {sum(rows[frame]):.3f}; {describe(frame)}")
+            if frame != move and frame in caches:
+                beside.append(frame)
+    void = None
+    if not redrew_all(move):
+        void = f"the move's frame {move} did not redraw every cached layer ({describe(move)})"
+    elif not beside:
+        void = f"no frame beside the move's frame {move} had its caches read"
+    else:
+        kept = next((frame for frame in beside if not reused_all(frame)), None)
+        if kept is not None:
+            void = f"frame {kept} beside the move did not reuse every cached layer ({describe(kept)})"
+    return lines, void
 
 
 def gpu_sample(view: dict[str, Any], passes: tuple[str, ...], required: tuple[str, ...] = ()) -> perf.GpuSample | None:
@@ -3818,6 +3896,48 @@ def landfall_ops(offset: tuple[float, float, float] = (0.0, 0.0, 0.0)) -> list[d
                         "HeightScale": 50},
             "TerrainCollider": {}, "Foliage": {"Layers": layers}}}},
     ]
+
+
+def origin_move_ops() -> list[dict[str, Any]]:
+    """edit.batch ops of the origin move's layers (module docstring; the W68.3 review's finding 2), added unsaved to the
+    corner scene for its session: the gale destroyed (a shadow map holding a swaying caster renders again every frame,
+    Architecture §8.7, so a map near a tree would never be reused); rain, a Weather of FOLIAGE_ORIGIN_MOVE_RAIN_AREA,
+    whose precipitation occlusion face holds the island's casters and terrain around the camera; and, among the island's
+    trees, rocks and terrain, FOLIAGE_ORIGIN_MOVE_LAMPS shadowed point lights 2.5 m above the ground and as many
+    shadowed spot lights 6 m above it looking down, in rows FOLIAGE_ORIGIN_MOVE_LAMP_SPACING apart from 28 m ahead of
+    landfall_ops' camera, FOLIAGE_ORIGIN_MOVE_LAMP_COLUMNS a row as far apart about the middle of the camera's steps,
+    each spot half a row beyond its point light, the first row of point lights ten times as bright as the others (the
+    four full-size point shadows, which keep their tier while the camera steps), and each lamp with a 3.5 m pole 1.5 m
+    east of it under the Static root Lamps."""
+    half = FOLIAGE_EXTENT / 2
+    middle = FOLIAGE_CORNER[0] + FOLIAGE_ORIGIN_MOVE_START + FOLIAGE_ORIGIN_MOVE_STEP * FOLIAGE_ORIGIN_MOVE_TICKS / 2
+    camera = FOLIAGE_CORNER[2] + half + 20  # landfall_ops' camera's z
+    ops: list[dict[str, Any]] = [
+        {"method": "entity.destroy", "params": {"entities": ["/Gale"]}},
+        {"method": "entity.create", "params": {"name": "Rain", "components": {
+            "Weather": {"Precipitation": "Rain", "Area": FOLIAGE_ORIGIN_MOVE_RAIN_AREA}}}},
+        {"method": "entity.create", "params": {"name": "Lamps", "components": {"Static": {}}}},
+    ]
+    for index in range(FOLIAGE_ORIGIN_MOVE_LAMPS):
+        row, column = divmod(index, FOLIAGE_ORIGIN_MOVE_LAMP_COLUMNS)
+        x = middle + (column - (FOLIAGE_ORIGIN_MOVE_LAMP_COLUMNS - 1) / 2) * FOLIAGE_ORIGIN_MOVE_LAMP_SPACING
+        z = camera - 28.0 - row * FOLIAGE_ORIGIN_MOVE_LAMP_SPACING
+        spot = z - FOLIAGE_ORIGIN_MOVE_LAMP_SPACING / 2
+        ops += [
+            {"method": "entity.create", "params": {"name": f"PointLamp{index:02}", "components": {
+                "Transform": {"Translation": [x, 2.5, z]},
+                "PointLight": {"Intensity": 40 if row == 0 else 4, "Range": 7, "CastShadows": True}}}},
+            {"method": "entity.create", "params": {"name": f"SpotLamp{index:02}", "components": {
+                "Transform": {"Translation": [x, 6, spot], "EulerAngles": [-90, 0, 0]},
+                "SpotLight": {"Intensity": 60, "Range": 10, "InnerConeAngle": 20, "OuterConeAngle": 30,
+                              "CastShadows": True}}}},
+        ]
+        for name, lamp in (("PointPole", z), ("SpotPole", spot)):
+            ops.append({"method": "entity.create", "params": {
+                "name": f"{name}{index:02}", "parent": "/Lamps", "components": {
+                    "Transform": {"Translation": [x + 1.5, 1.75, lamp], "Scale": [0.25, 3.5, 0.25]},
+                    "MeshRenderer": {"Mesh": "engine://Meshes/Cylinder"}}}})
+    return ops
 
 
 def minimap_ops() -> list[dict[str, Any]]:

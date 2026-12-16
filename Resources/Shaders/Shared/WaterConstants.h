@@ -19,17 +19,18 @@ namespace Engine {
 	// The clipmap (Renderer/WaterGeometry.h): WaterLevelCount levels of one WaterGridCells-cell square grid each, level 0's
 	// cells WaterFinestCellSize metres and each later level's twice the one before, every level snapped to twice its own cell
 	// around the camera, then the skirt out to the horizon. Every position the shaders compute is relative to the record's
-	// Origin, the world (x, z) of level 0's corner, a multiple of twice the finest cell, so a vertex's offset from it is exact in
+	// Origin, the (x, z) of level 0's corner in render space (M68: relative to the snapshot's Origin; Renderer/RenderSnapshot.h,
+	// §8.2), a multiple of twice the finest cell, so a vertex's offset from it is exact in
 	// float.
 	//
 	// WaterRecord: Waves[i] the world unit direction (x, z), wave number k and amplitude A of wave i (below WaveCount), and
 	// WavePhases[i] its steepness Q, its phase at Origin in this frame (k dot(D, Origin - water origin) + the snapshot's phase,
 	// wrapped into [0, 2 pi) in double on the CPU) and in the previous frame (the same with the history's previous phase), so a
 	// rest point x0 has the phase WavePhases[i].y + k dot(D, x0 - Origin) (Common/Waves.slang). BaseHeight is the base plane's
-	// world height. CameraOffset is the camera's world (x, z) minus Origin, from which the waves fade with distance
+	// height in render space. CameraOffset is the camera's (x, z) minus Origin, from which the waves fade with distance
 	// (WaterFadeCellsPerWave). For the motion vectors: with WaterRecordFlagAdvanced a previous phase differs from this frame's,
 	// so the shaders evaluate the previous frame's waves too; with WaterRecordFlagMoved, PreviousFromCurrent maps this frame's
-	// world points of the water to the previous frame's (the history's PreviousWorld times the inverse of World). Without
+	// points of the water to the previous frame's (the history's PreviousWorld times the inverse of World). Without
 	// either, a point's previous position is its current one, exactly. A Rectangle (WaterRecordFlagRectangle) is centred on
 	// FrameOrigin (its entity's world (x, z) minus Origin) with its local X along the unit world (x, z) AxisX and its local Z
 	// a quarter turn from it, HalfExtents metres along them, from Depth below its base to Headroom above it: its draws clamp

@@ -1608,41 +1608,116 @@ class PerfTests(unittest.TestCase):
         steps = math.floor((256.0 - Perf.FOLIAGE_ORIGIN_MOVE_START) / Perf.FOLIAGE_ORIGIN_MOVE_STEP) + 1
         self.assertLess(steps + Perf.FOLIAGE_ORIGIN_MOVE_SHOWN + 3, Perf.FOLIAGE_ORIGIN_MOVE_TICKS)
 
-    def test_the_origin_moves_frame_prints_its_gpu_rows_beside_its_neighbours(self) -> None:
-        # M68 (decision 3N, 3F's measure): each view a read returns names its CPU frame and render origin, and its GPU
-        # rows belong to an earlier frame (gpuFrame); the lines name the first frame seen whose origin differs from the
-        # frame seen before it, and print its rows and up to two frames' on each side, with their sum.
-        def view(frame: int, origin: float, rows: dict[str, float]) -> dict[str, Any]:
-            stats = game_stats(rows)["views"][0]
-            stats.update({"frame": str(frame), "gpuFrame": str(frame - 2), "renderOrigin": [origin, 0.0, 25088.0]})
+    def test_the_origin_moves_frame_prints_its_gpu_rows_and_caches_beside_its_neighbours(self) -> None:
+        # M68 (decision 3N, 3F's measure; the W68.3 review's finding 2): each view a read returns names its CPU frame,
+        # render origin and static shadow cache, and its GPU rows belong to an earlier frame (gpuFrame); the lines name
+        # the first frame seen whose origin differs from the frame seen before it, and print its rows and up to two
+        # frames' on each side, with their sum and each frame's reused point and spot maps and precipitation face.
+        passes = ("DepthNormal", "PointShadows", "PrecipitationOcclusion")
+
+        def view(frame: int, move: int = 12, redrawn: tuple[int, ...] = (12,), lights: int = 16) -> dict[str, Any]:
+            # The move's frame redraws its cached layers; its rows arrive with the view read two frames later.
+            moved = frame - 2 == move
+            stats = game_stats({"DepthNormal": 0.25, "PointShadows": 2.0 if moved else 0.1,
+                                "PrecipitationOcclusion": 0.3 if moved else 0.01})["views"][0]
+            cached = 0 if frame in redrawn else lights
+            for entry in stats["passes"]:
+                entry["drawCalls"] = 40 if entry["name"] == "PrecipitationOcclusion" and frame in redrawn else 0
+            stats.update({"frame": str(frame), "gpuFrame": str(frame - 2),
+                          "renderOrigin": [24576.0 if frame < move else 24832.0, 0.0, 25088.0],
+                          "shadowedPointLights": lights, "cachedPointShadows": cached,
+                          "shadowedSpotLights": lights, "cachedSpotShadows": cached})
             return stats
 
-        passes = ("DepthNormal", "DirectionalShadows")
-        # The move's frame redraws its shadows; its rows arrive with the view read two frames later.
-        views = [view(frame, 24576.0 if frame < 12 else 24832.0,
-                      {"DepthNormal": 0.25, "DirectionalShadows": 2.0 if frame - 2 == 12 else 0.5})
-                 for frame in range(5, 20)]
-        lines = Perf.origin_move_lines(views, passes, 2)
-        self.assertIsNotNone(lines)
-        assert lines is not None
+        views = [view(frame) for frame in range(5, 20)]
+        printed = Perf.origin_move_lines(views, passes, 2)
+        self.assertIsNotNone(printed)
+        assert printed is not None
+        lines, void = printed
+        self.assertIsNone(void)
         self.assertIn("[24576.0, 0.0, 25088.0] (frame 11, the last seen there) to [24832.0, 0.0, 25088.0] at frame 12",
                       lines[0])
-        self.assertEqual(lines[1:], ["  frame 10: 0.250, 0.500; 0.750", "  frame 11: 0.250, 0.500; 0.750",
-                                     "  frame 12 (the move): 0.250, 2.000; 2.250", "  frame 13: 0.250, 0.500; 0.750",
-                                     "  frame 14: 0.250, 0.500; 0.750"])
+        self.assertIn("DepthNormal, PointShadows, PrecipitationOcclusion", lines[0])
+        kept = "point maps reused 16 of 16, spot maps 16 of 16, the precipitation face kept"
+        self.assertEqual(lines[1:], [f"  frame 10: 0.250, 0.100, 0.010; 0.360; {kept}",
+                                     f"  frame 11: 0.250, 0.100, 0.010; 0.360; {kept}",
+                                     "  frame 12 (the move): 0.250, 2.000, 0.300; 2.550; point maps reused 0 of 16, "
+                                     "spot maps 0 of 16, the precipitation face drawn",
+                                     f"  frame 13: 0.250, 0.100, 0.010; 0.360; {kept}",
+                                     f"  frame 14: 0.250, 0.100, 0.010; 0.360; {kept}"])
         # No move, or a move whose GPU rows never arrived: nothing to print.
-        still = [view(frame, 24576.0, {"DepthNormal": 0.25}) for frame in range(5, 20)]
+        still = [view(frame, move=40) for frame in range(5, 20)]
         self.assertIsNone(Perf.origin_move_lines(still, passes, 2))
-        # Frames no read answered (a step's own) leave gaps: the move is the first frame seen at the new origin, and the
-        # rows of the frames between still arrive by their gpuFrame.
-        gapped = [view(frame, 24576.0 if frame < 12 else 24832.0, {"DepthNormal": 0.25, "DirectionalShadows": 0.5})
-                  for frame in (5, 6, 7, 10, 12, 13, 14, 15, 16)]
-        lines = Perf.origin_move_lines(gapped, passes, 2)
-        assert lines is not None
+        self.assertIsNone(Perf.origin_move_lines(views[:8], passes, 2))
+        # Frames no read answered (a step's own) leave gaps: the move is the first frame seen at the new origin, the
+        # rows of the frames between still arrive by their gpuFrame, and their caches are not read, which voids nothing.
+        gapped = [view(frame) for frame in (5, 6, 7, 10, 12, 13, 14, 15, 16)]
+        printed = Perf.origin_move_lines(gapped, passes, 2)
+        assert printed is not None
+        lines, void = printed
+        self.assertIsNone(void)
         self.assertIn("(frame 10, the last seen there) to [24832.0, 0.0, 25088.0] at frame 12", lines[0])
         self.assertEqual([line.split(":")[0] for line in lines[1:]],
                          ["  frame 10", "  frame 11", "  frame 12 (the move)", "  frame 13", "  frame 14"])
-        self.assertIsNone(Perf.origin_move_lines(views[:8], passes, 2))
+        self.assertTrue(lines[2].endswith("; its caches not read"))
+        # The print is void when the move's frame reused a layer (the true move unread, or nothing keyed on the origin),
+        # when a frame beside it redrew one (something else changed), or when there was nothing to redraw.
+        _, void = Perf.origin_move_lines([view(frame, redrawn=()) for frame in range(5, 20)], passes, 2)
+        self.assertIsNotNone(void)
+        self.assertIn("the move's frame 12 did not redraw", str(void))
+        _, void = Perf.origin_move_lines([view(frame, redrawn=(12, 14)) for frame in range(5, 20)], passes, 2)
+        self.assertIn("frame 14 beside the move did not reuse", str(void))
+        _, void = Perf.origin_move_lines([view(frame, lights=0) for frame in range(5, 20)], passes, 2)
+        self.assertIn("point maps reused 0 of 0", str(void))
+        # One frame beside the move read is enough; none is not.
+        _, void = Perf.origin_move_lines([view(frame) for frame in (5, 6, 11, 12, 13, 14)], passes, 2)
+        self.assertIsNone(void)
+        _, void = Perf.origin_move_lines([view(frame) for frame in (5, 6, 7, 8, 12, 14)], passes, 2)
+        self.assertIn("no frame beside the move's frame 12 had its caches read", str(void))
+
+    def test_the_origin_move_session_adds_cached_shadowed_lamps_and_rain_for_the_move_to_redraw(self) -> None:
+        # The W68.3 review's finding 2: decision 3F's measure needs layers the static shadow cache keeps. The gale goes
+        # (a map holding a swaying tree renders every frame); 16 shadowed point lights and 16 shadowed spot lights, the
+        # budgets' worst case, stand on the island ahead of the camera, the four full-size point shadows' row brighter;
+        # rain gives the precipitation face, whose box holds the camera's steps around the move in one cell; and the
+        # print shows the cached layers' rows.
+        ops = Perf.origin_move_ops()
+        self.assertEqual(ops[0], {"method": "entity.destroy", "params": {"entities": ["/Gale"]}})
+        created = {op["params"]["name"]: op["params"] for op in ops if op["method"] == "entity.create"}
+        weather = created["Rain"]["components"]["Weather"]
+        self.assertEqual((weather["Precipitation"], weather["Area"]), ("Rain", Perf.FOLIAGE_ORIGIN_MOVE_RAIN_AREA))
+        self.assertEqual(created["Lamps"]["components"], {"Static": {}})
+        points = [params for name, params in created.items() if "PointLight" in params["components"]]
+        spots = [params for name, params in created.items() if "SpotLight" in params["components"]]
+        self.assertEqual(len(points), Perf.FOLIAGE_ORIGIN_MOVE_LAMPS)
+        self.assertEqual(len(spots), Perf.FOLIAGE_ORIGIN_MOVE_LAMPS)
+        self.assertEqual(Perf.FOLIAGE_ORIGIN_MOVE_LAMPS, 16)  # MaxPointShadowLights and MaxSpotShadowLights
+        self.assertTrue(all(params["components"]["PointLight"]["CastShadows"] for params in points))
+        self.assertTrue(all(params["components"]["SpotLight"]["CastShadows"] for params in spots))
+        self.assertTrue(all(params["components"]["Transform"]["EulerAngles"] == [-90, 0, 0] for params in spots))
+        intensities = sorted((params["components"]["PointLight"]["Intensity"] for params in points), reverse=True)
+        self.assertEqual(intensities[3], 10 * intensities[4])  # the four full-size point shadows stand out
+        poles = [params for params in created.values() if params.get("parent") == "/Lamps"]
+        self.assertEqual(len(poles), 2 * Perf.FOLIAGE_ORIGIN_MOVE_LAMPS)
+        # Every lamp on the island at the corner, ahead of the camera.
+        half = Perf.FOLIAGE_EXTENT / 2
+        camera = next(op["params"] for op in Perf.landfall_ops(Perf.FOLIAGE_CORNER)
+                      if op["params"]["name"] == "Camera")["components"]["Transform"]["Translation"]
+        for params in points + spots:
+            x, _, z = params["components"]["Transform"]["Translation"]
+            self.assertTrue(abs(x - Perf.FOLIAGE_CORNER[0]) < half and abs(z - Perf.FOLIAGE_CORNER[2]) < half, params)
+            self.assertTrue(20.0 < camera[2] - z < 60.0 and abs(x - camera[0] - Perf.FOLIAGE_ORIGIN_MOVE_START) < 30.0,
+                            params)
+        # The rain box's cells (half its Area) hold the camera's steps before, at and after the move in one.
+        cell = Perf.FOLIAGE_ORIGIN_MOVE_RAIN_AREA / 2
+        start = Perf.FOLIAGE_CORNER[0] + Perf.FOLIAGE_ORIGIN_MOVE_START
+        steps = [start + Perf.FOLIAGE_ORIGIN_MOVE_STEP * (k + 1) for k in range(Perf.FOLIAGE_ORIGIN_MOVE_TICKS)]
+        move = next(index for index, x in enumerate(steps) if x - Perf.FOLIAGE_CORNER[0] > 256.0)
+        self.assertEqual(len({math.floor(x / cell) for x in steps[move - 1:move + 2]}), 1)
+        # The print reads the cached layers' rows beside the corner's own.
+        self.assertTrue(set(Perf.FOLIAGE_PASSES) < set(Perf.FOLIAGE_ORIGIN_MOVE_PASSES))
+        self.assertTrue({"SpotShadows", "PointShadows", "TerrainShadows", "PrecipitationOcclusion"}
+                        <= set(Perf.FOLIAGE_ORIGIN_MOVE_PASSES))
 
     def test_the_corner_metric_is_captured_only_when_the_game_view_drew_part_of_the_corners_scatter(self) -> None:
         class FakeEditor:
@@ -1656,6 +1731,7 @@ class PerfTests(unittest.TestCase):
         class FixedRuns(Perf.Capture):
             drawn = 4200
             moved = True
+            void = False
 
             def foliage_run(self, client: Any, scene: str) -> tuple[list[perf.GpuSample], dict[str, Any]]:
                 self.runs.append(scene)
@@ -1669,9 +1745,14 @@ class PerfTests(unittest.TestCase):
                     return []
                 frames = []
                 for frame in range(8, 16):
-                    stats = game_stats({name: 0.5 for name in Perf.FOLIAGE_PASSES})["views"][0]
+                    stats = game_stats({name: 0.5 for name in Perf.FOLIAGE_ORIGIN_MOVE_PASSES})["views"][0]
+                    redrawn = frame == 10 or self.void
+                    for entry in stats["passes"]:
+                        entry["drawCalls"] = 12 if redrawn else 0
                     stats.update({"frame": str(frame), "gpuFrame": str(frame - 2),
-                                  "renderOrigin": [24576.0 if frame < 10 else 24832.0, 0.0, 25088.0]})
+                                  "renderOrigin": [24576.0 if frame < 10 else 24832.0, 0.0, 25088.0],
+                                  "shadowedPointLights": 16, "cachedPointShadows": 0 if redrawn else 16,
+                                  "shadowedSpotLights": 16, "cachedSpotShadows": 0 if redrawn else 16})
                     frames.append(stats)
                 return frames
 
@@ -1703,6 +1784,15 @@ class PerfTests(unittest.TestCase):
         self.assertEqual([metric.name for metric in still.metrics], [Perf.FOLIAGE_CORNER_METRIC])
         self.assertEqual(len(still.warnings), 1)
         self.assertIn("origin move not printed", still.warnings[0])
+        # Frames beside the move that redrew their cached layers too void the print, with a warning.
+        void = FixedRuns(Console(json_mode=True), engine_client, "vulkan")
+        void.runs = []
+        void.void = True
+        void.foliage_corner(FakeEditor())
+        void.finish_gpu_metrics()
+        self.assertEqual([metric.name for metric in void.metrics], [Perf.FOLIAGE_CORNER_METRIC])
+        self.assertEqual(len(void.warnings), 1)
+        self.assertIn("the origin move's print is void", void.warnings[0])
 
     def test_the_terrain_part_shades_a_1km_ridged_island_of_eight_layers_against_its_budgets(self) -> None:
         # M54 (Docs/Decisions/0074-m54-terrain-for-islands.md decision 3L): terrain/Shadows/gpuMs reads the

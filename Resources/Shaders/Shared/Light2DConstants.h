@@ -27,7 +27,7 @@ inline constexpr uint32_t Light2DTypeGlobal = 1;
 	struct Light2DConstants
 	{
 		Float4x4 ViewProjection; // the view's projection times its view (reverse-Z clip space, §8.3)
-		Float4 PositionRadius;   // Point: the light's world position (xyz) and its Radius (w)
+		Float4 PositionRadius;   // Point: the light's position in render space (xyz; M68, §8.2) and its Radius (w)
 		Float4 RadianceFalloff;  // Color x Intensity (rgb, linear) and, Point, the Falloff (w)
 		float Height = 1.0f;     // Point: the light's height above its plane, for normal-mapped pixels
 		uint32_t Type = 0;       // Light2DTypePoint or Light2DTypeGlobal

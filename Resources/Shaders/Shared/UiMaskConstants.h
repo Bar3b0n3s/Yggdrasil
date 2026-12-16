@@ -29,8 +29,9 @@ inline constexpr uint32_t UiMaskShapeImage = 3;
 	// LdrDepthMasked pipelines and the TextRenderer's TextOnTopMasked and TextTestedMasked read them at b2, from the record's
 	// slot of its view's mask buffer (UiMaskConstantsStride bytes apart, written once before the Ui pass's records). Each
 	// row is affine in the vertex's batch-space position p (scene pixels for a Screen canvas's quads, normalized device
-	// coordinates for its glyphs, world space on a World canvas): a coordinate is dot(row.xyz, p) + row.w, interpolated
-	// across the primitive (perspective-correct on a World canvas, where it is affine in world space).
+	// coordinates for its glyphs, render space on a World canvas, M68: relative to the snapshot's Origin, §8.2): a coordinate
+	// is dot(row.xyz, p) + row.w, interpolated across the primitive (perspective-correct on a World canvas, where it is affine
+	// in render space).
 	//   MaskX, MaskY:     the mask's unit square, (0, 0) at its rectangle's Min corner and (1, 1) at its Max, in its frame.
 	//   CanvasX, CanvasY: the canvas's pixels, which ClipRect bounds.
 	//   ClipRect:         the clip, [x0, x1) x [y0, y1) in canvas pixels; unbounded (plus or minus 2^30) on a Screen canvas,

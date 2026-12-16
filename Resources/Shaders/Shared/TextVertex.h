@@ -13,10 +13,11 @@ namespace Engine {
 	// attribute of each vertex, with Position and Corner read as follows.
 	//   Screen:    Position.xy is the vertex in normalized device coordinates (the CPU lays screen text out in pixels of
 	//              the target); no camera is involved.
-	//   World:     Position is the vertex in world space, projected through View then Projection.
-	//   Billboard: Position is the text's world-space origin and Corner the vertex's offset from it in view space (metres,
+	//   World:     Position is the vertex in render space (M68: relative to the snapshot's Origin; Renderer/RenderSnapshot.h,
+	//              §8.2), projected through View then Projection.
+	//   Billboard: Position is the text's origin in render space and Corner the vertex's offset from it in view space (metres,
 	//              +x right, +y up), so the block stays parallel to the view plane with the camera's up as its up.
-	//   Label:     Position is the label's world-space point and Corner the vertex's offset from the projected point in
+	//   Label:     Position is the label's point in render space and Corner the vertex's offset from the projected point in
 	//              normalized device coordinates (+y up), scaled by the clip-space w so the label keeps its pixel size; a
 	//              point on or behind the camera plane (view-space z >= 0) draws nothing.
 #if defined(ENGINE_SHADER)
