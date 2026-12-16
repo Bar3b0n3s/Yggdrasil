@@ -1717,6 +1717,110 @@
 			},
 			"additionalProperties": false
 		},
+		"AudioOccluder": {
+			"description": "The acoustic material of the colliders on its entity, or of a body's colliders when on the body's entity: how much of a sound passing through them is heard, and how muffled.",
+			"type": "object",
+			"properties": {
+				"Material": {
+					"description": "The material's preset; Custom uses Transmission and LowPass.",
+					"enum": ["Custom", "Stone", "Wood", "Glass", "Cloth", "Metal"]
+				},
+				"Transmission": {
+					"description": "A Custom material's level through one crossing (0 blocks, 1 lets all through).",
+					"type": "number",
+					"minimum": 0,
+					"maximum": 1
+				},
+				"LowPass": {
+					"description": "A Custom material's muffling: the low-pass cutoff in Hz of a sound through it; 0 none.",
+					"type": "number",
+					"minimum": 0,
+					"maximum": 20000
+				}
+			},
+			"additionalProperties": false
+		},
+		"AudioRoom": {
+			"description": "A room of sound through walls: a box a sound in another room reaches only through open AudioPortals (or through the walls).",
+			"type": "object",
+			"properties": {
+				"HalfExtents": {
+					"description": "The room's half sizes along the entity's axes, in metres.",
+					"type": "array",
+					"prefixItems": [
+						{
+							"type": "number",
+							"minimum": 0.01
+						},
+						{
+							"type": "number",
+							"minimum": 0.01
+						},
+						{
+							"type": "number",
+							"minimum": 0.01
+						}
+					],
+					"minItems": 3,
+					"maxItems": 3
+				},
+				"Priority": {
+					"description": "The order of overlapping rooms, the highest first: a cellar under a hall takes the points of both.",
+					"type": "integer",
+					"minimum": -1000,
+					"maximum": 1000
+				},
+				"Outdoor": {
+					"description": "Whether the room is open air (a yard, a street): between two outdoor points a sound bends round what stands between them, never quieter than the project's Diffraction.",
+					"type": "boolean"
+				}
+			},
+			"additionalProperties": false
+		},
+		"AudioPortal": {
+			"description": "An opening between two AudioRooms on a doorway's or a window's frame (never its moving leaf): sound in one room is heard in the other through it, as open as Openness.",
+			"type": "object",
+			"properties": {
+				"HalfExtents": {
+					"description": "The opening's half width (X), half height (Y) and half depth (Z, through the wall), in metres; its rooms lie beyond its depth along Z.",
+					"type": "array",
+					"prefixItems": [
+						{
+							"type": "number",
+							"minimum": 0.01
+						},
+						{
+							"type": "number",
+							"minimum": 0.01
+						},
+						{
+							"type": "number",
+							"minimum": 0.01
+						}
+					],
+					"minItems": 3,
+					"maxItems": 3
+				},
+				"Openness": {
+					"description": "How open it is, the level it lets through (0 closed, 1 wide open): a door's script writes it as the leaf swings.",
+					"type": "number",
+					"minimum": 0,
+					"maximum": 1
+				}
+			},
+			"additionalProperties": false
+		},
+		"AudioOcclusion": {
+			"description": "Whether its AudioSource is heard through walls, over the project's Audio.Occlusion.Enabled.",
+			"type": "object",
+			"properties": {
+				"Occluded": {
+					"description": "Whether the source is occluded by walls and heard through portals: false plays it unoccluded whatever the project says, true occludes it where the project leaves occlusion off.",
+					"type": "boolean"
+				}
+			},
+			"additionalProperties": false
+		},
 		"Script": {
 			"description": "Attaches Behaviour scripts to the entity, an ordered list of slots.",
 			"type": "object",
@@ -6944,6 +7048,18 @@
 						},
 						"AudioReverbZone": {
 							"$ref": "#/$defs/AudioReverbZone"
+						},
+						"AudioOccluder": {
+							"$ref": "#/$defs/AudioOccluder"
+						},
+						"AudioRoom": {
+							"$ref": "#/$defs/AudioRoom"
+						},
+						"AudioPortal": {
+							"$ref": "#/$defs/AudioPortal"
+						},
+						"AudioOcclusion": {
+							"$ref": "#/$defs/AudioOcclusion"
 						},
 						"Script": {
 							"$ref": "#/$defs/Script"

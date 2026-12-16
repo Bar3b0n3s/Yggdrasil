@@ -229,6 +229,12 @@ namespace Engine {
 		// from a structure change list instead (OpenStructureChangeList).
 		[[nodiscard]] uint64_t GetStructureRevision() const { return m_StructureRevision; }
 
+		// M72 (Docs/Decisions/0096-m72-sound-through-walls-and-group-pitch.md, the W72.3 review's fixes): increments on every
+		// Transform write, tracked or direct (MarkTransformWritten, the physics write-backs), counted once per write, a second
+		// write of an entity before TransformSystem::Update included; a cache of world matrices keys on it (the audio queries'
+		// memo, Scene/AudioPropagation.h), as GetRevision does not move with the direct writes. Never reset.
+		[[nodiscard]] uint64_t GetTransformWriteCount() const { return m_TransformWriteCount; }
+
 		// --- M43: change-tracked transforms (§5.2; Docs/Decisions/0061-m43-static-scenery.md decision 3) -------------------
 		// TransformComponent's on_construct and on_update (every write through Entity::Patch, the reflected setters,
 		// SetParent and EnTT's patch or replace) mark the entity written, and TransformSystem::Update recomputes the written
@@ -442,6 +448,7 @@ namespace Engine {
 		// world-change lists.
 		std::vector<entt::entity> m_TransformWrites;
 		std::vector<entt::entity> m_TransformWritten;
+		uint64_t m_TransformWriteCount = 0; // M72: every Transform write (GetTransformWriteCount)
 		std::vector<WorldChangeList> m_WorldChangeLists;
 		std::vector<StructureChangeList> m_StructureChangeLists; // M65
 		std::vector<entt::entity> m_LastWorldChanges;            // TransformSystem::Update's result, until the next update

@@ -114,5 +114,27 @@
 	},
 	"RenderLayers": {
 		"Layers": ["Default", "Minimap", "Monitor"]
+	},
+	"Audio": {
+		"Occlusion": {
+			"Enabled": true,
+			"Layers": ["Default", "Track"],
+			"Default": {
+				"Transmission": 0.125,
+				"LowPass": 900
+			},
+			"LayerMaterials": {
+				"Track": {
+					"Transmission": 0.0625,
+					"LowPass": 500
+				}
+			},
+			"Diffraction": {
+				"Transmission": 0.5,
+				"LowPass": 3000
+			},
+			"MaxDistance": 80,
+			"MaxPortals": 6
+		}
 	}
 }

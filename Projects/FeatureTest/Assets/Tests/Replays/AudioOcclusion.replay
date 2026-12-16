@@ -1,0 +1,587 @@
+{
+	"Format": "Replay",
+	"Version": 5,
+	"Scene": {
+		"Handle": "948ec0ab9c9b5061",
+		"Path": "Assets/Scenes/AudioOcclusion.scene"
+	},
+	"Parameters": {},
+	"Seed": 1414,
+	"FixedHz": 64,
+	"EngineVersion": "0.14.0",
+	"Config": "Editor",
+	"SaveData": {},
+	"Locale": "fr-CA",
+	"Fingerprint": {
+		"Entities": [
+			{
+				"Id": "14f416213792c39a",
+				"Path": "/Hatch3",
+				"Hash": "dce509566397eec1",
+				"Components": {
+					"Transform": "cf200d22146f16d5",
+					"AudioPortal": "085824f01c58eed5"
+				}
+			},
+			{
+				"Id": "16aded5f46f824ed",
+				"Path": "/Store",
+				"Hash": "f5b5a8cb26515641",
+				"Components": {
+					"Transform": "9444fbe84e75e8f1",
+					"AudioRoom": "3179f8b30a1c4587"
+				}
+			},
+			{
+				"Id": "181004b40f0bce20",
+				"Path": "/TalkerA",
+				"Hash": "24035ee8d59e8e7a",
+				"Components": {
+					"Transform": "d1722fd6890f01c8",
+					"AudioSource": "4eb7181bae7b0c8c",
+					"AudioOcclusion": "b89d098a8308954f"
+				}
+			},
+			{
+				"Id": "1bda4ae1041899a8",
+				"Path": "/CellWall3",
+				"Hash": "f8ef76ea9711df36",
+				"Components": {
+					"Transform": "9c02e9e1676888f4",
+					"RigidBody": "cea9cf4aa5bfe949",
+					"BoxCollider": "0e9fec2da1751b3e"
+				}
+			},
+			{
+				"Id": "20cc30f6d00b2449",
+				"Path": "/Street",
+				"Hash": "cb8e37dc80aa73f9",
+				"Components": {
+					"Transform": "56c02747b919f964",
+					"AudioRoom": "cbc453687d2ea1c1"
+				}
+			},
+			{
+				"Id": "255fccc60e90f10a",
+				"Path": "/WallNorth",
+				"Hash": "360921085051b061",
+				"Components": {
+					"Transform": "47ac12673a71d13c",
+					"RigidBody": "cea9cf4aa5bfe949",
+					"BoxCollider": "9de7f431c63832a4"
+				}
+			},
+			{
+				"Id": "26946035d7934dd3",
+				"Path": "/Hatch1",
+				"Hash": "ea37220be0c21504",
+				"Components": {
+					"Transform": "36fee5d316279c1e",
+					"AudioPortal": "085824f01c58eed5"
+				}
+			},
+			{
+				"Id": "33abe8c8009b64a8",
+				"Path": "/Corridor",
+				"Hash": "ebed30c679c1a912",
+				"Components": {
+					"Transform": "e26cfddb9221f892",
+					"AudioRoom": "a1ebbf386b8567cf"
+				}
+			},
+			{
+				"Id": "33d6f5b9b6ce07d8",
+				"Path": "/Bell",
+				"Hash": "24bb2023a368a3ae",
+				"Components": {
+					"Transform": "4092b7b86fd98a84",
+					"Script": "a34206f3f0f3ce7d"
+				}
+			},
+			{
+				"Id": "341ce75cd874dbbf",
+				"Path": "/Corner",
+				"Hash": "c1d061b8d2c4b1c7",
+				"Components": {
+					"Transform": "47405374836560a5",
+					"AudioPortal": "463bfae39b9c029a"
+				}
+			},
+			{
+				"Id": "3736e0061dc217db",
+				"Path": "/Grate",
+				"Hash": "e8be0cc195977645",
+				"Components": {
+					"Transform": "ab29871c37603d36",
+					"AudioPortal": "5fec3974a8d7872c"
+				}
+			},
+			{
+				"Id": "38ae25330d297fe7",
+				"Path": "/Cell5",
+				"Hash": "1f2ff2df7ba8fee9",
+				"Components": {
+					"Transform": "edd0a88c113496fd",
+					"AudioRoom": "5b0ef923b16ddbc5"
+				}
+			},
+			{
+				"Id": "3b51b7905c25c691",
+				"Path": "/CellWall1",
+				"Hash": "3a7d40ec0bdb6217",
+				"Components": {
+					"Transform": "4b01570d2063d3ca",
+					"RigidBody": "cea9cf4aa5bfe949",
+					"BoxCollider": "0e9fec2da1751b3e"
+				}
+			},
+			{
+				"Id": "3c4eb49b5ceccdb0",
+				"Path": "/Cell1",
+				"Hash": "0b32f94c78b8cb85",
+				"Components": {
+					"Transform": "cf42b940806bbffa",
+					"AudioRoom": "5b0ef923b16ddbc5"
+				}
+			},
+			{
+				"Id": "4a4070b13ec0001a",
+				"Path": "/Walker",
+				"Hash": "6bdb214a2a4d8576",
+				"Components": {
+					"Transform": "a9226c01c626c7af",
+					"AudioListener": "5364d8903ff7ab7d",
+					"Script": "ee2e56c6fed3391c"
+				}
+			},
+			{
+				"Id": "53bebc56373fcff4",
+				"Path": "/StonePanel",
+				"Hash": "c1e49db2079f6a40",
+				"Components": {
+					"Transform": "8b937118c31260c2",
+					"RigidBody": "cea9cf4aa5bfe949",
+					"BoxCollider": "b626719e69c9edad",
+					"AudioOccluder": "165f3e4185421c5a"
+				}
+			},
+			{
+				"Id": "5a7288e8ec9a0518",
+				"Path": "/GlassPanel",
+				"Hash": "7ea049d3416d919f",
+				"Components": {
+					"Transform": "5c1c85a7d206b55a",
+					"RigidBody": "cea9cf4aa5bfe949",
+					"BoxCollider": "b626719e69c9edad",
+					"AudioOccluder": "3ba004b82df20490"
+				}
+			},
+			{
+				"Id": "603742a10458ac7f",
+				"Path": "/View",
+				"Hash": "129b7aa3e556511e",
+				"Components": {
+					"Transform": "f8a5f4a861fafb42",
+					"Camera": "3cabece8bc28385f"
+				}
+			},
+			{
+				"Id": "61b39eba7538fbc6",
+				"Path": "/Shop",
+				"Hash": "1c5181a73e771b12",
+				"Components": {
+					"Transform": "d525b8b193b39d72",
+					"RigidBody": "cea9cf4aa5bfe949",
+					"BoxCollider": "2be10942df5ebf56"
+				}
+			},
+			{
+				"Id": "692b5f12bb0468a4",
+				"Path": "/DoorHinge",
+				"Hash": "c9707ec125674e60",
+				"Components": {
+					"Transform": "f1a71d0d49aa0f33",
+					"RigidBody": "c9a59017b40e7d52",
+					"Script": "cf1e8c953333eb69"
+				}
+			},
+			{
+				"Id": "73eaeba532e8bcc1",
+				"Path": "/Yard",
+				"Hash": "c4ed8ce214b9ebda",
+				"Components": {
+					"Transform": "438459067995ce97",
+					"AudioRoom": "06c0783a551c39d0"
+				}
+			},
+			{
+				"Id": "8172382934ade47d",
+				"Path": "/Hatch2",
+				"Hash": "aaf781316b1aa1b3",
+				"Components": {
+					"Transform": "f3712dae797c9624",
+					"AudioPortal": "085824f01c58eed5"
+				}
+			},
+			{
+				"Id": "8589d89fd9d74039",
+				"Path": "/Cell3",
+				"Hash": "65542361be4c9e6b",
+				"Components": {
+					"Transform": "3c85f180b470848d",
+					"AudioRoom": "5b0ef923b16ddbc5"
+				}
+			},
+			{
+				"Id": "884706a5c7542c71",
+				"Path": "/Hud/Subtitle",
+				"Hash": "b08bd4727e590463",
+				"Components": {
+					"Transform": "82125f902860db21",
+					"Script": "3961773911e74708",
+					"UiRect": "7750cb627afff39d",
+					"UiText": "968a49dab16c0c0a"
+				}
+			},
+			{
+				"Id": "a6cc61acf0970e6a",
+				"Path": "/CellWall4",
+				"Hash": "34a709b469b41f92",
+				"Components": {
+					"Transform": "0935ba5d5023d568",
+					"RigidBody": "cea9cf4aa5bfe949",
+					"BoxCollider": "0e9fec2da1751b3e"
+				}
+			},
+			{
+				"Id": "aab7f51956598eb8",
+				"Path": "/DoorHinge/DoorLeaf",
+				"Hash": "6b84c0f9ffcdf870",
+				"Components": {
+					"Transform": "ddb9f43888c52d1e",
+					"BoxCollider": "bb689a4d9680ee8e",
+					"AudioOccluder": "109ad0e03b51e119"
+				}
+			},
+			{
+				"Id": "b02971eeb079e80b",
+				"Path": "/WoodPanel",
+				"Hash": "12fa68b0fafdb33e",
+				"Components": {
+					"Transform": "dc0a0cf0fdfc3465",
+					"RigidBody": "cea9cf4aa5bfe949",
+					"BoxCollider": "b626719e69c9edad",
+					"AudioOccluder": "a3cf3199f09cb098"
+				}
+			},
+			{
+				"Id": "b9cec248fffe3f41",
+				"Path": "/WallSouth",
+				"Hash": "ec23c0fb5ef82ecd",
+				"Components": {
+					"Transform": "15904566bc974410",
+					"RigidBody": "cea9cf4aa5bfe949",
+					"BoxCollider": "9de7f431c63832a4"
+				}
+			},
+			{
+				"Id": "c0d06539e03ccc4a",
+				"Path": "/Cell2",
+				"Hash": "c225574909851b8d",
+				"Components": {
+					"Transform": "79fe8d3ebeb82f5d",
+					"AudioRoom": "5b0ef923b16ddbc5"
+				}
+			},
+			{
+				"Id": "c1e958021b4dd348",
+				"Path": "/CellWall2",
+				"Hash": "86695057efefc0ce",
+				"Components": {
+					"Transform": "24b0e8f37681d5e2",
+					"RigidBody": "cea9cf4aa5bfe949",
+					"BoxCollider": "0e9fec2da1751b3e"
+				}
+			},
+			{
+				"Id": "c597e1d9d47038ae",
+				"Path": "/ParlourFloor",
+				"Hash": "f30dddcd8e7c5ac2",
+				"Components": {
+					"Transform": "696f969c30233ce2",
+					"RigidBody": "cea9cf4aa5bfe949",
+					"BoxCollider": "1f8876ee696add2d",
+					"AudioOccluder": "89643d8cb29cfa58"
+				}
+			},
+			{
+				"Id": "cfd83f0f3c7db88c",
+				"Path": "/ParlourDoor",
+				"Hash": "12a00276c90bda12",
+				"Components": {
+					"Transform": "13c527fcf690482e",
+					"AudioPortal": "5f1fb2ec5d3e0f55"
+				}
+			},
+			{
+				"Id": "d154a0342a625877",
+				"Path": "/Lintel",
+				"Hash": "6fd1e37ed9e91a92",
+				"Components": {
+					"Transform": "99647c5dab2380ec",
+					"RigidBody": "cea9cf4aa5bfe949",
+					"BoxCollider": "e240b68dfb225dc3"
+				}
+			},
+			{
+				"Id": "d2a5815fdc53cacc",
+				"Path": "/Barn",
+				"Hash": "893f7c15c77675cc",
+				"Components": {
+					"Transform": "77ab6661ecf6ccaa",
+					"RigidBody": "cea9cf4aa5bfe949",
+					"BoxCollider": "2be10942df5ebf56"
+				}
+			},
+			{
+				"Id": "d45b8694abce7e48",
+				"Path": "/Radio",
+				"Hash": "7e3f19a0aa427d79",
+				"Components": {
+					"Transform": "94f1381f7119c0c4",
+					"AudioSource": "4eb7181bae7b0c8c"
+				}
+			},
+			{
+				"Id": "d779cab28c547402",
+				"Path": "/Cell4",
+				"Hash": "e0ba47c0e56c725b",
+				"Components": {
+					"Transform": "94870d9fb18a926e",
+					"AudioRoom": "5b0ef923b16ddbc5"
+				}
+			},
+			{
+				"Id": "d8a5c68db0ba0f6b",
+				"Path": "/Tunnel",
+				"Hash": "e4f88d6f06ed4e35",
+				"Components": {
+					"Transform": "71d618bd0b079922",
+					"AudioRoom": "2cec24d6a9b67fbe"
+				}
+			},
+			{
+				"Id": "e7c0af3e1a0287b4",
+				"Path": "/Parlour",
+				"Hash": "8b1e1f33b556d5e4",
+				"Components": {
+					"Transform": "88a3478b74224191",
+					"AudioRoom": "4547ad0f58315b2a"
+				}
+			},
+			{
+				"Id": "ee66a1c6d95fead2",
+				"Path": "/ClothPanel",
+				"Hash": "c346ea2b7bc050ab",
+				"Components": {
+					"Transform": "b92a7972bc2af740",
+					"RigidBody": "cea9cf4aa5bfe949",
+					"BoxCollider": "b626719e69c9edad",
+					"AudioOccluder": "ffe1c70c670e8c7b"
+				}
+			},
+			{
+				"Id": "f0d65512f7075d12",
+				"Path": "/TalkerB",
+				"Hash": "b1499e2469fe06ca",
+				"Components": {
+					"Transform": "4a4015167759bfb5",
+					"AudioSource": "4eb7181bae7b0c8c",
+					"AudioSourceEffects": "12e282f3dbbe21dd",
+					"AudioOcclusion": "b89d098a8308954f"
+				}
+			},
+			{
+				"Id": "f1572433157e90d0",
+				"Path": "/Hatch4",
+				"Hash": "01c617c16d0b1963",
+				"Components": {
+					"Transform": "661ac45078936950",
+					"AudioPortal": "085824f01c58eed5"
+				}
+			},
+			{
+				"Id": "f96686d3bff6f5e9",
+				"Path": "/MetalPanel",
+				"Hash": "769997099f0b1fb9",
+				"Components": {
+					"Transform": "d6792f38c7a2c380",
+					"RigidBody": "cea9cf4aa5bfe949",
+					"BoxCollider": "b626719e69c9edad",
+					"AudioOccluder": "046a87548dd144dd"
+				}
+			},
+			{
+				"Id": "fbf901c39cf81590",
+				"Path": "/Hud",
+				"Hash": "832bcb2005a384a4",
+				"Components": {
+					"Transform": "82125f902860db21",
+					"UiCanvas": "a5af45cc50283b9c"
+				}
+			}
+		],
+		"Assets": [
+			{
+				"Handle": "2646c30007c459cd",
+				"Path": "Assets/Scripts/AudioOcclusion/Bell.luau",
+				"Type": "Script",
+				"Hash": "c17e775879f5d5d8"
+			},
+			{
+				"Handle": "673e2653803b8adf",
+				"Path": "Assets/Scripts/AudioOcclusion/Walker.luau",
+				"Type": "Script",
+				"Hash": "d8310cfd5baf5ff3"
+			},
+			{
+				"Handle": "8d783cd83c0ce874",
+				"Path": "Assets/Scripts/AudioOcclusion/Subtitles.luau",
+				"Type": "Script",
+				"Hash": "8f354943907a8435"
+			},
+			{
+				"Handle": "9d4f6e6afa8fe87d",
+				"Path": "Assets/Audio/AudioOcclusion/Talk.sfx",
+				"Type": "AudioClip",
+				"Hash": "2b2fa9be1c52d20c"
+			},
+			{
+				"Handle": "e1caa6d6deb302ce",
+				"Path": "Assets/Scripts/AudioOcclusion/Doors.luau",
+				"Type": "Script",
+				"Hash": "bc4e672c5f0b7b16"
+			}
+		]
+	},
+	"Events": [
+		{
+			"Tick": 30,
+			"Type": "Key",
+			"State": "Down",
+			"Key": "N"
+		},
+		{
+			"Tick": 31,
+			"Type": "Key",
+			"State": "Up",
+			"Key": "N"
+		},
+		{
+			"Tick": 60,
+			"Type": "Key",
+			"State": "Down",
+			"Key": "O"
+		},
+		{
+			"Tick": 61,
+			"Type": "Key",
+			"State": "Up",
+			"Key": "O"
+		},
+		{
+			"Tick": 120,
+			"Type": "Key",
+			"State": "Down",
+			"Key": "N"
+		},
+		{
+			"Tick": 121,
+			"Type": "Key",
+			"State": "Up",
+			"Key": "N"
+		},
+		{
+			"Tick": 150,
+			"Type": "Key",
+			"State": "Down",
+			"Key": "B"
+		},
+		{
+			"Tick": 151,
+			"Type": "Key",
+			"State": "Up",
+			"Key": "B"
+		},
+		{
+			"Tick": 160,
+			"Type": "Key",
+			"State": "Down",
+			"Key": "B"
+		},
+		{
+			"Tick": 161,
+			"Type": "Key",
+			"State": "Up",
+			"Key": "B"
+		},
+		{
+			"Tick": 190,
+			"Type": "Key",
+			"State": "Down",
+			"Key": "O"
+		},
+		{
+			"Tick": 191,
+			"Type": "Key",
+			"State": "Up",
+			"Key": "O"
+		}
+	],
+	"Expect": [
+		{
+			"Tick": 20,
+			"Luau": "return Scene.FindByName(\"Subtitle\"):GetScript().State == \"Muffled\""
+		},
+		{
+			"Tick": 50,
+			"Luau": "return Scene.FindByName(\"Subtitle\"):GetScript().State == \"Faded\""
+		},
+		{
+			"Tick": 110,
+			"Luau": "return Scene.FindByName(\"Subtitle\"):GetScript().State == \"Full\""
+		},
+		{
+			"Tick": 140,
+			"Luau": "return Scene.FindByName(\"Subtitle\"):GetScript().State == \"Full\""
+		},
+		{
+			"Tick": 180,
+			"Luau": "return Scene.FindByName(\"Subtitle\"):GetScript().State == \"Full\""
+		},
+		{
+			"Tick": 240,
+			"Luau": "return Scene.FindByName(\"Subtitle\"):GetScript().State == \"Muffled\""
+		}
+	],
+	"Checkpoints": [
+		{
+			"Tick": 60,
+			"StateHash": "06d0c55ca76950a3"
+		},
+		{
+			"Tick": 120,
+			"StateHash": "f376e82561351f1e"
+		},
+		{
+			"Tick": 180,
+			"StateHash": "f99def52ee0a294e"
+		},
+		{
+			"Tick": 240,
+			"StateHash": "eff0344443f06169"
+		}
+	],
+	"FinalTick": 260,
+	"FinalStateHash": "c1dce99e59360aa3"
+}

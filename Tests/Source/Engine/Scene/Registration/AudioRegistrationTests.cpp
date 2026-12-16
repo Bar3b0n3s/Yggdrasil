@@ -7,6 +7,10 @@
 #include "Engine/Scene/Components/BuiltinComponents.h"
 #include "Support/SceneTestFixture.h"
 
+#include <array>
+#include <string_view>
+#include <vector>
+
 namespace Engine {
 
 	TEST_SUITE("Scene")
@@ -152,6 +156,102 @@ namespace Engine {
 			CHECK(effects.HighPass == 0.0f);
 			ValidationContext repaired;
 			effectsType->Validate(&effects, resolve, repaired);
+			CHECK_FALSE(repaired.HasErrors());
+		}
+
+		// M72 (Docs/Decisions/0096-m72-sound-through-walls-and-group-pitch.md decision 3E).
+		TEST_CASE("AudioRegistration: the occluder, room, portal and occlusion components register in Audio with their ranges, requirements and descriptions")
+		{
+			const Scope<TypeRegistry> registry = Test::CreateBuiltinRegistry();
+			const std::array<std::string_view, 4> names = { "AudioOccluder", "AudioRoom", "AudioPortal", "AudioOcclusion" };
+			for (const std::string_view name : names)
+			{
+				INFO(std::string(name));
+				const ComponentInfo* component = registry->FindComponent(name);
+				REQUIRE(component != nullptr);
+				CHECK(component->GetCategory() == "Audio");
+				CHECK(component->GetVersion() == 1);
+				CHECK_FALSE(component->GetDescription().empty());
+				REQUIRE(component->GetRequires().size() == 1);
+				CHECK(component->GetRequires()[0] == registry->FindComponent(name == "AudioOcclusion" ? "AudioSource" : "Transform"));
+				for (const Scope<FieldInfo>& field : component->GetFields())
+				{
+					INFO(field->GetName());
+					CHECK_FALSE(field->GetDescription().empty());
+				}
+			}
+
+			// The Audio category's order: M56's components, then M72's four after AudioReverbZone.
+			std::vector<std::string_view> audio;
+			for (const ComponentInfo* component : registry->GetComponents())
+			{
+				if (component->GetCategory() == "Audio")
+					audio.push_back(component->GetName());
+			}
+			const std::vector<std::string_view> expected = { "AudioSource", "AudioListener", "AudioSourceEffects", "AudioReverbZone", "AudioOccluder",
+				"AudioRoom", "AudioPortal", "AudioOcclusion" };
+			CHECK(audio == expected);
+
+			const EnumInfo* material = registry->FindEnum("AudioOccluderMaterial");
+			REQUIRE(material != nullptr);
+			REQUIRE(material->GetEntries().size() == 6);
+			for (const std::string_view value : { "Custom", "Stone", "Wood", "Glass", "Cloth", "Metal" })
+			{
+				INFO(std::string(value));
+				const EnumEntry* entry = material->FindByName(value);
+				REQUIRE(entry != nullptr);
+				CHECK_FALSE(entry->Description.empty());
+			}
+
+			const ComponentInfo* occluder = registry->FindComponent("AudioOccluder");
+			CHECK(occluder->FindField("Material")->GetType().GetEnum() == material);
+			CHECK(occluder->FindField("Transmission")->GetMeta().Min == 0.0);
+			CHECK(occluder->FindField("Transmission")->GetMeta().Max == 1.0);
+			CHECK(occluder->FindField("LowPass")->GetMeta().Min == 0.0);
+			CHECK(occluder->FindField("LowPass")->GetMeta().Max == static_cast<double>(MaxAudioFilterHz));
+			CHECK(occluder->FindField("LowPass")->GetMeta().Unit == "Hz");
+
+			const ComponentInfo* room = registry->FindComponent("AudioRoom");
+			CHECK(room->FindField("HalfExtents")->GetMeta().Min == 0.01);
+			CHECK(room->FindField("HalfExtents")->GetMeta().Unit == "m");
+			CHECK(room->FindField("Priority")->GetMeta().Min == -1000.0);
+			CHECK(room->FindField("Priority")->GetMeta().Max == 1000.0);
+			CHECK(room->FindField("Outdoor")->GetKind() == FieldType::Bool);
+
+			const ComponentInfo* portal = registry->FindComponent("AudioPortal");
+			CHECK(portal->FindField("HalfExtents")->GetMeta().Min == 0.01);
+			CHECK(portal->FindField("Openness")->GetMeta().Min == 0.0);
+			CHECK(portal->FindField("Openness")->GetMeta().Max == 1.0);
+
+			CHECK(registry->FindComponent("AudioOcclusion")->FindField("Occluded")->GetKind() == FieldType::Bool);
+
+			// The defaults of decision 3E.
+			const AudioOccluderComponent occluderDefaults;
+			CHECK(occluderDefaults.Material == AudioOccluderMaterial::Stone);
+			CHECK(occluderDefaults.Transmission == 0.25f);
+			CHECK(occluderDefaults.LowPass == 1200.0f);
+			const AudioRoomComponent roomDefaults;
+			CHECK(roomDefaults.HalfExtents == glm::vec3(5.0f, 3.0f, 5.0f));
+			CHECK(roomDefaults.Priority == 0);
+			CHECK_FALSE(roomDefaults.Outdoor);
+			const AudioPortalComponent portalDefaults;
+			CHECK(portalDefaults.HalfExtents == glm::vec3(0.5f, 1.0f, 0.1f));
+			CHECK(portalDefaults.Openness == 1.0f);
+			CHECK_FALSE(AudioOcclusionComponent{}.Occluded);
+
+			// A Custom occluder's cutoff is 0 or at least 10 Hz; generation turns a lower one off.
+			ResolveContext resolve;
+			resolve.Registry = registry.get();
+			AudioOccluderComponent custom{ .Material = AudioOccluderMaterial::Custom, .Transmission = 0.5f, .LowPass = 5.0f };
+			ValidationContext below;
+			occluder->Validate(&custom, resolve, below);
+			REQUIRE(below.GetErrorCount() == 1);
+			CHECK(below.GetIssues()[0].JsonPointer == "/LowPass");
+			Random random(9);
+			occluder->Generate(&custom, random);
+			CHECK(custom.LowPass == 0.0f);
+			ValidationContext repaired;
+			occluder->Validate(&custom, resolve, repaired);
 			CHECK_FALSE(repaired.HasErrors());
 		}
 	}

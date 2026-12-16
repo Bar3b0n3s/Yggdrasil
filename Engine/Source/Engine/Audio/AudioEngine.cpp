@@ -39,12 +39,12 @@ namespace Engine {
 		constexpr uint32_t MaxClipSampleRate = 192000;
 		// Two directions closer than this sine of their angle are parallel (SetListener).
 		constexpr double ParallelSine = 1.0e-6;
-		// The largest pitch a voice plays at; a larger AudioVoiceSettings::Pitch is accepted, reported as given and played at
-		// this one. miniaudio turns a voice's resampling ratio (the clip's rate over 48 kHz, times the pitch, times the Doppler
-		// pitch) into a 32-bit fixed-point rate: an unbounded ratio overflows that conversion (undefined behaviour) or is
-		// refused, keeping the voice's previous rate. With this bound and the Doppler bound below, the ratio stays at most
+		// The largest pitch a voice plays at is MaxAudioPitch (AudioTypes.h; M72 moved it there from this file): a larger
+		// AudioVoiceSettings::Pitch, or a pitch times its group's, is accepted, reported as given and played at that one.
+		// miniaudio turns a voice's resampling ratio (the clip's rate over 48 kHz, times the pitch, times the Doppler pitch)
+		// into a 32-bit fixed-point rate: an unbounded ratio overflows that conversion (undefined behaviour) or is refused,
+		// keeping the voice's previous rate. With this bound and the Doppler bound below, the ratio stays at most
 		// 4 x 16 x 3 = 192 (a 192 kHz clip).
-		constexpr float MaxEffectivePitch = 16.0f;
 		// The Doppler bound: a voice's effective Doppler factor keeps the factor times the speed of the source, and times the
 		// speed of the listener, at or below this fraction of the speed of sound. miniaudio's Doppler pitch
 		// (c - f vListener) / (c - f vSource) then stays within [1/3, 3], where an unbounded one divides by zero when a
@@ -228,6 +228,53 @@ namespace Engine {
 			std::vector<QueuedNotification> Queue;
 		};
 
+		// M72 (AudioEngine.h "Group pitch"): a group's pitch and its linear ramp over the engine's own clock. Pitch is where the
+		// ramp is now (its value at Done of Frames frames), Target where it goes; Moved marks a pitch not yet handed to the
+		// group's voices; DeviceMark is the device's read frames (DeviceShared::ReadFrames) the ramp was last stepped to.
+		struct AudioGroupPitch
+		{
+			float Pitch = 1.0f;
+			float From = 1.0f;
+			float Target = 1.0f;
+			uint64_t Frames = 0;
+			uint64_t Done = 0;
+			uint64_t DeviceMark = 0;
+			bool Moved = false;
+
+			[[nodiscard]] bool IsRamping() const { return Done < Frames; }
+
+			// Steps the ramp by `frames`; a ramp ends exactly at its target.
+			void Advance(uint64_t frames)
+			{
+				if (!IsRamping() || frames == 0)
+					return;
+				Done = std::min(Frames, Done + frames);
+				if (Done >= Frames)
+				{
+					Pitch = Target;
+				}
+				else
+				{
+					const double fraction = static_cast<double>(Done) / static_cast<double>(Frames);
+					Pitch = static_cast<float>(static_cast<double>(From) + (static_cast<double>(Target) - static_cast<double>(From)) * fraction);
+				}
+				Moved = true;
+			}
+
+			// Goes to `target` over `frames` from the pitch reached (at once for 0), the device having read `deviceFrames` so far.
+			void Set(float target, uint64_t frames, uint64_t deviceFrames)
+			{
+				DeviceMark = deviceFrames;
+				From = Pitch;
+				Target = target;
+				Frames = frames;
+				Done = 0;
+				if (frames == 0)
+					Pitch = target;
+				Moved = true;
+			}
+		};
+
 	}
 
 	namespace Utils {
@@ -370,6 +417,14 @@ namespace Engine {
 			return {};
 		}
 
+		// M72 (AudioEngine.h "Group pitch"): a group's pitch is finite and MinAudioPitch to MaxAudioPitch.
+		static Status ValidateGroupPitch(float pitch, std::string_view what)
+		{
+			if (!std::isfinite(pitch) || pitch < MinAudioPitch || pitch > MaxAudioPitch)
+				return MakeError(ErrorCode::InvalidArgument, "the {} must be finite and {} to {} (got {})", what, MinAudioPitch, MaxAudioPitch, pitch);
+			return {};
+		}
+
 		static Status ValidateReverb(const AudioReverbSettings& reverb)
 		{
 			ENGINE_TRY(ValidateRange(reverb.RoomSize, 1.0f, "reverb's room size"));
@@ -386,6 +441,7 @@ namespace Engine {
 				ENGINE_TRY(ValidateVolume(mix.Volumes[index], std::format("volume of the audio group '{}'", name)));
 				ENGINE_TRY(ValidateFilter(mix.Filters[index], std::format("audio group '{}'", name)));
 				ENGINE_TRY(ValidateRange(mix.Sends[index], 1.0f, std::format("reverb send of the audio group '{}'", name)));
+				ENGINE_TRY(ValidateGroupPitch(mix.Pitches[index], std::format("pitch of the audio group '{}'", name)));
 			}
 			return {};
 		}
@@ -418,7 +474,9 @@ namespace Engine {
 					spatialization.Rolloff, spatialization.DopplerFactor);
 			}
 			ENGINE_TRY(ValidateFilter(settings.Filter, "voice"));
-			return ValidateRange(settings.ReverbSend, MaxAudioReverbSend, "voice's reverb send");
+			ENGINE_TRY(ValidateRange(settings.ReverbSend, MaxAudioReverbSend, "voice's reverb send"));
+			// M72 (AudioEngine.h "Effects"): the voice's gain.
+			return ValidateRange(settings.Gain, 1.0f, "voice's gain");
 		}
 
 		// M40 (AudioEngine.h "Fades"): a fade's frames fit miniaudio's 32-bit fader length.
@@ -633,6 +691,8 @@ namespace Engine {
 		bool NextReached = false;
 		// M56: the clip frame the voice started at.
 		uint64_t StartFrame = 0;
+		// M72 (AudioEngine.h "Group pitch"): the pitch last handed to miniaudio (AudioVoiceInfo::EffectivePitch).
+		float AppliedPitch = 1.0f;
 	};
 
 	struct AudioEngine::State
@@ -690,6 +750,8 @@ namespace Engine {
 		AudioListenerPose Listener{};
 		std::array<float, AudioGroupCount> GroupVolumes{ MakeDefaultAudioMix().Volumes };
 		std::array<float, AudioGroupCount> GroupSends{ MakeDefaultAudioMix().Sends };
+		// M72 (AudioEngine.h "Group pitch"): each group's pitch.
+		std::array<AudioGroupPitch, AudioGroupCount> GroupPitches{};
 		float MasterVolume = 1.0f;
 
 		// Time.
@@ -735,8 +797,14 @@ namespace Engine {
 		// M56: attaches output 0 of `node` to input 0 of `target`.
 		[[nodiscard]] static Status Attach(ma_node* node, ma_node* target, std::string_view what);
 		// The voice's settings (its level is the fader's, never its volume's: AudioEngine.h "Fades"), its Loop on
-		// `nextSection` for a chained voice.
-		static void ApplySettings(ma_sound& sound, const AudioVoiceSettings& settings, ma_resource_manager_data_source* nextSection);
+		// its Next section for a chained voice, at its group's pitch now (M72: AppliedPitch).
+		void ApplySettings(AudioVoice& voice, const AudioVoiceSettings& settings);
+		// M72 (AudioEngine.h "Group pitch"): the pitch a voice of `settings` plays at now, before Doppler.
+		[[nodiscard]] float GetEffectivePitch(const AudioVoiceSettings& settings) const;
+		// M72: ApplyGroupPitches hands each voice of a group whose pitch moved its effective pitch (one atomic per voice);
+		// AdvanceGroupPitches steps every ramp by `frames` of the engine's clock.
+		void ApplyGroupPitches();
+		void AdvanceGroupPitches(uint64_t frames);
 		// M40: the frames the mixer has output of the voice (its node's clock, which a paused voice holds), and the level its
 		// fade has reached after `mixed` of them, computed as miniaudio's fader computes it (ma_fader_get_current_volume).
 		[[nodiscard]] static uint64_t GetMixedFrames(const AudioVoice& voice);
@@ -1070,6 +1138,8 @@ namespace Engine {
 				const auto chunk = static_cast<uint32_t>(std::min<uint64_t>(frames - done, PullChunkFrames));
 				if (Specification.Decoding == AudioDecoding::Deterministic)
 					ProcessJobs();
+				// M72 (AudioEngine.h "Group pitch"): the chunk's voices at its first frame's group pitch.
+				ApplyGroupPitches();
 
 				std::span<float> output;
 				if (destination.empty())
@@ -1097,6 +1167,7 @@ namespace Engine {
 					AppendCapture(output);
 				PulledFrames += chunk;
 				done += chunk;
+				AdvanceGroupPitches(chunk);
 			}
 		}
 		TrackSections();
@@ -1226,10 +1297,43 @@ namespace Engine {
 		});
 	}
 
-	void AudioEngine::State::ApplySettings(ma_sound& sound, const AudioVoiceSettings& settings, ma_resource_manager_data_source* nextSection)
+	float AudioEngine::State::GetEffectivePitch(const AudioVoiceSettings& settings) const
+	{
+		// A group at 1 hands miniaudio exactly the voice's pitch, capped (Settings.Pitch is at least MinAudioPitch).
+		const float group = GroupPitches[std::to_underlying(settings.Group)].Pitch;
+		return std::clamp(settings.Pitch * group, MinAudioPitch, MaxAudioPitch);
+	}
+
+	void AudioEngine::State::ApplyGroupPitches()
+	{
+		bool moved = false;
+		for (const AudioGroupPitch& group : GroupPitches)
+			moved = moved || group.Moved;
+		if (!moved)
+			return;
+		Voices.ForEach([this](AudioVoiceHandle /*handle*/, AudioVoice& voice)
+		{
+			if (!GroupPitches[std::to_underlying(voice.Settings.Group)].Moved)
+				return;
+			voice.AppliedPitch = GetEffectivePitch(voice.Settings);
+			ma_sound_set_pitch(voice.Sound.Get(), voice.AppliedPitch);
+		});
+		for (AudioGroupPitch& group : GroupPitches)
+			group.Moved = false;
+	}
+
+	void AudioEngine::State::AdvanceGroupPitches(uint64_t frames)
+	{
+		for (AudioGroupPitch& group : GroupPitches)
+			group.Advance(frames);
+	}
+
+	void AudioEngine::State::ApplySettings(AudioVoice& voice, const AudioVoiceSettings& settings)
 	{
 		// A chained voice reads its sections in turn only while its head does not loop: Loop belongs to the section that
 		// follows (AudioEngine.h "Chained voices"). Setting a data source's looping fails only for a null source.
+		ma_resource_manager_data_source* nextSection = voice.NextSection.Get();
+		ma_sound& sound = *voice.Sound.Get();
 		if (nextSection != nullptr)
 		{
 			[[maybe_unused]] const ma_result looped = ma_resource_manager_data_source_set_looping(nextSection, settings.Loop ? MA_TRUE : MA_FALSE);
@@ -1237,7 +1341,8 @@ namespace Engine {
 		}
 		const AudioSpatialization& spatialization = settings.Spatialization;
 		ma_sound_set_volume(&sound, settings.Volume);
-		ma_sound_set_pitch(&sound, std::min(settings.Pitch, MaxEffectivePitch));
+		voice.AppliedPitch = GetEffectivePitch(settings);
+		ma_sound_set_pitch(&sound, voice.AppliedPitch);
 		ma_sound_set_looping(&sound, settings.Loop && nextSection == nullptr ? MA_TRUE : MA_FALSE);
 		ma_sound_set_spatialization_enabled(&sound, settings.Spatial ? MA_TRUE : MA_FALSE);
 		// Attenuation::None keeps a spatial voice positioned (panned and Doppler-shifted) without a distance falloff: the
@@ -1622,7 +1727,7 @@ namespace Engine {
 		// group's send bus before its sound exists, so the voice is never re-wired while it plays.
 		ma_node_graph& graph = *ma_engine_get_node_graph(&state.Mixer);
 		ENGINE_TRY_ASSIGN(Scope<AudioVoiceNode> effects,
-			AudioVoiceNode::Create(graph, description.Settings.Filter, description.Settings.ReverbSend, state.Shared.EffectResets));
+			AudioVoiceNode::Create(graph, description.Settings.Filter, description.Settings.ReverbSend, description.Settings.Gain, state.Shared.EffectResets));
 		ENGINE_TRY(state.ApplyGroup(*effects, description.Settings.Group));
 		ma_node* attachment = effects->GetNode();
 		SectionSource headSection;
@@ -1688,7 +1793,7 @@ namespace Engine {
 			.StartFrame = description.StartFrame };
 		voice.Effects = std::move(effects);
 		ma_sound* started = voice.Sound.Get();
-		State::ApplySettings(*started, description.Settings, voice.NextSection.Get());
+		state.ApplySettings(voice, description.Settings);
 		State::ApplyTransform(*started, description.Transform);
 		state.ApplyDoppler(*started, description.Settings, description.Transform);
 		// M40: the voice's fade, set before it starts, so its first mixed frame is the fade's first (no fade, the default,
@@ -1748,9 +1853,11 @@ namespace Engine {
 			ENGINE_TRY(m_State->ApplyGroup(*target->Effects, settings.Group));
 		// M56 (AudioEngine.h "Effects"): the filter ramps, handed over at the next flush; the send is one atomic, set at once.
 		target->Effects->Request(settings.Filter, AudioEffectRampFrames);
+		// M72: the gain ramps with the filter's command.
+		target->Effects->RequestGain(settings.Gain);
 		if (settings.ReverbSend != target->Settings.ReverbSend)
 			target->Effects->SetSend(settings.ReverbSend);
-		State::ApplySettings(*target->Sound.Get(), settings, target->NextSection.Get());
+		m_State->ApplySettings(*target, settings);
 		m_State->ApplyDoppler(*target->Sound.Get(), settings, target->Transform);
 		target->Settings = settings;
 		return {};
@@ -1817,7 +1924,8 @@ namespace Engine {
 			.NextClip = target->NextClip,
 			.NextClipName = target->NextClipName,
 			.InNext = section.InNext,
-			.StartFrame = target->StartFrame };
+			.StartFrame = target->StartFrame,
+			.EffectivePitch = target->AppliedPitch };
 	}
 
 	std::vector<AudioVoiceInfo> AudioEngine::GetVoices() const
@@ -1943,12 +2051,33 @@ namespace Engine {
 		return m_State->Reverb->GetTarget();
 	}
 
+	Status AudioEngine::SetGroupPitch(AudioGroup group, float pitch, uint64_t rampFrames)
+	{
+		ENGINE_TRY(Utils::ValidateGroup(group));
+		ENGINE_TRY(Utils::ValidateGroupPitch(pitch, std::format("pitch of the audio group '{}'", AudioGroupToString(group))));
+		ENGINE_TRY(Utils::ValidateFadeFrames(rampFrames));
+		// Handed to the group's voices before the next pull's first chunk, or at the next Update while the device reads.
+		m_State->GroupPitches[std::to_underlying(group)].Set(pitch, rampFrames, m_State->Shared.ReadFrames.load(std::memory_order_relaxed));
+		return {};
+	}
+
+	float AudioEngine::GetGroupPitch(AudioGroup group) const
+	{
+		ENGINE_CORE_ASSERT(std::to_underlying(group) < AudioGroupCount, "Unknown AudioGroup {}", std::to_underlying(group));
+		if (std::to_underlying(group) >= AudioGroupCount)
+			return 1.0f;
+		return m_State->GroupPitches[std::to_underlying(group)].Target;
+	}
+
 	AudioMix AudioEngine::GetMix() const
 	{
 		const State& state = *m_State;
 		AudioMix mix{ .Volumes = state.GroupVolumes, .Filters = {}, .Sends = state.GroupSends };
 		for (uint32_t index = 0; index < AudioGroupCount; ++index)
+		{
 			mix.Filters[index] = state.GroupFilters[index]->GetTarget();
+			mix.Pitches[index] = state.GroupPitches[index].Target;
+		}
 		return mix;
 	}
 
@@ -1964,6 +2093,8 @@ namespace Engine {
 			state.ApplySendVolume(index);
 			state.GroupFilters[index]->Reset(mix.Filters[index]);
 			state.SendFilters[index]->Reset(mix.Filters[index]);
+			// M72: at once, ending a ramp in progress.
+			state.GroupPitches[index].Set(mix.Pitches[index], 0, state.Shared.ReadFrames.load(std::memory_order_relaxed));
 		}
 		state.Reverb->Reset();
 		return {};
@@ -1980,6 +2111,15 @@ namespace Engine {
 		// the effect settings likewise, one per node.
 		state.FlushFaders();
 		state.FlushEffects();
+		// M72 (AudioEngine.h "Group pitch"): the ramps step by the frames the device read since the last Update, and each voice
+		// of a group whose pitch moved takes it once (the engine's own pulls step and apply them per chunk).
+		const uint64_t deviceFrames = state.Shared.ReadFrames.load(std::memory_order_relaxed);
+		for (AudioGroupPitch& group : state.GroupPitches)
+		{
+			group.Advance(deviceFrames - std::min(deviceFrames, group.DeviceMark));
+			group.DeviceMark = deviceFrames;
+		}
+		state.ApplyGroupPitches();
 		// Streams the device reads still decode on this thread (deterministic decoding has no job thread).
 		if (state.Specification.Decoding == AudioDecoding::Deterministic)
 			state.ProcessJobs();

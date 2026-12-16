@@ -742,6 +742,41 @@ namespace Engine {
 			CHECK(moved());
 		}
 
+		TEST_CASE("Scene: the Transform write count moves with every Transform write, direct and repeated ones included")
+		{
+			// M72 (the W72.3 review's finding 1): the count follows what GetRevision misses, the direct writes physics makes
+			// (the component written in place, then MarkTransformWritten), and a second write of an entity before
+			// TransformSystem::Update, which the write list holds once.
+			Test::SceneTestFixture fixture;
+			Scene& scene = fixture.GetScene();
+			const Entity entity = scene.CreateEntity("Written");
+			TransformSystem::Update(scene);
+			const uint64_t start = scene.GetTransformWriteCount();
+
+			// A tracked write moves it, as it moves the revision.
+			entity.Patch<TransformComponent>([](TransformComponent& transform)
+			{
+				transform.Translation.x = 1.0f;
+			});
+			CHECK(scene.GetTransformWriteCount() == start + 1);
+
+			// A direct write moves it and not the revision; a second one before the update still counts.
+			const uint64_t revision = scene.GetRevision();
+			scene.GetRegistry().storage<TransformComponent>().get(entity.GetHandle()).Translation.x = 2.0f;
+			scene.MarkTransformWritten(entity);
+			CHECK(scene.GetTransformWriteCount() == start + 2);
+			scene.GetRegistry().storage<TransformComponent>().get(entity.GetHandle()).Translation.x = 3.0f;
+			scene.MarkTransformWritten(entity);
+			CHECK(scene.GetTransformWriteCount() == start + 3);
+			CHECK(scene.GetRevision() == revision);
+
+			// The update empties the write list, never the count; a write after it counts again.
+			CHECK(TransformSystem::Update(scene).size() == 1);
+			CHECK(scene.GetTransformWriteCount() == start + 3);
+			scene.MarkTransformWritten(entity);
+			CHECK(scene.GetTransformWriteCount() == start + 4);
+		}
+
 		TEST_CASE("Scene: canonical segments equal the full canonical order after any structural edit")
 		{
 			// M43: random creations, destructions (pending in a runtime scene, then flushed), reparenting to and from the

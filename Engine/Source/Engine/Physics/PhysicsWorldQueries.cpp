@@ -26,9 +26,12 @@
 #include <Jolt/Physics/Collision/TransformedShape.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <iterator>
 #include <limits>
 #include <set>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -300,6 +303,78 @@ namespace Engine {
 			return subShapeA.GetValue() < subShapeB.GetValue();
 		}
 
+		// M72 (Docs/Decisions/0096-m72-sound-through-walls-and-group-pitch.md decision 3F): the object-layer side of an
+		// occlusion cast: a declared layer the mask selects, Static and Moving kinds only (no sensor, no character).
+		class OcclusionObjectLayerFilter final : public JPH::ObjectLayerFilter
+		{
+		public:
+			OcclusionObjectLayerFilter(PhysicsLayerMask layers, uint32_t layerCount)
+				: m_Layers(layers), m_LayerCount(layerCount)
+			{
+			}
+
+			bool ShouldCollide(JPH::ObjectLayer layer) const override
+			{
+				const auto objectLayer = static_cast<PhysicsObjectLayer>(layer);
+				const uint32_t index = GetPhysicsLayerIndex(objectLayer);
+				if (index >= m_LayerCount || !PhysicsLayerTable::MaskContains(m_Layers, index))
+					return false;
+				const PhysicsObjectKind kind = GetPhysicsObjectKind(objectLayer);
+				return kind == PhysicsObjectKind::Static || kind == PhysicsObjectKind::Moving;
+			}
+		private:
+			PhysicsLayerMask m_Layers = AllPhysicsLayers;
+			uint32_t m_LayerCount = 0;
+		};
+
+		// The body side of an occlusion cast: its two ignored bodies, and sensors by the body's own flag.
+		class OcclusionBodyFilter final : public JPH::BodyFilter
+		{
+		public:
+			explicit OcclusionBodyFilter(const PhysicsOcclusionFilter& filter)
+				: m_Ignored{ ToBodyId(filter.IgnoreBodies[0]), ToBodyId(filter.IgnoreBodies[1]) }
+			{
+			}
+
+			bool ShouldCollide(const JPH::BodyID& body) const override
+			{
+				return body != m_Ignored[0] && body != m_Ignored[1];
+			}
+
+			bool ShouldCollideLocked(const JPH::Body& body) const override
+			{
+				return !body.IsSensor();
+			}
+		private:
+			std::array<JPH::BodyID, 2> m_Ignored{};
+		};
+
+		// One ray hit of an occlusion cast: its body, sub-shape and fraction along the ray.
+		struct OcclusionRayHit
+		{
+			JPH::BodyID Body{};
+			JPH::SubShapeID SubShape{};
+			float Fraction = 0.0f;
+		};
+
+		// Collects every ray hit's body, sub-shape and fraction, in Jolt's order.
+		class OcclusionRayCollector final : public JPH::CastRayCollector
+		{
+		public:
+			void AddHit(const JPH::RayCastResult& result) override
+			{
+				m_Hits.push_back(OcclusionRayHit{ .Body = result.mBodyID, .SubShape = result.mSubShapeID2, .Fraction = result.mFraction });
+			}
+
+			[[nodiscard]] const std::vector<OcclusionRayHit>& GetHits() const { return m_Hits; }
+		private:
+			std::vector<OcclusionRayHit> m_Hits;
+		};
+
+		// How close, in metres along a ray, two hits of one collider are one crossing (the W72.2 review's finding 3: a ray
+		// through an edge two triangles share hits both, Jolt's ray-triangle test being inclusive).
+		constexpr double OcclusionCrossingTolerance = 1.0e-4;
+
 	}
 
 	uint32_t PhysicsWorld::State::ResolveColliderUserData(const PhysicsShape& shape, uint32_t subShape)
@@ -496,6 +571,74 @@ namespace Engine {
 		if (bounds.IsEmpty())
 			return std::nullopt;
 		return bounds;
+	}
+
+	std::vector<PhysicsOcclusionCrossing> PhysicsWorld::CastOcclusion(const glm::vec3& from, const glm::vec3& to, const PhysicsOcclusionFilter& filter) const
+	{
+		const bool valid = Detail::IsFinite(from) && Detail::IsFinite(to) && Detail::IsFinite(to - from);
+		ENGINE_CORE_ASSERT(valid, "PhysicsWorld::CastOcclusion: needs finite points");
+		if (!valid || from == to)
+			return {};
+
+		const State& state = *m_State;
+		const Utils::QueryBroadPhaseLayerFilter broadPhaseLayers(false);
+		const Utils::OcclusionObjectLayerFilter objectLayers(filter.Layers, state.Specification.Layers.GetLayerCount());
+		const Utils::OcclusionBodyFilter bodies(filter);
+		std::vector<PhysicsOcclusionCrossing> crossings;
+		// One direction's front-face crossings: per (body, collider), its hits counted once per surface pierced, hits closer
+		// than OcclusionCrossingTolerance along the ray being one (the triangles meeting at an edge the ray passes through).
+		struct ColliderHit
+		{
+			BodyHandle Body{};
+			uint32_t Collider = 0;
+			JPH::BodyID Id{};
+			float Fraction = 0.0f;
+		};
+		std::vector<ColliderHit> hits;
+		const auto cast = [&state, &broadPhaseLayers, &objectLayers, &bodies, &crossings, &hits, this](const glm::vec3& origin, const glm::vec3& target, bool forward)
+		{
+			const JPH::RRayCast ray(Detail::ToJolt(origin), Detail::ToJolt(target - origin));
+			Utils::OcclusionRayCollector collector;
+			state.System->GetNarrowPhaseQuery().CastRay(ray, JPH::RayCastSettings(), collector, broadPhaseLayers, objectLayers, bodies);
+			hits.clear();
+			for (const Utils::OcclusionRayHit& hit : collector.GetHits())
+			{
+				const BodyHandle body(hit.Body.GetIndexAndSequenceNumber());
+				const Ref<const PhysicsShape> shape = GetShape(body);
+				const uint32_t collider = shape != nullptr ? State::ResolveColliderUserData(*shape, hit.SubShape.GetValue()) : 0;
+				hits.push_back(ColliderHit{ .Body = body, .Collider = collider, .Id = hit.Body, .Fraction = hit.Fraction });
+			}
+			std::sort(hits.begin(), hits.end(), [](const ColliderHit& a, const ColliderHit& b)
+			{
+				return std::tie(a.Body, a.Collider, a.Fraction) < std::tie(b.Body, b.Collider, b.Fraction);
+			});
+			const double tolerance = Utils::OcclusionCrossingTolerance / static_cast<double>(glm::length(target - origin));
+			for (size_t index = 0; index < hits.size(); ++index)
+			{
+				const ColliderHit& hit = hits[index];
+				const bool sameCollider = index > 0 && hits[index - 1].Body == hit.Body && hits[index - 1].Collider == hit.Collider;
+				if (sameCollider && static_cast<double>(hit.Fraction) - static_cast<double>(hits[index - 1].Fraction) < tolerance)
+					continue;
+				auto found = std::find_if(crossings.begin(), crossings.end(), [&hit](const PhysicsOcclusionCrossing& crossing)
+				{
+					return crossing.Body == hit.Body && crossing.Collider == hit.Collider;
+				});
+				if (found == crossings.end())
+				{
+					const auto objectLayer = static_cast<PhysicsObjectLayer>(state.System->GetBodyInterfaceNoLock().GetObjectLayer(hit.Id));
+					crossings.push_back(PhysicsOcclusionCrossing{ .Body = hit.Body, .Collider = hit.Collider, .LayerIndex = GetPhysicsLayerIndex(objectLayer) });
+					found = std::prev(crossings.end());
+				}
+				++(forward ? found->Forward : found->Backward);
+			}
+		};
+		cast(from, to, true);
+		cast(to, from, false);
+		std::sort(crossings.begin(), crossings.end(), [](const PhysicsOcclusionCrossing& a, const PhysicsOcclusionCrossing& b)
+		{
+			return std::tie(a.Body, a.Collider) < std::tie(b.Body, b.Collider);
+		});
+		return crossings;
 	}
 
 }

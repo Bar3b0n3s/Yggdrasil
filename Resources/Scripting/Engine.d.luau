@@ -26,6 +26,9 @@ export type AudioDeviceState = "None" | "Running" | "Recreating" | "Failed"
 -- The mixer group a sound plays in.
 export type AudioGroup = "Music" | "Sfx" | "Ui" | "Ambience"
 
+-- What a crossed collider lets a sound through.
+export type AudioOccluderMaterial = "Custom" | "Stone" | "Wood" | "Glass" | "Cloth" | "Metal"
+
 -- The reverb an AudioReverbZone stands for.
 export type AudioReverbPreset = "Custom" | "OpenAir" | "Cave" | "Hall" | "Room" | "Underwater"
 
@@ -356,6 +359,9 @@ export type AudioFilter = {LowPass: number, HighPass: number}
 -- Audio.SetGroupFilter's filter: LowPass and HighPass, cutoffs in Hz (10 to 20000; nil or 0 is off), and Seconds, the ramp to them (0 to 60; default 0, at once). No other key is accepted.
 export type AudioFilterOptions = {LowPass: number?, HighPass: number?, Seconds: number?}
 
+-- How a sound reaches the listener through walls and rooms (Audio.GetPropagation): Gain, its level (0 to 1); LowPass, the cutoff in Hz it is muffled to (0 none); Distance, the path's length in metres; Position, where it is heard from (the point itself, or along the doorway its path enters the listener's room through, at the path's length); Portal, that doorway's AudioPortal (nil for the direct path); Direct, whether it came straight through the walls between.
+export type AudioPropagation = {Gain: number, LowPass: number, Distance: number, Position: vector, Portal: Entity?, Direct: boolean}
+
 -- First contact from the receiving body's side, with collider identities for compounds.
 export type CollisionContact = {Point: vector, Normal: vector, RelativeSpeed: number, Collider: Entity, OtherCollider: Entity}
 
@@ -380,11 +386,11 @@ export type InputBindings = {Type: "Button" | "Axis", Bindings: {string}, Positi
 -- A rebinding of Input.SetBindings: the InputBindings members to replace, each list at most 32 binding names; a member left out keeps its value in force. An action keeps its type.
 export type InputBindingsRequest = {Bindings: {string}?, Positive: {string}?, Negative: {string}?, Gamepad: string?, Invert: boolean?}
 
--- Audio.PlayMusic's options: Volume, the music's linear level (0 to 1; default 1; louder music raises the Music group with SetGroupVolume); FadeSeconds, the fade to it (0 to 60; default 0, at once); Loop (default true), which loops the clip after its intro; Intro, a clip played once before the clip, which follows it from the first frame after its last (both of one sample rate, channel count and sample format: two sound effects or two imported files). No other key is accepted.
-export type MusicOptions = {Volume: number?, FadeSeconds: number?, Loop: boolean?, Intro: AssetRef?}
+-- Audio.PlayMusic's options: Volume, the music's linear level (0 to 1; default 1; louder music raises the Music group with SetGroupVolume); FadeSeconds, the fade to it (0 to 60; default 0, at once); Loop (default true), which loops the clip after its intro; Intro, a clip played once before the clip, which follows it from the first frame after its last (both of one sample rate, channel count and sample format: two sound effects or two imported files); Pitch, a multiplier of the clip's speed (0.01 to 16; default 1): a voice that starts plays at it and the music already playing takes it at once, while a voice fading out keeps its own (ramp the Music group with SetGroupPitch to slide it). No other key is accepted.
+export type MusicOptions = {Volume: number?, FadeSeconds: number?, Loop: boolean?, Intro: AssetRef?, Pitch: number?}
 
--- The session's music as scripts last asked for it with Audio.PlayMusic: its clip, intro, Volume and Loop.
-export type MusicState = {Clip: AssetRef, Intro: AssetRef?, Volume: number, Loop: boolean}
+-- The session's music as scripts last asked for it with Audio.PlayMusic: its clip, intro, Volume, Loop and Pitch.
+export type MusicState = {Clip: AssetRef, Intro: AssetRef?, Volume: number, Loop: boolean, Pitch: number}
 
 -- An agent type of the scene's navigation mesh as it was baked: its name, clearance, headroom, steepest slope (degrees) and highest step, in metres.
 export type NavigationAgentType = {Name: string, Radius: number, Height: number, MaxSlope: number, MaxStep: number}
@@ -400,6 +406,9 @@ export type NavigationQueryOptions = {MinY: number?, AroundObstacles: boolean?, 
 
 -- A walk along the navigation surface: Clear when nothing blocks it, Point where it ends on the surface, the blocking edge's horizontal Normal (pointing back along the walk; zero when Clear) and the Fraction of the way it got in XZ.
 export type NavigationRaycast = {Clear: boolean, Point: vector, Normal: vector, Fraction: number}
+
+-- Audio.PlayOneShot's options: Pitch, a multiplier of the clip's speed (at least 0.01; default 1; played at its pitch times its group's, at most 16, as an AudioSource's Pitch); Occluded, whether a spatial one-shot is heard through walls and rooms as Audio.GetPropagation describes (default nil: the project's Audio.Occlusion.Enabled; a one-shot names no entity, so a collider its position lies inside muffles it: play it just outside the surface); LowPass and HighPass, the one-shot's own filter cutoffs in Hz (10 to 20000; nil or 0 is off; occlusion muffles further); Send, its reverb send, a multiplier of its group's (0 to 4; default 1). No other key is accepted.
+export type OneShotOptions = {Pitch: number?, Occluded: boolean?, LowPass: number?, HighPass: number?, Send: number?}
 
 -- The performance readout of Application.GetStats: frame-paced observations, never simulation state.
 export type PerformanceStats = {RenderAvailable: boolean, GpuAvailable: boolean, Fps: number, CpuMilliseconds: number, GpuMilliseconds: number, VisibleLights: number, DroppedLights: number, ShadowedLights: number, DrawCalls: number, Triangles: number, Particles: number, SkinnedMeshes: number, Bodies: number, ActiveBodies: number, Entities: number, ScriptHeapBytes: number, MaxShadedLights: number, CachedPointShadows: number, CachedSpotShadows: number, SsrTiles: number, SsrTracedTiles: number, SsrTracedPixels: number, PlanarReflections: number, DroppedPlanarReflections: number, TransformsUpdated: number, EntitiesVisited: number, StaticCellRebuilds: number, StaticItems: number, StaticCellsVisible: number, SkyUpdates: number, LodCrossFades: number, DistanceCulledMeshes: number, WaterSurfaces: number, SubScenesLoaded: number, SubSceneEntities: number, FoliageInstances: number, FoliageInstancesVisible: number, TextureViews: number, DroppedTextureViews: number, ProcessHeapAvailable: boolean, ProcessHeapBytes: number, Voices: number, PhysicsCompositions: number, SubScenesPreparing: number, SubSceneStalls: number, SubSceneStallMilliseconds: number, ReleasedAssets: number}
@@ -425,8 +434,8 @@ export type SurfaceInfo = {Friction: number, Restitution: number, SurfaceVelocit
 -- Stereo RMS and absolute peak of the requested simulation sample interval.
 export type TestAudioLevels = {RmsLeft: number, RmsRight: number, Peak: number}
 
--- An AudioSource's voice now: its engine handle as 16 hexadecimal digits, its position and length and the frame it started at, in its clip's frames, and its filter's cutoffs (Hz, 0 off) and reverb send.
-export type TestAudioSource = {Voice: string, CursorFrames: number, LengthFrames: number, StartFrame: number, LowPass: number, HighPass: number, Send: number}
+-- An AudioSource's voice now: its engine handle as 16 hexadecimal digits, its position and length and the frame it started at, in its clip's frames, its filter's cutoffs (Hz, 0 off; an occluded voice's low-pass the lower of its own and its occlusion's) and reverb send, the pitch it plays at (its own times its group's, Audio.SetGroupPitch's ramp included), its gain (the level occlusion lets through, 0 to 1; 1 unoccluded) and, while it is occluded, the low-pass its occlusion muffles it to (Hz, 0 none), the length of the path it is heard along (metres) and the AudioPortal that path enters the listener's room through (nil for the direct path); 0, 0 and nil while it is not occluded.
+export type TestAudioSource = {Voice: string, CursorFrames: number, LengthFrames: number, StartFrame: number, LowPass: number, HighPass: number, Send: number, Pitch: number, Gain: number, OcclusionLowPass: number, OcclusionDistance: number, OcclusionPortal: Entity?}
 
 -- Positive tick timeout overriding the suite default.
 export type TestCaseOptions = {TimeoutTicks: number?}
@@ -506,6 +515,30 @@ declare extern type AudioListener with
 	Primary: boolean
 end
 
+-- The acoustic material of the colliders on its entity, or of a body's colliders when on the body's entity: how much of a sound passing through them is heard, and how muffled.
+declare extern type AudioOccluder with
+	-- A Custom material's muffling: the low-pass cutoff in Hz of a sound through it; 0 none. [All modes; Runtime|Test; pure/read; setter mutates]
+	LowPass: number
+	-- The material's preset; Custom uses Transmission and LowPass. [All modes; Runtime|Test; pure/read; setter mutates]
+	Material: AudioOccluderMaterial
+	-- A Custom material's level through one crossing (0 blocks, 1 lets all through). [All modes; Runtime|Test; pure/read; setter mutates]
+	Transmission: number
+end
+
+-- Whether its AudioSource is heard through walls, over the project's Audio.Occlusion.Enabled.
+declare extern type AudioOcclusion with
+	-- Whether the source is occluded by walls and heard through portals: false plays it unoccluded whatever the project says, true occludes it where the project leaves occlusion off. [All modes; Runtime|Test; pure/read; setter mutates]
+	Occluded: boolean
+end
+
+-- An opening between two AudioRooms on a doorway's or a window's frame (never its moving leaf): sound in one room is heard in the other through it, as open as Openness.
+declare extern type AudioPortal with
+	-- The opening's half width (X), half height (Y) and half depth (Z, through the wall), in metres; its rooms lie beyond its depth along Z. [All modes; Runtime|Test; pure/read; setter mutates]
+	HalfExtents: vector
+	-- How open it is, the level it lets through (0 closed, 1 wide open): a door's script writes it as the leaf swings. [All modes; Runtime|Test; pure/read; setter mutates]
+	Openness: number
+end
+
 -- A space whose reverb the listener hears inside it, blended at its edges.
 declare extern type AudioReverbZone with
 	-- How far inside its surface the zone's reverb fades in, in metres: fully heard deeper in, not at all outside. [All modes; Runtime|Test; pure/read; setter mutates]
@@ -528,6 +561,16 @@ declare extern type AudioReverbZone with
 	Wet: number
 	-- A Custom zone's stereo width (0 to 1). [All modes; Runtime|Test; pure/read; setter mutates]
 	Width: number
+end
+
+-- A room of sound through walls: a box a sound in another room reaches only through open AudioPortals (or through the walls).
+declare extern type AudioRoom with
+	-- The room's half sizes along the entity's axes, in metres. [All modes; Runtime|Test; pure/read; setter mutates]
+	HalfExtents: vector
+	-- Whether the room is open air (a yard, a street): between two outdoor points a sound bends round what stands between them, never quieter than the project's Diffraction. [All modes; Runtime|Test; pure/read; setter mutates]
+	Outdoor: boolean
+	-- The order of overlapping rooms, the highest first: a cellar under a hall takes the points of both. [All modes; Runtime|Test; pure/read; setter mutates]
+	Priority: number
 end
 
 -- Plays an audio clip, optionally positioned at the entity.
@@ -989,8 +1032,16 @@ declare extern type Entity with
 	AnimatorIk: AnimatorIk?
 	-- The entity's AudioListener component, or nil when absent. [All modes; Runtime|Test; pure/read]
 	AudioListener: AudioListener?
+	-- The entity's AudioOccluder component, or nil when absent. [All modes; Runtime|Test; pure/read]
+	AudioOccluder: AudioOccluder?
+	-- The entity's AudioOcclusion component, or nil when absent. [All modes; Runtime|Test; pure/read]
+	AudioOcclusion: AudioOcclusion?
+	-- The entity's AudioPortal component, or nil when absent. [All modes; Runtime|Test; pure/read]
+	AudioPortal: AudioPortal?
 	-- The entity's AudioReverbZone component, or nil when absent. [All modes; Runtime|Test; pure/read]
 	AudioReverbZone: AudioReverbZone?
+	-- The entity's AudioRoom component, or nil when absent. [All modes; Runtime|Test; pure/read]
+	AudioRoom: AudioRoom?
 	-- The entity's AudioSource component, or nil when absent. [All modes; Runtime|Test; pure/read]
 	AudioSource: AudioSource?
 	-- The entity's AudioSourceEffects component, or nil when absent. [All modes; Runtime|Test; pure/read]
@@ -1070,6 +1121,10 @@ declare extern type Entity with
 	function GetComponent(self, name: "AudioListener"): AudioListener?
 	function GetComponent(self, name: "AudioSourceEffects"): AudioSourceEffects?
 	function GetComponent(self, name: "AudioReverbZone"): AudioReverbZone?
+	function GetComponent(self, name: "AudioOccluder"): AudioOccluder?
+	function GetComponent(self, name: "AudioRoom"): AudioRoom?
+	function GetComponent(self, name: "AudioPortal"): AudioPortal?
+	function GetComponent(self, name: "AudioOcclusion"): AudioOcclusion?
 	function GetComponent(self, name: "Script"): Script?
 	function GetComponent(self, name: "SpriteRenderer"): SpriteRenderer?
 	function GetComponent(self, name: "SpriteAnimator"): SpriteAnimator?
@@ -2861,22 +2916,30 @@ declare Assets: {
 	Load: (reference: string) -> AssetRef?,
 }
 
--- Session-scoped mixing, one-shot playback and the session's music.
+-- Session-scoped mixing, one-shot playback, the session's music and sound through walls.
 declare Audio: {
+	-- How audible a sound at from is at the listener, 0 to 1 (subtitles shown, faded or "[muffled voices]"): Audio.GetPropagation's gain times the distance law of source's AudioSource, else from's when it is an entity with one, else the default (Inverse, 1 to 50 m); a non-spatial source is 1. listener replaces the listener as GetPropagation's to does. Deterministic in OnFixedUpdate under GetPropagation's condition; works without an audio engine; raises as GetPropagation does. [All modes; Runtime|Test; pure/read]
+	GetAudibility: (from: Entity | vector, source: Entity?, listener: vector?) -> number,
 	-- Read the filter the session's group goes to, as scripts last asked for it (never a ramp's progress, so it reads the same in every run); both cutoffs 0, the default mix, in a play session without audio. [All modes; Runtime|Test; pure/read]
 	GetGroupFilter: (group: AudioGroup) -> AudioFilter,
+	-- Read the pitch the session's group goes to, as scripts last asked for it (never a ramp's progress, so it reads the same in every run); 1, the default mix, in a play session without audio. [All modes; Runtime|Test; pure/read]
+	GetGroupPitch: (group: AudioGroup) -> number,
 	-- Read the session group's reverb send; the default mix's in a play session without audio. [All modes; Runtime|Test; pure/read]
 	GetGroupSend: (group: AudioGroup) -> number,
 	-- Read the session group gain; 1, the default mix, in a play session without audio. [All modes; Runtime|Test; pure/read]
 	GetGroupVolume: (group: AudioGroup) -> number,
-	-- Returns the session's music as scripts last asked for it with Audio.PlayMusic (its clip, intro, Volume and Loop), or nil before the first PlayMusic and after StopMusic. It never reports the voice's progress, so it reads the same in live play, lockstep, test runs and replays, with or without audio. Raises "audio is unavailable" outside a play session. [All modes; Runtime|Test; pure/read]
+	-- Returns the session's music as scripts last asked for it with Audio.PlayMusic (its clip, intro, Volume, Loop and Pitch), or nil before the first PlayMusic and after StopMusic. It never reports the voice's progress, so it reads the same in live play, lockstep, test runs and replays, with or without audio. Raises "audio is unavailable" outside a play session. [All modes; Runtime|Test; pure/read]
 	GetMusic: () -> MusicState?,
+	-- How a sound at from (an Entity's simulation position, its own colliders left out, or a point) reaches to (nil: the listener, the primary AudioListener's entity, else the primary camera's, at its simulation position): straight through the physics colliders between, each muffling by its AudioOccluder, its layer's material or the project's Audio.Occlusion.Default, or round through open AudioPortals from AudioRoom to AudioRoom, whichever is louder. It reads the simulation's transforms and the physics world as the last step left it, so called from OnFixedUpdate it is the same in every configuration and frame rate, provided the listener is simulation state too (an AudioListener moved only in the fixed step, or the player's position passed as to). The from entity's and the listener's own colliders never occlude them, but any other entity's does, the one a point lies inside included (a listener camera inside its player's body: keep the AudioListener outside colliders, or pass to). It describes the project's model whether or not voices are occluded (Audio.Occlusion.Enabled). Works without an audio engine; raises for a point that is not finite or out of the physics range, and "audio is unavailable" outside a play session. [All modes; Runtime|Test; pure/read]
+	GetPropagation: (from: Entity | vector, to: vector?) -> AudioPropagation,
 	-- Plays clip as the session's music: non-spatial, in the Music group, at music priority (effects never steal it), owned by the play session, so it plays on through Scene.Load and Scene.Reload. With no music playing, clip starts, its level rising from 0 to Volume over FadeSeconds. When clip is the music already playing, its voice is kept, never restarted: its level fades from where it is to Volume (which also ducks it) and Loop is applied, so every scene of a chain calls PlayMusic with its track and the track goes on through each doorway. Another clip crossfades over FadeSeconds: the playing voice fades out and stops while clip fades in, and a clip still fading out is taken back and fades up again. At most 4 music voices play at once (the current one and those still fading out; the oldest fading one stops first). A clip played once (Loop false) stays the session's music until StopMusic or another PlayMusic, and starts again when asked for after it ended. With Intro, a voice that starts plays the intro once, then the clip from the first frame after the intro's last, sample-accurate, Loop looping the clip (an opening and its loop as two files); the intro matters only when a voice starts, and a missing one plays the clip alone. Fades follow the voice's mixed frames: simulation time in lockstep, test runs and replays. Callable in every callback, phase and test case; the engine's own failures (a voice pool full of higher-priority voices) are logged, not raised; a session without audio (a test run's discovery of its suites) records the request and plays nothing. Raises for a nil clip, an unknown option or one out of range, an intro whose sample rate, channel count or sample format differs from the clip's (a sound effect and an imported file never chain), and "audio is unavailable" outside a play session (edit evaluations). [All modes; Runtime|Test; mutates]
 	PlayMusic: (clip: AssetRef, options: MusicOptions?) -> (),
-	-- Play a non-spatial one-shot when position is nil, otherwise spatial; volume defaults 1 and group Sfx. At most 1024 one-shots start per frame; a later call in the frame raises an error. A play session without audio (a test run's discovery of its suites) checks the call and plays nothing. [All modes; Runtime|Test; mutates]
-	PlayOneShot: (clip: AssetRef, position: vector?, volume: number?, group: AudioGroup?) -> (),
+	-- Play a non-spatial one-shot when position is nil, otherwise spatial; volume defaults 1 and group Sfx; options sets its pitch, occlusion, filter and reverb send (the bell's last stroke slow and low: {Pitch = 0.5}; a chime heard through the inn's walls: {Occluded = true}). At most 1024 one-shots start per frame; a later call in the frame raises an error. Raises for an unknown option or one out of range. A play session without audio (a test run's discovery of its suites) checks the call and plays nothing. [All modes; Runtime|Test; mutates]
+	PlayOneShot: (clip: AssetRef, position: vector?, volume: number?, group: AudioGroup?, options: OneShotOptions?) -> (),
 	-- Filter the session's group, its reverb send included: a low-pass (LowPass, Hz) and a high-pass (HighPass, Hz), each off when nil or 0, reached over filter.Seconds (default 0, at once): the world under water or behind a pause menu (Time.PauseWorld("Finish") with a low-pass on Sfx and Ambience). The mix is the session's: it holds through Scene.Load and Scene.Reload, every session starts with every filter off, and the prior mix is restored when the audio system stops. Raises for an unknown key or a value out of range; a play session without audio checks the call and ignores it. [All modes; Runtime|Test; mutates]
 	SetGroupFilter: (group: AudioGroup, filter: AudioFilterOptions) -> (),
+	-- Set the session group's pitch, a multiplier of every voice of the group (0.01 to 16; a voice plays at its own pitch times its group's, at most 16), reached linearly over seconds (0 to 60; default 0, at once): every group sinking to a quarter over three seconds as the world winds down, beside Time.SetTimeScale, which never moves audio by itself. A pitch never reaches 0: hold the voices that must fall silent with Time.PauseWorld. The mix is the session's, as SetGroupFilter's: it holds through Scene.Load and Scene.Reload, a ramp in progress included, every session starts at 1, and the prior mix is restored when the audio system stops. Ramps follow the mixed frames: simulation time in lockstep, test runs and replays. Raises for a value out of range; a play session without audio checks the call and ignores it. [All modes; Runtime|Test; mutates]
+	SetGroupPitch: (group: AudioGroup, pitch: number, seconds: number?) -> (),
 	-- Set how much of the session's group reaches the listener's reverb, 0 to 1 (an AudioSourceEffects' ReverbSend scales its source's share); the default mix sends Sfx and Ambience at 1, Music and Ui at 0. The mix is the session's, as SetGroupFilter's. A play session without audio checks the call and ignores it. [All modes; Runtime|Test; mutates]
 	SetGroupSend: (group: AudioGroup, level: number) -> (),
 	-- Set nonnegative session group gain; the prior mix is restored when the audio system stops. A play session without audio checks the call and ignores it. [All modes; Runtime|Test; mutates]
@@ -3253,7 +3316,7 @@ declare Test: {
 	Fail: (message: string) -> (),
 	-- Returns the XXH64 of an audio clip's samples decoded to 32-bit float at its own rate, as 16 hexadecimal digits; test suites only. [All modes; Test; pure/read]
 	GetAudioClipDigest: (clip: AssetRef) -> string,
-	-- Returns the voice of entity's AudioSource now, or nil without one (not playing, a once-played clip that ended, no AudioSource): Voice, the engine's voice handle as 16 hexadecimal digits; CursorFrames and LengthFrames, its position and length in its clip's frames; StartFrame, the frame it started at (AudioSourceEffects' StartOffset or RandomStartOffset, or AudioSource:Play's offset); LowPass and HighPass, its filter's cutoffs in Hz (0 off); Send, its reverb send. Deterministic, since a test run owns audio time; gameplay never reads a playback position. Test suites only. [All modes; Test; pure/read]
+	-- Returns the voice of entity's AudioSource now, or nil without one (not playing, a once-played clip that ended, no AudioSource): Voice, the engine's voice handle as 16 hexadecimal digits; CursorFrames and LengthFrames, its position and length in its clip's frames; StartFrame, the frame it started at (AudioSourceEffects' StartOffset or RandomStartOffset, or AudioSource:Play's offset); LowPass and HighPass, its filter's cutoffs in Hz (0 off); Send, its reverb send; Pitch, its pitch times its group's; Gain and the Occlusion fields, what sound through walls makes of it (TestAudioSource). Deterministic, since a test run owns audio time; gameplay never reads a playback position. Test suites only. [All modes; Test; pure/read]
 	GetAudioSource: (entity: Entity) -> TestAudioSource?,
 	-- Returns the hash of a DecalSet entity's placements (the XXH64 of each held placement's position, rotation, size, opacity, time and serial, oldest first) as 16 hexadecimal digits, or nil before its first placement or without a DecalSet; the same in every configuration, so a suite compares it across runs; test suites only. [All modes; Test; pure/read]
 	GetDecalSetDigest: (entity: Entity) -> string?,

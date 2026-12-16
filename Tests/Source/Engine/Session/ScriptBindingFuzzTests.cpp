@@ -156,6 +156,47 @@ namespace Engine {
 			AddFuzzFamily(cases, "Audio.GetGroupSend", "Audio.GetGroupSend(@)", invalidGroups, groups);
 			const std::array<std::string_view, 7> invalidOffsets = { "-1", "0/0", "math.huge", "3601", "'1'", "{}", "true" };
 			AddFuzzFamily(cases, "AudioSource:Play", "radio:Play(@)", invalidOffsets, std::span<const std::string_view>{});
+			// M72 (Docs/Decisions/0096-m72-sound-through-walls-and-group-pitch.md decision 6): the group pitch, a one-shot's options
+			// and the music's pitch, refused before the mixer (valid calls are checked and ignored without an audio engine; the
+			// music records its request). A one-shot or a track of another asset type plays the silent clip.
+			const std::array<std::string_view, 13> invalidPitches = { "0/0", "math.huge", "-math.huge", "-1", "1e30", "'1'", "{}", "true", "nil", "-1e30",
+				"0", "0.005", "16.5" };
+			const std::array<std::string_view, 4> validPitches = { "0.01", "0.25", "1", "16" };
+			AddFuzzFamily(cases, "Audio.SetGroupPitch", "Audio.SetGroupPitch('Ambience', @, 3)", invalidPitches, validPitches);
+			const std::array<std::string_view, 7> invalidPitchRamps = { "-1", "61", "0/0", "math.huge", "'1'", "{}", "true" };
+			const std::array<std::string_view, 4> pitchRamps = { "nil", "0", "3", "60" };
+			AddFuzzFamily(cases, "Audio.SetGroupPitch", "Audio.SetGroupPitch('Sfx', 0.5, @)", invalidPitchRamps, pitchRamps);
+			AddFuzzFamily(cases, "Audio.SetGroupPitch", "Audio.SetGroupPitch(@, 1)", invalidGroups, groups);
+			AddFuzzFamily(cases, "Audio.GetGroupPitch", "assert(Audio.GetGroupPitch(@) == 1)", invalidGroups, groups);
+			const std::array<std::string_view, 12> invalidOneShotOptions = { "{ Pitch = 0 }", "{ Pitch = 0/0 }", "{ Pitch = 1e300 }", "{ LowPass = 5 }",
+				"{ HighPass = 20001 }", "{ Send = 4.5 }", "{ Send = -1 }", "{ Volume = 1 }", "{ Pitch = '1' }", "{ Occluded = 1 }", "{ Occluded = 'yes' }", "2" };
+			const std::array<std::string_view, 5> oneShotOptions = { "nil", "{}", "{ Pitch = 0.5, Occluded = true, LowPass = 800, HighPass = 40, Send = 2 }",
+				"{ Pitch = 40 }", "{ Occluded = false }" };
+			AddFuzzFamily(cases, "Audio.PlayOneShot", "Audio.PlayOneShot(Assets.Load('Assets/Prefabs/FuzzBody.prefab'), nil, 1, 'Sfx', @)", invalidOneShotOptions,
+				oneShotOptions);
+			// M72 (decision 3G): a spatial one-shot's options, with its position, checked before the mixer as the other mixer
+			// families are (this session has no audio engine, so a valid call is checked and ignored). The occlusion at a one-shot's
+			// start is AudioSystemTests.cpp's (an occluded spatial one-shot, a voice whose propagation fails).
+			AddFuzzFamily(cases, "Audio.PlayOneShot",
+				"Audio.PlayOneShot(Assets.Load('Assets/Prefabs/FuzzBody.prefab'), vector.create(1, 2, 3), 1, 'Sfx', @)", invalidOneShotOptions,
+				oneShotOptions);
+			const std::array<std::string_view, 5> invalidMusicPitches = { "{ Pitch = 0 }", "{ Pitch = 17 }", "{ Pitch = 0/0 }", "{ Pitch = true }", "{ Pitch = '1' }" };
+			const std::array<std::string_view, 3> musicPitches = { "{ Pitch = 0.01 }", "{ Pitch = 16 }", "{ Pitch = 0.5, Volume = 0.5 }" };
+			AddFuzzFamily(cases, "Audio.PlayMusic", "Audio.PlayMusic(Assets.Load('Assets/Prefabs/FuzzBody.prefab'), @)", invalidMusicPitches, musicPitches);
+			// M72 (decision 3I): the propagation queries' points, refused before the physics casts (not finite, beyond the physics
+			// range, another type); an entity is its simulation position, a listener point any point within the range.
+			const std::array<std::string_view, 7> invalidQueryPoints = { "vector.create(0/0,0,0)", "vector.create(0,math.huge,0)", "vector.create(1e30,0,0)",
+				"'vector'", "{}", "42", "nil" };
+			const std::array<std::string_view, 3> queryPoints = { "vector.zero", "vector.create(-2,1,-1)", "Scene.FindByName('Fixed')" };
+			const std::array<std::string_view, 5> invalidListenerPoints = { "vector.create(0/0,0,0)", "vector.create(0,0,-1e30)", "'vector'", "{}", "true" };
+			const std::array<std::string_view, 3> listenerPoints = { "nil", "vector.zero", "vector.create(3,1,2)" };
+			AddFuzzFamily(cases, "Audio.GetPropagation", "assert(Audio.GetPropagation(@).Gain >= 0)", invalidQueryPoints, queryPoints);
+			AddFuzzFamily(cases, "Audio.GetPropagation", "assert(Audio.GetPropagation(vector.zero, @).Gain >= 0)", invalidListenerPoints, listenerPoints);
+			AddFuzzFamily(cases, "Audio.GetAudibility", "assert(Audio.GetAudibility(@) <= 1)", invalidQueryPoints, queryPoints);
+			AddFuzzFamily(cases, "Audio.GetAudibility", "assert(Audio.GetAudibility(vector.zero, nil, @) <= 1)", invalidListenerPoints, listenerPoints);
+			const std::array<std::string_view, 4> invalidAudibilitySources = { "42", "'Radio'", "{}", "true" };
+			const std::array<std::string_view, 2> audibilitySources = { "nil", "Scene.FindByName('Radio')" };
+			AddFuzzFamily(cases, "Audio.GetAudibility", "assert(Audio.GetAudibility(vector.zero, @) >= 0)", invalidAudibilitySources, audibilitySources);
 			// M57 (Docs/Decisions/0077-m57-ik-and-additive-layers.md decision 3I): the Rig's AnimatorIk helpers (two arms, then a
 			// grounded leg) and its Animator's joint names, without a Skeleton: a limb, a goal, the weights, a look target, and the
 			// read-only state refused. Finite vectors are goals, whatever their size, so only non-finite ones and other types fail.

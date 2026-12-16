@@ -91,10 +91,24 @@
 // converted the shared Bytes to, M56) until the registration is removed and its last voice has ended.
 //
 // Pitch and Doppler bounds. miniaudio converts each voice's resampling ratio to a 32-bit fixed-point rate, so the engine
-// bounds what reaches it: a voice plays at a pitch of at most 16 (a larger AudioVoiceSettings::Pitch is accepted and
-// reported as given), and its Doppler factor is reduced where needed so that the factor times the speed of the voice, and
-// times the speed of the listener, stays at or below half the speed of sound, which keeps the Doppler pitch within
-// [1/3, 3]. Every output sample that is not finite is replaced with silence before the device or a capture gets it.
+// bounds what reaches it: a voice plays at a pitch of at most MaxAudioPitch (16; a larger AudioVoiceSettings::Pitch is
+// accepted and reported as given), and its Doppler factor is reduced where needed so that the factor times the speed of
+// the voice, and times the speed of the listener, stays at or below half the speed of sound, which keeps the Doppler pitch
+// within [1/3, 3]. Every output sample that is not finite is replaced with silence before the device or a capture gets it.
+//
+// Group pitch (§10.1; M72, Docs/Decisions/0096-m72-sound-through-walls-and-group-pitch.md decision 3A). Each group has a
+// pitch (1 at creation; SetGroupPitch, SetMix), a multiplier of every voice of the group: a voice plays at
+// clamp(Settings.Pitch x its group's pitch, MinAudioPitch, MaxAudioPitch) (AudioVoiceInfo::EffectivePitch), its Doppler
+// pitch multiplying on top inside miniaudio. A group is never resampled as a whole, since each voice feeds both its group
+// and its group's send bus (see "Effects"). A change ramps linearly in pitch, from the group's pitch now to the target,
+// over the frames its setter names of the engine's own clock: the frames it pulls (time sources Simulation and Host) and
+// the frames the device reads (Device). While the engine pulls its own frames the group pitch is applied to each voice of
+// a group whose pitch moved before every chunk of a pull (at most 480 frames), at the chunk's first frame's pitch, so a
+// capture is bit-identical run to run; while the device reads, each Update steps the ramp by the frames the device read
+// since the last one and sets each voice of the group once (one atomic, the last setting winning). A ramp ends exactly at
+// its target, and a voice whose group is at 1 hands miniaudio exactly its Settings.Pitch as capped above, so a group never
+// pitched mixes bit for bit as before group pitch existed. A voice that starts or changes its settings takes its group's
+// pitch now at once.
 //
 // Voices (§10.1). A HandlePool of MaxAudioVoices voices, each one ma_sound in its group (Master -> Music, Sfx, Ui,
 // Ambience) through its effect node (see "Effects"). When the pool is full, PlayVoice steals the voice with the lowest
@@ -140,24 +154,29 @@
 //
 // Effects (§10.1 "Effects"; M56, Docs/Decisions/0076-m56-audio-effects-and-ambience.md decisions 3B to 3E). Every voice is
 // born with an effect node (Audio/Private/AudioEffectNodes.h) attached before its sound starts, so a voice is never re-wired
-// while it plays: the node filters the voice (AudioVoiceSettings::Filter) and splits it, output 0 to its group, output 1 to
-// its group's send bus at the voice's ReverbSend. Each group is its ma_sound_group (the volume) -> its filter -> Master, and
-// its send bus (an ma_sound_group at the group's volume times its send) -> a second filter of the same settings -> the
-// reverb; the engine's one reverb (verblib's Freeverb) mixes into Master, whose volume covers it. A filter is a low-pass and
-// a high-pass RBJ section at Q = 1/sqrt(2), its coefficients from Core/DetMath; a section that is off copies exactly and the
-// reverb writes exact silence at wet 0, so voices without effects mix bit-identically to an engine without effects (the
-// master mixes Ui, Sfx and Music in the order it always did, then Ambience and the reverb; a sum with their silence keeps
-// every sample but the sign of a zero). A cutoff moves geometrically per 32-frame block over its ramp; a section turned on
-// or off ramps from or to its edge (MinAudioFilterHz, MaxAudioFilterHz), and the reverb's settings ramp linearly per block.
-// Ramps count the node's processed frames: exact while the engine pulls its own frames, within a device period while the
-// device reads.
+// while it plays: the node filters the voice (AudioVoiceSettings::Filter), scales it by its gain (M72's
+// AudioVoiceSettings::Gain, the occlusion's level drop, before the split so the reverb send is occluded with the dry
+// signal) and splits it, output 0 to its group, output 1 to its group's send bus at the voice's ReverbSend. Each group
+// is its ma_sound_group (the volume) -> its filter -> Master, and its send bus (an ma_sound_group at the group's volume
+// times its send) -> a second filter of the same settings -> the reverb; the engine's one reverb (verblib's Freeverb)
+// mixes into Master, whose volume covers it. A filter is a low-pass and a high-pass RBJ section at Q = 1/sqrt(2), its
+// coefficients from Core/DetMath; a section that is off copies exactly and the reverb writes exact silence at wet 0, so
+// voices without effects mix bit-identically to an engine without effects (the master mixes Ui, Sfx and Music in the
+// order it always did, then Ambience and the reverb; a sum with their silence keeps every sample but the sign of a
+// zero). A cutoff moves geometrically per 32-frame block over its ramp; a section turned on or off ramps from or to its
+// edge (MinAudioFilterHz, MaxAudioFilterHz), and the reverb's settings ramp linearly per block. Ramps count the node's
+// processed frames: exact while the engine pulls its own frames, within a device period while the device reads.
 //   - The hand-off (M40's rule for every node): the main thread keeps each node's wanted setting, and every pull and every
 //     Update hands at most one setting per node to the mixing thread, the last one winning, through a triple buffer the node
 //     reads whole at the start of its process call, so a device thread never mixes with a half-written coefficient set.
 //     Volumes and send levels are single atomics, set at once.
-//   - A voice's filter change ramps over AudioEffectRampFrames; a group's filter and the reverb over the frames their setter
-//     names. SetMix takes its filters at once and clears every group filter's and the reverb's state, so a capture after it
-//     is bit-identical across runs.
+//   - A voice's filter change ramps over AudioEffectRampFrames; a group's filter and the reverb over the frames their
+//     setter names. M72: a voice's gain change ramps linearly per frame over AudioEffectRampFrames, carried in the
+//     voice node's command with its filter; a gain of 1 with no ramp in progress copies exactly, so a voice never
+//     occluded mixes bit for bit as before M72, and a ramp ends exactly at its target. A gain is not a fade: the fader
+//     stays the music's and the one-shots' level (see "Fades"). A voice starts at its description's gain, unramped.
+//     SetMix takes its filters at once and clears every group filter's and the reverb's state, so a capture after it is
+//     bit-identical across runs.
 //   - A node whose output holds a non-finite sample clears its state and writes silence for that call (EffectResets).
 //   - Start frames: a voice starts at AudioVoiceDescription::StartFrame of its clip's own frames, seeked before it starts, so
 //     no frame plays from 0: it mixes as a voice started at frame 0 mixes, shifted by its start frame (every voice's first
@@ -281,6 +300,9 @@ namespace Engine {
 		// multiplier of its group's send (finite, 0 to MaxAudioReverbSend; set at once).
 		AudioFilterSettings Filter{};
 		float ReverbSend = 1.0f;
+		// M72 (see "Effects"): a multiplier the voice's node applies before its send split (finite, 0 to 1; a change ramps
+		// linearly over AudioEffectRampFrames): AudioSystem's occlusion of the voice. 1 copies exactly.
+		float Gain = 1.0f;
 
 		bool operator==(const AudioVoiceSettings&) const = default;
 	};
@@ -376,6 +398,9 @@ namespace Engine {
 		bool InNext = false;
 		// M56: the frame the voice started at (AudioVoiceDescription::StartFrame).
 		uint64_t StartFrame = 0;
+		// M72 (see "Group pitch"): the pitch the engine last handed miniaudio for the voice, Settings.Pitch times its group's
+		// pitch within MinAudioPitch to MaxAudioPitch, before the Doppler pitch.
+		float EffectivePitch = 1.0f;
 	};
 
 	// Counters and state for audio.stats and the tests (GetStats).
@@ -542,11 +567,17 @@ namespace Engine {
 		[[nodiscard]] Status SetReverb(const AudioReverbSettings& reverb, uint64_t rampFrames);
 		// The reverb the engine goes to (the last request).
 		[[nodiscard]] AudioReverbSettings GetReverb() const;
-		// Every group's volume, filter (as GetGroupFilter) and send.
+		// M72 (see "Group pitch"): a group's pitch, from now on over `rampFrames` of the engine's own clock (0: at once),
+		// linearly from the pitch it has reached. Errors: InvalidArgument for an unknown group, a pitch that is not finite or
+		// outside MinAudioPitch to MaxAudioPitch, or more than MaxFadeFrames frames.
+		[[nodiscard]] Status SetGroupPitch(AudioGroup group, float pitch, uint64_t rampFrames);
+		// The pitch the group goes to (the last request, never a ramp's progress, as GetGroupFilter).
+		[[nodiscard]] float GetGroupPitch(AudioGroup group) const;
+		// Every group's volume, filter (as GetGroupFilter), send and pitch (as GetGroupPitch).
 		[[nodiscard]] AudioMix GetMix() const;
-		// Sets every group's volume, filter and send at once, and clears every group filter's and the reverb's state (its
-		// settings stay), so captures that follow start from one state. Errors: InvalidArgument as the setters, checked for
-		// the whole mix before any of it applies.
+		// Sets every group's volume, filter, send and pitch at once (a pitch ramp in progress ends), and clears every group
+		// filter's and the reverb's state (its settings stay), so captures that follow start from one state. Errors:
+		// InvalidArgument as the setters, checked for the whole mix before any of it applies.
 		[[nodiscard]] Status SetMix(const AudioMix& mix);
 
 		// --- Time (§10.1) --------------------------------------------------------------------------------------------------

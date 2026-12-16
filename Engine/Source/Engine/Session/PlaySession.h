@@ -67,6 +67,7 @@ namespace Engine {
 	class PhotoAlbum;
 	class TypeRegistry;
 	class UiSystem;
+	struct AudioOcclusionModel;
 	struct PhotoCapture;
 	struct RenderExtractionRequest;
 
@@ -768,6 +769,11 @@ namespace Engine {
 		// next scene transition replaces it.
 		[[nodiscard]] NavigationWorld* GetNavigation();
 		[[nodiscard]] const NavigationWorld* GetNavigation() const;
+		// M72 (Docs/Decisions/0096-m72-sound-through-walls-and-group-pitch.md decision 3G; a reviewed change to M7's frozen
+		// header): the session's occlusion model (Scene/AudioPropagation.h), built once at Create from the project's Audio and
+		// Physics sections, with or without an audio engine; the script host returns it to the Audio module
+		// (IScriptHost::GetAudioOcclusion: Audio.GetPropagation, GetAudibility). Never null; valid for the session's life.
+		[[nodiscard]] const AudioOcclusionModel* GetAudioOcclusion() const;
 
 		// M50 (Docs/Decisions/0069-m50-island-scenes-in-one-world.md decision 3C): the current scene's sub-scenes (Scene/SubScenes.h),
 		// the SubScenes phase's system, which a scene transition replaces with the new scene's; never null once the session is

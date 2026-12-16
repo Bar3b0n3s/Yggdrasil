@@ -71,6 +71,10 @@
 		"RenderLayers": {
 			"description": "The render layers of entities and cameras (M52).",
 			"$ref": "#/$defs/RenderLayersSettings"
+		},
+		"Audio": {
+			"description": "Sound through walls (M72).",
+			"$ref": "#/$defs/AudioSettings"
 		}
 	},
 	"required": ["Format", "Version"],
@@ -459,6 +463,17 @@
 			},
 			"additionalProperties": false
 		},
+		"AudioSettings": {
+			"description": "The project's audio.",
+			"type": "object",
+			"properties": {
+				"Occlusion": {
+					"description": "Sound through walls: occluders, rooms and portals.",
+					"$ref": "#/$defs/AudioOcclusionSettings"
+				}
+			},
+			"additionalProperties": false
+		},
 		"InputAction": {
 			"description": "One named input action and the controls that drive it.",
 			"type": "object",
@@ -549,6 +564,51 @@
 			},
 			"additionalProperties": false
 		},
+		"AudioOcclusionSettings": {
+			"description": "Sound through walls: spatial voices muffled by the physics colliders between them and the listener and heard through open AudioPortals.",
+			"type": "object",
+			"properties": {
+				"Enabled": {
+					"description": "Whether every spatial voice is occluded; a source's AudioOcclusion overrides it either way. Audio.GetPropagation and GetAudibility answer whatever it says.",
+					"type": "boolean"
+				},
+				"Layers": {
+					"description": "The physics layers whose colliders occlude, by name: at most 16 unique names, empty for every layer. A name Physics.Layers does not declare is ignored.",
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"Default": {
+					"description": "The material of a crossed collider without an AudioOccluder or a LayerMaterials entry.",
+					"$ref": "#/$defs/AudioMaterialSettings"
+				},
+				"LayerMaterials": {
+					"description": "Materials by physics layer name, at most 16, for crossed colliders without an AudioOccluder; written sorted by name.",
+					"type": "object",
+					"additionalProperties": {
+						"$ref": "#/$defs/AudioMaterialSettings"
+					}
+				},
+				"Diffraction": {
+					"description": "Between two outdoor points (in no AudioRoom or in Outdoor ones), the direct path's least gain and its low-pass: a sound bending round a building is never quieter or duller.",
+					"$ref": "#/$defs/AudioMaterialSettings"
+				},
+				"MaxDistance": {
+					"description": "How far from the listener sounds are occluded and portals searched, in metres; a sound beyond it is heard unoccluded.",
+					"type": "number",
+					"minimum": 1,
+					"maximum": 2000
+				},
+				"MaxPortals": {
+					"description": "The most AudioPortals a sound's path from room to room takes.",
+					"type": "integer",
+					"minimum": 1,
+					"maximum": 8
+				}
+			},
+			"additionalProperties": false
+		},
 		"TestSuiteOverrides": {
 			"description": "Scripting limits of one test suite, applied exactly (no Dist minimum).",
 			"type": "object",
@@ -568,6 +628,25 @@
 				"PauseOnError": {
 					"description": "Accepted for compatibility: a script error never pauses a test run, whatever this override says.",
 					"enum": ["Inherit", "Pause", "Continue"]
+				}
+			},
+			"additionalProperties": false
+		},
+		"AudioMaterialSettings": {
+			"description": "An acoustic material: how much of a sound passing through it is heard, and how muffled.",
+			"type": "object",
+			"properties": {
+				"Transmission": {
+					"description": "The level one crossing lets through (0 blocks, 1 lets everything through).",
+					"type": "number",
+					"minimum": 0,
+					"maximum": 1
+				},
+				"LowPass": {
+					"description": "The low-pass cutoff in Hz a sound through the material is muffled to: 0 none, else at least 10.",
+					"type": "number",
+					"minimum": 0,
+					"maximum": 20000
 				}
 			},
 			"additionalProperties": false

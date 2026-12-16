@@ -126,6 +126,9 @@ namespace Engine {
 			}
 			// M40 (Docs/Decisions/0057-m40-music.md decision 5): the music the Audio module's music calls drive.
 			[[nodiscard]] SessionMusic* GetMusic() override { return Music; }
+			// M72 (Docs/Decisions/0096-m72-sound-through-walls-and-group-pitch.md decision 3I): the occlusion model
+			// Audio.GetPropagation and GetAudibility read (IScriptHost::GetAudioOcclusion).
+			[[nodiscard]] const AudioOcclusionModel* GetAudioOcclusion() const override { return AudioOcclusion; }
 
 			ScriptFrameState Frame{};
 			std::optional<bool> WorldPaused{};          // M35: the recorded world pause; nullopt for a host without a world
@@ -148,6 +151,9 @@ namespace Engine {
 			// M40 (decision 5): the music Audio.PlayMusic, StopMusic, GetMusic and Test.GetMusic drive
 			// (IScriptHost::GetMusic); null as in an edit evaluation, where they raise "audio is unavailable".
 			SessionMusic* Music = nullptr;
+			// M72: the occlusion model Audio.GetPropagation and GetAudibility read with Physics; null as in an edit evaluation,
+			// where they raise "audio is unavailable".
+			const AudioOcclusionModel* AudioOcclusion = nullptr;
 			Json Parameters = Json::object();
 			std::map<std::string, ScriptActionState> Actions{};
 			CursorMode Cursor = CursorMode::Normal;

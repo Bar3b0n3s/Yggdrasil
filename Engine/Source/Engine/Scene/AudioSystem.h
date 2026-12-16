@@ -8,6 +8,7 @@
 #include "Engine/Core/Result.h"
 #include "Engine/Core/UUID.h"
 #include "Engine/Reflection/ValidationContext.h"
+#include "Engine/Scene/AudioPropagation.h"
 #include "Engine/Scene/AudioReverbZones.h"
 
 #include <glm/glm.hpp>
@@ -30,6 +31,7 @@ namespace Engine {
 	class AssetManager;
 	class ConstEntity;
 	class Entity;
+	class PhysicsSystem;
 	class Scene;
 
 	// The voice priorities AudioSystem starts voices with (AudioVoiceDescription::Priority; the stealing rule of
@@ -47,6 +49,26 @@ namespace Engine {
 	// M56 (Docs/Decisions/0076-m56-audio-effects-and-ambience.md decisions 3F and 3H): the latest a source starts into its clip,
 	// in seconds (AudioSourceEffects.StartOffset's range; AudioSource:Play's offset).
 	inline constexpr float MaxAudioStartOffsetSeconds = 3600.0f;
+
+	// M72 (Docs/Decisions/0096-m72-sound-through-walls-and-group-pitch.md decision 3C): a one-shot's options
+	// (AudioSystem::PlayOneShot; Audio.PlayOneShot's OneShotOptions). Pitch: a multiplier of the clip's speed (finite, at
+	// least MinAudioPitch; nullopt is 1); the voice plays at its pitch times its group's, the product clamped to MinAudioPitch
+	// to MaxAudioPitch, as an AudioSource's Pitch. Occluded: whether a spatial one-shot is heard through walls (AudioSystem's
+	// "Occlusion"; nullopt follows the project's switch, AudioOcclusionModel::Enabled); a non-spatial one never is. Filter:
+	// the voice's own filter (cutoffs 0 or MinAudioFilterHz to MaxAudioFilterHz). Send: its reverb send, a multiplier of its
+	// group's (0 to MaxAudioReverbSend). The defaults play a one-shot as before M72: at pitch 1, unfiltered, at its group's
+	// send, occluded only where the project enables occlusion.
+	struct AudioOneShotOptions
+	{
+		std::optional<float> Pitch{};
+		std::optional<bool> Occluded{};
+		AudioFilterSettings Filter{};
+		float Send = 1.0f;
+	};
+
+	// The ranges of AudioOneShotOptions (InvalidArgument outside them), checked by PlayOneShot and by Audio.PlayOneShot before
+	// the mixer, so a call is refused alike with or without an audio engine. Pure.
+	[[nodiscard]] Status ValidateAudioOneShotOptions(const AudioOneShotOptions& options);
 
 	// The validation codes of the audio system (§13.7), reported by EditorCore's ProjectValidator through
 	// FindAudioSceneIssues.
@@ -108,6 +130,11 @@ namespace Engine {
 		// plays the silent clip and records its diagnostic once, §7.2, §10.4). Null: every clip is missing (silent), with one
 		// warning per clip.
 		AssetManager* Assets = nullptr;
+		// M72 (decision 3G; AudioSystem's "Occlusion"): the session's physics, whose colliders occlude, and its occlusion model
+		// (built from the project's Audio and Physics sections), documented back-references that outlive the system (the
+		// session destroys the system before either). Either null leaves every voice unoccluded.
+		const PhysicsSystem* Physics = nullptr;
+		const AudioOcclusionModel* Occlusion = nullptr;
 	};
 
 	// The audio of one play scene (§10.2). Not copyable or movable; main thread only (§4.11).
@@ -149,7 +176,8 @@ namespace Engine {
 	// One-shots (§11.5 Audio.PlayOneShot). Non-spatial without a position, spatial at the position (default
 	// AudioSpatialization) otherwise; group Sfx unless one is given; the priority of their group, as a source's (M40,
 	// Docs/Decisions/0057-m40-music.md decision 13: AudioSystemMusicPriority in the Music group, so a stinger is never stolen
-	// by effects, AudioSystemEffectPriority otherwise); released when they end.
+	// by effects, AudioSystemEffectPriority otherwise); at their options' pitch, filter and send (M72, AudioOneShotOptions);
+	// occluded as its options say (see "Occlusion"); released when they end.
 	// At most MaxAudioOneShotsPerFrame requests per frame. The handles of one-shot voices that ended or were stolen are
 	// dropped at every request and every Update, so the system tracks at most MaxAudioVoices of them.
 	//
@@ -162,14 +190,32 @@ namespace Engine {
 	// its source's own Pause holds it. Destroying the system is Stop: every voice it started is released, its clips
 	// unregistered, the engine's mix restored (see "Mixer") and the reverb set dry.
 	//
-	// Mixer (§11.5 Audio.SetGroupVolume and GetGroupVolume, bound to scripts in M13; M56's SetGroupFilter and SetGroupSend).
-	// The mix a game sets belongs to its session: InitializeMix records the engine's whole AudioMix (every group's volume,
-	// filter and send) and sets the default one (MakeDefaultAudioMix, its filters' and the reverb's state cleared), so every
-	// session (and every FeatureTest capture) starts from the same mix whatever the editor or an earlier session left; the
-	// setters set the engine's group; destroying the system restores the recorded mix (nothing before InitializeMix), so
-	// Stop leaves the editor's mixer as it was. A scene replacement hands the recorded mix to the new scene's system
-	// (TakeMix, AdoptMix; M28), so the mix lasts the whole session. The Master volume is the host's
+	// Mixer (§11.5 Audio.SetGroupVolume and GetGroupVolume, bound to scripts in M13; M56's SetGroupFilter and SetGroupSend;
+	// M72's SetGroupPitch). The mix a game sets belongs to its session: InitializeMix records the engine's whole AudioMix
+	// (every group's volume, filter, send and pitch) and sets the default one (MakeDefaultAudioMix, its filters' and the
+	// reverb's state cleared), so every session (and every FeatureTest capture) starts from the same mix whatever the editor
+	// or an earlier session left; the setters set the engine's group; destroying the system restores the recorded mix
+	// (nothing before InitializeMix), so Stop leaves the editor's mixer as it was. A scene replacement hands the recorded mix
+	// to the new scene's system (TakeMix, AdoptMix; M28), so the mix lasts the whole session: a group's pitch, and a pitch
+	// ramp in progress, go on through Scene.Load and Scene.Reload. The Master volume is the host's
 	// (AudioEngine::SetMasterVolume) and never the session's.
+	//
+	// Occlusion (M72, Docs/Decisions/0096-m72-sound-through-walls-and-group-pitch.md decision 3G; Architecture §10.2 "Sound
+	// through walls"). An occluded voice is a spatial one whose source's AudioOcclusion says Occluded (a one-shot's options'
+	// Occluded), or, without that, the model's Enabled; non-spatial voices, and the session's music, never are, and without
+	// the specification's Physics and Occlusion none is. Every Update, after the listener and the reverb, one pass (the
+	// profiler zone "AudioSystem::UpdateOcclusion") builds the model's AudioPropagationGraph once at the listener's heard
+	// position with the heard poses (AudioPoseRule::Heard), then computes each occluded voice's AudioPropagation from its
+	// heard position, its own body and the listener's left out; each source's settings update then plays it: its filter's
+	// low-pass the lower non-zero of its AudioSourceEffects' and the propagation's, its Gain (AudioVoiceSettings::Gain, ramped
+	// by the voice node over AudioEffectRampFrames) the propagation's, and, on a portal path, its position the propagation's
+	// (the doorway's direction at the path's length) with no velocity. A voice that starts (a source's start, a one-shot) is
+	// given its propagation in its description, so its first frame is already muffled: from the graph of the last Update (or
+	// Start), built again when the scene's structure changed since. A one-shot keeps its position and is refreshed by the pass
+	// while it plays. The propagation is presentation, like the heard poses: never hashed and never read by scripts (the
+	// gameplay queries compute their own from the simulation's transforms); Test.GetAudioSource and audio.stats read it
+	// through GetVoiceOcclusion. A propagation that fails (a point beyond MaxPhysicsCoordinate) leaves its voice unoccluded,
+	// with one warning per system.
 	class AudioSystem
 	{
 	public:
@@ -233,13 +279,14 @@ namespace Engine {
 		// effects), nullopt without one (Test.GetAudioSource).
 		[[nodiscard]] std::optional<AudioVoiceInfo> GetSourceVoice(ConstEntity entity) const;
 
-		// §11.5 Audio.PlayOneShot(clip, position?, volume?, group?) (see "One-shots"). Errors: InvalidArgument for a null clip
-		// handle, a volume that is not finite or below 0, or a non-finite position; InvalidState once MaxAudioOneShotsPerFrame
-		// requests with valid arguments were admitted since the last Update (each counts, whether or not its voice started);
-		// the engine's errors (a full pool of higher-priority voices). A missing clip, or an asset of another type, plays the
-		// silent clip and records its diagnostic once (§7.2).
+		// §11.5 Audio.PlayOneShot(clip, position?, volume?, group?, options?) (see "One-shots"; M72: `options`). Errors:
+		// InvalidArgument for a null clip handle, a volume that is not finite or below 0, a non-finite position, or options
+		// outside AudioOneShotOptions' ranges; InvalidState once MaxAudioOneShotsPerFrame requests with valid arguments were
+		// admitted since the last Update (each counts, whether or not its voice started); the engine's errors (a full pool of
+		// higher-priority voices). A missing clip, or an asset of another type, plays the silent clip and records its
+		// diagnostic once (§7.2).
 		[[nodiscard]] Result<AudioVoiceHandle> PlayOneShot(AssetHandle clip, const std::optional<glm::vec3>& position, float volume = 1.0f,
-			AudioGroup group = AudioGroup::Sfx);
+			AudioGroup group = AudioGroup::Sfx, const AudioOneShotOptions& options = {});
 
 		// §11.5 Audio.SetGroupVolume(group, volume) (see "Mixer"): the engine's linear volume of `group` for the rest of the
 		// session. Errors: InvalidArgument for a volume that is not finite or below 0.
@@ -255,11 +302,21 @@ namespace Engine {
 		// M56, §11.5 Audio.SetGroupSend and GetGroupSend: the engine's reverb send of `group` (0 to 1). Errors: the engine's.
 		[[nodiscard]] Status SetGroupSend(AudioGroup group, float send);
 		[[nodiscard]] float GetGroupSend(AudioGroup group) const;
+		// M72, §11.5 Audio.SetGroupPitch(group, pitch, seconds): the engine's pitch of `group` for the rest of the session
+		// (AudioEngine.h "Group pitch"), reached linearly over `seconds` (rounded to frames at 48 kHz). Errors: InvalidArgument
+		// for an unknown group, a ramp that is not finite, below 0 or longer than AudioEngine::MaxFadeFrames frames, and the
+		// engine's (a pitch outside MinAudioPitch to MaxAudioPitch).
+		[[nodiscard]] Status SetGroupPitch(AudioGroup group, float pitch, double seconds);
+		// The pitch `group` goes to (AudioEngine::GetGroupPitch; 1 immediately after InitializeMix).
+		[[nodiscard]] float GetGroupPitch(AudioGroup group) const;
 		// M56 (see "Reverb"): the listener's reverb of the last Start or Update, and the zones it blends.
 		[[nodiscard]] const AudioReverbBlend& GetReverb() const;
 
 		// The listener the last Start or Update used.
 		[[nodiscard]] const AudioListenerSelection& GetListener() const;
+		// M72 (see "Occlusion"): the propagation the occluded voice `voice` (a source's or a one-shot's of this system) plays
+		// now, as its start or the last Update computed it; nullopt for a voice that is not occluded, not this system's or gone.
+		[[nodiscard]] std::optional<AudioPropagation> GetVoiceOcclusion(AudioVoiceHandle voice) const;
 	private:
 		// The scene and engine back-references, the signal connections, the registered clips by (handle, version), the
 		// one-shot voices and this frame's request count, the pause state, the group volumes InitializeMix recorded and the

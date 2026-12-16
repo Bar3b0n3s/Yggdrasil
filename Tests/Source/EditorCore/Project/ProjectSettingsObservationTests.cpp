@@ -8,9 +8,12 @@
 #include "EditorCore/Play/EditorPlayController.h"
 #include "EditorCore/Project/ProjectValidator.h"
 #include "Engine/App/ProjectSettingsApplication.h"
+#include "Engine/Asset/BuiltinAssets.h"
 #include "Engine/AssetPipeline/EditorAssetManager.h"
+#include "Engine/Audio/AudioEngine.h"
 #include "Engine/Core/FileSystem.h"
 #include "Engine/Core/Json/JsonReader.h"
+#include "Engine/Core/VirtualFileSystem.h"
 #include "Engine/Physics/PhysicsLayers.h"
 #include "Engine/Platform/Events.h"
 #include "Engine/Platform/Input/InputActionMap.h"
@@ -19,6 +22,8 @@
 #include "Engine/Project/ProjectSettings.h"
 #include "Engine/Reflection/TypeRegistry.h"
 #include "Engine/Renderer/RenderSnapshot.h"
+#include "Engine/Scene/AudioPropagation.h"
+#include "Engine/Scene/AudioSystem.h"
 #include "Engine/Scene/Components/UiButtonComponent.h"
 #include "Engine/Scene/Components/UiCanvasComponent.h"
 #include "Engine/Scene/Components/UiImageComponent.h"
@@ -366,6 +371,36 @@ namespace Engine {
 			// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3B): the Back sprite's RenderLayer names
 			// Monitor, the third declared layer, so the play session's extraction request carried the project's layers.
 			observe("/RenderLayers/Layers", sprites.size() == 2 && sprites[0].LayerMask == (1u << 2) && sprites[1].LayerMask == DefaultRenderLayerMask);
+			// M72 (Docs/Decisions/0096-m72-sound-through-walls-and-group-pitch.md decision 3G): the session's occlusion model, built
+			// from Audio.Occlusion with its layer names resolved against Physics.Layers (Default 0, Ball 1, Track 2, Trigger 3).
+			const AudioOcclusionModel* occlusion = session->GetAudioOcclusion();
+			REQUIRE(occlusion != nullptr);
+			const AudioOcclusionSettings& audio = settings.Audio.Occlusion;
+			REQUIRE(audio.LayerMaterials.contains("Track"));
+			const AudioMaterialSettings& trackMaterial = audio.LayerMaterials.at("Track");
+			const std::optional<AudioMaterial>& track = occlusion->LayerMaterials[2];
+			// Enabled through an occluded voice: an AudioSystem over the session's scene, with its physics and model, occludes a
+			// spatial one-shot that names no Occluded option because the project's switch is on.
+			{
+				VirtualFileSystem vfs;
+				Result<Scope<AudioEngine>> audioEngine = AudioEngine::Create({ .Device = AudioDeviceKind::None, .Decoding = AudioDecoding::Deterministic }, vfs);
+				REQUIRE_MESSAGE(audioEngine.has_value(), audioEngine.error().ToString());
+				AudioSystem voices(session->GetScene(),
+					AudioSystemSpecification{ .Audio = audioEngine->get(), .Assets = &editor.GetAssets(), .Physics = &session->GetPhysics(), .Occlusion = occlusion });
+				const Result<AudioVoiceHandle> voice = voices.PlayOneShot(BuiltinAssetHandles::SilentClip, glm::vec3(0.0f, 1.0f, 0.0f));
+				REQUIRE_MESSAGE(voice.has_value(), voice.error().ToString());
+				observe("/Audio/Occlusion/Enabled", occlusion->Enabled && audio.Enabled && voices.GetVoiceOcclusion(*voice).has_value());
+			}
+			observe("/Audio/Occlusion/Layers", audio.Layers == std::vector<std::string>{ "Default", "Track" } && occlusion->LayerMask == ((1u << 0) | (1u << 2)));
+			observe("/Audio/Occlusion/Default/Transmission", occlusion->Default.Transmission == audio.Default.Transmission);
+			observe("/Audio/Occlusion/Default/LowPass", occlusion->Default.LowPass == audio.Default.LowPass);
+			observe("/Audio/Occlusion/LayerMaterials/*/Transmission", track.has_value() && track->Transmission == trackMaterial.Transmission);
+			observe("/Audio/Occlusion/LayerMaterials/*/LowPass", track.has_value() && track->LowPass == trackMaterial.LowPass);
+			CHECK_FALSE(occlusion->LayerMaterials[0].has_value());
+			observe("/Audio/Occlusion/Diffraction/Transmission", occlusion->Diffraction.Transmission == audio.Diffraction.Transmission);
+			observe("/Audio/Occlusion/Diffraction/LowPass", occlusion->Diffraction.LowPass == audio.Diffraction.LowPass);
+			observe("/Audio/Occlusion/MaxDistance", occlusion->MaxDistance == audio.MaxDistance);
+			observe("/Audio/Occlusion/MaxPortals", occlusion->MaxPortals == audio.MaxPortals);
 			REQUIRE(session->GetScripts() != nullptr);
 			observe("/Scripting/MemoryLimitMB", session->GetScripts()->GetMemoryState().SoftLimitBytes == settings.Scripting.MemoryLimitMB * MiB);
 			// The session's VM reads string tables in the project's locale (Loc.GetLocale, M22).

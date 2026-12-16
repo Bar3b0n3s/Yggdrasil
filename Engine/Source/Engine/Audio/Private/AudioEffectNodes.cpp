@@ -361,14 +361,18 @@ namespace Engine {
 			ma_node_uninit(&m_Header.Base, nullptr);
 	}
 
-	Result<Scope<AudioVoiceNode>> AudioVoiceNode::Create(ma_node_graph& graph, const AudioFilterSettings& settings, float send,
+	Result<Scope<AudioVoiceNode>> AudioVoiceNode::Create(ma_node_graph& graph, const AudioFilterSettings& settings, float send, float gain,
 		std::atomic<uint64_t>& resets)
 	{
 		static constexpr ma_node_vtable VTable{ &AudioVoiceNode::OnProcess, nullptr, 1, 2, 0 };
 		Scope<AudioVoiceNode> node = CreateScope<AudioVoiceNode>();
 		node->m_Resets = &resets;
-		node->m_Wanted.Target = settings;
+		node->m_Wanted.Filter = settings;
+		node->m_Wanted.Gain = gain;
 		node->m_Filter.Set(settings);
+		node->m_Gain = gain;
+		node->m_GainFrom = gain;
+		node->m_GainTo = gain;
 		ENGINE_TRY(InitializeNode<AudioVoiceNode>(graph, VTable, StereoBusPair, node->m_Header, *node, "voice"));
 		node->m_Initialized = true;
 		node->SetSend(send);
@@ -383,10 +387,19 @@ namespace Engine {
 
 	void AudioVoiceNode::Request(const AudioFilterSettings& settings, uint64_t rampFrames)
 	{
-		if (settings == m_Wanted.Target)
+		if (settings == m_Wanted.Filter)
 			return;
-		m_Wanted.Target = settings;
-		m_Wanted.RampFrames = rampFrames;
+		m_Wanted.Filter = settings;
+		m_Wanted.FilterRampFrames = rampFrames;
+		++m_Wanted.FilterGeneration;
+		m_Pending = true;
+	}
+
+	void AudioVoiceNode::RequestGain(float gain)
+	{
+		if (gain == m_Wanted.Gain)
+			return;
+		m_Wanted.Gain = gain;
 		m_Pending = true;
 	}
 
@@ -402,13 +415,59 @@ namespace Engine {
 	{
 		AudioVoiceNode& self = GetOwner<AudioVoiceNode>(node);
 		const uint32_t frames = TakeFrameCount(frameCountIn, frameCountOut);
-		AudioFilterCommand command;
+		AudioVoiceCommand command;
 		if (self.m_Mailbox.Take(command))
-			self.m_Filter.Apply(command.Target, command.RampFrames);
+		{
+			if (command.FilterGeneration != self.m_AppliedFilter)
+			{
+				self.m_AppliedFilter = command.FilterGeneration;
+				self.m_Filter.Apply(command.Filter, command.FilterRampFrames);
+			}
+			if (command.Gain != self.m_GainTo)
+			{
+				// M72: a new ramp from the gain reached, so a change during a ramp never jumps.
+				self.m_GainFrom = self.m_Gain;
+				self.m_GainTo = command.Gain;
+				self.m_GainDone = 0;
+				self.m_GainRamping = true;
+			}
+		}
 		if (!self.m_Filter.Process(framesIn[0], framesOut[0], frames))
 			self.m_Resets->fetch_add(1, std::memory_order_relaxed);
+		// M72: the gain before the split, so the send carries the scaled signal.
+		self.ApplyGain(framesOut[0], frames);
 		// The send output carries the same signal; miniaudio applies its volume (the send level) as it reads it.
 		std::memcpy(framesOut[1], framesOut[0], static_cast<size_t>(frames) * AudioChannelCount * sizeof(float));
+	}
+
+	void AudioVoiceNode::ApplyGain(float* samples, uint32_t frames)
+	{
+		uint32_t frame = 0;
+		while (m_GainRamping && frame < frames)
+		{
+			// Frame n of the ramp at from + (to - from) x n / AudioEffectRampFrames; the last one exactly at the target.
+			++m_GainDone;
+			if (m_GainDone >= AudioEffectRampFrames)
+			{
+				m_Gain = m_GainTo;
+				m_GainRamping = false;
+			}
+			else
+			{
+				const double fraction = static_cast<double>(m_GainDone) / static_cast<double>(AudioEffectRampFrames);
+				m_Gain = static_cast<float>(static_cast<double>(m_GainFrom) + (static_cast<double>(m_GainTo) - static_cast<double>(m_GainFrom)) * fraction);
+			}
+			for (uint32_t channel = 0; channel < AudioChannelCount; ++channel)
+				samples[static_cast<size_t>(frame) * AudioChannelCount + channel] *= m_Gain;
+			++frame;
+		}
+		// A gain of 1 copies exactly.
+		if (frame >= frames || m_Gain == 1.0f)
+			return;
+		const size_t first = static_cast<size_t>(frame) * AudioChannelCount;
+		const size_t end = static_cast<size_t>(frames) * AudioChannelCount;
+		for (size_t index = first; index < end; ++index)
+			samples[index] *= m_Gain;
 	}
 
 	// --- AudioReverbNode -----------------------------------------------------------------------------------------------

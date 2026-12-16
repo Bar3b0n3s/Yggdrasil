@@ -259,6 +259,33 @@ namespace Engine {
 			CHECK(standing->GroundCollider == grove.GetUUID());
 		}
 
+		// M72 (Docs/Decisions/0096-m72-sound-through-walls-and-group-pitch.md, the W72.2 record's departure (h); the W72.2
+		// review's finding 4): an occlusion cast through two trunks in two cells, so two bodies, names the Grove once, its
+		// crossings summed.
+		TEST_CASE("PhysicsSystem: CastOcclusion sums a Foliage's crossings over the bodies of its cells")
+		{
+			Test::SceneTestFixture fixture;
+			Scene& scene = fixture.GetScene();
+			Test::InMemoryAssetManager assets;
+			assets.Publish(InstancesHandle, MakeInstances({ { MakeInstance(glm::vec3(0.0f)), MakeInstance(glm::vec3(40.0f, 0.0f, 0.0f)) } }),
+				"Assets/Terrain/Ground.foliage");
+			const Entity grove = AddFoliage(scene, "Grove", glm::vec3(0.0f), { MakeTrunks() });
+			Scope<PlaySession> session = StartSession(fixture, assets);
+			const PhysicsSystem& physics = session->GetPhysics();
+			REQUIRE(physics.GetDiagnostics().empty());
+
+			const Result<std::vector<PhysicsOcclusionHit>> hits = physics.CastOcclusion(glm::vec3(-5.0f, 2.0f, 0.0f), glm::vec3(45.0f, 2.0f, 0.0f),
+				AllPhysicsLayers, {});
+			REQUIRE_MESSAGE(hits.has_value(), hits.error().ToString());
+			CHECK(*hits == std::vector<PhysicsOcclusionHit>{ { .Entity = grove.GetUUID(), .Body = grove.GetUUID(), .LayerIndex = 0, .Crossings = 2 } });
+			// One trunk: one crossing.
+			const Result<std::vector<PhysicsOcclusionHit>> one = physics.CastOcclusion(glm::vec3(-5.0f, 2.0f, 0.0f), glm::vec3(20.0f, 2.0f, 0.0f),
+				AllPhysicsLayers, {});
+			REQUIRE(one.has_value());
+			REQUIRE(one->size() == 1);
+			CHECK(one->front().Crossings == 1);
+		}
+
 		TEST_CASE("PhysicsSystem: a new version of a Foliage's instances rebuilds its bodies, and a scene without Foliage hashes as before")
 		{
 			Test::SceneTestFixture fixture;

@@ -104,7 +104,9 @@ PERF_REPORT_NAME = "Perf.json"
 # release.md decision 3I; M66's smooth volumetric fog in M64's storm at High, Skerries' quality, and at Ultra, the
 # brief S22, Docs/Decisions/0089-m66-smooth-volumetric-light.md decision 3H; M73's switching tick of a town of 45
 # buildings, 55 door passages and 25 errands, Ninth Bell's brief N04, Docs/Decisions/0097-m73-doors-that-change-
-# paths.md decision 3I). Exceeding one is a warning.
+# paths.md decision 3I; M72's sound through walls in a town of 45 buildings, 40 occluded voices' frame pass and 25
+# audibility queries a tick, Ninth Bell's brief N03 item 5, Docs/Decisions/0096-m72-sound-through-walls-and-group-
+# pitch.md decision 3M). Exceeding one is a warning.
 BUDGETS = {"playCopy/1000Entities": 30.0, "fog/Fog/gpuCostMs": 0.5, "navigation/150Agents/tickMs": 8.0,
            "reflections/Mirrors3/gpuMs": 2.0, "staticScenery/20000Entities/cpuMs": 2.0, "sky/Static/gpuMs": 0.3,
            "sky/Turning/gpuMs": 0.6, "lod/Forest/gpuMs": 3.0, "water/Ocean/gpuMs": 1.0, "water/Underwater/gpuMs": 0.3,
@@ -119,7 +121,8 @@ BUDGETS = {"playCopy/1000Entities": 30.0, "fog/Fog/gpuCostMs": 0.5, "navigation/
            "terrain/Shadows400m/gpuMs": 0.5, "subScenes/ActivateTerrain/tickMs": 8.0,
            "subScenes/SwapFrames/cpuMs": 33.0, "subScenes/UnloadFrames/cpuMs": 33.0,
            "volumetric/StormHigh/gpuCostMs": 1.5, "volumetric/StormUltra/gpuCostMs": 1.5,
-           "navigation/Town45/switchTickMs": 1.5}
+           "navigation/Town45/switchTickMs": 1.5,
+           "audio/Occlusion40/updateMs": 0.5, "audio/Audibility25/tickMs": 0.25}
 # The GPU's working state (module docstring): the reference row, the percentile of its readings that is its fast value,
 # the ratio above the fast value that marks a slow-state sample, the share of a metric's samples that must be kept for
 # its median to be the working state's, and how close a cost's two sets' kept reference medians must lie (a share of

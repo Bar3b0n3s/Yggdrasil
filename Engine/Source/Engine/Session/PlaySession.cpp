@@ -21,6 +21,7 @@
 #include "Engine/Reflection/FuzzySuggest.h"
 #include "Engine/Renderer/RenderSnapshot.h"
 #include "Engine/Scene/AnimationSystem.h"
+#include "Engine/Scene/AudioPropagation.h"
 #include "Engine/Scene/AudioSystem.h"
 #include "Engine/Scene/Components/BoxCollider2DComponent.h"
 #include "Engine/Scene/Components/CircleCollider2DComponent.h"
@@ -225,6 +226,49 @@ namespace Engine {
 			return result;
 		}
 
+		// M72 (Docs/Decisions/0096-m72-sound-through-walls-and-group-pitch.md decision 3G): the session's occlusion model, from
+		// Project.Audio.Occlusion with its layer names resolved to the indices of Project.Physics.Layers (an empty Layers: every
+		// layer; a name Physics.Layers does not declare is dropped, which project.validate reports as
+		// AUDIO_OCCLUSION_UNKNOWN_LAYER).
+		static AudioOcclusionModel MakeAudioOcclusionModel(const ProjectSettings& project)
+		{
+			const AudioOcclusionSettings& occlusion = project.Audio.Occlusion;
+			const std::vector<std::string>& layers = project.Physics.Layers;
+			const auto findLayer = [&layers](const std::string& name) -> std::optional<uint32_t>
+			{
+				const auto found = std::find(layers.begin(), layers.end(), name);
+				if (found == layers.end() || static_cast<size_t>(found - layers.begin()) >= MaxPhysicsLayers)
+					return std::nullopt;
+				return static_cast<uint32_t>(found - layers.begin());
+			};
+			const auto toMaterial = [](const AudioMaterialSettings& material)
+			{
+				return AudioMaterial{ .Transmission = material.Transmission, .LowPass = material.LowPass };
+			};
+
+			AudioOcclusionModel model;
+			model.Enabled = occlusion.Enabled;
+			if (!occlusion.Layers.empty())
+			{
+				model.LayerMask = 0;
+				for (const std::string& name : occlusion.Layers)
+				{
+					if (const std::optional<uint32_t> index = findLayer(name))
+						model.LayerMask |= PhysicsLayerMask{ 1 } << *index;
+				}
+			}
+			for (const auto& [name, material] : occlusion.LayerMaterials)
+			{
+				if (const std::optional<uint32_t> index = findLayer(name))
+					model.LayerMaterials[*index] = toMaterial(material);
+			}
+			model.Default = toMaterial(occlusion.Default);
+			model.Diffraction = toMaterial(occlusion.Diffraction);
+			model.MaxDistance = occlusion.MaxDistance;
+			model.MaxPortals = occlusion.MaxPortals;
+			return model;
+		}
+
 		// The session's 2D physics (M21, Docs/Decisions/0032-m21-contract.md decision 10): Project.Physics2D's gravity, the
 		// project's physics layers and collisions (shared with the 3D world), its FixedHz and the session's asset manager (the
 		// TilemapColliders' tilemaps, C21.2's decision 25), over the session's runtime scene.
@@ -420,6 +464,8 @@ namespace Engine {
 		uint64_t Seed = 0;
 		uint64_t Serial = 0;
 		ProjectSettings Project;
+		// M72: the occlusion model of Project (MakeAudioOcclusionModel), the same for the session's life.
+		AudioOcclusionModel AudioOcclusion{};
 		double FixedDelta = 1.0 / 60.0;
 		// The session's deterministic UUIDs and random stream (§4.8, §4.12), declared before the scene that refers to the
 		// generator, so the scene is destroyed first.
@@ -634,6 +680,7 @@ namespace Engine {
 		[[nodiscard]] PhysicsSystem* GetPhysics() override { return Physics.get(); }
 		[[nodiscard]] Physics2DSystem* GetPhysics2D() override { return Physics2D.get(); }
 		[[nodiscard]] AudioSystem* GetAudio() override { return SceneAudio.get(); }
+		[[nodiscard]] const AudioOcclusionModel* GetAudioOcclusion() const override { return &AudioOcclusion; }
 		[[nodiscard]] DebugDrawList* GetDebugDraw() override { return &DebugDraw; }
 		[[nodiscard]] Random& GetRandom() override { return Stream; }
 		[[nodiscard]] const InputState& GetInput() const override { return Input.GetDevices(); }
@@ -1462,7 +1509,9 @@ namespace Engine {
 		RecordReferenceTransforms();
 		if (Audio != nullptr)
 		{
-			SceneAudio = CreateScope<AudioSystem>(*RuntimeScene, AudioSystemSpecification{ .Audio = Audio, .Assets = Assets });
+			// M72 (Docs/Decisions/0096-m72-sound-through-walls-and-group-pitch.md decision 3G): the new scene's physics occludes.
+			SceneAudio = CreateScope<AudioSystem>(*RuntimeScene,
+				AudioSystemSpecification{ .Audio = Audio, .Assets = Assets, .Physics = Physics.get(), .Occlusion = &AudioOcclusion });
 			if (sessionMix.has_value())
 				SceneAudio->AdoptMix(*sessionMix);
 			else
@@ -2169,6 +2218,7 @@ namespace Engine {
 		state.Seed = specification.Seed;
 		state.Serial = specification.Serial;
 		state.Project = specification.Project;
+		state.AudioOcclusion = Utils::MakeAudioOcclusionModel(state.Project);
 		state.FixedDelta = 1.0 / static_cast<double>(specification.Project.Simulation.FixedHz);
 		state.IdGenerator = UUIDGenerator::CreateDeterministic(specification.Seed);
 		state.Stream.Seed(specification.Seed);
@@ -2314,8 +2364,7 @@ namespace Engine {
 		// Retire the prior session before acquiring its shared engine's mixer/time. Voices remain held until AudioUpdate.
 		if (state.Audio != nullptr)
 		{
-			state.SceneAudio = CreateScope<AudioSystem>(*state.RuntimeScene,
-				AudioSystemSpecification{ .Audio = state.Audio, .Assets = state.Assets });
+			state.SceneAudio = CreateScope<AudioSystem>(*state.RuntimeScene, AudioSystemSpecification{ .Audio = state.Audio, .Assets = state.Assets, .Physics = state.Physics.get(), .Occlusion = &state.AudioOcclusion });
 			state.SceneAudio->InitializeMix();
 			state.AudioHeld = true;
 		}
@@ -2774,6 +2823,11 @@ namespace Engine {
 	const NavigationWorld* PlaySession::GetNavigation() const
 	{
 		return m_State->Navigation.get();
+	}
+
+	const AudioOcclusionModel* PlaySession::GetAudioOcclusion() const
+	{
+		return &m_State->AudioOcclusion;
 	}
 
 	UiSystem& PlaySession::GetUi()

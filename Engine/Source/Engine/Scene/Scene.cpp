@@ -1061,6 +1061,7 @@ namespace Engine {
 
 	void Scene::RecordTransformWrite(entt::entity entity)
 	{
+		++m_TransformWriteCount; // M72: every write, before the dedupe below (GetTransformWriteCount)
 		const auto index = static_cast<size_t>(entt::to_entity(entity));
 		if (index >= m_TransformWritten.size())
 			m_TransformWritten.resize(index + 1, entt::null);

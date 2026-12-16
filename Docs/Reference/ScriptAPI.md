@@ -132,13 +132,31 @@ All modes; Runtime|Test; pure/read.
 
 ## Audio
 
-Session-scoped mixing, one-shot playback and the session's music.
+Session-scoped mixing, one-shot playback, the session's music and sound through walls.
+
+### Audio.GetAudibility
+
+`(from: Entity | vector, source: Entity?, listener: vector?) -> number`
+
+How audible a sound at from is at the listener, 0 to 1 (subtitles shown, faded or "[muffled voices]"): Audio.GetPropagation's gain times the distance law of source's AudioSource, else from's when it is an entity with one, else the default (Inverse, 1 to 50 m); a non-spatial source is 1. listener replaces the listener as GetPropagation's to does. Deterministic in OnFixedUpdate under GetPropagation's condition; works without an audio engine; raises as GetPropagation does.
+
+All modes; Runtime|Test; pure/read.
 
 ### Audio.GetGroupFilter
 
 `(group: AudioGroup) -> AudioFilter`
 
 Read the filter the session's group goes to, as scripts last asked for it (never a ramp's progress, so it reads the same in every run); both cutoffs 0, the default mix, in a play session without audio.
+
+All modes; Runtime|Test; pure/read.
+
+Argument 1: AudioGroup.
+
+### Audio.GetGroupPitch
+
+`(group: AudioGroup) -> number`
+
+Read the pitch the session's group goes to, as scripts last asked for it (never a ramp's progress, so it reads the same in every run); 1, the default mix, in a play session without audio.
 
 All modes; Runtime|Test; pure/read.
 
@@ -168,7 +186,15 @@ Argument 1: AudioGroup.
 
 `() -> MusicState?`
 
-Returns the session's music as scripts last asked for it with Audio.PlayMusic (its clip, intro, Volume and Loop), or nil before the first PlayMusic and after StopMusic. It never reports the voice's progress, so it reads the same in live play, lockstep, test runs and replays, with or without audio. Raises "audio is unavailable" outside a play session.
+Returns the session's music as scripts last asked for it with Audio.PlayMusic (its clip, intro, Volume, Loop and Pitch), or nil before the first PlayMusic and after StopMusic. It never reports the voice's progress, so it reads the same in live play, lockstep, test runs and replays, with or without audio. Raises "audio is unavailable" outside a play session.
+
+All modes; Runtime|Test; pure/read.
+
+### Audio.GetPropagation
+
+`(from: Entity | vector, to: vector?) -> AudioPropagation`
+
+How a sound at from (an Entity's simulation position, its own colliders left out, or a point) reaches to (nil: the listener, the primary AudioListener's entity, else the primary camera's, at its simulation position): straight through the physics colliders between, each muffling by its AudioOccluder, its layer's material or the project's Audio.Occlusion.Default, or round through open AudioPortals from AudioRoom to AudioRoom, whichever is louder. It reads the simulation's transforms and the physics world as the last step left it, so called from OnFixedUpdate it is the same in every configuration and frame rate, provided the listener is simulation state too (an AudioListener moved only in the fixed step, or the player's position passed as to). The from entity's and the listener's own colliders never occlude them, but any other entity's does, the one a point lies inside included (a listener camera inside its player's body: keep the AudioListener outside colliders, or pass to). It describes the project's model whether or not voices are occluded (Audio.Occlusion.Enabled). Works without an audio engine; raises for a point that is not finite or out of the physics range, and "audio is unavailable" outside a play session.
 
 All modes; Runtime|Test; pure/read.
 
@@ -182,9 +208,9 @@ All modes; Runtime|Test; mutates.
 
 ### Audio.PlayOneShot
 
-`(clip: AssetRef, position: vector?, volume: number?, group: AudioGroup?) -> ()`
+`(clip: AssetRef, position: vector?, volume: number?, group: AudioGroup?, options: OneShotOptions?) -> ()`
 
-Play a non-spatial one-shot when position is nil, otherwise spatial; volume defaults 1 and group Sfx. At most 1024 one-shots start per frame; a later call in the frame raises an error. A play session without audio (a test run's discovery of its suites) checks the call and plays nothing.
+Play a non-spatial one-shot when position is nil, otherwise spatial; volume defaults 1 and group Sfx; options sets its pitch, occlusion, filter and reverb send (the bell's last stroke slow and low: {Pitch = 0.5}; a chime heard through the inn's walls: {Occluded = true}). At most 1024 one-shots start per frame; a later call in the frame raises an error. Raises for an unknown option or one out of range. A play session without audio (a test run's discovery of its suites) checks the call and plays nothing.
 
 All modes; Runtime|Test; mutates.
 
@@ -195,6 +221,16 @@ Argument 4: AudioGroup (optional); default Sfx.
 `(group: AudioGroup, filter: AudioFilterOptions) -> ()`
 
 Filter the session's group, its reverb send included: a low-pass (LowPass, Hz) and a high-pass (HighPass, Hz), each off when nil or 0, reached over filter.Seconds (default 0, at once): the world under water or behind a pause menu (Time.PauseWorld("Finish") with a low-pass on Sfx and Ambience). The mix is the session's: it holds through Scene.Load and Scene.Reload, every session starts with every filter off, and the prior mix is restored when the audio system stops. Raises for an unknown key or a value out of range; a play session without audio checks the call and ignores it.
+
+All modes; Runtime|Test; mutates.
+
+Argument 1: AudioGroup.
+
+### Audio.SetGroupPitch
+
+`(group: AudioGroup, pitch: number, seconds: number?) -> ()`
+
+Set the session group's pitch, a multiplier of every voice of the group (0.01 to 16; a voice plays at its own pitch times its group's, at most 16), reached linearly over seconds (0 to 60; default 0, at once): every group sinking to a quarter over three seconds as the world winds down, beside Time.SetTimeScale, which never moves audio by itself. A pitch never reaches 0: hold the voices that must fall silent with Time.PauseWorld. The mix is the session's, as SetGroupFilter's: it holds through Scene.Load and Scene.Reload, a ramp in progress included, every session starts at 1, and the prior mix is restored when the audio system stops. Ramps follow the mixed frames: simulation time in lockstep, test runs and replays. Raises for a value out of range; a play session without audio checks the call and ignores it.
 
 All modes; Runtime|Test; mutates.
 
@@ -1540,7 +1576,7 @@ All modes; Test; pure/read.
 
 `(entity: Entity) -> TestAudioSource?`
 
-Returns the voice of entity's AudioSource now, or nil without one (not playing, a once-played clip that ended, no AudioSource): Voice, the engine's voice handle as 16 hexadecimal digits; CursorFrames and LengthFrames, its position and length in its clip's frames; StartFrame, the frame it started at (AudioSourceEffects' StartOffset or RandomStartOffset, or AudioSource:Play's offset); LowPass and HighPass, its filter's cutoffs in Hz (0 off); Send, its reverb send. Deterministic, since a test run owns audio time; gameplay never reads a playback position. Test suites only.
+Returns the voice of entity's AudioSource now, or nil without one (not playing, a once-played clip that ended, no AudioSource): Voice, the engine's voice handle as 16 hexadecimal digits; CursorFrames and LengthFrames, its position and length in its clip's frames; StartFrame, the frame it started at (AudioSourceEffects' StartOffset or RandomStartOffset, or AudioSource:Play's offset); LowPass and HighPass, its filter's cutoffs in Hz (0 off); Send, its reverb send; Pitch, its pitch times its group's; Gain and the Occlusion fields, what sound through walls makes of it (TestAudioSource). Deterministic, since a test run owns audio time; gameplay never reads a playback position. Test suites only.
 
 All modes; Test; pure/read.
 
@@ -2098,6 +2134,66 @@ Whether this listener is used; with several primaries the first in canonical ord
 
 All modes; Runtime|Test; pure/read; setter mutates.
 
+## AudioOccluder
+
+The acoustic material of the colliders on its entity, or of a body's colliders when on the body's entity: how much of a sound passing through them is heard, and how muffled.
+
+### AudioOccluder.LowPass
+
+`number`
+
+A Custom material's muffling: the low-pass cutoff in Hz of a sound through it; 0 none.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### AudioOccluder.Material
+
+`AudioOccluderMaterial`
+
+The material's preset; Custom uses Transmission and LowPass.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### AudioOccluder.Transmission
+
+`number`
+
+A Custom material's level through one crossing (0 blocks, 1 lets all through).
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+## AudioOcclusion
+
+Whether its AudioSource is heard through walls, over the project's Audio.Occlusion.Enabled.
+
+### AudioOcclusion.Occluded
+
+`boolean`
+
+Whether the source is occluded by walls and heard through portals: false plays it unoccluded whatever the project says, true occludes it where the project leaves occlusion off.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+## AudioPortal
+
+An opening between two AudioRooms on a doorway's or a window's frame (never its moving leaf): sound in one room is heard in the other through it, as open as Openness.
+
+### AudioPortal.HalfExtents
+
+`vector`
+
+The opening's half width (X), half height (Y) and half depth (Z, through the wall), in metres; its rooms lie beyond its depth along Z.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### AudioPortal.Openness
+
+`number`
+
+How open it is, the level it lets through (0 closed, 1 wide open): a door's script writes it as the leaf swings.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
 ## AudioReverbZone
 
 A space whose reverb the listener hears inside it, blended at its edges.
@@ -2179,6 +2275,34 @@ All modes; Runtime|Test; pure/read; setter mutates.
 `number`
 
 A Custom zone's stereo width (0 to 1).
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+## AudioRoom
+
+A room of sound through walls: a box a sound in another room reaches only through open AudioPortals (or through the walls).
+
+### AudioRoom.HalfExtents
+
+`vector`
+
+The room's half sizes along the entity's axes, in metres.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### AudioRoom.Outdoor
+
+`boolean`
+
+Whether the room is open air (a yard, a street): between two outdoor points a sound bends round what stands between them, never quieter than the project's Diffraction.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### AudioRoom.Priority
+
+`number`
+
+The order of overlapping rooms, the highest first: a cellar under a hall takes the points of both.
 
 All modes; Runtime|Test; pure/read; setter mutates.
 
@@ -3762,11 +3886,43 @@ The entity's AudioListener component, or nil when absent.
 
 All modes; Runtime|Test; pure/read.
 
+### Entity.AudioOccluder
+
+`AudioOccluder?`
+
+The entity's AudioOccluder component, or nil when absent.
+
+All modes; Runtime|Test; pure/read.
+
+### Entity.AudioOcclusion
+
+`AudioOcclusion?`
+
+The entity's AudioOcclusion component, or nil when absent.
+
+All modes; Runtime|Test; pure/read.
+
+### Entity.AudioPortal
+
+`AudioPortal?`
+
+The entity's AudioPortal component, or nil when absent.
+
+All modes; Runtime|Test; pure/read.
+
 ### Entity.AudioReverbZone
 
 `AudioReverbZone?`
 
 The entity's AudioReverbZone component, or nil when absent.
+
+All modes; Runtime|Test; pure/read.
+
+### Entity.AudioRoom
+
+`AudioRoom?`
+
+The entity's AudioRoom component, or nil when absent.
 
 All modes; Runtime|Test; pure/read.
 
@@ -3972,7 +4128,7 @@ All modes; Runtime|Test; pure/read.
 
 ### Entity.GetComponent
 
-`((self: Entity, name: "Transform") -> Transform?) & ((self: Entity, name: "Static") -> Static?) & ((self: Entity, name: "SubScene") -> SubScene?) & ((self: Entity, name: "MeshRenderer") -> MeshRenderer?) & ((self: Entity, name: "Camera") -> Camera?) & ((self: Entity, name: "CameraTarget") -> CameraTarget?) & ((self: Entity, name: "CameraLayers") -> CameraLayers?) & ((self: Entity, name: "CameraLens") -> CameraLens?) & ((self: Entity, name: "RenderLayer") -> RenderLayer?) & ((self: Entity, name: "DirectionalLight") -> DirectionalLight?) & ((self: Entity, name: "PointLight") -> PointLight?) & ((self: Entity, name: "SpotLight") -> SpotLight?) & ((self: Entity, name: "Environment") -> Environment?) & ((self: Entity, name: "Sky") -> Sky?) & ((self: Entity, name: "PostProcess") -> PostProcess?) & ((self: Entity, name: "Text") -> Text?) & ((self: Entity, name: "RigidBody") -> RigidBody?) & ((self: Entity, name: "BoxCollider") -> BoxCollider?) & ((self: Entity, name: "SphereCollider") -> SphereCollider?) & ((self: Entity, name: "CapsuleCollider") -> CapsuleCollider?) & ((self: Entity, name: "MeshCollider") -> MeshCollider?) & ((self: Entity, name: "CharacterController") -> CharacterController?) & ((self: Entity, name: "ColliderSurface") -> ColliderSurface?) & ((self: Entity, name: "MassProperties") -> MassProperties?) & ((self: Entity, name: "AudioSource") -> AudioSource?) & ((self: Entity, name: "AudioListener") -> AudioListener?) & ((self: Entity, name: "AudioSourceEffects") -> AudioSourceEffects?) & ((self: Entity, name: "AudioReverbZone") -> AudioReverbZone?) & ((self: Entity, name: "Script") -> Script?) & ((self: Entity, name: "SpriteRenderer") -> SpriteRenderer?) & ((self: Entity, name: "SpriteAnimator") -> SpriteAnimator?) & ((self: Entity, name: "PixelPerfectCamera") -> PixelPerfectCamera?) & ((self: Entity, name: "Light2D") -> Light2D?) & ((self: Entity, name: "TilemapRenderer") -> TilemapRenderer?) & ((self: Entity, name: "RigidBody2D") -> RigidBody2D?) & ((self: Entity, name: "BoxCollider2D") -> BoxCollider2D?) & ((self: Entity, name: "CircleCollider2D") -> CircleCollider2D?) & ((self: Entity, name: "PolygonCollider2D") -> PolygonCollider2D?) & ((self: Entity, name: "TilemapCollider") -> TilemapCollider?) & ((self: Entity, name: "UiCanvas") -> UiCanvas?) & ((self: Entity, name: "UiRect") -> UiRect?) & ((self: Entity, name: "UiRotation") -> UiRotation?) & ((self: Entity, name: "UiMask") -> UiMask?) & ((self: Entity, name: "UiImage") -> UiImage?) & ((self: Entity, name: "UiRawImage") -> UiRawImage?) & ((self: Entity, name: "UiText") -> UiText?) & ((self: Entity, name: "UiLayout") -> UiLayout?) & ((self: Entity, name: "UiLayoutElement") -> UiLayoutElement?) & ((self: Entity, name: "UiButton") -> UiButton?) & ((self: Entity, name: "UiToggle") -> UiToggle?) & ((self: Entity, name: "UiSlider") -> UiSlider?) & ((self: Entity, name: "UiScrollView") -> UiScrollView?) & ((self: Entity, name: "UiTextInput") -> UiTextInput?) & ((self: Entity, name: "Animator") -> Animator?) & ((self: Entity, name: "SkinnedMesh") -> SkinnedMesh?) & ((self: Entity, name: "BoneAttachment") -> BoneAttachment?) & ((self: Entity, name: "AnimatorIk") -> AnimatorIk?) & ((self: Entity, name: "ParticleEmitter") -> ParticleEmitter?) & ((self: Entity, name: "ParticleLook") -> ParticleLook?) & ((self: Entity, name: "Trail") -> Trail?) & ((self: Entity, name: "ParticleWorld") -> ParticleWorld?) & ((self: Entity, name: "IrradianceVolume") -> IrradianceVolume?) & ((self: Entity, name: "ReflectionProbe") -> ReflectionProbe?) & ((self: Entity, name: "PlanarReflection") -> PlanarReflection?) & ((self: Entity, name: "Terrain") -> Terrain?) & ((self: Entity, name: "TerrainCollider") -> TerrainCollider?) & ((self: Entity, name: "Foliage") -> Foliage?) & ((self: Entity, name: "MaterialParameters") -> MaterialParameters?) & ((self: Entity, name: "Fog") -> Fog?) & ((self: Entity, name: "VolumetricFog") -> VolumetricFog?) & ((self: Entity, name: "NavAgent") -> NavAgent?) & ((self: Entity, name: "NavObstacle") -> NavObstacle?) & ((self: Entity, name: "NavPassage") -> NavPassage?) & ((self: Entity, name: "NavAccess") -> NavAccess?) & ((self: Entity, name: "HingeJoint") -> HingeJoint?) & ((self: Entity, name: "SliderJoint") -> SliderJoint?) & ((self: Entity, name: "DistanceJoint") -> DistanceJoint?) & ((self: Entity, name: "FixedJoint") -> FixedJoint?) & ((self: Entity, name: "WheeledVehicle") -> WheeledVehicle?) & ((self: Entity, name: "VehicleWheel") -> VehicleWheel?) & ((self: Entity, name: "RenderDistance") -> RenderDistance?) & ((self: Entity, name: "Wind") -> Wind?) & ((self: Entity, name: "Water") -> Water?) & ((self: Entity, name: "Buoyancy") -> Buoyancy?) & ((self: Entity, name: "Decal") -> Decal?) & ((self: Entity, name: "DecalSet") -> DecalSet?) & ((self: Entity, name: "Weather") -> Weather?)`
+`((self: Entity, name: "Transform") -> Transform?) & ((self: Entity, name: "Static") -> Static?) & ((self: Entity, name: "SubScene") -> SubScene?) & ((self: Entity, name: "MeshRenderer") -> MeshRenderer?) & ((self: Entity, name: "Camera") -> Camera?) & ((self: Entity, name: "CameraTarget") -> CameraTarget?) & ((self: Entity, name: "CameraLayers") -> CameraLayers?) & ((self: Entity, name: "CameraLens") -> CameraLens?) & ((self: Entity, name: "RenderLayer") -> RenderLayer?) & ((self: Entity, name: "DirectionalLight") -> DirectionalLight?) & ((self: Entity, name: "PointLight") -> PointLight?) & ((self: Entity, name: "SpotLight") -> SpotLight?) & ((self: Entity, name: "Environment") -> Environment?) & ((self: Entity, name: "Sky") -> Sky?) & ((self: Entity, name: "PostProcess") -> PostProcess?) & ((self: Entity, name: "Text") -> Text?) & ((self: Entity, name: "RigidBody") -> RigidBody?) & ((self: Entity, name: "BoxCollider") -> BoxCollider?) & ((self: Entity, name: "SphereCollider") -> SphereCollider?) & ((self: Entity, name: "CapsuleCollider") -> CapsuleCollider?) & ((self: Entity, name: "MeshCollider") -> MeshCollider?) & ((self: Entity, name: "CharacterController") -> CharacterController?) & ((self: Entity, name: "ColliderSurface") -> ColliderSurface?) & ((self: Entity, name: "MassProperties") -> MassProperties?) & ((self: Entity, name: "AudioSource") -> AudioSource?) & ((self: Entity, name: "AudioListener") -> AudioListener?) & ((self: Entity, name: "AudioSourceEffects") -> AudioSourceEffects?) & ((self: Entity, name: "AudioReverbZone") -> AudioReverbZone?) & ((self: Entity, name: "AudioOccluder") -> AudioOccluder?) & ((self: Entity, name: "AudioRoom") -> AudioRoom?) & ((self: Entity, name: "AudioPortal") -> AudioPortal?) & ((self: Entity, name: "AudioOcclusion") -> AudioOcclusion?) & ((self: Entity, name: "Script") -> Script?) & ((self: Entity, name: "SpriteRenderer") -> SpriteRenderer?) & ((self: Entity, name: "SpriteAnimator") -> SpriteAnimator?) & ((self: Entity, name: "PixelPerfectCamera") -> PixelPerfectCamera?) & ((self: Entity, name: "Light2D") -> Light2D?) & ((self: Entity, name: "TilemapRenderer") -> TilemapRenderer?) & ((self: Entity, name: "RigidBody2D") -> RigidBody2D?) & ((self: Entity, name: "BoxCollider2D") -> BoxCollider2D?) & ((self: Entity, name: "CircleCollider2D") -> CircleCollider2D?) & ((self: Entity, name: "PolygonCollider2D") -> PolygonCollider2D?) & ((self: Entity, name: "TilemapCollider") -> TilemapCollider?) & ((self: Entity, name: "UiCanvas") -> UiCanvas?) & ((self: Entity, name: "UiRect") -> UiRect?) & ((self: Entity, name: "UiRotation") -> UiRotation?) & ((self: Entity, name: "UiMask") -> UiMask?) & ((self: Entity, name: "UiImage") -> UiImage?) & ((self: Entity, name: "UiRawImage") -> UiRawImage?) & ((self: Entity, name: "UiText") -> UiText?) & ((self: Entity, name: "UiLayout") -> UiLayout?) & ((self: Entity, name: "UiLayoutElement") -> UiLayoutElement?) & ((self: Entity, name: "UiButton") -> UiButton?) & ((self: Entity, name: "UiToggle") -> UiToggle?) & ((self: Entity, name: "UiSlider") -> UiSlider?) & ((self: Entity, name: "UiScrollView") -> UiScrollView?) & ((self: Entity, name: "UiTextInput") -> UiTextInput?) & ((self: Entity, name: "Animator") -> Animator?) & ((self: Entity, name: "SkinnedMesh") -> SkinnedMesh?) & ((self: Entity, name: "BoneAttachment") -> BoneAttachment?) & ((self: Entity, name: "AnimatorIk") -> AnimatorIk?) & ((self: Entity, name: "ParticleEmitter") -> ParticleEmitter?) & ((self: Entity, name: "ParticleLook") -> ParticleLook?) & ((self: Entity, name: "Trail") -> Trail?) & ((self: Entity, name: "ParticleWorld") -> ParticleWorld?) & ((self: Entity, name: "IrradianceVolume") -> IrradianceVolume?) & ((self: Entity, name: "ReflectionProbe") -> ReflectionProbe?) & ((self: Entity, name: "PlanarReflection") -> PlanarReflection?) & ((self: Entity, name: "Terrain") -> Terrain?) & ((self: Entity, name: "TerrainCollider") -> TerrainCollider?) & ((self: Entity, name: "Foliage") -> Foliage?) & ((self: Entity, name: "MaterialParameters") -> MaterialParameters?) & ((self: Entity, name: "Fog") -> Fog?) & ((self: Entity, name: "VolumetricFog") -> VolumetricFog?) & ((self: Entity, name: "NavAgent") -> NavAgent?) & ((self: Entity, name: "NavObstacle") -> NavObstacle?) & ((self: Entity, name: "NavPassage") -> NavPassage?) & ((self: Entity, name: "NavAccess") -> NavAccess?) & ((self: Entity, name: "HingeJoint") -> HingeJoint?) & ((self: Entity, name: "SliderJoint") -> SliderJoint?) & ((self: Entity, name: "DistanceJoint") -> DistanceJoint?) & ((self: Entity, name: "FixedJoint") -> FixedJoint?) & ((self: Entity, name: "WheeledVehicle") -> WheeledVehicle?) & ((self: Entity, name: "VehicleWheel") -> VehicleWheel?) & ((self: Entity, name: "RenderDistance") -> RenderDistance?) & ((self: Entity, name: "Wind") -> Wind?) & ((self: Entity, name: "Water") -> Water?) & ((self: Entity, name: "Buoyancy") -> Buoyancy?) & ((self: Entity, name: "Decal") -> Decal?) & ((self: Entity, name: "DecalSet") -> DecalSet?) & ((self: Entity, name: "Weather") -> Weather?)`
 
 Get a component proxy, or nil when absent.
 
@@ -10046,6 +10202,22 @@ The mixer group a sound plays in.
 
 - `Ambience`: Environmental loops (surf, wind, rain, birds), with their own volume; held by the world pause.
 
+## AudioOccluderMaterial (enum)
+
+What a crossed collider lets a sound through.
+
+- `Custom`: The occluder's own Transmission and LowPass.
+
+- `Stone`: Stone or brick: lets 6 % through, muffled below 350 Hz (the default).
+
+- `Wood`: A plank door or a wooden wall: lets 35 % through, muffled below 1,200 Hz.
+
+- `Glass`: A window: lets half through, muffled below 3,000 Hz.
+
+- `Cloth`: A curtain or a tent's canvas: lets 70 % through, muffled below 5,000 Hz.
+
+- `Metal`: An iron door or a grate's plate: lets 15 % through, muffled below 600 Hz.
+
 ## AudioReverbPreset
 
 The reverb an AudioReverbZone stands for.
@@ -11534,6 +11706,12 @@ A group's filter as scripts last asked for it with Audio.SetGroupFilter: its cut
 
 Audio.SetGroupFilter's filter: LowPass and HighPass, cutoffs in Hz (10 to 20000; nil or 0 is off), and Seconds, the ramp to them (0 to 60; default 0, at once). No other key is accepted.
 
+## AudioPropagation
+
+`{Gain: number, LowPass: number, Distance: number, Position: vector, Portal: Entity?, Direct: boolean}`
+
+How a sound reaches the listener through walls and rooms (Audio.GetPropagation): Gain, its level (0 to 1); LowPass, the cutoff in Hz it is muffled to (0 none); Distance, the path's length in metres; Position, where it is heard from (the point itself, or along the doorway its path enters the listener's room through, at the path's length); Portal, that doorway's AudioPortal (nil for the direct path); Direct, whether it came straight through the walls between.
+
 ## CollisionContact
 
 `{Point: vector, Normal: vector, RelativeSpeed: number, Collider: Entity, OtherCollider: Entity}`
@@ -11584,15 +11762,15 @@ A rebinding of Input.SetBindings: the InputBindings members to replace, each lis
 
 ## MusicOptions
 
-`{Volume: number?, FadeSeconds: number?, Loop: boolean?, Intro: AssetRef?}`
+`{Volume: number?, FadeSeconds: number?, Loop: boolean?, Intro: AssetRef?, Pitch: number?}`
 
-Audio.PlayMusic's options: Volume, the music's linear level (0 to 1; default 1; louder music raises the Music group with SetGroupVolume); FadeSeconds, the fade to it (0 to 60; default 0, at once); Loop (default true), which loops the clip after its intro; Intro, a clip played once before the clip, which follows it from the first frame after its last (both of one sample rate, channel count and sample format: two sound effects or two imported files). No other key is accepted.
+Audio.PlayMusic's options: Volume, the music's linear level (0 to 1; default 1; louder music raises the Music group with SetGroupVolume); FadeSeconds, the fade to it (0 to 60; default 0, at once); Loop (default true), which loops the clip after its intro; Intro, a clip played once before the clip, which follows it from the first frame after its last (both of one sample rate, channel count and sample format: two sound effects or two imported files); Pitch, a multiplier of the clip's speed (0.01 to 16; default 1): a voice that starts plays at it and the music already playing takes it at once, while a voice fading out keeps its own (ramp the Music group with SetGroupPitch to slide it). No other key is accepted.
 
 ## MusicState
 
-`{Clip: AssetRef, Intro: AssetRef?, Volume: number, Loop: boolean}`
+`{Clip: AssetRef, Intro: AssetRef?, Volume: number, Loop: boolean, Pitch: number}`
 
-The session's music as scripts last asked for it with Audio.PlayMusic: its clip, intro, Volume and Loop.
+The session's music as scripts last asked for it with Audio.PlayMusic: its clip, intro, Volume, Loop and Pitch.
 
 ## NavigationAgentType
 
@@ -11623,6 +11801,12 @@ A navigation query's options: MinY leaves out every polygon of the surface that 
 `{Clear: boolean, Point: vector, Normal: vector, Fraction: number}`
 
 A walk along the navigation surface: Clear when nothing blocks it, Point where it ends on the surface, the blocking edge's horizontal Normal (pointing back along the walk; zero when Clear) and the Fraction of the way it got in XZ.
+
+## OneShotOptions
+
+`{Pitch: number?, Occluded: boolean?, LowPass: number?, HighPass: number?, Send: number?}`
+
+Audio.PlayOneShot's options: Pitch, a multiplier of the clip's speed (at least 0.01; default 1; played at its pitch times its group's, at most 16, as an AudioSource's Pitch); Occluded, whether a spatial one-shot is heard through walls and rooms as Audio.GetPropagation describes (default nil: the project's Audio.Occlusion.Enabled; a one-shot names no entity, so a collider its position lies inside muffles it: play it just outside the surface); LowPass and HighPass, the one-shot's own filter cutoffs in Hz (10 to 20000; nil or 0 is off; occlusion muffles further); Send, its reverb send, a multiplier of its group's (0 to 4; default 1). No other key is accepted.
 
 ## PerformanceStats
 
@@ -11674,9 +11858,9 @@ Stereo RMS and absolute peak of the requested simulation sample interval.
 
 ## TestAudioSource
 
-`{Voice: string, CursorFrames: number, LengthFrames: number, StartFrame: number, LowPass: number, HighPass: number, Send: number}`
+`{Voice: string, CursorFrames: number, LengthFrames: number, StartFrame: number, LowPass: number, HighPass: number, Send: number, Pitch: number, Gain: number, OcclusionLowPass: number, OcclusionDistance: number, OcclusionPortal: Entity?}`
 
-An AudioSource's voice now: its engine handle as 16 hexadecimal digits, its position and length and the frame it started at, in its clip's frames, and its filter's cutoffs (Hz, 0 off) and reverb send.
+An AudioSource's voice now: its engine handle as 16 hexadecimal digits, its position and length and the frame it started at, in its clip's frames, its filter's cutoffs (Hz, 0 off; an occluded voice's low-pass the lower of its own and its occlusion's) and reverb send, the pitch it plays at (its own times its group's, Audio.SetGroupPitch's ramp included), its gain (the level occlusion lets through, 0 to 1; 1 unoccluded) and, while it is occluded, the low-pass its occlusion muffles it to (Hz, 0 none), the length of the path it is heard along (metres) and the AudioPortal that path enters the listener's room through (nil for the direct path); 0, 0 and nil while it is not occluded.
 
 ## TestCaseOptions
 

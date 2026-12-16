@@ -9,18 +9,27 @@
 #include "Engine/Core/Jobs/JobSystem.h"
 #include "Engine/Core/Jobs/MainThreadQueue.h"
 #include "Engine/Core/VirtualFileSystem.h"
+#include "Engine/Physics/PhysicsTypes.h"
 #include "Engine/Scene/Components/AudioListenerComponent.h"
+#include "Engine/Scene/Components/AudioOccluderComponent.h"
+#include "Engine/Scene/Components/AudioOcclusionComponent.h"
+#include "Engine/Scene/Components/AudioPortalComponent.h"
 #include "Engine/Scene/Components/AudioReverbZoneComponent.h"
+#include "Engine/Scene/Components/AudioRoomComponent.h"
 #include "Engine/Scene/Components/AudioSourceComponent.h"
 #include "Engine/Scene/Components/AudioSourceEffectsComponent.h"
 #include "Engine/Scene/Components/CameraComponent.h"
 #include "Engine/Scene/Components/RuntimeComponents.h"
 #include "Engine/Scene/Components/TransformComponent.h"
 #include "Engine/Scene/Entity.h"
+#include "Engine/Scene/PhysicsSystem.h"
 #include "Engine/Scene/Scene.h"
+#include "Engine/Scene/SessionMusic.h"
 #include "Engine/Scene/TransformSystem.h"
+#include "Engine/Session/PlaySession.h"
 #include "Support/AudioTestData.h"
 #include "Support/ExpectLog.h"
+#include "Support/PhysicsTestScene.h"
 #include "Support/SceneTestFixture.h"
 
 #include <glm/gtc/matrix_transform.hpp>
@@ -113,6 +122,21 @@ namespace Engine {
 			[[nodiscard]] AudioEngine& GetEngine() { return *m_Engine; }
 			[[nodiscard]] ClipAssetManager& GetAssets() { return m_Assets; }
 			[[nodiscard]] AudioSystemSpecification GetSpecification() { return { .Audio = m_Engine.get(), .Assets = &m_Assets }; }
+			// M72: the specification of an AudioSystem over `session`'s scene, occluded by its physics and `model`.
+			[[nodiscard]] AudioSystemSpecification GetSpecification(PlaySession& session, const AudioOcclusionModel& model)
+			{
+				return { .Audio = m_Engine.get(), .Assets = &m_Assets, .Physics = &session.GetPhysics(), .Occlusion = &model };
+			}
+
+			// M72: a play session of the fixture's scene for its physics only (no audio engine: the test's own AudioSystem plays
+			// over the session's scene), one tick in.
+			[[nodiscard]] Scope<PlaySession> StartPhysicsSession()
+			{
+				Result<Scope<PlaySession>> session = Test::StartPhysicsSession(m_Scene, Test::MakePhysicsSessionSpecification(m_Scene));
+				REQUIRE_MESSAGE(session.has_value(), session.error().ToString());
+				Test::RunTicks(**session, 1);
+				return std::move(*session);
+			}
 
 			// Publishes `seconds` of a 440 Hz, 48 kHz mono tone as the clip `handle`.
 			AssetHandle AddToneClip(uint64_t handle, double seconds = 1.0)
@@ -161,7 +185,13 @@ namespace Engine {
 			// TransformSystem::Update, then AudioSystem::Update with 1/60 s, then one tick of frames pulled.
 			std::vector<float> Frame(AudioSystem& system, uint64_t frames = 800)
 			{
-				TransformSystem::Update(GetScene());
+				return Frame(GetScene(), system, frames);
+			}
+
+			// Frame over `scene` (M72: a play session's).
+			std::vector<float> Frame(Scene& scene, AudioSystem& system, uint64_t frames = 800)
+			{
+				TransformSystem::Update(scene);
 				system.Update(1.0 / 60.0);
 				std::vector<float> samples(static_cast<size_t>(frames) * AudioChannelCount);
 				const Status read = m_Engine->ReadFrames(samples);
@@ -174,6 +204,67 @@ namespace Engine {
 			ClipAssetManager m_Assets;
 			Scope<AudioEngine> m_Engine;
 		};
+
+		// M72: two rooms along +Z, Near (z -5 to 5) and Far (z 5.2 to 15.2), the stone wall between them at z = 5.1 a Custom
+		// occluder at half the level and 800 Hz, its doorway "Door" an AudioPortal at x = `doorX` (closed: Openness 0), and the
+		// primary listener at (0, 1, 0) in Near.
+		void AddTwoRooms(AudioSceneFixture& fixture, float doorX)
+		{
+			Scene& scene = fixture.GetScene();
+			for (const auto& [name, z] : { std::pair<std::string_view, float>{ "Near", 0.0f }, std::pair<std::string_view, float>{ "Far", 10.2f } })
+			{
+				Entity room = scene.CreateEntity(name);
+				room.Patch<TransformComponent>([z](TransformComponent& transform)
+				{
+					transform.Translation = glm::vec3(0.0f, 1.5f, z);
+				});
+				room.AddComponent<AudioRoomComponent>(AudioRoomComponent{ .HalfExtents = glm::vec3(5.0f, 3.0f, 5.0f) });
+			}
+			Entity wall = Test::AddBoxBody(scene, "Wall", glm::vec3(0.0f, 1.5f, 5.1f), glm::vec3(5.0f, 3.0f, 0.1f), BodyType::Static);
+			wall.AddComponent<AudioOccluderComponent>(AudioOccluderComponent{ .Material = AudioOccluderMaterial::Custom, .Transmission = 0.5f, .LowPass = 800.0f });
+			Entity door = scene.CreateEntity("Door");
+			door.Patch<TransformComponent>([doorX](TransformComponent& transform)
+			{
+				transform.Translation = glm::vec3(doorX, 1.0f, 5.1f);
+			});
+			door.AddComponent<AudioPortalComponent>(AudioPortalComponent{ .Openness = 0.0f });
+			Entity listener = fixture.AddListener();
+			listener.Patch<TransformComponent>([](TransformComponent& transform)
+			{
+				transform.Translation = glm::vec3(0.0f, 1.0f, 0.0f);
+			});
+		}
+
+		// M72: the session scene's root entity `name` (valid, required).
+		Entity FindInScene(Scene& scene, std::string_view name)
+		{
+			Entity entity = scene.FindEntityByPath(std::format("/{}", name));
+			REQUIRE(entity.IsValid());
+			return entity;
+		}
+
+		void SetOpenness(Scene& scene, float openness)
+		{
+			FindInScene(scene, "Door").Patch<AudioPortalComponent>([openness](AudioPortalComponent& portal)
+			{
+				portal.Openness = openness;
+			});
+		}
+
+		// M72: the engine's snapshot of the voice of the root source `name` (required).
+		AudioVoiceInfo GetSourceInfo(Scene& scene, const AudioSystem& system, std::string_view name)
+		{
+			const std::optional<AudioVoiceInfo> info = system.GetSourceVoice(FindInScene(scene, name));
+			REQUIRE(info.has_value());
+			return *info;
+		}
+
+		// M72: the energy of a capture's two channels, panning aside.
+		double MeasureEnergy(const std::vector<float>& samples)
+		{
+			const AudioLevels levels = MeasureAudioLevels(samples);
+			return static_cast<double>(levels.RmsLeft) * levels.RmsLeft + static_cast<double>(levels.RmsRight) * levels.RmsRight;
+		}
 
 		// Every issue's code, in report order.
 		std::vector<std::string> GetCodes(const std::vector<AudioSceneIssue>& issues)
@@ -1590,6 +1681,465 @@ namespace Engine {
 			// The session's end restores the editor's mix, filters and sends included.
 			CHECK(engine.GetMix() == editor);
 			CHECK(engine.GetReverb().Wet == 0.0f);
+		}
+
+		// M72 (Docs/Decisions/0096-m72-sound-through-walls-and-group-pitch.md decision 3A; N03 item 6): a group's pitch is part of
+		// the session's mix, kept across Scene.Load and Scene.Reload with a ramp in progress.
+		TEST_CASE("AudioSystem: TakeMix and AdoptMix keep the groups' pitches across a scene replacement, and the system's end restores the recorded ones")
+		{
+			AudioSceneFixture fixture;
+			AudioEngine& engine = fixture.GetEngine();
+			const AssetHandle clip = fixture.AddToneClip(0xa101, 2.0);
+			fixture.AddListener();
+			// What the editor left on the engine: the Ui group at 2.
+			REQUIRE(engine.SetGroupPitch(AudioGroup::Ui, 2.0f, 0));
+			const AudioMix editor = engine.GetMix();
+			REQUIRE(editor.Pitches[std::to_underlying(AudioGroup::Ui)] == 2.0f);
+
+			std::optional<AudioMix> handed;
+			{
+				AudioSystem replaced(fixture.GetScene(), fixture.GetSpecification());
+				replaced.Start();
+				// Every session starts at pitch 1.
+				CHECK(engine.GetMix() == MakeDefaultAudioMix());
+				CHECK(replaced.GetGroupPitch(AudioGroup::Ui) == 1.0f);
+				// The ninth bell: Ambience to a quarter over three seconds; Sfx at once.
+				REQUIRE(replaced.SetGroupPitch(AudioGroup::Ambience, 0.25f, 3.0));
+				REQUIRE(replaced.SetGroupPitch(AudioGroup::Sfx, 0.5f, 0.0));
+				CHECK(replaced.GetGroupPitch(AudioGroup::Ambience) == 0.25f);
+				CHECK(replaced.GetGroupPitch(AudioGroup::Sfx) == 0.5f);
+				CHECK(replaced.SetGroupPitch(AudioGroup::Sfx, 0.5f, -1.0).error().GetCode() == ErrorCode::InvalidArgument);
+				CHECK(replaced.SetGroupPitch(AudioGroup::Sfx, 0.5f, std::numeric_limits<double>::infinity()).error().GetCode() == ErrorCode::InvalidArgument);
+				CHECK(replaced.SetGroupPitch(AudioGroup::Sfx, 0.001f, 0.0).error().GetCode() == ErrorCode::InvalidArgument);
+				CHECK(replaced.SetGroupPitch(static_cast<AudioGroup>(AudioGroupCount), 1.0f, 0.0).error().GetCode() == ErrorCode::InvalidArgument);
+				CHECK(replaced.GetGroupPitch(static_cast<AudioGroup>(AudioGroupCount)) == 1.0f);
+				// One second of the three-second ramp.
+				fixture.Frame(replaced, 48000);
+				handed = replaced.TakeMix();
+				REQUIRE(handed.has_value());
+				CHECK(*handed == editor);
+			}
+			// The session's pitches stay through the hand-over, the ramp in progress included.
+			CHECK(engine.GetGroupPitch(AudioGroup::Ambience) == 0.25f);
+			CHECK(engine.GetGroupPitch(AudioGroup::Sfx) == 0.5f);
+			{
+				AudioSystem adopting(fixture.GetScene(), fixture.GetSpecification());
+				adopting.AdoptMix(*handed);
+				adopting.Start();
+				CHECK(adopting.GetGroupPitch(AudioGroup::Ambience) == 0.25f);
+				// The ramp goes on: a voice of the group started now plays at its pitch a third of the way down.
+				Entity hum = fixture.AddSource("Hum", clip, glm::vec3(0.0f), false, false);
+				hum.Patch<AudioSourceComponent>([](AudioSourceComponent& source)
+				{
+					source.Group = AudioGroup::Ambience;
+				});
+				REQUIRE(adopting.Play(hum));
+				const std::optional<AudioVoiceInfo> started = adopting.GetSourceVoice(hum);
+				REQUIRE(started.has_value());
+				CHECK(started->EffectivePitch == doctest::Approx(0.75f).epsilon(0.001));
+				// The rest of the ramp: two more seconds end exactly at the target.
+				fixture.Frame(adopting, 96000);
+				fixture.Frame(adopting);
+				const std::optional<AudioVoiceInfo> ended = adopting.GetSourceVoice(hum);
+				REQUIRE(ended.has_value());
+				CHECK(ended->EffectivePitch == 0.25f);
+			}
+			// The session's end restores the editor's pitches.
+			CHECK(engine.GetMix() == editor);
+			CHECK(engine.GetGroupPitch(AudioGroup::Ui) == 2.0f);
+			CHECK(engine.GetGroupPitch(AudioGroup::Ambience) == 1.0f);
+		}
+
+		// M72 (decision 3C; N03 item 6's "welcome" one-shot pitch, and Backlog §2's filters and sends on one-shots).
+		TEST_CASE("AudioSystem: a one-shot plays at its options' pitch, filter and send")
+		{
+			AudioSceneFixture fixture;
+			const AssetHandle clip = fixture.AddToneClip(0xa102, 1.0);
+			fixture.AddListener();
+			AudioSystem system(fixture.GetScene(), fixture.GetSpecification());
+			system.Start();
+			REQUIRE(system.SetGroupPitch(AudioGroup::Sfx, 0.5f, 0.0));
+			const AudioOneShotOptions options{ .Pitch = 0.5f, .Filter = { .LowPass = 800.0f, .HighPass = 40.0f }, .Send = 2.0f };
+			const Result<AudioVoiceHandle> bell = system.PlayOneShot(clip, glm::vec3(0.0f, 0.0f, -2.0f), 1.0f, AudioGroup::Sfx, options);
+			REQUIRE_MESSAGE(bell.has_value(), bell.error().ToString());
+			const Result<AudioVoiceInfo> info = fixture.GetEngine().GetVoiceInfo(*bell);
+			REQUIRE(info.has_value());
+			CHECK(info->Settings.Pitch == 0.5f);
+			CHECK(info->EffectivePitch == 0.25f);
+			CHECK(info->Settings.Filter == AudioFilterSettings{ .LowPass = 800.0f, .HighPass = 40.0f });
+			CHECK(info->Settings.ReverbSend == 2.0f);
+			// The default options play as before: pitch 1, unfiltered, at the group's send (in Ui, at its group's pitch 1).
+			const Result<AudioVoiceHandle> plain = system.PlayOneShot(clip, std::nullopt, 1.0f, AudioGroup::Ui);
+			REQUIRE(plain.has_value());
+			const Result<AudioVoiceInfo> plainInfo = fixture.GetEngine().GetVoiceInfo(*plain);
+			REQUIRE(plainInfo.has_value());
+			CHECK(plainInfo->Settings.Pitch == 1.0f);
+			CHECK(plainInfo->Settings.Filter == AudioFilterSettings{});
+			CHECK(plainInfo->Settings.ReverbSend == 1.0f);
+			// A 1 s clip at a quarter of its speed still sounds in its second second, and its cursor advances at a quarter.
+			fixture.Frame(system, 48000);
+			fixture.Frame(system, 24000);
+			const Result<AudioVoiceInfo> later = fixture.GetEngine().GetVoiceInfo(*bell);
+			REQUIRE(later.has_value());
+			CHECK(static_cast<double>(later->CursorFrames) == doctest::Approx(18000.0).epsilon(0.02));
+			CHECK_FALSE(fixture.GetEngine().IsVoiceAlive(*plain));
+			// Options out of range are refused before any voice starts.
+			const uint32_t voices = fixture.GetEngine().GetStats().LiveVoices;
+			CHECK(system.PlayOneShot(clip, std::nullopt, 1.0f, AudioGroup::Sfx, { .Pitch = 0.0f }).error().GetCode() == ErrorCode::InvalidArgument);
+			CHECK(system.PlayOneShot(clip, std::nullopt, 1.0f, AudioGroup::Sfx, { .Pitch = std::numeric_limits<float>::quiet_NaN() }).error().GetCode()
+				== ErrorCode::InvalidArgument);
+			CHECK(system.PlayOneShot(clip, std::nullopt, 1.0f, AudioGroup::Sfx, { .Filter = { .LowPass = 5.0f } }).error().GetCode() == ErrorCode::InvalidArgument);
+			CHECK(system.PlayOneShot(clip, std::nullopt, 1.0f, AudioGroup::Sfx, { .Filter = { .HighPass = 30000.0f } }).error().GetCode()
+				== ErrorCode::InvalidArgument);
+			CHECK(system.PlayOneShot(clip, std::nullopt, 1.0f, AudioGroup::Sfx, { .Send = 5.0f }).error().GetCode() == ErrorCode::InvalidArgument);
+			CHECK(fixture.GetEngine().GetStats().LiveVoices == voices);
+			// A pitch above the engine's bound is accepted and played at it.
+			const Result<AudioVoiceHandle> fast = system.PlayOneShot(clip, std::nullopt, 1.0f, AudioGroup::Ui, { .Pitch = 40.0f });
+			REQUIRE(fast.has_value());
+			CHECK(fixture.GetEngine().GetVoiceInfo(*fast)->EffectivePitch == MaxAudioPitch);
+		}
+
+		// M72 (decision 3G): the occlusion pass and each source's settings update.
+		TEST_CASE("AudioSystem: an occluded source takes the lower low-pass and the path's gain, and a portal path moves it to the doorway")
+		{
+			AudioSceneFixture fixture;
+			const AssetHandle clip = fixture.AddToneClip(0xa201, 2.0);
+			AddTwoRooms(fixture, 3.0f);
+			Entity talker = fixture.AddSource("Talker", clip, glm::vec3(0.0f, 1.0f, 10.0f));
+			talker.AddComponent<AudioSourceEffectsComponent>(AudioSourceEffectsComponent{ .LowPass = 2000.0f });
+			Scope<PlaySession> session = fixture.StartPhysicsSession();
+			Scene& scene = session->GetScene();
+			AudioOcclusionModel model;
+			model.Enabled = true;
+			AudioSystem system(scene, fixture.GetSpecification(*session, model));
+			system.Start();
+
+			// The door shut: through the wall, at its level and the lower of the two low-passes.
+			fixture.Frame(scene, system);
+			AudioVoiceInfo info = GetSourceInfo(scene, system, "Talker");
+			CHECK(info.Settings.Gain == 0.5f);
+			CHECK(info.Settings.Filter.LowPass == 800.0f);
+			CHECK(info.Transform.Position == glm::vec3(0.0f, 1.0f, 10.0f));
+			std::optional<AudioPropagation> occlusion = system.GetVoiceOcclusion(info.Voice);
+			REQUIRE(occlusion.has_value());
+			CHECK(occlusion->Direct);
+			CHECK(occlusion->Distance == doctest::Approx(10.0f));
+			CHECK_FALSE(occlusion->Portal.IsValid());
+			// The source's own low-pass when it is the lower.
+			FindInScene(scene, "Talker").Patch<AudioSourceEffectsComponent>([](AudioSourceEffectsComponent& effects)
+			{
+				effects.LowPass = 500.0f;
+			});
+			fixture.Frame(scene, system);
+			CHECK(GetSourceInfo(scene, system, "Talker").Settings.Filter.LowPass == 500.0f);
+			FindInScene(scene, "Talker").Patch<AudioSourceEffectsComponent>([](AudioSourceEffectsComponent& effects)
+			{
+				effects.LowPass = 2000.0f;
+			});
+
+			// The door ajar, louder than the wall: heard from the doorway's direction at the path's length, unmuffled.
+			SetOpenness(scene, 0.8f);
+			fixture.Frame(scene, system);
+			info = GetSourceInfo(scene, system, "Talker");
+			CHECK(info.Settings.Gain == 0.8f);
+			CHECK(info.Settings.Filter.LowPass == 2000.0f);
+			const glm::dvec3 listener(0.0, 1.0, 0.0);
+			const glm::dvec3 doorway(3.0, 1.0, static_cast<double>(5.1f));
+			const glm::dvec3 source(0.0, 1.0, 10.0);
+			const double length = glm::distance(listener, doorway) + glm::distance(doorway, source);
+			const glm::dvec3 heard = listener + glm::normalize(doorway - listener) * length;
+			CHECK(info.Transform.Position.x == doctest::Approx(heard.x).epsilon(1.0e-5));
+			CHECK(info.Transform.Position.y == doctest::Approx(heard.y).epsilon(1.0e-5));
+			CHECK(info.Transform.Position.z == doctest::Approx(heard.z).epsilon(1.0e-5));
+			CHECK(info.Transform.Velocity == glm::vec3(0.0f));
+			occlusion = system.GetVoiceOcclusion(info.Voice);
+			REQUIRE(occlusion.has_value());
+			CHECK_FALSE(occlusion->Direct);
+			CHECK(occlusion->Portal == FindInScene(scene, "Door").GetUUID());
+			CHECK(occlusion->Distance == doctest::Approx(length).epsilon(1.0e-5));
+
+			// The door shut again: back through the wall, where the talker is.
+			SetOpenness(scene, 0.0f);
+			fixture.Frame(scene, system);
+			info = GetSourceInfo(scene, system, "Talker");
+			CHECK(info.Settings.Gain == 0.5f);
+			CHECK(info.Transform.Position == glm::vec3(0.0f, 1.0f, 10.0f));
+		}
+
+		// M72 (decision 3G): a one-shot's propagation is in its description, then the pass refreshes it.
+		TEST_CASE("AudioSystem: an occluded spatial one-shot is muffled from its first frame and refreshed while it plays")
+		{
+			AudioSceneFixture fixture;
+			AudioEngine& engine = fixture.GetEngine();
+			const AssetHandle clip = fixture.AddToneClip(0xa202, 2.0);
+			AddTwoRooms(fixture, 3.0f);
+			Scope<PlaySession> session = fixture.StartPhysicsSession();
+			Scene& scene = session->GetScene();
+			AudioOcclusionModel model;
+			AudioSystem system(scene, fixture.GetSpecification(*session, model));
+			system.Start();
+			fixture.Frame(scene, system);
+
+			// Opted in by its options with the project's switch off: muffled before any frame plays.
+			const Result<AudioVoiceHandle> chime =
+				system.PlayOneShot(clip, glm::vec3(0.0f, 1.0f, 10.0f), 1.0f, AudioGroup::Sfx, { .Occluded = true, .Filter = { .LowPass = 3000.0f } });
+			REQUIRE_MESSAGE(chime.has_value(), chime.error().ToString());
+			Result<AudioVoiceInfo> info = engine.GetVoiceInfo(*chime);
+			REQUIRE(info.has_value());
+			CHECK(info->Settings.Gain == 0.5f);
+			CHECK(info->Settings.Filter == AudioFilterSettings{ .LowPass = 800.0f });
+			REQUIRE(system.GetVoiceOcclusion(*chime).has_value());
+			CHECK(system.GetVoiceOcclusion(*chime)->Direct);
+			// Its first frames are at the gain, never ramped from 1: half the level of the same chime unoccluded and unfiltered,
+			// or less (the low-pass), from the first tick's frames.
+			engine.StartCapture();
+			fixture.Frame(scene, system);
+			const double muffled = MeasureEnergy(engine.StopCapture().Samples);
+			CHECK(muffled > 0.0);
+
+			// The door opens while it plays: the pass refreshes it to the doorway's path, at its own filter.
+			SetOpenness(scene, 1.0f);
+			fixture.Frame(scene, system);
+			info = engine.GetVoiceInfo(*chime);
+			REQUIRE(info.has_value());
+			CHECK(info->Settings.Gain == 1.0f);
+			CHECK(info->Settings.Filter == AudioFilterSettings{ .LowPass = 3000.0f });
+			CHECK(info->Transform.Position != glm::vec3(0.0f, 1.0f, 10.0f));
+			REQUIRE(system.GetVoiceOcclusion(*chime).has_value());
+			CHECK(system.GetVoiceOcclusion(*chime)->Portal == FindInScene(scene, "Door").GetUUID());
+			// Through the open door it is louder than it started.
+			for (uint32_t tick = 0; tick < 4; ++tick)
+				fixture.Frame(scene, system);
+			engine.StartCapture();
+			fixture.Frame(scene, system);
+			CHECK(MeasureEnergy(engine.StopCapture().Samples) > muffled * 2.0);
+
+			// Occluded = false, and nil with the switch off, play as before: no propagation, gain 1, at the position.
+			const Result<AudioVoiceHandle> clear = system.PlayOneShot(clip, glm::vec3(0.0f, 1.0f, 10.0f), 1.0f, AudioGroup::Sfx, { .Occluded = false });
+			const Result<AudioVoiceHandle> plain = system.PlayOneShot(clip, glm::vec3(0.0f, 1.0f, 10.0f));
+			REQUIRE(clear.has_value());
+			REQUIRE(plain.has_value());
+			for (const AudioVoiceHandle voice : { *clear, *plain })
+			{
+				CHECK_FALSE(system.GetVoiceOcclusion(voice).has_value());
+				CHECK(engine.GetVoiceInfo(voice)->Settings.Gain == 1.0f);
+				CHECK(engine.GetVoiceInfo(voice)->Transform.Position == glm::vec3(0.0f, 1.0f, 10.0f));
+			}
+			// With the switch on, nil follows it.
+			model.Enabled = true;
+			SetOpenness(scene, 0.0f);
+			fixture.Frame(scene, system);
+			const Result<AudioVoiceHandle> switched = system.PlayOneShot(clip, glm::vec3(0.0f, 1.0f, 10.0f));
+			REQUIRE(switched.has_value());
+			CHECK(engine.GetVoiceInfo(*switched)->Settings.Gain == 0.5f);
+			CHECK_FALSE(system.GetVoiceOcclusion(*clear).has_value());
+		}
+
+		// M72 (the W72.3 record's departure (b), the W72.3 review's finding 2): a source's start carries its propagation in its
+		// description, as a one-shot's does, so its first frame is muffled before any Update refreshes it.
+		TEST_CASE("AudioSystem: an occluded source starts muffled, before its first frame plays")
+		{
+			AudioSceneFixture fixture;
+			const AssetHandle clip = fixture.AddToneClip(0xa206, 2.0);
+			AddTwoRooms(fixture, 3.0f);
+			Entity talker = fixture.AddSource("Talker", clip, glm::vec3(0.0f, 1.0f, 10.0f));
+			talker.AddComponent<AudioSourceEffectsComponent>(AudioSourceEffectsComponent{ .LowPass = 2000.0f });
+			static_cast<void>(fixture.AddSource("Later", clip, glm::vec3(1.0f, 1.0f, 10.0f), false));
+			Scope<PlaySession> session = fixture.StartPhysicsSession();
+			Scene& scene = session->GetScene();
+			AudioOcclusionModel model;
+			model.Enabled = true;
+			AudioSystem system(scene, fixture.GetSpecification(*session, model));
+
+			// PlayOnStart: muffled as Start plays it, before any Update.
+			system.Start();
+			AudioVoiceInfo info = GetSourceInfo(scene, system, "Talker");
+			CHECK(info.Settings.Gain == 0.5f);
+			CHECK(info.Settings.Filter.LowPass == 800.0f);
+			REQUIRE(system.GetVoiceOcclusion(info.Voice).has_value());
+			CHECK(system.GetVoiceOcclusion(info.Voice)->Direct);
+			// A later Play, between two Updates: muffled as it starts too.
+			REQUIRE(system.Play(FindInScene(scene, "Later")).has_value());
+			info = GetSourceInfo(scene, system, "Later");
+			CHECK(info.Settings.Gain == 0.5f);
+			CHECK(info.Settings.Filter.LowPass == 800.0f);
+		}
+
+		// M72 (the W72.3 record's departure (c), the W72.3 review's finding 2): a propagation the cast refuses (a point beyond
+		// MaxPhysicsCoordinate) leaves its voice as it would play unoccluded, and warns once per system, never every frame.
+		TEST_CASE("AudioSystem: a voice whose propagation fails plays unoccluded with one warning")
+		{
+			AudioSceneFixture fixture;
+			AudioEngine& engine = fixture.GetEngine();
+			const AssetHandle clip = fixture.AddToneClip(0xa207, 2.0);
+			Entity listener = fixture.AddListener();
+			listener.Patch<TransformComponent>([](TransformComponent& transform)
+			{
+				transform.Translation = glm::vec3(MaxPhysicsCoordinate - 100.0f, 1.0f, 0.0f);
+			});
+			Scope<PlaySession> session = fixture.StartPhysicsSession();
+			Scene& scene = session->GetScene();
+			AudioOcclusionModel model;
+			model.Enabled = true;
+			model.MaxDistance = 2000.0f;
+			AudioSystem system(scene, fixture.GetSpecification(*session, model));
+			system.Start();
+			fixture.Frame(scene, system);
+
+			const Test::ExpectLog warned(LogLevel::Warn, "its propagation failed");
+			// Finite, within MaxDistance of the listener, beyond the cast's range.
+			const glm::vec3 beyond(MaxPhysicsCoordinate + 100.0f, 1.0f, 0.0f);
+			const Result<AudioVoiceHandle> first = system.PlayOneShot(clip, beyond);
+			const Result<AudioVoiceHandle> second = system.PlayOneShot(clip, beyond);
+			REQUIRE(first.has_value());
+			REQUIRE(second.has_value());
+			for (uint32_t tick = 0; tick < 3; ++tick)
+				fixture.Frame(scene, system);
+			for (const AudioVoiceHandle voice : { *first, *second })
+			{
+				const Result<AudioVoiceInfo> info = engine.GetVoiceInfo(voice);
+				REQUIRE(info.has_value());
+				CHECK(info->Settings.Gain == 1.0f);
+				CHECK(info->Settings.Filter.LowPass == 0.0f);
+				CHECK(info->Transform.Position == beyond);
+				CHECK_FALSE(system.GetVoiceOcclusion(voice).has_value());
+			}
+			CHECK(warned.GetMatchCount() == 1);
+		}
+
+		// M72 (decision 3E, AudioOcclusion; decision 4.2: the switch off by default).
+		TEST_CASE("AudioSystem: AudioOcclusion overrides the project's switch for its source both ways, and with the switch off every voice's settings are as before")
+		{
+			AudioSceneFixture fixture;
+			const AssetHandle clip = fixture.AddToneClip(0xa203, 2.0);
+			AddTwoRooms(fixture, 3.0f);
+			Entity optedIn = fixture.AddSource("OptedIn", clip, glm::vec3(-1.0f, 1.0f, 10.0f));
+			optedIn.AddComponent<AudioOcclusionComponent>(AudioOcclusionComponent{ .Occluded = true });
+			Entity plain = fixture.AddSource("Plain", clip, glm::vec3(1.0f, 1.0f, 10.0f));
+			plain.AddComponent<AudioSourceEffectsComponent>(AudioSourceEffectsComponent{ .LowPass = 2000.0f, .ReverbSend = 0.5f });
+
+			// Before M72's occlusion (no physics, no model), the plain source's voice.
+			Scope<PlaySession> session = fixture.StartPhysicsSession();
+			Scene& scene = session->GetScene();
+			AudioVoiceSettings before;
+			AudioVoiceTransform beforeTransform;
+			{
+				AudioSystem unoccluded(scene, fixture.GetSpecification());
+				unoccluded.Start();
+				fixture.Frame(scene, unoccluded);
+				const AudioVoiceInfo info = GetSourceInfo(scene, unoccluded, "Plain");
+				before = info.Settings;
+				beforeTransform = info.Transform;
+			}
+
+			AudioOcclusionModel model;
+			AudioSystem system(scene, fixture.GetSpecification(*session, model));
+			system.Start();
+			fixture.Frame(scene, system);
+			// The switch off: the opted-in source is occluded, the plain one plays exactly as before.
+			CHECK(GetSourceInfo(scene, system, "OptedIn").Settings.Gain == 0.5f);
+			AudioVoiceInfo info = GetSourceInfo(scene, system, "Plain");
+			CHECK(info.Settings == before);
+			CHECK(info.Settings.Gain == 1.0f);
+			CHECK(info.Transform == beforeTransform);
+			CHECK_FALSE(system.GetVoiceOcclusion(info.Voice).has_value());
+
+			// The switch on: the plain source is occluded too.
+			model.Enabled = true;
+			fixture.Frame(scene, system);
+			info = GetSourceInfo(scene, system, "Plain");
+			CHECK(info.Settings.Gain == 0.5f);
+			CHECK(info.Settings.Filter.LowPass == 800.0f);
+			CHECK(system.GetVoiceOcclusion(info.Voice).has_value());
+			// An AudioOcclusion opts a source out of it (the brief's opt-out) and the other back out of its opt-in.
+			FindInScene(scene, "Plain").AddComponent<AudioOcclusionComponent>();
+			FindInScene(scene, "OptedIn").Patch<AudioOcclusionComponent>([](AudioOcclusionComponent& occlusion)
+			{
+				occlusion.Occluded = false;
+			});
+			fixture.Frame(scene, system);
+			info = GetSourceInfo(scene, system, "Plain");
+			CHECK(info.Settings == before);
+			CHECK_FALSE(system.GetVoiceOcclusion(info.Voice).has_value());
+			info = GetSourceInfo(scene, system, "OptedIn");
+			CHECK(info.Settings.Gain == 1.0f);
+			CHECK(info.Settings.Filter.LowPass == 0.0f);
+			CHECK_FALSE(system.GetVoiceOcclusion(info.Voice).has_value());
+		}
+
+		// M72 (decision 3G): only spatial voices are occluded.
+		TEST_CASE("AudioSystem: non-spatial voices and the session's music are never occluded")
+		{
+			AudioSceneFixture fixture;
+			AudioEngine& engine = fixture.GetEngine();
+			const AssetHandle clip = fixture.AddToneClip(0xa204, 2.0);
+			AddTwoRooms(fixture, 3.0f);
+			Entity radio = fixture.AddSource("Radio", clip, glm::vec3(0.0f, 1.0f, 10.0f), true, false);
+			radio.AddComponent<AudioOcclusionComponent>(AudioOcclusionComponent{ .Occluded = true });
+			Scope<PlaySession> session = fixture.StartPhysicsSession();
+			Scene& scene = session->GetScene();
+			AudioOcclusionModel model;
+			model.Enabled = true;
+			AudioSystem system(scene, fixture.GetSpecification(*session, model));
+			system.Start();
+			SessionMusic music(SessionMusicSpecification{ .Audio = &engine, .Assets = &fixture.GetAssets() });
+			REQUIRE(music.Play(MusicRequest{ .Clip = clip }));
+			const Result<AudioVoiceHandle> chime = system.PlayOneShot(clip, std::nullopt, 1.0f, AudioGroup::Sfx, { .Occluded = true });
+			REQUIRE(chime.has_value());
+			for (uint32_t tick = 0; tick < 3; ++tick)
+			{
+				fixture.Frame(scene, system);
+				music.Update();
+			}
+
+			const AudioVoiceInfo info = GetSourceInfo(scene, system, "Radio");
+			CHECK_FALSE(info.Settings.Spatial);
+			CHECK(info.Settings.Gain == 1.0f);
+			CHECK(info.Settings.Filter.LowPass == 0.0f);
+			CHECK_FALSE(system.GetVoiceOcclusion(info.Voice).has_value());
+			CHECK(engine.GetVoiceInfo(*chime)->Settings.Gain == 1.0f);
+			CHECK_FALSE(system.GetVoiceOcclusion(*chime).has_value());
+			const MusicVoices voices = music.GetVoices();
+			REQUIRE(voices.CurrentInfo.has_value());
+			CHECK(voices.CurrentInfo->Settings.Gain == 1.0f);
+			CHECK(voices.CurrentInfo->Settings.Filter.LowPass == 0.0f);
+			CHECK_FALSE(system.GetVoiceOcclusion(voices.Current.Voice).has_value());
+		}
+
+		// M72 (N03's inn: muffled through the closed door, clear through the open one).
+		TEST_CASE("AudioSystem: a source behind a closed door captures a lower RMS than through the open door")
+		{
+			AudioSceneFixture fixture;
+			AudioEngine& engine = fixture.GetEngine();
+			const AssetHandle clip = fixture.AddToneClip(0xa205, 4.0);
+			// The doorway in line between the listener and the talker, so both paths pan alike.
+			AddTwoRooms(fixture, 0.0f);
+			Entity talker = fixture.AddSource("Talker", clip, glm::vec3(0.0f, 1.0f, 10.0f));
+			talker.AddComponent<AudioOcclusionComponent>(AudioOcclusionComponent{ .Occluded = true });
+			Scope<PlaySession> session = fixture.StartPhysicsSession();
+			Scene& scene = session->GetScene();
+			AudioOcclusionModel model;
+			AudioSystem system(scene, fixture.GetSpecification(*session, model));
+			system.Start();
+			const auto capture = [&]()
+			{
+				// The gain's and the filter's ramps settle within AudioEffectRampFrames (three ticks), then ten ticks are measured.
+				for (uint32_t tick = 0; tick < 4; ++tick)
+					fixture.Frame(scene, system);
+				engine.StartCapture();
+				for (uint32_t tick = 0; tick < 10; ++tick)
+					fixture.Frame(scene, system);
+				return MeasureEnergy(engine.StopCapture().Samples);
+			};
+			const double closed = capture();
+			SetOpenness(scene, 1.0f);
+			const double open = capture();
+			SetOpenness(scene, 0.0f);
+			const double closedAgain = capture();
+			CHECK(closed > 0.0);
+			// Half the level, and a 440 Hz tone low-passed at 800 Hz: below a quarter of the energy.
+			CHECK(closed < open * 0.25);
+			CHECK(closedAgain == doctest::Approx(closed).epsilon(0.01));
 		}
 	}
 

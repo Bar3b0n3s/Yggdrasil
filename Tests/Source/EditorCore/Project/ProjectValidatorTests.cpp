@@ -28,6 +28,7 @@
 #include "Engine/Renderer/RenderPrepare.h"
 #include "Engine/Renderer/SpotShadowAtlas.h"
 #include "Engine/Scene/AnimationValidation.h"
+#include "Engine/Scene/AudioOcclusionValidation.h"
 #include "Engine/Scene/CameraLensValidation.h"
 #include "Engine/Scene/CameraTargetValidation.h"
 #include "Engine/Scene/AudioSystem.h"
@@ -1405,7 +1406,7 @@ end
 			// in train order (M57's AnimatorIkDiagnosticCodes, then M58's UiMaskDiagnosticCodes, then M54's
 			// TerrainLayerDiagnosticCodes), and phase 11's in train order (M62's NavAgentDiagnosticCodes first, then M60's
 			// CameraLensDiagnosticCodes, then M59's DecalDiagnosticCodes, then M61's ParticleWorldDiagnosticCodes), and phase 12's
-			// (M64's VolumetricFogDiagnosticCodes last), and phase 14's in train order (M73's NavPassageDiagnosticCodes first); M46's
+			// (M64's VolumetricFogDiagnosticCodes last), and phase 14's in train order (M73's NavPassageDiagnosticCodes, then M72's AudioOcclusionDiagnosticCodes); M46's
 			// ASSET_LOD_INVALID, an asset code (Asset/AssetDiagnostic.h), counted in the constant.
 			CHECK(codes.size()
 				== 60 + PhysicsDiagnosticCodes.size() + Physics2DDiagnosticCodes.size() + PhysicsSurfaceDiagnosticCodes.size() + PhysicsJointDiagnosticCodes.size()
@@ -1415,7 +1416,8 @@ end
 					+ CameraTargetDiagnosticCodes.size() + AnimatorIkDiagnosticCodes.size() + UiMaskDiagnosticCodes.size()
 					+ TerrainLayerDiagnosticCodes.size() + NavAgentDiagnosticCodes.size() + CameraLensDiagnosticCodes.size()
 					+ DecalDiagnosticCodes.size() + ParticleWorldDiagnosticCodes.size() + VolumetricFogDiagnosticCodes.size()
-					+ NavPassageDiagnosticCodes.size());
+					+ NavPassageDiagnosticCodes.size()
+					+ AudioOcclusionDiagnosticCodes.size());
 			std::vector<std::string_view> sorted(codes.begin(), codes.end());
 			std::sort(sorted.begin(), sorted.end());
 			CHECK(std::adjacent_find(sorted.begin(), sorted.end()) == sorted.end());
@@ -1518,10 +1520,13 @@ end
 			CHECK(position(RenderCameraLensIgnoredCode) + 1 == position(RenderDecalInvalidCode));
 			CHECK(position(RenderDecalInvalidCode) + 1 == position(ParticleSubemitterInvalidCode));
 			CHECK(position(ParticleSubemitterInvalidCode) + 1 == position(RenderVolumetricFogEmptyCode));
-			// Phase 14's in train order (ADR 0091's ledger): M73's first.
+			// Phase 14's in train order (ADR 0091's ledger): M73's first, then M72's three.
 			CHECK(position(RenderVolumetricFogEmptyCode) + 1 == position(NavPassageEmptyCode));
 			CHECK(position(NavPassageEmptyCode) + 1 == position(NavAccessUnknownKeyCode));
-			CHECK(codes.back() == NavAccessUnknownKeyCode);
+			CHECK(position(NavAccessUnknownKeyCode) + 1 == position(AudioOcclusionUnknownLayerCode));
+			CHECK(position(AudioOcclusionUnknownLayerCode) + 1 == position(AudioPortalOneRoomCode));
+			CHECK(position(AudioPortalOneRoomCode) + 1 == position(AudioOccluderNoColliderCode));
+			CHECK(codes.back() == AudioOccluderNoColliderCode);
 			CHECK(position(AudioNoListenerCode) + 1 == position(AudioMultiplePrimaryListenersCode));
 			CHECK(position(AudioMultiplePrimaryListenersCode) < position(RenderLightLimitExceededCode));
 			CHECK(position(RenderLightLimitExceededCode) < position(BuildStartSceneMissingCode));

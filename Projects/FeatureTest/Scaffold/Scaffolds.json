@@ -960,6 +960,21 @@
 			"Renderer": "none"
 		},
 		{
+			"File": "AudioOcclusion.jsonl",
+			"IdSeed": 6901,
+			"Renderer": "none"
+		},
+		{
+			"File": "AudioOcclusionReplay.jsonl",
+			"IdSeed": 6902,
+			"Renderer": "none"
+		},
+		{
+			"File": "AudioPitch.jsonl",
+			"IdSeed": 6903,
+			"Renderer": "none"
+		},
+		{
 			"File": "Suites.jsonl",
 			"IdSeed": 1515,
 			"Renderer": "none"

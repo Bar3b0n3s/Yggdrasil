@@ -40,6 +40,10 @@ Every component of the type registry, in canonical component order: the order of
 | `AudioListener` | Audio | Serializable, ScriptVisible, EditorVisible, Removable | Hears the scene from the entity's position and orientation. |
 | `AudioSourceEffects` | Audio | Serializable, ScriptVisible, EditorVisible, Removable | Filters an AudioSource's voice, scales its reverb send and chooses where in its clip it starts. |
 | `AudioReverbZone` | Audio | Serializable, ScriptVisible, EditorVisible, Removable | A space whose reverb the listener hears inside it, blended at its edges. |
+| `AudioOccluder` | Audio | Serializable, ScriptVisible, EditorVisible, Removable | The acoustic material of the colliders on its entity, or of a body's colliders when on the body's entity: how much of a sound passing through them is heard, and how muffled. |
+| `AudioRoom` | Audio | Serializable, ScriptVisible, EditorVisible, Removable | A room of sound through walls: a box a sound in another room reaches only through open AudioPortals (or through the walls). |
+| `AudioPortal` | Audio | Serializable, ScriptVisible, EditorVisible, Removable | An opening between two AudioRooms on a doorway's or a window's frame (never its moving leaf): sound in one room is heard in the other through it, as open as Openness. |
+| `AudioOcclusion` | Audio | Serializable, ScriptVisible, EditorVisible, Removable | Whether its AudioSource is heard through walls, over the project's Audio.Occlusion.Enabled. |
 | `Script` | Scripting | Serializable, ScriptVisible, EditorVisible, Removable, NoShortcut | Attaches Behaviour scripts to the entity, an ordered list of slots. |
 | `SpriteRenderer` | Rendering2D | Serializable, ScriptVisible, EditorVisible, Removable | Draws a sprite: a sprite sheet frame or a texture in the entity's XY plane. |
 | `SpriteAnimator` | Rendering2D | Serializable, ScriptVisible, EditorVisible, Removable | Plays a clip of the SpriteRenderer's sprite sheet, one step per clip frame for its ticks, driven by the fixed step. |
@@ -1125,6 +1129,96 @@ Script members of `AudioReverbZone`:
 | `Shape` | proxy field | `AudioZoneShape` | read/write | All | The zone's volume. |
 | `Wet` | proxy field | `number` | read/write | All | A Custom zone's echo level (0 to 1). |
 | `Width` | proxy field | `number` | read/write | All | A Custom zone's stereo width (0 to 1). |
+
+## AudioOccluder
+
+The acoustic material of the colliders on its entity, or of a body's colliders when on the body's entity: how much of a sound passing through them is heard, and how muffled.
+
+- Category: Audio
+- Version: 1
+- Flags: Serializable, ScriptVisible, EditorVisible, Removable
+- Requires: `Transform`
+- Excludes: none
+
+| Field | Type | Default | Range | Unit | Notes | Description |
+|---|---|---|---|---|---|---|
+| `Material` | `AudioOccluderMaterial` | `"Stone"` |  |  |  | The material's preset; Custom uses Transmission and LowPass. |
+| `Transmission` | `Float` | `0.25` | 0 to 1 |  |  | A Custom material's level through one crossing (0 blocks, 1 lets all through). |
+| `LowPass` | `Float` | `1200` | 0 to 20000 | Hz |  | A Custom material's muffling: the low-pass cutoff in Hz of a sound through it; 0 none. |
+
+Script members of `AudioOccluder`:
+
+| Member | Kind | Signature | Access | Modes | Description |
+|---|---|---|---|---|---|
+| `LowPass` | proxy field | `number` | read/write | All | A Custom material's muffling: the low-pass cutoff in Hz of a sound through it; 0 none. |
+| `Material` | proxy field | `AudioOccluderMaterial` | read/write | All | The material's preset; Custom uses Transmission and LowPass. |
+| `Transmission` | proxy field | `number` | read/write | All | A Custom material's level through one crossing (0 blocks, 1 lets all through). |
+
+## AudioRoom
+
+A room of sound through walls: a box a sound in another room reaches only through open AudioPortals (or through the walls).
+
+- Category: Audio
+- Version: 1
+- Flags: Serializable, ScriptVisible, EditorVisible, Removable
+- Requires: `Transform`
+- Excludes: none
+
+| Field | Type | Default | Range | Unit | Notes | Description |
+|---|---|---|---|---|---|---|
+| `HalfExtents` | `Vec3` | `[5,3,5]` | >= 0.01 | m |  | The room's half sizes along the entity's axes, in metres. |
+| `Priority` | `Int32` | `0` | -1000 to 1000 |  |  | The order of overlapping rooms, the highest first: a cellar under a hall takes the points of both. |
+| `Outdoor` | `Bool` | `false` |  |  |  | Whether the room is open air (a yard, a street): between two outdoor points a sound bends round what stands between them, never quieter than the project's Diffraction. |
+
+Script members of `AudioRoom`:
+
+| Member | Kind | Signature | Access | Modes | Description |
+|---|---|---|---|---|---|
+| `HalfExtents` | proxy field | `vector` | read/write | All | The room's half sizes along the entity's axes, in metres. |
+| `Outdoor` | proxy field | `boolean` | read/write | All | Whether the room is open air (a yard, a street): between two outdoor points a sound bends round what stands between them, never quieter than the project's Diffraction. |
+| `Priority` | proxy field | `number` | read/write | All | The order of overlapping rooms, the highest first: a cellar under a hall takes the points of both. |
+
+## AudioPortal
+
+An opening between two AudioRooms on a doorway's or a window's frame (never its moving leaf): sound in one room is heard in the other through it, as open as Openness.
+
+- Category: Audio
+- Version: 1
+- Flags: Serializable, ScriptVisible, EditorVisible, Removable
+- Requires: `Transform`
+- Excludes: none
+
+| Field | Type | Default | Range | Unit | Notes | Description |
+|---|---|---|---|---|---|---|
+| `HalfExtents` | `Vec3` | `[0.5,1,0.1]` | >= 0.01 | m |  | The opening's half width (X), half height (Y) and half depth (Z, through the wall), in metres; its rooms lie beyond its depth along Z. |
+| `Openness` | `Float` | `1` | 0 to 1 |  |  | How open it is, the level it lets through (0 closed, 1 wide open): a door's script writes it as the leaf swings. |
+
+Script members of `AudioPortal`:
+
+| Member | Kind | Signature | Access | Modes | Description |
+|---|---|---|---|---|---|
+| `HalfExtents` | proxy field | `vector` | read/write | All | The opening's half width (X), half height (Y) and half depth (Z, through the wall), in metres; its rooms lie beyond its depth along Z. |
+| `Openness` | proxy field | `number` | read/write | All | How open it is, the level it lets through (0 closed, 1 wide open): a door's script writes it as the leaf swings. |
+
+## AudioOcclusion
+
+Whether its AudioSource is heard through walls, over the project's Audio.Occlusion.Enabled.
+
+- Category: Audio
+- Version: 1
+- Flags: Serializable, ScriptVisible, EditorVisible, Removable
+- Requires: `AudioSource`
+- Excludes: none
+
+| Field | Type | Default | Range | Unit | Notes | Description |
+|---|---|---|---|---|---|---|
+| `Occluded` | `Bool` | `false` |  |  |  | Whether the source is occluded by walls and heard through portals: false plays it unoccluded whatever the project says, true occludes it where the project leaves occlusion off. |
+
+Script members of `AudioOcclusion`:
+
+| Member | Kind | Signature | Access | Modes | Description |
+|---|---|---|---|---|---|
+| `Occluded` | proxy field | `boolean` | read/write | All | Whether the source is occluded by walls and heard through portals: false plays it unoccluded whatever the project says, true occludes it where the project leaves occlusion off. |
 
 ## Script
 
@@ -3537,6 +3631,19 @@ The mixer group a sound plays in.
 | `Sfx` | Sound effects (the default). |
 | `Ui` | User-interface sounds. |
 | `Ambience` | Environmental loops (surf, wind, rain, birds), with their own volume; held by the world pause. |
+
+### AudioOccluderMaterial
+
+What a crossed collider lets a sound through.
+
+| Value | Description |
+|---|---|
+| `Custom` | The occluder's own Transmission and LowPass. |
+| `Stone` | Stone or brick: lets 6 % through, muffled below 350 Hz (the default). |
+| `Wood` | A plank door or a wooden wall: lets 35 % through, muffled below 1,200 Hz. |
+| `Glass` | A window: lets half through, muffled below 3,000 Hz. |
+| `Cloth` | A curtain or a tent's canvas: lets 70 % through, muffled below 5,000 Hz. |
+| `Metal` | An iron door or a grate's plate: lets 15 % through, muffled below 600 Hz. |
 
 ### AudioReverbPreset
 

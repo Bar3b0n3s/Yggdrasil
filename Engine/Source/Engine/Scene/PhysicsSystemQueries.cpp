@@ -18,6 +18,7 @@
 #include <glm/gtc/matrix_inverse.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <tuple>
 #include <utility>
@@ -39,7 +40,8 @@
 // Raycast is the first hit of that order (it casts as RaycastAll does, so equally close hits are told apart by UUID too).
 // Overlaps have no distance: by collider UUID, then body UUID, each (collider, body) once. SphereCast returns the world's
 // closest shape-cast hit (PhysicsWorld::ShapeCast chooses among equally close ones by body handle, which bodies get in
-// the canonical creation order).
+// the canonical creation order). M72's CastOcclusion (Docs/Decisions/0096-m72-sound-through-walls-and-group-pitch.md
+// decision 3F) has no distance either: by collider UUID, then body UUID and layer.
 
 namespace Engine {
 
@@ -197,6 +199,46 @@ namespace Engine {
 		std::sort(hits.begin(), hits.end(), [](const PhysicsRaycastHit& a, const PhysicsRaycastHit& b)
 		{
 			return Utils::IsBefore(a, b);
+		});
+		return hits;
+	}
+
+	Result<std::vector<PhysicsOcclusionHit>> PhysicsSystem::CastOcclusion(const glm::vec3& from, const glm::vec3& to, PhysicsLayerMask layers,
+		const std::array<UUID, 2>& ignoredEntities) const
+	{
+		ENGINE_TRY(Utils::CheckPoint(from, "start"));
+		ENGINE_TRY(Utils::CheckPoint(to, "end point"));
+		std::vector<PhysicsOcclusionHit> hits;
+		if (m_State->World == nullptr || from == to)
+			return hits;
+		PhysicsOcclusionFilter filter{ .Layers = layers };
+		for (size_t index = 0; index < ignoredEntities.size(); ++index)
+		{
+			if (ignoredEntities[index].IsValid())
+				filter.IgnoreBodies[index] = m_State->FindOwnedBodyHandle(ignoredEntities[index]);
+		}
+		for (const PhysicsOcclusionCrossing& crossing : m_State->World->CastOcclusion(from, to, filter))
+		{
+			const std::optional<PhysicsOverlapHit> owner = m_State->ResolveHit(crossing.Body, crossing.Collider);
+			if (!owner.has_value())
+				continue;
+			// The W72.2 review's finding 1: an ignored entity's own colliders never occlude it, also where they are part of an
+			// ancestor's body (a collider child of a RigidBody, or gathered into a parent's static body), which owns them.
+			if (std::ranges::find(ignoredEntities, owner->Entity) != ignoredEntities.end())
+				continue;
+			const uint32_t crossings = std::max(crossing.Forward, crossing.Backward);
+			const auto same = std::find_if(hits.begin(), hits.end(), [&owner, &crossing](const PhysicsOcclusionHit& hit)
+			{
+				return hit.Entity == owner->Entity && hit.Body == owner->Body && hit.LayerIndex == crossing.LayerIndex;
+			});
+			if (same != hits.end())
+				same->Crossings += crossings;
+			else
+				hits.push_back(PhysicsOcclusionHit{ .Entity = owner->Entity, .Body = owner->Body, .LayerIndex = crossing.LayerIndex, .Crossings = crossings });
+		}
+		std::sort(hits.begin(), hits.end(), [](const PhysicsOcclusionHit& a, const PhysicsOcclusionHit& b)
+		{
+			return std::tie(a.Entity, a.Body, a.LayerIndex) < std::tie(b.Entity, b.Body, b.LayerIndex);
 		});
 		return hits;
 	}

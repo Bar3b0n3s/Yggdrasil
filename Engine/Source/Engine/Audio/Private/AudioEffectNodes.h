@@ -14,9 +14,10 @@
 // M56's first-party nodes of the audio graph (Architecture §10.1 "Effects"; Docs/Decisions/0076-m56-audio-effects-and-ambience.md
 // decisions 3B to 3D), miniaudio custom nodes behind Audio/Private like every miniaudio type (ADR 0015 decision 1):
 //   - AudioFilterNode: one input, one output: a group's filter, on its dry chain or on its send chain;
-//   - AudioVoiceNode: one input (its voice's ma_sound), two outputs: the voice's own filter, output 0 the filtered signal to
-//     its group, output 1 the same signal to its group's send bus at the voice's send level (the output bus's volume, one
-//     atomic float, set at once);
+//   - AudioVoiceNode: one input (its voice's ma_sound), two outputs: the voice's own filter and (M72,
+//     Docs/Decisions/0096-m72-sound-through-walls-and-group-pitch.md decision 3B) its gain, output 0 the filtered and scaled
+//     signal to its group, output 1 the same signal to its group's send bus at the voice's send level (the output bus's
+//     volume, one atomic float, set at once), so the gain reaches the reverb send with the dry signal;
 //   - AudioReverbNode: one input (the four send chains), one output (Master), processed continuously so its tail plays
 //     out: verblib's Freeverb (Vendor/miniaudio/extras/nodes/ma_reverb_node/verblib.h, VENDOR.md "Reverb (M56)").
 //
@@ -29,7 +30,9 @@
 //
 // Ramps count the node's processed frames (exact while the engine pulls its own frames, within a device period while a
 // device reads). A filter's cutoff moves geometrically, and a reverb's settings linearly, per block of AudioEffectBlockFrames
-// processed frames, each block at the value its end reaches.
+// processed frames, each block at the value its end reaches. A voice's gain (M72) moves linearly per frame over
+// AudioEffectRampFrames from the gain it has reached, frame n of the ramp at from + (to - from) x n / AudioEffectRampFrames
+// and the ramp's last frame exactly at its target; a gain of 1 with no ramp in progress copies exactly.
 //
 // Failure: a node whose output holds a non-finite sample clears its state and writes silence for that call, counting it in
 // the engine's effect resets (AudioEngineStats::EffectResets). The reverb checks verblib's own output, before its wet
@@ -87,6 +90,19 @@ namespace Engine {
 		uint32_t ResetGeneration = 0;
 
 		bool operator==(const AudioFilterCommand&) const = default;
+	};
+
+	// What a voice's node is told (M72): its filter, as AudioFilterCommand without a reset (FilterGeneration counts the
+	// filter requests, so a command that changes only the gain never restarts the filter's ramp), and the gain it goes to over
+	// AudioEffectRampFrames.
+	struct AudioVoiceCommand
+	{
+		AudioFilterSettings Filter{};
+		uint64_t FilterRampFrames = 0;
+		uint32_t FilterGeneration = 0;
+		float Gain = 1.0f;
+
+		bool operator==(const AudioVoiceCommand&) const = default;
 	};
 
 	// What the reverb is told, as AudioFilterCommand.
@@ -227,8 +243,9 @@ namespace Engine {
 		AudioVoiceNode(const AudioVoiceNode&) = delete;
 		AudioVoiceNode& operator=(const AudioVoiceNode&) = delete;
 
-		// An unattached node of `graph`, filtering with `settings`, its send output at `send`. Errors: as AudioFilterNode.
-		[[nodiscard]] static Result<Scope<AudioVoiceNode>> Create(ma_node_graph& graph, const AudioFilterSettings& settings, float send,
+		// An unattached node of `graph`, filtering with `settings` and scaling by `gain` (M72; unramped), its send output at
+		// `send`. Errors: as AudioFilterNode.
+		[[nodiscard]] static Result<Scope<AudioVoiceNode>> Create(ma_node_graph& graph, const AudioFilterSettings& settings, float send, float gain,
 			std::atomic<uint64_t>& resets);
 
 		[[nodiscard]] ma_node* GetNode() { return &m_Header.Base; }
@@ -237,17 +254,30 @@ namespace Engine {
 		void SetSend(float send);
 		// As AudioFilterNode.
 		void Request(const AudioFilterSettings& settings, uint64_t rampFrames);
+		// M72: the gain the voice goes to over AudioEffectRampFrames (handed over at the next Flush with the filter); nothing
+		// when it is the gain the node goes to already.
+		void RequestGain(float gain);
 		void Flush();
 	private:
 		static void OnProcess(ma_node* node, const float** framesIn, ma_uint32* frameCountIn, float** framesOut, ma_uint32* frameCountOut);
+		// The mixing thread: scales `frames` interleaved stereo frames by the gain, stepping its ramp per frame.
+		void ApplyGain(float* samples, uint32_t frames);
 	private:
 		AudioNodeHeader<AudioVoiceNode> m_Header{};
 		bool m_Initialized = false;
-		AudioFilterCommand m_Wanted{};
+		AudioVoiceCommand m_Wanted{};
 		bool m_Pending = false;
-		AudioEffectMailbox<AudioFilterCommand> m_Mailbox{};
+		AudioEffectMailbox<AudioVoiceCommand> m_Mailbox{};
 		std::atomic<uint64_t>* m_Resets = nullptr;
+		// The mixing thread (main thread before the node is attached): the filter, the filter request last applied, and the
+		// gain (its value now, the ramp's start and target, and the ramp's frames done).
 		AudioFilterProcessor m_Filter{};
+		uint32_t m_AppliedFilter = 0;
+		float m_Gain = 1.0f;
+		float m_GainFrom = 1.0f;
+		float m_GainTo = 1.0f;
+		uint64_t m_GainDone = 0;
+		bool m_GainRamping = false;
 	};
 
 	// The engine's one reverb (see the top of this file). verblib's dry level is 0 and its wet level its unity (an internal

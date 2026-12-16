@@ -3,6 +3,7 @@
 #include "Engine/Project/ProjectSettings.h"
 
 #include "Engine/Asset/StringTableData.h"
+#include "Engine/Audio/AudioTypes.h"
 #include "Engine/Core/Json/JsonReader.h"
 #include "Engine/Core/Random.h"
 #include "Engine/Physics/PhysicsLayers.h"
@@ -16,6 +17,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <format>
 #include <iterator>
 #include <span>
@@ -487,6 +489,112 @@ namespace Engine {
 					ProjectLoadOptions{}, report);
 			REQUIRE_FALSE(rejected.has_value());
 			CHECK(rejected.error().GetLocation().JsonPointer == "/RenderLayers/Layers/0");
+		}
+
+		// M72 (Docs/Decisions/0096-m72-sound-through-walls-and-group-pitch.md decision 3E).
+		TEST_CASE("ProjectSettings: the Audio section defaults to occlusion off and refuses out-of-range values")
+		{
+			const Scope<TypeRegistry> registry = Test::CreateBuiltinRegistry();
+			for (const std::string_view name : { "AudioSettings", "AudioOcclusionSettings", "AudioMaterialSettings" })
+			{
+				INFO(std::string(name));
+				CHECK(registry->FindStruct(name) != nullptr);
+			}
+			// The defaults: occlusion off, every layer, the default material, the outdoor floor and the search's bounds.
+			const AudioOcclusionSettings defaults;
+			CHECK_FALSE(defaults.Enabled);
+			CHECK(defaults.Layers.empty());
+			CHECK(defaults.Default.Transmission == 0.25f);
+			CHECK(defaults.Default.LowPass == 1200.0f);
+			CHECK(defaults.LayerMaterials.empty());
+			CHECK(defaults.Diffraction.Transmission == 0.35f);
+			CHECK(defaults.Diffraction.LowPass == 2500.0f);
+			CHECK(defaults.MaxDistance == 100.0f);
+			CHECK(defaults.MaxPortals == 4);
+			// The bounds Project cannot include agree with the audio engine's and the physics'.
+			static_assert(AudioOcclusionSettings::MaxLayers == MaxPhysicsLayers);
+			const FieldMeta& cutoff = registry->FindStruct("AudioMaterialSettings")->FindField("LowPass")->GetMeta();
+			CHECK(cutoff.Max == static_cast<double>(MaxAudioFilterHz));
+
+			const auto pointersOf = [&registry](AudioOcclusionSettings occlusion)
+			{
+				return ValidationErrorPointers(*registry, AudioSettings{ .Occlusion = std::move(occlusion) });
+			};
+			CHECK(pointersOf(defaults).empty());
+			AudioOcclusionSettings edges;
+			edges.Default = { .Transmission = 0.0f, .LowPass = 0.0f };
+			edges.Diffraction = { .Transmission = 1.0f, .LowPass = 10.0f };
+			edges.MaxDistance = 2000.0f;
+			edges.MaxPortals = 8;
+			edges.LayerMaterials["Stone"] = { .Transmission = 1.0f, .LowPass = 20000.0f };
+			CHECK(pointersOf(edges).empty());
+
+			// A material's cutoff below the floor and its level out of range, in each place a material stands (a struct's own
+			// rule runs once its fields are in range, so each object holds one kind of error).
+			AudioOcclusionSettings low;
+			low.Default.LowPass = 5.0f;
+			low.Diffraction.Transmission = 1.5f;
+			CHECK(pointersOf(low) == std::vector<std::string>{ "/Occlusion/Default/LowPass", "/Occlusion/Diffraction/Transmission" });
+			AudioOcclusionSettings layerLevel;
+			layerLevel.LayerMaterials["Stone"] = { .Transmission = -0.5f, .LowPass = 800.0f };
+			CHECK(pointersOf(layerLevel) == std::vector<std::string>{ "/Occlusion/LayerMaterials/Stone/Transmission" });
+			AudioOcclusionSettings layerCutoff;
+			layerCutoff.LayerMaterials["Stone"] = { .Transmission = 0.5f, .LowPass = 9.0f };
+			CHECK(pointersOf(layerCutoff) == std::vector<std::string>{ "/Occlusion/LayerMaterials/Stone/LowPass" });
+			// The W72.2 review's finding 8: the floor is the audio engine's own, MinAudioFilterHz.
+			AudioOcclusionSettings atFloor;
+			atFloor.Default.LowPass = MinAudioFilterHz;
+			CHECK(pointersOf(atFloor).empty());
+			AudioOcclusionSettings belowFloor;
+			belowFloor.Default.LowPass = std::nextafter(MinAudioFilterHz, 0.0f);
+			CHECK(pointersOf(belowFloor) == std::vector<std::string>{ "/Occlusion/Default/LowPass" });
+			for (const float distance : { 0.5f, 2001.0f })
+			{
+				AudioOcclusionSettings far;
+				far.MaxDistance = distance;
+				CHECK(pointersOf(far) == std::vector<std::string>{ "/Occlusion/MaxDistance" });
+			}
+			for (const uint32_t portals : { 0u, 9u })
+			{
+				AudioOcclusionSettings hops;
+				hops.MaxPortals = portals;
+				CHECK(pointersOf(hops) == std::vector<std::string>{ "/Occlusion/MaxPortals" });
+			}
+			AudioOcclusionSettings named;
+			named.Layers = { "Walls", "", "Walls" };
+			named.LayerMaterials[""] = {};
+			CHECK(pointersOf(named) == std::vector<std::string>{ "/Occlusion/LayerMaterials/", "/Occlusion/Layers/1", "/Occlusion/Layers/2" });
+			AudioOcclusionSettings many;
+			for (uint32_t layer = 0; layer <= AudioOcclusionSettings::MaxLayers; ++layer)
+			{
+				many.Layers.push_back(std::format("Layer{}", layer));
+				many.LayerMaterials[std::format("Layer{}", layer)] = {};
+			}
+			CHECK(pointersOf(many) == std::vector<std::string>{ "/Occlusion/LayerMaterials", "/Occlusion/Layers" });
+
+			// The Generate hooks keep the unique non-empty names, at most MaxLayers of each, and turn a cutoff below the floor off.
+			Random random(5);
+			registry->FindStruct<AudioOcclusionSettings>()->Generate(&named, random);
+			CHECK(named.Layers == std::vector<std::string>{ "Walls" });
+			CHECK(named.LayerMaterials.empty());
+			registry->FindStruct<AudioOcclusionSettings>()->Generate(&many, random);
+			CHECK(many.Layers.size() == AudioOcclusionSettings::MaxLayers);
+			CHECK(many.LayerMaterials.size() == AudioOcclusionSettings::MaxLayers);
+			AudioMaterialSettings material{ .Transmission = 0.5f, .LowPass = 5.0f };
+			registry->FindStruct<AudioMaterialSettings>()->Generate(&material, random);
+			CHECK(material.LowPass == 0.0f);
+
+			// A project without the section loads its defaults (every .eproj before M72's upgrade); a value out of range is
+			// refused at its pointer.
+			ProjectLoadReport report;
+			const Result<ProjectSettings> older = ProjectSerializer::LoadFromString(R"({ "Format": "Project", "Version": 1 })", *registry, ProjectLoadOptions{}, report);
+			REQUIRE_MESSAGE(older.has_value(), older.error().ToString());
+			CHECK_FALSE(older->Audio.Occlusion.Enabled);
+			CHECK(older->Audio.Occlusion.MaxPortals == 4);
+			const Result<ProjectSettings> rejected = ProjectSerializer::LoadFromString(
+				R"({ "Format": "Project", "Version": 1, "Audio": { "Occlusion": { "MaxPortals": 9 } } })", *registry, ProjectLoadOptions{}, report);
+			REQUIRE_FALSE(rejected.has_value());
+			CHECK(rejected.error().GetLocation().JsonPointer == "/Audio/Occlusion/MaxPortals");
 		}
 
 		TEST_CASE("ProjectSettings: each physics gravity component is at most MaxPhysicsGravity in magnitude")

@@ -106,6 +106,50 @@ namespace Engine {
 			CHECK(cast->value_or(PhysicsRaycastHit{}).Distance == doctest::Approx(4.25f).epsilon(1.0e-3));
 		}
 
+		// M72 (Docs/Decisions/0096-m72-sound-through-walls-and-group-pitch.md decision 3F).
+		TEST_CASE("PhysicsSystem: CastOcclusion names each crossed collider entity with its body's layer, sorted by collider UUID")
+		{
+			Test::SceneTestFixture fixture;
+			Scope<PlaySession> session = StartQueryScene(fixture);
+			const PhysicsSystem& physics = session->GetPhysics();
+			const Scene& scene = session->GetScene();
+			const UUID level = Test::GetEntityId(scene, "/Level");
+			const UUID crate = Test::GetEntityId(scene, "/Crate");
+
+			const Result<std::vector<PhysicsOcclusionHit>> hits = physics.CastOcclusion(glm::vec3(-5.0f, 0.0f, 0.0f), glm::vec3(15.0f, 0.0f, 0.0f), AllPhysicsLayers, {});
+			REQUIRE_MESSAGE(hits.has_value(), hits.error().ToString());
+			std::vector<PhysicsOcclusionHit> expected;
+			for (int piece = 0; piece < 3; ++piece)
+				expected.push_back({ .Entity = Test::GetEntityId(scene, std::format("/Level/Piece[{}]", piece)), .Body = level, .LayerIndex = 1, .Crossings = 1 });
+			expected.push_back({ .Entity = crate, .Body = crate, .LayerIndex = 0, .Crossings = 1 });
+			std::sort(expected.begin(), expected.end(), [](const PhysicsOcclusionHit& a, const PhysicsOcclusionHit& b)
+			{
+				return a.Entity < b.Entity;
+			});
+			CHECK(*hits == expected);
+
+			// The crate's own body is ignored; the Track layer alone leaves it out too; the checkpoint trigger occludes nothing.
+			const Result<std::vector<PhysicsOcclusionHit>> ignored =
+				physics.CastOcclusion(glm::vec3(-5.0f, 0.0f, 0.0f), glm::vec3(15.0f, 0.0f, 0.0f), AllPhysicsLayers, { crate, UUID() });
+			REQUIRE(ignored.has_value());
+			CHECK(ignored->size() == 3);
+			const Result<std::vector<PhysicsOcclusionHit>> track = physics.CastOcclusion(glm::vec3(-5.0f, 0.0f, 0.0f), glm::vec3(15.0f, 0.0f, 0.0f), 0b10u, {});
+			REQUIRE(track.has_value());
+			CHECK(track->size() == 3);
+			const Result<std::vector<PhysicsOcclusionHit>> trigger = physics.CastOcclusion(glm::vec3(1.0f, 5.0f, 0.0f), glm::vec3(1.0f, 1.0f, 0.0f), AllPhysicsLayers, {});
+			REQUIRE(trigger.has_value());
+			CHECK(trigger->empty());
+
+			// Equal points cast nothing; the queries' errors.
+			const Result<std::vector<PhysicsOcclusionHit>> equal = physics.CastOcclusion(glm::vec3(1.0f), glm::vec3(1.0f), AllPhysicsLayers, {});
+			REQUIRE(equal.has_value());
+			CHECK(equal->empty());
+			const float nan = std::numeric_limits<float>::quiet_NaN();
+			CHECK(physics.CastOcclusion(glm::vec3(nan), glm::vec3(0.0f), AllPhysicsLayers, {}).error().GetCode() == ErrorCode::InvalidArgument);
+			CHECK(physics.CastOcclusion(glm::vec3(0.0f), glm::vec3(2.0f * MaxPhysicsCoordinate, 0.0f, 0.0f), AllPhysicsLayers, {}).error().GetCode()
+				== ErrorCode::InvalidArgument);
+		}
+
 		TEST_CASE("PhysicsSystem: GetBodyBounds and GetColliderBounds return the body's and the collider's world AABBs")
 		{
 			Test::SceneTestFixture fixture;

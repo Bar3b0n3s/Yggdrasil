@@ -8,7 +8,9 @@
 #include "Engine/Asset/MeshData.h"
 #include "Engine/Core/Time.h"
 #include "Engine/Scene/ColliderDebugDraw.h"
+#include "Engine/Scene/Components/AudioPortalComponent.h"
 #include "Engine/Scene/Components/AudioReverbZoneComponent.h"
+#include "Engine/Scene/Components/AudioRoomComponent.h"
 #include "Engine/Scene/Components/BoxCollider2DComponent.h"
 #include "Engine/Scene/Components/BoxColliderComponent.h"
 #include "Engine/Scene/Components/CameraComponent.h"
@@ -233,6 +235,78 @@ namespace Engine {
 			// Without the editor's overlays, no outline.
 			auto plain = AnnotationView();
 			REQUIRE(AppendRenderAnnotations(fixture.GetScene(), assets, {}, nullptr, plain));
+			CHECK(plain.AnnotationDraw.IsEmpty());
+		}
+
+		// M72 (Docs/Decisions/0096-m72-sound-through-walls-and-group-pitch.md decision 3J): with the editor's overlays, an
+		// AudioRoom's box in the audio green (an Outdoor room's lighter) and an AudioPortal's opening with an arrow along its +Z,
+		// at their rendered poses, each half extent scaled by its axis.
+		TEST_CASE("RenderAnnotations: an AudioRoom's box and an AudioPortal's opening are outlined with the editor's overlays")
+		{
+			Test::SceneTestFixture fixture;
+			Test::InMemoryAssetManager assets;
+			Scene& scene = fixture.GetScene();
+			Entity parlour = scene.CreateEntity("Parlour");
+			parlour.Patch<TransformComponent>([](TransformComponent& transform)
+			{
+				transform.Translation = glm::vec3(2.0f, 1.5f, -4.0f);
+				transform.Rotation = glm::angleAxis(glm::radians(90.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+				transform.Scale = glm::vec3(2.0f, 1.0f, 0.5f);
+			});
+			parlour.AddComponent<AudioRoomComponent>(AudioRoomComponent{ .HalfExtents = glm::vec3(3.0f, 1.5f, 4.0f) });
+			scene.CreateEntity("Yard").AddComponent<AudioRoomComponent>(AudioRoomComponent{ .Outdoor = true });
+			Entity door = scene.CreateEntity("Door");
+			door.Patch<TransformComponent>([](TransformComponent& transform)
+			{
+				transform.Translation = glm::vec3(0.0f, 1.0f, 3.0f);
+				transform.Scale = glm::vec3(1.0f, 1.0f, 2.0f);
+			});
+			door.AddComponent<AudioPortalComponent>();
+			TransformSystem::Update(scene);
+			auto view = AnnotationView();
+			view.Flags = RenderViewFlags::EditorOverlays;
+			REQUIRE(AppendRenderAnnotations(scene, assets, {}, nullptr, view));
+			const auto& commands = view.AnnotationDraw.GetCommands();
+			REQUIRE(commands.size() == 4);
+
+			const glm::vec4 green(0.4f, 1.0f, 0.6f, 1.0f);
+			const auto* room = std::get_if<DebugBox>(&commands[0].Shape);
+			REQUIRE(room != nullptr);
+			CHECK(room->Center.x == doctest::Approx(2.0f));
+			CHECK(room->Center.y == doctest::Approx(1.5f));
+			CHECK(room->Center.z == doctest::Approx(-4.0f));
+			CHECK(room->HalfExtents.x == doctest::Approx(6.0f));
+			CHECK(room->HalfExtents.y == doctest::Approx(1.5f));
+			CHECK(room->HalfExtents.z == doctest::Approx(2.0f));
+			const glm::vec3 roomAxisX = room->Rotation * glm::vec3(1.0f, 0.0f, 0.0f);
+			CHECK(roomAxisX.z == doctest::Approx(-1.0f));
+			CHECK(commands[0].Color == green);
+			// The outdoor room, at its defaults, in a lighter green.
+			const auto* yard = std::get_if<DebugBox>(&commands[1].Shape);
+			REQUIRE(yard != nullptr);
+			CHECK(yard->HalfExtents == glm::vec3(5.0f, 3.0f, 5.0f));
+			CHECK(commands[1].Color != green);
+			CHECK(commands[1].Color.g == 1.0f);
+			CHECK(commands[1].Color.r > green.r);
+			// The doorway: its opening (half width 0.5, half height 1, half depth 0.1 doubled by its Z scale) and its +Z arrow.
+			const auto* opening = std::get_if<DebugBox>(&commands[2].Shape);
+			REQUIRE(opening != nullptr);
+			CHECK(opening->Center == glm::vec3(0.0f, 1.0f, 3.0f));
+			CHECK(opening->HalfExtents.x == doctest::Approx(0.5f));
+			CHECK(opening->HalfExtents.y == doctest::Approx(1.0f));
+			CHECK(opening->HalfExtents.z == doctest::Approx(0.2f));
+			CHECK(commands[2].Color == green);
+			const auto* arrow = std::get_if<DebugArrow>(&commands[3].Shape);
+			REQUIRE(arrow != nullptr);
+			CHECK(arrow->From == glm::vec3(0.0f, 1.0f, 3.0f));
+			CHECK(arrow->To.x == doctest::Approx(0.0f));
+			CHECK(arrow->To.y == doctest::Approx(1.0f));
+			CHECK(arrow->To.z > 3.2f);
+			CHECK(commands[3].Color == green);
+
+			// Without the editor's overlays, none.
+			auto plain = AnnotationView();
+			REQUIRE(AppendRenderAnnotations(scene, assets, {}, nullptr, plain));
 			CHECK(plain.AnnotationDraw.IsEmpty());
 		}
 

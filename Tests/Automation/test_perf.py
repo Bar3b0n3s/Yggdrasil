@@ -1580,14 +1580,20 @@ class PerfTests(unittest.TestCase):
 
         class FixedZones(Perf.Capture):
             zones = [[0.25, 0.375, 0.25], [0.5, 0.375, 0.375, 0.25]]
+            towns = 0
 
             def audio_zones(self, client: Any, code: str | None) -> list[float]:
                 return self.zones.pop(0)
+
+            def audio_town(self, client: Any) -> None:
+                # M72's town follows the 64 voices' metrics (test_the_audio_town_...).
+                self.towns += 1
 
         capture = FixedZones(Console(json_mode=True), engine_client, "none")
         editor = FakeEditor()
         capture.audio(editor)
         self.assertEqual(capture.warnings, [])
+        self.assertEqual(capture.towns, 1)
         # The baseline's pulls are the metric as measured; the effects' are each pull less the baseline's median (0.25):
         # 0.25, 0.125, 0.125 and 0, whose median is 0.125.
         self.assertEqual([(metric.name, metric.median, metric.budget) for metric in capture.metrics],
@@ -1637,6 +1643,126 @@ class PerfTests(unittest.TestCase):
         self.assertEqual(len(failed.warnings), 1)
         self.assertIn(Perf.AUDIO_EFFECTS_METRIC, failed.warnings[0])
         self.assertIn("not captured", failed.warnings[0])
+
+    def test_the_audio_town_has_45_buildings_of_rooms_and_portals_and_40_voices_against_its_budgets(self) -> None:
+        # M72 (Docs/Decisions/0096-m72-sound-through-walls-and-group-pitch.md decision 3M): the town at Ninth Bell's
+        # scale, 45 buildings in a 300 m core, about 120 rooms and 135 portals, 40 looping voices and a walking listener
+        # whose Queries ask Audio.GetAudibility; audio/Occlusion40/updateMs (0.5 ms) and audio/Audibility25/tickMs
+        # (0.25 ms) follow the entry before them (phase 14's ledger: after M73's at the landing), in the audio part.
+        self.assertEqual(Perf.CAPTURE_PARTS[9], "audio")
+        self.assertEqual(len(Perf.CAPTURE_PARTS), 16)
+        self.assertEqual((Perf.AUDIO_OCCLUSION_METRIC, Perf.AUDIO_AUDIBILITY_METRIC),
+                         ("audio/Occlusion40/updateMs", "audio/Audibility25/tickMs"))
+        self.assertEqual(perf.BUDGETS[Perf.AUDIO_OCCLUSION_METRIC], 0.5)
+        self.assertEqual(perf.BUDGETS[Perf.AUDIO_AUDIBILITY_METRIC], 0.25)
+        budgets = list(perf.BUDGETS)
+        self.assertEqual(budgets[budgets.index(Perf.VOLUMETRIC_ULTRA_METRIC) + 1], Perf.AUDIO_OCCLUSION_METRIC)
+        self.assertEqual(budgets[budgets.index(Perf.AUDIO_OCCLUSION_METRIC) + 1], Perf.AUDIO_AUDIBILITY_METRIC)
+        ops = Perf.audio_town_ops()
+        components = {op["params"]["name"]: op["params"]["components"] for op in ops}
+        self.assertEqual(len(components), len(ops))
+        counts = {name: sum(name in values for values in components.values())
+                  for name in ("AudioRoom", "AudioPortal", "AudioSource", "BoxCollider")}
+        self.assertEqual(counts, {"AudioRoom": 120, "AudioPortal": 135, "AudioSource": 40, "BoxCollider": 180})
+        self.assertEqual(Perf.AUDIO_TOWN_COLUMNS * Perf.AUDIO_TOWN_ROWS, 45)
+        listener = components["Listener"]
+        self.assertTrue(listener["AudioListener"]["Primary"])
+        self.assertEqual(listener["Script"]["Scripts"][0]["Script"], Perf.AUDIO_TOWN_WALKER)
+        self.assertIn("Audio.GetAudibility", Perf.AUDIO_TOWN_WALKER_SOURCE)
+        # The calls themselves are timed in the walker (the lead's approval, M71's precedent: decision 3M's method).
+        self.assertIn("local started = Time.GetRealTime()", Perf.AUDIO_TOWN_WALKER_SOURCE)
+        self.assertIn("self.CallSeconds += Time.GetRealTime() - started", Perf.AUDIO_TOWN_WALKER_SOURCE)
+        # Each chunk's read returns one table (script.eval's value an object): the code is sent as it is.
+        read_return = "return { Seconds = walker.CallSeconds, Calls = walker.Calls }"
+        self.assertTrue(Perf.AUDIO_TOWN_READ_CODE.endswith(read_return), Perf.AUDIO_TOWN_READ_CODE)
+        for values in components.values():
+            if "AudioSource" in values:
+                self.assertEqual(values["AudioSource"]["Clip"], Perf.AUDIO_CLIP)
+                self.assertTrue(values["AudioSource"]["Loop"] and values["AudioSource"]["PlayOnStart"])
+            if "BoxCollider" in values:
+                self.assertEqual(values["RigidBody"], {"Type": "Static"})
+        # The town's extent: its buildings' centres span about 300 m along X and Z.
+        centres = [values["Transform"]["Translation"] for name, values in components.items()
+                   if name.endswith("Room0")]
+        self.assertEqual(len(centres), 45)
+        self.assertLessEqual(max(c[0] for c in centres) - min(c[0] for c in centres), 300)
+        self.assertLessEqual(max(c[2] for c in centres) - min(c[2] for c in centres), 300)
+
+    def test_the_audio_town_metrics_are_the_frame_zones_and_the_queries_cost_with_the_switch_restored(self) -> None:
+        class TownEditor:
+            def __init__(self, trace: Path, missed_tick: bool = False) -> None:
+                self.trace = trace
+                self.missed_tick = missed_tick
+                self.calls: list[tuple[str, dict[str, Any]]] = []
+                self.queries: list[int] = []
+                self.steps: list[int] = []
+
+            def call(self, method: str, params: dict[str, Any], timeout: float) -> dict[str, Any]:
+                self.calls.append((method, params))
+                if method == "profiler.capture":
+                    return {"path": str(self.trace)}
+                if method == "play.step":
+                    self.steps.append(params["ticks"])
+                    return {"ticks": params["ticks"]}
+                if method == "script.eval" and params["code"] == Perf.AUDIO_TOWN_READ_CODE:
+                    calls = self.steps[-1] - int(self.missed_tick) if self.queries[-1] > 0 else 0
+                    return {"value": {"Seconds": 0.00008 * calls, "Calls": calls}}
+                if method == "script.eval":
+                    self.queries.append(int(params["code"].rsplit("= ", 1)[-1]))
+                return {}
+
+        with tempfile.TemporaryDirectory() as directory:
+            trace = Path(directory) / "trace.json"
+            trace.write_text(json.dumps({"traceEvents": [
+                {"ph": "X", "cat": "cpu", "name": Perf.AUDIO_OCCLUSION_ZONE, "dur": 200},
+                {"ph": "X", "cat": "cpu", "name": Perf.AUDIO_PULL_ZONE, "dur": 900},
+                {"ph": "X", "cat": "cpu", "name": Perf.AUDIO_OCCLUSION_ZONE, "dur": 300}]}), encoding="utf-8")
+            editor = TownEditor(trace)
+            capture = Perf.Capture(Console(json_mode=True), engine_client, "none")
+            capture.audio_town(editor)
+            self.assertEqual(capture.warnings, [])
+            names = [metric.name for metric in capture.metrics]
+            self.assertEqual(names, [Perf.AUDIO_OCCLUSION_METRIC, Perf.AUDIO_AUDIBILITY_METRIC])
+            updates, queries = capture.metrics
+            self.assertEqual((updates.samples, updates.median, updates.budget), (2, 0.25, 0.5))
+            self.assertEqual((queries.samples, queries.budget), (Perf.SCENE_CHUNKS, 0.25))
+            # The queries' metric is the walker's call time per tick, never a play.step difference.
+            self.assertAlmostEqual(queries.median, 0.08)
+            methods = [method for method, _ in editor.calls]
+            self.assertEqual(methods[:9], ["script.write", "project.refreshAssets", "project.setSettings", "scene.new",
+                                           "edit.batch", "scene.save", "play.start", "profiler.capture", "play.stop"])
+            self.assertEqual(editor.calls[2][1], {"patch": {"Audio": {"Occlusion": {"Enabled": True}}}})
+            # The queries' chunks alternate 25 and 0 in one lockstep session, each read after its step; then the stop
+            # and the switch off.
+            self.assertEqual(editor.queries, [Perf.AUDIO_TOWN_QUERIES, 0] * Perf.SCENE_CHUNKS)
+            evaluations = [params["code"] for method, params in editor.calls if method == "script.eval"]
+            self.assertEqual(len(evaluations), 4 * Perf.SCENE_CHUNKS)
+            self.assertEqual(evaluations[1::2], [Perf.AUDIO_TOWN_READ_CODE] * (2 * Perf.SCENE_CHUNKS))
+            self.assertEqual(editor.steps, [Perf.WARM_UP_TICKS] + [Perf.SCENE_CHUNK_TICKS] * (2 * Perf.SCENE_CHUNKS))
+            self.assertEqual(methods[-2:], ["play.stop", "project.setSettings"])
+            self.assertEqual(editor.calls[-1][1], {"patch": {"Audio": {"Occlusion": {"Enabled": False}}}})
+
+            # A chunk whose timed ticks are not its tick count makes both metrics a warning, the switch off again.
+            missed_editor = TownEditor(trace, missed_tick=True)
+            missed = Perf.Capture(Console(json_mode=True), engine_client, "none")
+            missed.audio_town(missed_editor)
+            self.assertEqual(missed.metrics, [])
+            self.assertEqual(len(missed.warnings), 1)
+            self.assertIn(Perf.AUDIO_AUDIBILITY_METRIC, missed.warnings[0])
+            self.assertIn("ticks", missed.warnings[0])
+            self.assertEqual(missed_editor.calls[-1],
+                             ("project.setSettings", {"patch": {"Audio": {"Occlusion": {"Enabled": False}}}}))
+
+            # A trace without the frame pass's zone: no metric, one warning, the switch off again.
+            trace.write_text(json.dumps({"traceEvents": []}), encoding="utf-8")
+            empty = TownEditor(trace)
+            failed = Perf.Capture(Console(json_mode=True), engine_client, "none")
+            failed.audio_town(empty)
+            self.assertEqual(failed.metrics, [])
+            self.assertEqual(len(failed.warnings), 1)
+            self.assertIn(Perf.AUDIO_OCCLUSION_METRIC, failed.warnings[0])
+            self.assertEqual(empty.calls[-1],
+                             ("project.setSettings", {"patch": {"Audio": {"Occlusion": {"Enabled": False}}}}))
 
     def test_the_foliage_cost_is_captured_only_when_the_game_view_drew_part_of_the_scatter(self) -> None:
         class FakeEditor:

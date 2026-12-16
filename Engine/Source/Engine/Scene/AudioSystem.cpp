@@ -4,7 +4,9 @@
 #include "Engine/Core/Assert.h"
 #include "Engine/Core/Hash.h"
 #include "Engine/Core/Log.h"
+#include "Engine/Core/Profiler.h"
 #include "Engine/Scene/Components/AudioListenerComponent.h"
+#include "Engine/Scene/Components/AudioOcclusionComponent.h"
 #include "Engine/Scene/Components/AudioReverbZoneComponent.h"
 #include "Engine/Scene/Components/AudioSourceComponent.h"
 #include "Engine/Scene/Components/AudioSourceEffectsComponent.h"
@@ -201,6 +203,30 @@ namespace Engine {
 			return group == AudioGroup::Music ? AudioSystemMusicPriority : AudioSystemEffectPriority;
 		}
 
+		// M72 (AudioSystem.h "Occlusion"): `settings` with `propagation` applied (none: unchanged): its filter's low-pass the
+		// lower non-zero of its own and the propagation's, its gain the propagation's, both in the engine's ranges.
+		static void ApplyOcclusion(AudioVoiceSettings& settings, const std::optional<AudioPropagation>& propagation)
+		{
+			if (!propagation.has_value())
+				return;
+			const float lowPass = ClampCutoff(propagation->LowPass);
+			if (lowPass > 0.0f && (settings.Filter.LowPass <= 0.0f || lowPass < settings.Filter.LowPass))
+				settings.Filter.LowPass = lowPass;
+			settings.Gain = std::isfinite(propagation->Gain) ? std::clamp(propagation->Gain, 0.0f, 1.0f) : 0.0f;
+		}
+
+		// M72: where an occluded voice is heard: on a portal path at the propagation's position without velocity (the sound
+		// comes from the doorway's direction, which does not move with the source); otherwise at `transform`.
+		static AudioVoiceTransform ApplyOcclusion(AudioVoiceTransform transform, const std::optional<AudioPropagation>& propagation)
+		{
+			if (propagation.has_value() && !propagation->Direct && IsFiniteVector(propagation->Position))
+			{
+				transform.Position = propagation->Position;
+				transform.Velocity = glm::vec3(0.0f);
+			}
+			return transform;
+		}
+
 	}
 
 	struct AudioSystem::State
@@ -222,9 +248,21 @@ namespace Engine {
 		// The clips this system registered with the engine (Scene/Private/AudioClipRegistry.h), dropped when the system is
 		// destroyed.
 		AudioClipRegistry Clips;
+		// A one-shot voice: its handle; M72: its settings before occlusion, its position, whether it is occluded, the
+		// propagation it plays and the settings and pose last given to it, so the occlusion pass sends only changes.
+		struct OneShotVoice
+		{
+			AudioVoiceHandle Voice{};
+			AudioVoiceSettings Settings{};
+			glm::vec3 Position{ 0.0f };
+			bool Occluded = false;
+			std::optional<AudioPropagation> Propagation{};
+			AudioVoiceSettings Applied{};
+			AudioVoiceTransform AppliedTransform{};
+		};
 		// The one-shot voices started and not yet seen to end (at most MaxAudioVoices: PruneOneShots runs before each one is
 		// added), and the one-shot requests admitted since the last Update (MaxAudioOneShotsPerFrame).
-		std::vector<AudioVoiceHandle> OneShots;
+		std::vector<OneShotVoice> OneShots;
 		uint32_t OneShotRequests = 0;
 		// The sources of the current Start or Update, in canonical order (M43: the AudioSource view, Scene::CollectCanonical),
 		// kept to reuse its capacity.
@@ -245,6 +283,15 @@ namespace Engine {
 		std::vector<entt::entity> Zones;
 		std::vector<AudioReverbZoneSample> ZoneSamples;
 		AudioReverbBlend Reverb{};
+		// M72 (AudioSystem.h "Occlusion"): the specification's physics and occlusion model (documented back-references; either
+		// null: nothing is occluded); the listener side of the model, whether it was built since the last Update began and at
+		// which structure revision of the scene; whether a failed propagation was reported.
+		const PhysicsSystem* Physics = nullptr;
+		const AudioOcclusionModel* Occlusion = nullptr;
+		AudioPropagationGraph Graph;
+		bool GraphBuilt = false;
+		uint64_t GraphStructureRevision = 0;
+		bool OcclusionErrorLogged = false;
 
 		// The registry signals of AudioSystem.h (connected by the constructor, disconnected by the destructor). A source
 		// created after Start gets a runtime that the next Update starts when it is PlayOnStart (AudioSourceRuntime::Enabled);
@@ -286,6 +333,15 @@ namespace Engine {
 		void UpdateReverb(uint64_t rampFrames);
 		// Play and PlayAt (M56): the source restarted at its start frame, over `offsetSeconds` when given.
 		[[nodiscard]] Status PlaySource(Entity entity, std::optional<double> offsetSeconds);
+		// M72 (AudioSystem.h "Occlusion"): whether voices can be occluded at all (the specification named physics and a model).
+		[[nodiscard]] bool CanOcclude() const { return Physics != nullptr && Occlusion != nullptr; }
+		// M72: whether the source on `entity` is occluded: a spatial one, by its AudioOcclusion's Occluded, else the model's switch.
+		[[nodiscard]] bool IsOccluded(ConstEntity entity, const AudioSourceComponent& source) const;
+		// M72: the propagation from `position` to the listener's heard position, `owner`'s body and the listener's left out, over
+		// the graph (built again when it is not current); nullopt when it fails (one warning per system). Needs CanOcclude.
+		[[nodiscard]] std::optional<AudioPropagation> ComputeOcclusion(const glm::vec3& position, UUID owner);
+		// M72: the occlusion pass of Update over its Sources and the tracked one-shots (the one-shots' settings and poses with it).
+		void UpdateOcclusion();
 	};
 
 	void AudioSystem::State::OnSourceConstructed(entt::registry& registry, entt::entity entity)
@@ -321,9 +377,9 @@ namespace Engine {
 
 	void AudioSystem::State::PruneOneShots()
 	{
-		std::erase_if(OneShots, [this](AudioVoiceHandle voice)
+		std::erase_if(OneShots, [this](const OneShotVoice& oneShot)
 		{
-			return !Audio->IsVoiceAlive(voice);
+			return !Audio->IsVoiceAlive(oneShot.Voice);
 		});
 	}
 
@@ -361,8 +417,12 @@ namespace Engine {
 			return {};
 		}
 		description.StartFrame = *startFrame;
-		if (Utils::IsFiniteVector(transform.Position) && Utils::IsFiniteVector(transform.Velocity))
-			description.Transform = transform;
+		// M72 (see "Occlusion"): an occluded voice starts muffled.
+		const bool finite = Utils::IsFiniteVector(transform.Position) && Utils::IsFiniteVector(transform.Velocity);
+		runtime.Occlusion = finite && IsOccluded(entity, source) ? ComputeOcclusion(transform.Position, entity.GetUUID()) : std::nullopt;
+		Utils::ApplyOcclusion(description.Settings, runtime.Occlusion);
+		if (finite)
+			description.Transform = Utils::ApplyOcclusion(transform, runtime.Occlusion);
 		description.Priority = Utils::GetSourcePriority(description.Settings.Group);
 		description.StartPaused = IsHeld(description.Settings.Group) || runtime.Paused;
 		description.Owner = entity.GetUUID().GetValue();
@@ -454,6 +514,7 @@ namespace Engine {
 			runtime.Paused = false;
 			runtime.Enabled = false;
 			runtime.HasPosition = false;
+			runtime.Occlusion = std::nullopt;
 			return;
 		}
 
@@ -482,7 +543,9 @@ namespace Engine {
 		if (runtime.Voice.IsNull())
 			return;
 
-		const AudioVoiceSettings settings = Utils::MakeVoiceSettings(source, entity.TryGetComponent<AudioSourceEffectsComponent>());
+		// M72: the occlusion this Update's pass computed (see "Occlusion").
+		AudioVoiceSettings settings = Utils::MakeVoiceSettings(source, entity.TryGetComponent<AudioSourceEffectsComponent>());
+		Utils::ApplyOcclusion(settings, runtime.Occlusion);
 		if (settings != runtime.Settings)
 		{
 			const bool groupChanged = settings.Group != runtime.Settings.Group;
@@ -500,8 +563,87 @@ namespace Engine {
 		}
 		if (settings.Spatial && finitePosition)
 		{
-			if (const Status moved = Audio->SetVoiceTransform(runtime.Voice, transform); !moved)
+			if (const Status moved = Audio->SetVoiceTransform(runtime.Voice, Utils::ApplyOcclusion(transform, runtime.Occlusion)); !moved)
 				ENGINE_CORE_WARN("AudioSystem: moving the AudioSource of '{}' failed: {}", TargetScene->GetEntityPath(entity), moved.error().ToString());
+		}
+	}
+
+	bool AudioSystem::State::IsOccluded(ConstEntity entity, const AudioSourceComponent& source) const
+	{
+		if (!CanOcclude() || !source.Spatial)
+			return false;
+		if (const AudioOcclusionComponent* occlusion = entity.TryGetComponent<AudioOcclusionComponent>())
+			return occlusion->Occluded;
+		return Occlusion->Enabled;
+	}
+
+	std::optional<AudioPropagation> AudioSystem::State::ComputeOcclusion(const glm::vec3& position, UUID owner)
+	{
+		ENGINE_CORE_ASSERT(CanOcclude(), "AudioSystem: occlusion needs the session's physics and model");
+		// The listener side once per Update (or Start); a voice started between two Updates reuses it unless the scene's
+		// structure changed since (a room or portal created or destroyed).
+		if (!GraphBuilt || GraphStructureRevision != TargetScene->GetStructureRevision())
+		{
+			Graph.Build(*TargetScene, *Occlusion, HeardPosition, AudioPoseRule::Heard);
+			GraphBuilt = true;
+			GraphStructureRevision = TargetScene->GetStructureRevision();
+		}
+		Result<AudioPropagation> propagation = Graph.Compute(*Physics, position, { owner, ListenerEntity });
+		if (!propagation.has_value())
+		{
+			if (!OcclusionErrorLogged)
+				ENGINE_CORE_WARN("AudioSystem: a voice plays unoccluded, its propagation failed: {}", propagation.error().ToString());
+			OcclusionErrorLogged = true;
+			return std::nullopt;
+		}
+		return *propagation;
+	}
+
+	void AudioSystem::State::UpdateOcclusion()
+	{
+		// The graph of the last Update was built at that Update's listener; this pass builds it again when a voice needs it.
+		GraphBuilt = false;
+		if (!CanOcclude())
+			return;
+		ENGINE_PROFILE_SCOPE("AudioSystem::UpdateOcclusion");
+		entt::registry& registry = TargetScene->GetRegistry();
+		for (const entt::entity handle : Sources)
+		{
+			AudioSourceRuntime* runtime = registry.try_get<AudioSourceRuntime>(handle);
+			if (runtime == nullptr)
+				continue;
+			runtime->Occlusion = std::nullopt;
+			const ConstEntity entity(handle, TargetScene);
+			const AudioSourceComponent* source = entity.IsValid() ? entity.TryGetComponent<AudioSourceComponent>() : nullptr;
+			if (source == nullptr || !Audio->IsVoiceAlive(runtime->Voice) || !Utils::IsEffectivelyEnabled(entity) || !IsOccluded(entity, *source))
+				continue;
+			const glm::vec3 position(Utils::GetHeardWorldMatrix(entity)[3]);
+			if (Utils::IsFiniteVector(position))
+				runtime->Occlusion = ComputeOcclusion(position, entity.GetUUID());
+		}
+		// The one-shots keep their position: only the listener and the walls between move.
+		for (OneShotVoice& oneShot : OneShots)
+		{
+			if (!oneShot.Occluded || !Audio->IsVoiceAlive(oneShot.Voice))
+				continue;
+			oneShot.Propagation = ComputeOcclusion(oneShot.Position, UUID());
+			AudioVoiceSettings settings = oneShot.Settings;
+			Utils::ApplyOcclusion(settings, oneShot.Propagation);
+			if (settings != oneShot.Applied)
+			{
+				if (const Status applied = Audio->SetVoiceSettings(oneShot.Voice, settings); !applied)
+					ENGINE_CORE_WARN("AudioSystem: occluding a one-shot failed: {}", applied.error().ToString());
+				else
+					oneShot.Applied = settings;
+			}
+			const AudioVoiceTransform transform = Utils::ApplyOcclusion(AudioVoiceTransform{ .Position = oneShot.Position }, oneShot.Propagation);
+			if (transform != oneShot.AppliedTransform)
+			{
+				if (const Status moved = Audio->SetVoiceTransform(oneShot.Voice, transform); !moved)
+					ENGINE_CORE_WARN("AudioSystem: moving a one-shot failed: {}", moved.error().ToString());
+				else
+					oneShot.AppliedTransform = transform;
+			}
 		}
 	}
 
@@ -615,6 +757,8 @@ namespace Engine {
 		m_State = CreateScope<State>(*specification.Audio, specification.Assets);
 		State& state = *m_State;
 		state.TargetScene = &scene;
+		state.Physics = specification.Physics;
+		state.Occlusion = specification.Occlusion;
 		entt::registry& registry = scene.GetRegistry();
 		// Connecting the runtime's destroy signal also creates its pool, so the AudioSource handlers never create a pool
 		// while EnTT iterates the pools of an entity it destroys.
@@ -635,8 +779,8 @@ namespace Engine {
 		for (auto [entity, runtime] : registry.view<AudioSourceRuntime>().each())
 			state.ReleaseVoice(runtime.Voice);
 		registry.clear<AudioSourceRuntime>();
-		for (AudioVoiceHandle& voice : state.OneShots)
-			state.ReleaseVoice(voice);
+		for (State::OneShotVoice& oneShot : state.OneShots)
+			state.ReleaseVoice(oneShot.Voice);
 		state.Clips.Clear();
 		if (state.MixInitialized)
 		{
@@ -730,6 +874,8 @@ namespace Engine {
 		// entity, so the list taken first is the order the whole-scene walk visited.
 		state.TargetScene->CollectCanonical<AudioSourceComponent>(state.Sources);
 		state.TargetScene->AddEntitiesVisited(state.Sources.size());
+		// M72 (see "Occlusion"): every occluded voice's propagation, before the sources' settings updates that apply it.
+		state.UpdateOcclusion();
 		for (const entt::entity handle : state.Sources)
 		{
 			const Entity entity(handle, state.TargetScene);
@@ -749,12 +895,8 @@ namespace Engine {
 		};
 		for (auto [entity, runtime] : TargetScene->GetRegistry().view<AudioSourceRuntime>().each())
 			apply(runtime.Voice, IsHeld(runtime.Settings.Group) || runtime.Paused);
-		for (const AudioVoiceHandle voice : OneShots)
-		{
-			// A one-shot's group is the engine's record of the voice (PlayOneShot's `group`).
-			const Result<AudioVoiceInfo> info = Audio->GetVoiceInfo(voice);
-			apply(voice, IsHeld(info ? info->Settings.Group : AudioGroup::Sfx));
-		}
+		for (const OneShotVoice& oneShot : OneShots)
+			apply(oneShot.Voice, IsHeld(oneShot.Settings.Group));
 	}
 
 	void AudioSystem::SetPaused(bool paused)
@@ -860,7 +1002,26 @@ namespace Engine {
 		return runtime != nullptr && !runtime->Paused && state.Audio->IsVoiceAlive(runtime->Voice);
 	}
 
-	Result<AudioVoiceHandle> AudioSystem::PlayOneShot(AssetHandle clip, const std::optional<glm::vec3>& position, float volume, AudioGroup group)
+	Status ValidateAudioOneShotOptions(const AudioOneShotOptions& options)
+	{
+		if (options.Pitch.has_value() && (!std::isfinite(*options.Pitch) || *options.Pitch < MinAudioPitch))
+			return MakeError(ErrorCode::InvalidArgument, "the one-shot's pitch must be finite and at least {}, got {}", MinAudioPitch, *options.Pitch);
+		const std::array<std::pair<std::string_view, float>, 2> cutoffs{ { { "low-pass", options.Filter.LowPass }, { "high-pass", options.Filter.HighPass } } };
+		for (const auto& [name, cutoff] : cutoffs)
+		{
+			if (!std::isfinite(cutoff) || (cutoff != 0.0f && (cutoff < MinAudioFilterHz || cutoff > MaxAudioFilterHz)))
+			{
+				return MakeError(ErrorCode::InvalidArgument, "the one-shot's {} cutoff must be 0 (off) or {} to {} Hz, got {}", name, MinAudioFilterHz,
+					MaxAudioFilterHz, cutoff);
+			}
+		}
+		if (!std::isfinite(options.Send) || options.Send < 0.0f || options.Send > MaxAudioReverbSend)
+			return MakeError(ErrorCode::InvalidArgument, "the one-shot's reverb send must be 0 to {}, got {}", MaxAudioReverbSend, options.Send);
+		return {};
+	}
+
+	Result<AudioVoiceHandle> AudioSystem::PlayOneShot(AssetHandle clip, const std::optional<glm::vec3>& position, float volume, AudioGroup group,
+		const AudioOneShotOptions& options)
 	{
 		State& state = *m_State;
 		if (!clip.IsValid())
@@ -871,6 +1032,7 @@ namespace Engine {
 			return MakeError(ErrorCode::InvalidArgument, "the one-shot's position must be finite");
 		if (!Utils::IsValidAudioGroup(group))
 			return MakeError(ErrorCode::InvalidArgument, "unknown audio group {}", std::to_underlying(group));
+		ENGINE_TRY(ValidateAudioOneShotOptions(options));
 		// A request costs a voice start (and usually a steal) whatever its outcome, so every admitted one counts.
 		if (state.OneShotRequests >= MaxAudioOneShotsPerFrame)
 			return MakeError(ErrorCode::InvalidState, "at most {} one-shots start per frame; this frame's further requests are refused", MaxAudioOneShotsPerFrame);
@@ -882,16 +1044,28 @@ namespace Engine {
 		description.Settings.Group = group;
 		description.Settings.Volume = volume;
 		description.Settings.Spatial = position.has_value();
+		// M72 (decision 3C): the options' pitch, filter and send.
+		description.Settings.Pitch = options.Pitch.value_or(1.0f);
+		description.Settings.Filter = options.Filter;
+		description.Settings.ReverbSend = options.Send;
+		// M72 (see "Occlusion"): a spatial one-shot occluded by its options, else the project's switch, starts muffled.
+		State::OneShotVoice oneShot{ .Settings = description.Settings, .Position = position.value_or(glm::vec3(0.0f)) };
+		oneShot.Occluded = position.has_value() && state.CanOcclude() && options.Occluded.value_or(state.Occlusion->Enabled);
+		if (oneShot.Occluded)
+			oneShot.Propagation = state.ComputeOcclusion(oneShot.Position, UUID());
+		Utils::ApplyOcclusion(description.Settings, oneShot.Propagation);
 		if (position.has_value())
-			description.Transform.Position = *position;
+			description.Transform = Utils::ApplyOcclusion(AudioVoiceTransform{ .Position = *position }, oneShot.Propagation);
 		// M40 (decision 13): a one-shot's priority follows its group, as a source's does.
 		description.Priority = Utils::GetSourcePriority(group);
 		description.StartPaused = state.IsHeld(group);
-		ENGINE_TRY_ASSIGN(const AudioVoiceHandle voice, state.Audio->PlayVoice(description));
+		ENGINE_TRY_ASSIGN(oneShot.Voice, state.Audio->PlayVoice(description));
+		oneShot.Applied = description.Settings;
+		oneShot.AppliedTransform = description.Transform;
 		// The new voice may have stolen a tracked one-shot; ended and stolen voices leave the list before it grows.
 		state.PruneOneShots();
-		state.OneShots.push_back(voice);
-		return voice;
+		state.OneShots.push_back(oneShot);
+		return oneShot.Voice;
 	}
 
 	Status AudioSystem::SetGroupVolume(AudioGroup group, float volume)
@@ -935,6 +1109,23 @@ namespace Engine {
 		return Utils::IsValidAudioGroup(group) ? m_State->Audio->GetGroupSend(group) : 0.0f;
 	}
 
+	Status AudioSystem::SetGroupPitch(AudioGroup group, float pitch, double seconds)
+	{
+		if (!Utils::IsValidAudioGroup(group))
+			return MakeError(ErrorCode::InvalidArgument, "unknown audio group {}", std::to_underlying(group));
+		if (!std::isfinite(seconds) || seconds < 0.0)
+			return MakeError(ErrorCode::InvalidArgument, "the {} pitch's ramp must be finite and at least 0 seconds, got {}", AudioGroupToString(group), seconds);
+		const double frames = std::floor(seconds * static_cast<double>(AudioSampleRate) + 0.5);
+		if (frames > static_cast<double>(AudioEngine::MaxFadeFrames))
+			return MakeError(ErrorCode::InvalidArgument, "the {} pitch's ramp of {} seconds is too long", AudioGroupToString(group), seconds);
+		return m_State->Audio->SetGroupPitch(group, pitch, static_cast<uint64_t>(frames));
+	}
+
+	float AudioSystem::GetGroupPitch(AudioGroup group) const
+	{
+		return Utils::IsValidAudioGroup(group) ? m_State->Audio->GetGroupPitch(group) : 1.0f;
+	}
+
 	const AudioReverbBlend& AudioSystem::GetReverb() const
 	{
 		return m_State->Reverb;
@@ -957,6 +1148,24 @@ namespace Engine {
 	const AudioListenerSelection& AudioSystem::GetListener() const
 	{
 		return m_State->Listener;
+	}
+
+	std::optional<AudioPropagation> AudioSystem::GetVoiceOcclusion(AudioVoiceHandle voice) const
+	{
+		const State& state = *m_State;
+		if (voice.IsNull() || !state.Audio->IsVoiceAlive(voice))
+			return std::nullopt;
+		for (const auto [entity, runtime] : std::as_const(*state.TargetScene).GetRegistry().view<const AudioSourceRuntime>().each())
+		{
+			if (runtime.Voice == voice)
+				return runtime.Occlusion;
+		}
+		for (const State::OneShotVoice& oneShot : state.OneShots)
+		{
+			if (oneShot.Voice == voice)
+				return oneShot.Propagation;
+		}
+		return std::nullopt;
 	}
 
 	std::string_view AudioListenerSourceToString(AudioListenerSource source)

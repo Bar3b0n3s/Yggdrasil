@@ -212,6 +212,19 @@ AudioEngine::Pull zones (one per tick's pull):
     Cave's wet add over the always-on reverb at wet 0, whose own cost is in audio/Voices64/pullMs, the baseline every
     game pays (the pull of 64 voices alone measured 0.548 ms, above a budget on the whole pull;
     Docs/Decisions/0076-m56-audio-effects-and-ambience.md, the W56.3 record).
+M72 (Docs/Decisions/0096-m72-sound-through-walls-and-group-pitch.md decision 3M) adds sound through walls at the town's
+scale of Ninth Bell's brief N03 item 5, Assets/Perf/AudioOcclusion40.scene: 45 buildings on a 9 x 5 grid in a 300 m
+core, each four static stone walls around two or three AudioRooms (120 in all) with a door and two windows as
+AudioPortals (135), 40 looping spatial voices of the part's clip in 40 of them, and a listener the AudioTownWalker walks
+along the town's street in the fixed step, the copy's Audio.Occlusion.Enabled on for the part (off again at its end):
+  - audio/Occlusion40/updateMs (budget 0.5 ms): the AudioSystem::UpdateOcclusion zones of an AUDIO_PROFILE_FRAMES-frame
+    profiler.capture of the town played in real time, one per frame (the listener side once, then every occluded
+    voice's two-way cast);
+  - audio/Audibility25/tickMs (budget 0.25 ms): the time per tick of the walker's 25 Audio.GetAudibility calls
+    (Queries 25), timed around the calls by the walker with Time.GetRealTime (wall clock: Perf's copy records no
+    replay), its sum read with script.eval after each of SCENE_CHUNKS chunks of SCENE_CHUNK_TICKS lockstep ticks with
+    render "None", the metric's samples the chunks' means; chunks without the calls (Queries 0) interleaved chunk by
+    chunk in one session, so the play.step difference is printed beside it as a cross-check.
 
 Then (M54, Docs/Decisions/0074-m54-terrain-for-islands.md decision 3L, its W54.4 record and the Layers8 fix; the
 "terrain" part) another --headless-game-view editor at 1920 x 1080 imports a generated 1,025 x 1,025 ridged RAW
@@ -1074,6 +1087,85 @@ AUDIO_FILTER_CODE = """for _, group in { "Music", "Sfx", "Ui", "Ambience" } do
 	Audio.SetGroupFilter(group :: AudioGroup, { LowPass = 6000, HighPass = 80 })
 	Audio.SetGroupSend(group :: AudioGroup, 1)
 end"""
+# M72 (Docs/Decisions/0096-m72-sound-through-walls-and-group-pitch.md decision 3M; the "audio" part): the town of
+# sound through walls (module docstring), its layout, its walker, the zone and its two metrics.
+AUDIO_TOWN_SCENE = "Assets/Perf/AudioOcclusion40.scene"
+AUDIO_TOWN_COLUMNS = 9
+AUDIO_TOWN_ROWS = 5
+AUDIO_TOWN_SPACING = (33.0, 60.0)  # metres between the buildings' centres along X and Z: a 300 m core
+AUDIO_TOWN_SIZE = (16.0, 6.0, 12.0)  # a building's outer width, height and depth
+AUDIO_TOWN_WALL = 0.4  # its walls' thickness
+AUDIO_TOWN_VOICES = 40
+AUDIO_TOWN_QUERIES = 25
+AUDIO_TOWN_WALKER = "Assets/Perf/AudioTownWalker.luau"
+AUDIO_TOWN_WALKER_SOURCE = """--!strict
+-- The perf town's listener (Scripts/Perf.py's audio/Occlusion40/updateMs and audio/Audibility25/tickMs): it walks
+-- along the town's street at Speed in the fixed step, turning at Range, and, with Queries above 0, asks
+-- Audio.GetAudibility of that many of the town's voices every tick, as a game's subtitles do, adding the calls' wall
+-- time (Time.GetRealTime, Perf's measurement only: this copy records no replay) to CallSeconds, counted in Calls.
+export type AudioTownWalker = ScriptInstance & {
+	Speed: number,
+	Range: number,
+	Queries: number,
+	Heading: number,
+	Voices: {Entity},
+	Heard: number,
+	CallSeconds: number,
+	Calls: number,
+}
+
+local AudioTownWalker = {}
+
+AudioTownWalker.Fields = {
+	Speed = Field.Number(1.5, { Min = 0, Max = 20 }),
+	Range = Field.Number(140, { Min = 1, Max = 1000 }),
+	Queries = Field.Integer(0, { Min = 0, Max = 64 }),
+}
+
+function AudioTownWalker.OnStart(self: AudioTownWalker)
+	self.Heading = 1
+	self.Heard = 0
+	self.CallSeconds = 0
+	self.Calls = 0
+	self.Voices = Scene.FindAllWithComponent("AudioSource")
+end
+
+function AudioTownWalker.OnFixedUpdate(self: AudioTownWalker, dt: number)
+	local transform = self.Entity.Transform
+	local at = transform.Translation
+	local x = at.x + self.Heading * self.Speed * dt
+	if x >= self.Range then
+		x = self.Range
+		self.Heading = -1
+	elseif x <= -self.Range then
+		x = -self.Range
+		self.Heading = 1
+	end
+	transform.Translation = vector.create(x, at.y, at.z)
+	local heard = 0
+	local queries = math.min(self.Queries, #self.Voices)
+	if queries > 0 then
+		local started = Time.GetRealTime()
+		for index = 1, queries do
+			heard += Audio.GetAudibility(self.Voices[index])
+		end
+		self.CallSeconds += Time.GetRealTime() - started
+		self.Calls += 1
+	end
+	self.Heard = heard
+end
+
+return Script.Define("AudioTownWalker", AudioTownWalker)
+"""
+# A chunk's start (the walker's Queries set, the calls' time and count cleared; formatted with the queries) and its end
+# (the time and count read, one table; sent as it is).
+AUDIO_TOWN_QUERIES_CODE = ('local walker = Scene.FindByName("Listener"):GetScript()\n'
+                           'walker.CallSeconds = 0\nwalker.Calls = 0\nwalker.Queries = {queries}')
+AUDIO_TOWN_READ_CODE = ('local walker = Scene.FindByName("Listener"):GetScript()\n'
+                        'return { Seconds = walker.CallSeconds, Calls = walker.Calls }')
+AUDIO_OCCLUSION_ZONE = "AudioSystem::UpdateOcclusion"
+AUDIO_OCCLUSION_METRIC = "audio/Occlusion40/updateMs"
+AUDIO_AUDIBILITY_METRIC = "audio/Audibility25/tickMs"
 # M58 (Docs/Decisions/0078-m58-ui-rotation-and-masks.md decision 3I; phase 10's ledger: the part look): the round
 # minimap over M52's minimap scene (module docstring), its metric, the row it reads, its icons and its rose's turner.
 ROUND_MINIMAP_METRIC = "ui/RoundMinimap/gpuMs"
@@ -2638,6 +2730,80 @@ class Capture:
         self.cpu_metric(AUDIO_VOICES_METRIC, voices, where)
         self.cpu_metric(AUDIO_EFFECTS_METRIC, cost_samples(effects, voices),
                         f"{where}: every effect's cost over the baseline's median")
+        self.audio_town(client)
+
+    def audio_town(self, client: Any) -> None:
+        """audio/Occlusion40/updateMs and audio/Audibility25/tickMs (module docstring): the town with the copy's
+        occlusion on, its zones in real time, then its lockstep ticks with and without the walker's queries
+        interleaved, the queries' metric the walker's in-script call time per tick, with the play.step time per tick
+        less the chunks without them printed as a cross-check; an engine error, a trace without the zone or a chunk
+        whose timed ticks are not its tick count makes them warnings, and the switch goes off again whatever
+        happens."""
+        names = f"{AUDIO_OCCLUSION_METRIC}, {AUDIO_AUDIBILITY_METRIC}"
+        playing = False
+        try:
+            self.call(client, "script.write", {"path": AUDIO_TOWN_WALKER, "source": AUDIO_TOWN_WALKER_SOURCE})
+            self.call(client, "project.refreshAssets", {}, timeout=STEP_TIMEOUT_SECONDS)
+            self.call(client, "project.setSettings", {"patch": {"Audio": {"Occlusion": {"Enabled": True}}}})
+            self.call(client, "scene.new", {"path": AUDIO_TOWN_SCENE, "template": "Empty", "discardChanges": True},
+                      timeout=STEP_TIMEOUT_SECONDS)
+            self.call(client, "edit.batch", {"label": "Perf: a town of 45 buildings", "ops": audio_town_ops()},
+                      timeout=STEP_TIMEOUT_SECONDS)
+            self.call(client, "scene.save", {})
+            self.call(client, "play.start", {"lockstep": False}, timeout=STEP_TIMEOUT_SECONDS)
+            try:
+                trace = self.call(client, "profiler.capture", {"frames": AUDIO_PROFILE_FRAMES},
+                                  timeout=STEP_TIMEOUT_SECONDS)
+            finally:
+                self.call(client, "play.stop", {})
+            updates = zone_durations_ms(Path(trace["path"]), AUDIO_OCCLUSION_ZONE, "cpu")
+            if not updates:
+                raise ValueError(f"the trace holds no {AUDIO_OCCLUSION_ZONE} zone")
+            self.call(client, "play.start", {"lockstep": True})
+            playing = True
+            self.call(client, "play.step", {"ticks": WARM_UP_TICKS, "render": "None"}, timeout=STEP_TIMEOUT_SECONDS)
+            timed: list[float] = []
+            with_queries: list[float] = []
+            without: list[float] = []
+            for _ in range(SCENE_CHUNKS):
+                for queries, steps in ((AUDIO_TOWN_QUERIES, with_queries), (0, without)):
+                    code = AUDIO_TOWN_QUERIES_CODE.format(queries=queries)
+                    self.call(client, "script.eval", {"context": "play", "code": code})
+                    started = time.perf_counter()
+                    result = self.call(client, "play.step", {"ticks": SCENE_CHUNK_TICKS, "render": "None"},
+                                       timeout=STEP_TIMEOUT_SECONDS)
+                    elapsed = time.perf_counter() - started
+                    ticks = int(result.get("ticks", 0))
+                    if ticks <= 0:
+                        raise ValueError("play.step ran no tick (the session stopped)")
+                    steps.append(elapsed * 1000.0 / ticks)
+                    read = self.call(client, "script.eval", {"context": "play", "code": AUDIO_TOWN_READ_CODE})
+                    read = read.get("value")
+                    if not isinstance(read, dict):
+                        raise ValueError("the town's walker reported no call time")
+                    calls = int(read.get("Calls", -1))
+                    if calls != (ticks if queries > 0 else 0):
+                        raise ValueError(f"the walker timed its {queries} queries in {calls} of {ticks} ticks")
+                    if queries > 0:
+                        timed.append(float(read.get("Seconds", 0.0)) * 1000.0 / ticks)
+        except (self.engine_client.EngineError, ValueError, KeyError) as error:
+            engine_error = isinstance(error, self.engine_client.EngineError)
+            detail = f"{error.method}: {error.detail}" if engine_error else str(error)
+            self.warnings.append(f"{names}: {detail}; not captured")
+            return
+        finally:
+            try:
+                if playing:
+                    self.call(client, "play.stop", {})
+                self.call(client, "project.setSettings", {"patch": {"Audio": {"Occlusion": {"Enabled": False}}}})
+            except self.engine_client.EngineError as error:
+                self.warnings.append(f"{names}: restoring the copy failed: {error.detail}")
+        self.cpu_metric(AUDIO_OCCLUSION_METRIC, updates, f"per frame of {AUDIO_TOWN_VOICES} occluded voices")
+        baseline = statistics.median(without)
+        stepped = statistics.median(with_queries) - baseline
+        self.cpu_metric(AUDIO_AUDIBILITY_METRIC, timed,
+                        f"per tick in {AUDIO_TOWN_QUERIES} Audio.GetAudibility calls (play.step cross-check: "
+                        f"{stepped:.3f} ms over the town without them, {baseline:.3f} ms)")
 
     def animation(self, client: Any) -> None:
         """animation/IkCharacters100/tickMs and animation/Characters100/tickMs, with the difference and the solving
@@ -3660,6 +3826,51 @@ def audio_ops(effects: bool) -> list[dict[str, Any]]:
         if effects:
             components["AudioSourceEffects"] = {"LowPass": 4000, "HighPass": 100, "ReverbSend": 1.5}
         ops.append({"method": "entity.create", "params": {"name": f"PerfVoice{index:02}", "components": components}})
+    return ops
+
+
+def audio_town_ops() -> list[dict[str, Any]]:
+    """The edit.batch ops of the audio part's town (module docstring): the walker, a primary AudioListener on the street
+    at z = 0, and AUDIO_TOWN_COLUMNS x AUDIO_TOWN_ROWS buildings, each four static walls on the Default layer around two
+    (every third building) or three AudioRooms side by side along X, a door on its south face and two windows on its
+    north face as AudioPortals, and, in the first AUDIO_TOWN_VOICES buildings, a looping spatial voice of AUDIO_CLIP in
+    its first room."""
+    ops: list[dict[str, Any]] = [{"method": "entity.create", "params": {"name": "Listener", "components": {
+        "Transform": {"Translation": [0, 1.6, 0]}, "AudioListener": {"Primary": True},
+        "Script": {"Scripts": [{"Script": AUDIO_TOWN_WALKER}]}}}}]
+    width, height, depth = AUDIO_TOWN_SIZE
+    wall = AUDIO_TOWN_WALL
+    for index in range(AUDIO_TOWN_COLUMNS * AUDIO_TOWN_ROWS):
+        column, row = index % AUDIO_TOWN_COLUMNS, index // AUDIO_TOWN_COLUMNS
+        x = (column - (AUDIO_TOWN_COLUMNS - 1) / 2.0) * AUDIO_TOWN_SPACING[0]
+        z = (row - (AUDIO_TOWN_ROWS - 1) / 2.0) * AUDIO_TOWN_SPACING[1] + AUDIO_TOWN_SPACING[1] / 2.0
+        name = f"Building{index:02}"
+        sides = {"North": ([x, height / 2, z - depth / 2], [width / 2, height / 2, wall / 2]),
+                 "South": ([x, height / 2, z + depth / 2], [width / 2, height / 2, wall / 2]),
+                 "West": ([x - width / 2, height / 2, z], [wall / 2, height / 2, depth / 2]),
+                 "East": ([x + width / 2, height / 2, z], [wall / 2, height / 2, depth / 2])}
+        for side, (centre, half) in sides.items():
+            ops.append({"method": "entity.create", "params": {"name": f"{name}{side}", "components": {
+                "Transform": {"Translation": centre}, "BoxCollider": {"HalfExtents": half},
+                "RigidBody": {"Type": "Static"}}}})
+        rooms = 2 if index % 3 == 0 else 3
+        inner = (width - 2 * wall) / rooms
+        for room in range(rooms):
+            room_x = x - width / 2 + wall + inner * (room + 0.5)
+            ops.append({"method": "entity.create", "params": {"name": f"{name}Room{room}", "components": {
+                "Transform": {"Translation": [room_x, height / 2, z]},
+                "AudioRoom": {"HalfExtents": [inner / 2, height / 2 - wall, depth / 2 - wall / 2]}}}})
+        openings = {"Door": [x, 1.1, z + depth / 2], "WindowWest": [x - width / 4, 2.0, z - depth / 2],
+                    "WindowEast": [x + width / 4, 2.0, z - depth / 2]}
+        for opening, centre in openings.items():
+            ops.append({"method": "entity.create", "params": {"name": f"{name}{opening}", "components": {
+                "Transform": {"Translation": centre},
+                "AudioPortal": {"HalfExtents": [0.6, 1.0, wall / 2]}}}})
+        if index < AUDIO_TOWN_VOICES:
+            ops.append({"method": "entity.create", "params": {"name": f"{name}Voice", "components": {
+                "Transform": {"Translation": [x - width / 2 + wall + inner / 2, 1.5, z]},
+                "AudioSource": {"Clip": AUDIO_CLIP, "Loop": True, "PlayOnStart": True,
+                                "Group": "Sfx" if index % 2 == 0 else "Ambience"}}}})
     return ops
 
 

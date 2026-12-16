@@ -4,17 +4,28 @@
 #include "Engine/Asset/AudioClipData.h"
 #include "Engine/Audio/AudioEngine.h"
 #include "Engine/Core/VirtualFileSystem.h"
+#include "Engine/Scene/AudioPropagation.h"
 #include "Engine/Scene/AudioSystem.h"
+#include "Engine/Scene/Components/AudioListenerComponent.h"
+#include "Engine/Scene/Components/AudioPortalComponent.h"
 #include "Engine/Scene/Components/AudioReverbZoneComponent.h"
+#include "Engine/Scene/Components/AudioRoomComponent.h"
 #include "Engine/Scene/Components/AudioSourceComponent.h"
+#include "Engine/Scene/Components/RuntimeComponents.h"
+#include "Engine/Scene/Components/TransformComponent.h"
 #include "Engine/Scene/Entity.h"
+#include "Engine/Scene/PhysicsSystem.h"
+#include "Engine/Scene/Scene.h"
 #include "Engine/Scene/SessionMusic.h"
+#include "Engine/Scene/TransformSystem.h"
 #include "Engine/Scripting/ScriptTestHost.h"
 #include "Support/AudioTestData.h"
 #include "Support/ExpectLog.h"
+#include "Support/PhysicsTestScene.h"
 #include "Support/ScriptTestFixture.h"
 
 #include <doctest/doctest.h>
+#include <glm/gtc/matrix_transform.hpp>
 
 #include <algorithm>
 #include <array>
@@ -98,6 +109,70 @@ namespace Engine {
 			Scope<AudioEngine> Audio{};
 			Scope<AudioSystem> System{};
 			Scope<SessionMusic> Music{};
+		};
+
+	}
+
+	namespace {
+
+		// M72 (Docs/Decisions/0096-m72-sound-through-walls-and-group-pitch.md decision 3I): sound through walls without an
+		// audio engine. Two rooms along +Z walled at z = 4 with Door1 in the wall; the Talker (a spatial source, the inverse law
+		// from 1 to 50 m) in R2 at (0, 1, 6), the Ear (the primary AudioListener) in R1 at (0, 1, 1). Each was elsewhere at the
+		// last fixed step (its PreviousWorldTransform), so at the scene's interpolation alpha 0.5 both are rendered at
+		// (0, 1, 3.5), in R1, and the rooms and Door1 far down +Z (the W72.2 review's finding 5), where the rooms hold neither
+		// and the door joins nothing: the queries must read where they all are.
+		class OcclusionBindingFixture
+		{
+		public:
+			explicit OcclusionBindingFixture(RunModes mode = RunModes::Editor)
+				: Script({ .Mode = mode, .TestMode = true })
+			{
+				Scene& scene = Script.GetScene();
+				const auto place = [&scene](std::string_view name, const glm::vec3& position)
+				{
+					Entity entity = scene.CreateEntity(std::string(name));
+					entity.Patch<TransformComponent>([&position](TransformComponent& transform)
+					{
+						transform.Translation = position;
+					});
+					return entity;
+				};
+				place("R1", glm::vec3(0.0f, 1.5f, 2.0f)).AddComponent<AudioRoomComponent>(AudioRoomComponent{ .HalfExtents = glm::vec3(5.0f, 3.0f, 2.0f) });
+				place("R2", glm::vec3(0.0f, 1.5f, 6.0f)).AddComponent<AudioRoomComponent>(AudioRoomComponent{ .HalfExtents = glm::vec3(5.0f, 3.0f, 2.0f) });
+				static_cast<void>(Test::AddBoxBody(scene, "Wall1", glm::vec3(0.0f, 1.5f, 4.0f), glm::vec3(5.0f, 3.0f, 0.1f), BodyType::Static));
+				place("Door1", glm::vec3(0.0f, 1.0f, 4.0f)).AddComponent<AudioPortalComponent>();
+				Entity talker = place("Talker", glm::vec3(0.0f, 1.0f, 6.0f));
+				// The default source: spatial, the inverse law from 1 to 50 m.
+				talker.AddComponent<AudioSourceComponent>();
+				place("Ear", glm::vec3(0.0f, 1.0f, 1.0f)).AddComponent<AudioListenerComponent>(AudioListenerComponent{ .Primary = true });
+				TransformSystem::Update(scene);
+				const auto previous = [&scene](std::string_view name, const glm::vec3& position)
+				{
+					scene.FindEntityByPath(std::string("/") + std::string(name)).AddComponent<PreviousWorldTransformComponent>(PreviousWorldTransformComponent{ .Matrix = glm::translate(glm::mat4(1.0f), position) });
+				};
+				previous("Talker", glm::vec3(0.0f, 1.0f, 1.0f));
+				previous("Ear", glm::vec3(0.0f, 1.0f, 6.0f));
+				previous("R1", glm::vec3(0.0f, 1.5f, 42.0f));
+				previous("R2", glm::vec3(0.0f, 1.5f, 46.0f));
+				previous("Door1", glm::vec3(0.0f, 1.0f, 40.0f));
+				scene.SetInterpolationAlpha(0.5f);
+			}
+			~OcclusionBindingFixture()
+			{
+				Script.Stop();
+				Script.Physics = nullptr;
+				Script.AudioOcclusion = nullptr;
+			}
+			Status Start()
+			{
+				ENGINE_TRY_ASSIGN(Physics, PhysicsSystem::Create({ .RuntimeScene = &Script.GetScene(), .Gravity = glm::vec3(0), .Assets = Script.GetAssets() }));
+				Script.Physics = Physics.get();
+				Script.AudioOcclusion = &Model;
+				return Script.Start();
+			}
+			Test::ScriptTestFixture Script;
+			Scope<PhysicsSystem> Physics{};
+			AudioOcclusionModel Model{};
 		};
 
 	}
@@ -274,6 +349,8 @@ source.AudioSource:Play(0.05)
 local voice = Test.GetAudioSource(source)
 assert(voice and voice.StartFrame == 2400 and voice.CursorFrames == 2400 and voice.LengthFrames == 4800)
 assert(voice.LowPass == 0 and voice.HighPass == 0 and voice.Send == 1 and #voice.Voice == 16)
+-- M72: an unoccluded voice (this fixture's AudioSystem has no physics): its full gain, no occlusion.
+assert(voice.Gain == 1 and voice.OcclusionLowPass == 0 and voice.OcclusionDistance == 0 and voice.OcclusionPortal == nil)
 local reverb = Test.GetReverb()
 assert(reverb and reverb.Wet == 0)
 return true
@@ -295,6 +372,72 @@ return true
 		snapshots.push_back(*coverage);
 	}
 
+	// M72 (Docs/Decisions/0096-m72-sound-through-walls-and-group-pitch.md decision 3I): the group pitch, every AudioGroup through
+	// both functions, one-shot options and the music's pitch.
+	static void AudioPitchCoverage(RunModes mode, std::vector<ScriptApiCoverage>& snapshots)
+	{
+		AudioBindingFixture fixture(false, mode);
+		REQUIRE(fixture.Start());
+		CheckAudioBinding(fixture.Script, R"(
+for _, group in {"Music", "Sfx", "Ui", "Ambience"} do
+	assert(Audio.GetGroupPitch(group) == 1)
+	Audio.SetGroupPitch(group, 0.25, 3)
+	assert(Audio.GetGroupPitch(group) == 0.25)
+	Audio.SetGroupPitch(group, 0.5)
+	assert(Audio.GetGroupPitch(group) == 0.5)
+end
+local clip = Assets.Load("Assets/Tone.wav")
+Audio.PlayOneShot(clip, nil, 1, "Ui", { Pitch = 0.5, LowPass = 800, HighPass = 40, Send = 2 })
+Audio.PlayMusic(clip, { Pitch = 0.75 })
+assert(Audio.GetMusic().Pitch == 0.75)
+local source = Scene.FindByName("Source")
+source.AudioSource:Play()
+assert(Test.GetAudioSource(source).Pitch == 0.5)
+return true
+)");
+		const auto coverage = fixture.Script.GetApi().GetCoverage(mode);
+		REQUIRE(coverage);
+		constexpr std::array<std::string_view, 2> PitchMembers = { "SetGroupPitch", "GetGroupPitch" };
+		for (const auto& member : coverage->Members)
+			if (member.Owner == "Audio" && std::ranges::find(PitchMembers, member.Member) != PitchMembers.end())
+			{
+				CAPTURE(member.Member);
+				CHECK(member.Calls > 0);
+				for (const auto& value : member.EnumValues)
+				{
+					CAPTURE(value.ValueName);
+					CHECK(value.Count > 0);
+				}
+			}
+		snapshots.push_back(*coverage);
+	}
+
+	// M72 (decision 3I): GetPropagation and GetAudibility, each through an entity, a point and a listener point.
+	static void AudioOcclusionCoverage(RunModes mode, std::vector<ScriptApiCoverage>& snapshots)
+	{
+		OcclusionBindingFixture fixture(mode);
+		REQUIRE(fixture.Start());
+		CheckAudioBinding(fixture.Script, R"(
+local talker = Scene.FindByName("Talker")
+local door = Scene.FindByName("Door1")
+local heard = Audio.GetPropagation(talker)
+assert(heard.Portal == door and not heard.Direct)
+assert(Audio.GetPropagation(vector.create(0, 1, 6), vector.create(0, 1, 1)).Portal == door)
+assert(math.abs(Audio.GetAudibility(talker) - 0.2) < 1e-5)
+assert(math.abs(Audio.GetAudibility(vector.create(0, 1, 6), talker, vector.create(0, 1, 1)) - 0.2) < 1e-5)
+return true
+)");
+		const auto coverage = fixture.Script.GetApi().GetCoverage(mode);
+		REQUIRE(coverage);
+		for (const auto& member : coverage->Members)
+			if (member.Owner == "Audio" && (member.Member == "GetPropagation" || member.Member == "GetAudibility"))
+			{
+				CAPTURE(member.Member);
+				CHECK(member.Calls > 0);
+			}
+		snapshots.push_back(*coverage);
+	}
+
 	namespace Test {
 
 		void RunAudioBindingsCoverage(RunModes mode, std::vector<ScriptApiCoverage>& snapshots)
@@ -303,6 +446,8 @@ return true
 			AudioMusicCoverage(mode, snapshots);
 			AudioSourceCoverage(mode, snapshots);
 			AudioEffectsCoverage(mode, snapshots);
+			AudioPitchCoverage(mode, snapshots);
+			AudioOcclusionCoverage(mode, snapshots);
 		}
 
 	}
@@ -382,7 +527,7 @@ refused(function() Audio.PlayMusic(clip, 1) end, "expected MusicOptions table")
 refused(function() Audio.PlayMusic(clip, { Volum = 1 }) end, "unknown MusicOptions key 'Volum'")
 -- A key over 32 bytes is named by its length (the W40.1 review's finding 8).
 refused(function() Audio.PlayMusic(clip, { [string.rep("x", 40)] = 1 }) end, "unknown MusicOptions key 'a key of 40 bytes'")
-refused(function() Audio.PlayMusic(clip, { [1] = 1 }) end, "MusicOptions keys are Volume, FadeSeconds, Loop and Intro")
+refused(function() Audio.PlayMusic(clip, { [1] = 1 }) end, "MusicOptions keys are")
 refused(function() Audio.PlayMusic(clip, { Intro = 1 }) end, "options.Intro expected AssetRef")
 refused(function() Audio.PlayMusic(clip, { Intro = Scene.FindByName("Source") }) end, "options.Intro expected AssetRef, got another engine value")
 refused(function() Audio.PlayMusic(clip, { Intro = Assets.Load("Assets/Other.sfx") }) end, "differ")
@@ -648,6 +793,231 @@ return math.abs(reverb.Wet - 0.45) < 1e-6 and math.abs(reverb.RoomSize - 0.9) < 
 			fixture.Script.Audio = nullptr;
 			CheckAudioBinding(fixture.Script, R"(
 return Test.GetReverb() == nil and Test.GetAudioSource(Scene.FindByName("Source")) == nil
+)");
+		}
+
+		TEST_CASE("AudioBindings: SetGroupPitch and GetGroupPitch drive the session's pitch and read 1 without an audio engine")
+		{
+			std::vector<ScriptApiCoverage> snapshots;
+			AudioPitchCoverage(RunModes::Editor, snapshots);
+			AudioBindingFixture fixture;
+			REQUIRE(fixture.Start());
+			CheckAudioBinding(fixture.Script, R"(
+local source = Scene.FindByName("Source")
+source.AudioSource.Group = "Ambience"
+source.AudioSource:Play()
+Audio.SetGroupPitch("Ambience", 0.25, 3)
+Audio.SetGroupPitch("Sfx", 2)
+-- The request, never the ramp's progress.
+assert(Audio.GetGroupPitch("Ambience") == 0.25 and Audio.GetGroupPitch("Sfx") == 2 and Audio.GetGroupPitch("Music") == 1)
+return true
+)");
+			CHECK(fixture.Audio->GetGroupPitch(AudioGroup::Ambience) == 0.25f);
+			CHECK(fixture.Audio->GetGroupPitch(AudioGroup::Sfx) == 2.0f);
+			// The ramp is the engine's: three seconds of frames, so a third of it after one second. The looping Ambience source's
+			// voice plays at the ramp's pitch at the last chunk's first frame (47,520 of 144,000 frames).
+			std::vector<float> samples(static_cast<size_t>(48000) * AudioChannelCount);
+			REQUIRE(fixture.Audio->ReadFrames(samples));
+			CHECK(fixture.Audio->GetMix().Pitches[std::to_underlying(AudioGroup::Ambience)] == 0.25f);
+			const std::vector<AudioVoiceInfo> voices = fixture.Audio->GetVoices();
+			const auto ambience = std::ranges::find_if(voices, [](const AudioVoiceInfo& voice)
+			{
+				return voice.Settings.Group == AudioGroup::Ambience;
+			});
+			REQUIRE(ambience != voices.end());
+			CHECK(ambience->EffectivePitch == doctest::Approx(1.0 - 0.75 * (47520.0 / 144000.0)).epsilon(1.0e-6));
+			for (const std::string_view call : {
+					 "Audio.SetGroupPitch('Wind', 1)",
+					 "Audio.SetGroupPitch('Sfx', 0)",
+					 "Audio.SetGroupPitch('Sfx', 0.005)",
+					 "Audio.SetGroupPitch('Sfx', 16.5)",
+					 "Audio.SetGroupPitch('Sfx', 0/0)",
+					 "Audio.SetGroupPitch('Sfx', math.huge)",
+					 "Audio.SetGroupPitch('Sfx', 1, -1)",
+					 "Audio.SetGroupPitch('Sfx', 1, 61)",
+					 "Audio.SetGroupPitch('Sfx', 1, 0/0)",
+					 "Audio.SetGroupPitch('Sfx')",
+					 "Audio.SetGroupPitch('Sfx', '1')",
+					 "Audio.GetGroupPitch('Nope')",
+				 })
+			{
+				CAPTURE(call);
+				const Test::ExpectLog refused(LogLevel::Error, call.substr(0, call.find('(')));
+				CHECK_FALSE(fixture.Script.Evaluate(call));
+			}
+			CHECK(fixture.Audio->GetGroupPitch(AudioGroup::Sfx) == 2.0f);
+			// A play session without an audio engine checks the calls, ignores them and reads 1.
+			fixture.Script.Audio = nullptr;
+			{
+				const Test::ExpectLog refused(LogLevel::Error, "Audio.SetGroupPitch");
+				CHECK_FALSE(fixture.Script.Evaluate("Audio.SetGroupPitch('Sfx', 0)"));
+			}
+			CheckAudioBinding(fixture.Script, R"(
+Audio.SetGroupPitch("Ui", 0.5, 1)
+assert(Audio.GetGroupPitch("Ui") == 1 and Audio.GetGroupPitch("Ambience") == 1)
+return true
+)");
+			CHECK(fixture.Audio->GetGroupPitch(AudioGroup::Ui) == 1.0f);
+		}
+
+		TEST_CASE("AudioBindings: PlayOneShot's options and PlayMusic's Pitch are checked before the mixer, with or without an engine")
+		{
+			AudioBindingFixture fixture;
+			REQUIRE(fixture.Start());
+			CheckAudioBinding(fixture.Script, R"(
+local clip = Assets.Load("Assets/Tone.wav")
+Audio.PlayOneShot(clip, vector.create(0, 0, -2), 1, "Sfx", { Pitch = 0.5, Occluded = true, LowPass = 800, HighPass = 40, Send = 2 })
+Audio.PlayOneShot(clip, nil, nil, nil, { Occluded = false })
+Audio.PlayMusic(clip, { Pitch = 1.5 })
+local music = Audio.GetMusic()
+assert(music.Pitch == 1.5)
+return true
+)");
+			const std::vector<AudioVoiceInfo> voices = fixture.Audio->GetVoices();
+			REQUIRE(voices.size() == 3);
+			CHECK(voices[0].Settings.Pitch == 0.5f);
+			CHECK(voices[0].Settings.Filter == AudioFilterSettings{ .LowPass = 800.0f, .HighPass = 40.0f });
+			CHECK(voices[0].Settings.ReverbSend == 2.0f);
+			CHECK(voices[0].Settings.Spatial);
+			CHECK(voices[1].Settings.Pitch == 1.0f);
+			CHECK(voices[1].Settings.ReverbSend == 1.0f);
+			CHECK(voices[2].Settings.Group == AudioGroup::Music);
+			CHECK(voices[2].Settings.Pitch == 1.5f);
+
+			const auto refuseAll = [&fixture]()
+			{
+				for (const std::string_view call : {
+						 "Audio.PlayOneShot(Assets.Load('Assets/Tone.wav'), nil, 1, 'Sfx', { Pitch = 0 })",
+						 "Audio.PlayOneShot(Assets.Load('Assets/Tone.wav'), nil, 1, 'Sfx', { Pitch = 0/0 })",
+						 "Audio.PlayOneShot(Assets.Load('Assets/Tone.wav'), nil, 1, 'Sfx', { Pitch = 1e300 })",
+						 "Audio.PlayOneShot(Assets.Load('Assets/Tone.wav'), nil, 1, 'Sfx', { LowPass = 5 })",
+						 "Audio.PlayOneShot(Assets.Load('Assets/Tone.wav'), nil, 1, 'Sfx', { HighPass = 20001 })",
+						 "Audio.PlayOneShot(Assets.Load('Assets/Tone.wav'), nil, 1, 'Sfx', { Send = 4.5 })",
+						 "Audio.PlayOneShot(Assets.Load('Assets/Tone.wav'), nil, 1, 'Sfx', { Send = -1 })",
+						 "Audio.PlayOneShot(Assets.Load('Assets/Tone.wav'), nil, 1, 'Sfx', { Volume = 1 })",
+						 "Audio.PlayOneShot(Assets.Load('Assets/Tone.wav'), nil, 1, 'Sfx', { Pitch = '1' })",
+						 "Audio.PlayOneShot(Assets.Load('Assets/Tone.wav'), nil, 1, 'Sfx', { Occluded = 1 })",
+						 "Audio.PlayOneShot(Assets.Load('Assets/Tone.wav'), nil, 1, 'Sfx', { Occluded = 'true' })",
+						 "Audio.PlayOneShot(Assets.Load('Assets/Tone.wav'), nil, 1, 'Sfx', { [1] = 2 })",
+						 "Audio.PlayOneShot(Assets.Load('Assets/Tone.wav'), nil, 1, 'Sfx', 2)",
+						 "Audio.PlayMusic(Assets.Load('Assets/Tone.wav'), { Pitch = 0 })",
+						 "Audio.PlayMusic(Assets.Load('Assets/Tone.wav'), { Pitch = 17 })",
+						 "Audio.PlayMusic(Assets.Load('Assets/Tone.wav'), { Pitch = 0/0 })",
+						 "Audio.PlayMusic(Assets.Load('Assets/Tone.wav'), { Pitch = true })",
+					 })
+				{
+					CAPTURE(call);
+					const std::string_view function = call.substr(0, call.find('('));
+					const Test::ExpectLog refused(LogLevel::Error, function);
+					CHECK_FALSE(fixture.Script.Evaluate(call));
+				}
+			};
+			refuseAll();
+			CHECK(fixture.Audio->GetVoices().size() == 3);
+			CHECK(fixture.Music->GetState()->Pitch == 1.5);
+			// Without an engine the same calls are refused alike; valid ones are checked and play nothing.
+			fixture.Script.Audio = nullptr;
+			refuseAll();
+			CheckAudioBinding(fixture.Script, R"(
+Audio.PlayOneShot(Assets.Load("Assets/Tone.wav"), nil, 1, "Sfx", { Pitch = 2 })
+return true
+)");
+			CHECK(fixture.Audio->GetVoices().size() == 3);
+		}
+
+		// The regression case of the simulation-transform read: the rendered poses put the talker and the ear together in R1.
+		TEST_CASE("AudioBindings: GetPropagation and GetAudibility read the simulation's transforms, never the interpolated ones, and work without an audio engine")
+		{
+			OcclusionBindingFixture fixture;
+			REQUIRE(fixture.Start());
+			REQUIRE(fixture.Script.Audio == nullptr);
+			REQUIRE(fixture.Script.Music == nullptr);
+			CheckAudioBinding(fixture.Script, R"(
+local talker = Scene.FindByName("Talker")
+local door = Scene.FindByName("Door1")
+-- Through Door1: 3 m from the ear to the door, 2 m on; heard from the doorway's direction at the path's length.
+local heard = Audio.GetPropagation(talker)
+assert(not heard.Direct and heard.Portal == door and heard.Gain == 1 and heard.LowPass == 0)
+assert(math.abs(heard.Distance - 5) < 1e-5 and math.abs(heard.Position.z - 6) < 1e-5 and math.abs(heard.Position.x) < 1e-5)
+-- The talker's own source law: 1 / (1 + (5 - 1)).
+assert(math.abs(Audio.GetAudibility(talker) - 0.2) < 1e-5)
+-- A point in the ear's room, through nothing: the straight path, the default law (Inverse, 1 to 50 m).
+local near = Audio.GetPropagation(vector.create(0, 1, 3))
+assert(near.Direct and near.Gain == 1 and near.Portal == nil and math.abs(near.Distance - 2) < 1e-5)
+assert(math.abs(Audio.GetAudibility(vector.create(0, 1, 3)) - 0.5) < 1e-5)
+-- With the door closed, the wall's default material: 0.25 and 1,200 Hz.
+door.AudioPortal.Openness = 0
+local walled = Audio.GetPropagation(talker)
+assert(walled.Direct and walled.Gain == 0.25 and walled.LowPass == 1200 and walled.Portal == nil)
+assert(math.abs(Audio.GetAudibility(talker) - 0.25 / (1 + 4)) < 1e-6)
+door.AudioPortal.Openness = 1
+return true
+)");
+			// A non-spatial source is heard at 1; points out of the physics range or not finite, and an unknown entity, are refused.
+			fixture.Script.GetScene().FindEntityByPath("/Talker").Patch<AudioSourceComponent>([](AudioSourceComponent& source)
+			{
+				source.Spatial = false;
+			});
+			CheckAudioBinding(fixture.Script, R"(
+return Audio.GetAudibility(Scene.FindByName("Talker")) == 1
+)");
+			for (const std::string_view call : {
+					 "Audio.GetPropagation(vector.create(0/0, 0, 0))",
+					 "Audio.GetPropagation(vector.create(1e30, 0, 0))",
+					 "Audio.GetPropagation(vector.zero, vector.create(0, math.huge, 0))",
+					 "Audio.GetPropagation('Talker')",
+					 "Audio.GetAudibility(vector.zero, 42)",
+					 "Audio.GetAudibility(vector.zero, nil, 'here')",
+				 })
+			{
+				CAPTURE(call);
+				const Test::ExpectLog refused(LogLevel::Error, call.substr(0, call.find('(')));
+				CHECK_FALSE(fixture.Script.Evaluate(call));
+			}
+			// Outside a play session (no occlusion model): "audio is unavailable".
+			fixture.Script.AudioOcclusion = nullptr;
+			const Test::ExpectLog unavailable(LogLevel::Error, "audio is unavailable");
+			CHECK_FALSE(fixture.Script.Evaluate("Audio.GetPropagation(vector.zero)"));
+		}
+
+		// M72's W72.3 (decision 3G's per-tick lever): the queries of one tick share the listener side, built once.
+		TEST_CASE("AudioBindings: GetPropagation and GetAudibility of one tick and listener build the listener side once")
+		{
+			OcclusionBindingFixture fixture;
+			REQUIRE(fixture.Start());
+			Scene& scene = fixture.Script.GetScene();
+			const uint64_t before = scene.GetEntitiesVisited();
+			CheckAudioBinding(fixture.Script, R"(
+local talker = Scene.FindByName("Talker")
+local first = Audio.GetAudibility(talker)
+return Audio.GetAudibility(talker) == first and Audio.GetPropagation(talker).Gain == 1
+)");
+			const uint64_t once = scene.GetEntitiesVisited() - before;
+			CHECK(once > 0);
+			CheckAudioBinding(fixture.Script, R"(
+return Audio.GetAudibility(Scene.FindByName("Talker")) > 0
+)");
+			CHECK(scene.GetEntitiesVisited() - before == once);
+		}
+
+		TEST_CASE("AudioBindings: GetAudibility's listener argument replaces the listener")
+		{
+			OcclusionBindingFixture fixture;
+			REQUIRE(fixture.Start());
+			CheckAudioBinding(fixture.Script, R"(
+local talker = Scene.FindByName("Talker")
+-- A listener point equals the propagation to that point; nil reads the selected listener (the Ear).
+local point = vector.create(3, 1, 7)
+local there = Audio.GetPropagation(talker, point)
+assert(there.Direct and math.abs(there.Distance - math.sqrt(10)) < 1e-5)
+assert(math.abs(Audio.GetAudibility(talker, nil, point) - 1 / (1 + (math.sqrt(10) - 1))) < 1e-5)
+assert(Audio.GetAudibility(talker, nil, nil) == Audio.GetAudibility(talker))
+assert(math.abs(Audio.GetAudibility(talker) - 0.2) < 1e-5)
+-- The source argument's law over the from point's.
+talker.AudioSource.Attenuation = "Linear"
+assert(math.abs(Audio.GetAudibility(vector.create(0, 1, 6), talker) - (1 - 4 / 49)) < 1e-5)
+assert(math.abs(Audio.GetAudibility(vector.create(0, 1, 6)) - 0.2) < 1e-5)
+return true
 )");
 		}
 	}

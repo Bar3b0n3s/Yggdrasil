@@ -10,6 +10,7 @@
 
 #include <array>
 #include <bit>
+#include <iterator>
 #include <utility>
 
 namespace Engine {
@@ -29,6 +30,13 @@ namespace Engine {
 		static constexpr double MinMaxShadedLights = 256.0;
 		static constexpr double MaxMaxShadedLights = 2048.0;
 		static constexpr uint32_t MinCallbackBudgetMs = 10;
+		// M72: an audio material's cutoff range, Audio/AudioTypes.h's MinAudioFilterHz and MaxAudioFilterHz, which Project
+		// cannot include (ProjectSettingsTests checks that they agree).
+		static constexpr float MinProjectAudioFilterHz = 10.0f;
+		static constexpr float MaxProjectAudioFilterHz = 20000.0f;
+		static constexpr double MinAudioOcclusionDistance = 1.0;
+		static constexpr double MaxAudioOcclusionDistance = 2000.0;
+		static constexpr double MaxAudioOcclusionPortals = 8.0;
 		static constexpr size_t VersionPartCount = 3;
 
 		static bool IsDigits(std::string_view text)
@@ -380,6 +388,77 @@ namespace Engine {
 			render.Layers = std::move(layers);
 		}
 
+		// Audio (M72, Docs/Decisions/0096-m72-sound-through-walls-and-group-pitch.md decision 3E): a material's cutoff is 0
+		// (none) or at least MinProjectAudioFilterHz; the registry's ranges give the rest.
+		static bool IsAudioCutoffBelowFloor(float cutoff)
+		{
+			return cutoff > 0.0f && cutoff < MinProjectAudioFilterHz;
+		}
+
+		static void ValidateAudioMaterial(const AudioMaterialSettings& material, ValidationContext& context)
+		{
+			if (IsAudioCutoffBelowFloor(material.LowPass))
+				context.Error("LowPass", std::format("must be 0 (none) or at least {} Hz (got {})", MinProjectAudioFilterHz, material.LowPass));
+		}
+
+		static void GenerateAudioMaterial(AudioMaterialSettings& material, Random& /*random*/)
+		{
+			if (IsAudioCutoffBelowFloor(material.LowPass))
+				material.LowPass = 0.0f;
+		}
+
+		// Audio.Occlusion's Layers and LayerMaterials: at most MaxLayers unique non-empty names each. Whether Physics.Layers
+		// declares them is project.validate's warning (AUDIO_OCCLUSION_UNKNOWN_LAYER), since this struct sees no other section.
+		static void ValidateAudioOcclusion(const AudioOcclusionSettings& occlusion, ValidationContext& context)
+		{
+			const std::vector<std::string>& layers = occlusion.Layers;
+			if (layers.size() > AudioOcclusionSettings::MaxLayers)
+				context.Error("Layers", std::format("must name at most {} physics layers (got {})", AudioOcclusionSettings::MaxLayers, layers.size()));
+			context.PushKey("Layers");
+			for (size_t index = 0; index < layers.size(); ++index)
+			{
+				const std::string key = std::to_string(index);
+				const auto previous = layers.begin() + static_cast<std::ptrdiff_t>(index);
+				if (layers[index].empty())
+					context.Error(key, "a layer name must not be empty");
+				else if (std::find(layers.begin(), previous, layers[index]) != previous)
+					context.Error(key, std::format("the layer '{}' is named twice", layers[index]));
+			}
+			context.PopKey();
+
+			if (occlusion.LayerMaterials.size() > AudioOcclusionSettings::MaxLayers)
+			{
+				context.Error("LayerMaterials",
+					std::format("must hold at most {} layer materials (got {})", AudioOcclusionSettings::MaxLayers, occlusion.LayerMaterials.size()));
+			}
+			if (occlusion.LayerMaterials.contains(std::string()))
+			{
+				// Located at the empty key itself, as Input.Actions': "/LayerMaterials/".
+				context.PushKey("LayerMaterials");
+				context.PushKey("");
+				context.Error("", "a layer name must not be empty");
+				context.PopKey();
+				context.PopKey();
+			}
+		}
+
+		static void GenerateAudioOcclusion(AudioOcclusionSettings& occlusion, Random& /*random*/)
+		{
+			std::vector<std::string> layers;
+			for (const std::string& layer : occlusion.Layers)
+			{
+				if (layers.size() == AudioOcclusionSettings::MaxLayers)
+					break;
+				if (!layer.empty() && std::find(layers.begin(), layers.end(), layer) == layers.end())
+					layers.push_back(layer);
+			}
+			occlusion.Layers = std::move(layers);
+
+			occlusion.LayerMaterials.erase(std::string());
+			while (occlusion.LayerMaterials.size() > AudioOcclusionSettings::MaxLayers)
+				occlusion.LayerMaterials.erase(std::prev(occlusion.LayerMaterials.end()));
+		}
+
 		static void GenerateSortingLayers(SortingLayersSettings& sorting, Random& /*random*/)
 		{
 			std::vector<std::string> layers = { std::string(DefaultLayer) };
@@ -464,6 +543,8 @@ namespace Engine {
 		static_assert(ExportSettings::MaxCompanyBytes == 32000, "update the Company description below");
 		static_assert(SortingLayersSettings::MaxSortingLayers == 32, "update the SortingLayers description below");
 		static_assert(RenderLayersSettings::MaxRenderLayers == 32, "update the RenderLayers description below");
+		static_assert(AudioOcclusionSettings::MaxLayers == 16, "update the Audio.Occlusion descriptions below");
+		static_assert(Utils::MinProjectAudioFilterHz == 10.0f, "update the AudioMaterialSettings description below");
 
 		registry.Enum<InputActionSettings::ActionType>("InputActionType", "How an input action reads its controls.")
 			.Entry(InputActionSettings::ActionType::Button, "Button", "Pressed or released, driven by the action's Bindings.")
@@ -638,6 +719,41 @@ namespace Engine {
 			.Validate(&Utils::ValidateRenderLayers)
 			.Generate(&Utils::GenerateRenderLayers);
 
+		// M72 (Docs/Decisions/0096-m72-sound-through-walls-and-group-pitch.md decision 3E).
+		registry.Struct<AudioMaterialSettings>("AudioMaterialSettings", "An acoustic material: how much of a sound passing through it is heard, and how muffled.")
+			.Field("Transmission", &AudioMaterialSettings::Transmission, "The level one crossing lets through (0 blocks, 1 lets everything through).",
+				{ .Min = 0.0, .Max = 1.0 })
+			.Field("LowPass", &AudioMaterialSettings::LowPass, "The low-pass cutoff in Hz a sound through the material is muffled to: 0 none, else at least 10.",
+				{ .Min = 0.0, .Max = static_cast<double>(Utils::MaxProjectAudioFilterHz), .Unit = "Hz" })
+			.Validate(&Utils::ValidateAudioMaterial)
+			.Generate(&Utils::GenerateAudioMaterial);
+
+		registry.Struct<AudioOcclusionSettings>("AudioOcclusionSettings",
+					"Sound through walls: spatial voices muffled by the physics colliders between them and the listener and heard through open "
+					"AudioPortals.")
+			.Field("Enabled", &AudioOcclusionSettings::Enabled,
+				"Whether every spatial voice is occluded; a source's AudioOcclusion overrides it either way. Audio.GetPropagation and "
+				"GetAudibility answer whatever it says.")
+			.Field("Layers", &AudioOcclusionSettings::Layers,
+				"The physics layers whose colliders occlude, by name: at most 16 unique names, empty for every layer. A name Physics.Layers "
+				"does not declare is ignored.")
+			.Field("Default", &AudioOcclusionSettings::Default, "The material of a crossed collider without an AudioOccluder or a LayerMaterials entry.")
+			.Field("LayerMaterials", &AudioOcclusionSettings::LayerMaterials,
+				"Materials by physics layer name, at most 16, for crossed colliders without an AudioOccluder; written sorted by name.")
+			.Field("Diffraction", &AudioOcclusionSettings::Diffraction,
+				"Between two outdoor points (in no AudioRoom or in Outdoor ones), the direct path's least gain and its low-pass: a sound "
+				"bending round a building is never quieter or duller.")
+			.Field("MaxDistance", &AudioOcclusionSettings::MaxDistance,
+				"How far from the listener sounds are occluded and portals searched, in metres; a sound beyond it is heard unoccluded.",
+				{ .Min = Utils::MinAudioOcclusionDistance, .Max = Utils::MaxAudioOcclusionDistance, .Unit = "m" })
+			.Field("MaxPortals", &AudioOcclusionSettings::MaxPortals, "The most AudioPortals a sound's path from room to room takes.",
+				{ .Min = 1.0, .Max = Utils::MaxAudioOcclusionPortals })
+			.Validate(&Utils::ValidateAudioOcclusion)
+			.Generate(&Utils::GenerateAudioOcclusion);
+
+		registry.Struct<AudioSettings>("AudioSettings", "The project's audio.")
+			.Field("Occlusion", &AudioSettings::Occlusion, "Sound through walls: occluders, rooms and portals.");
+
 		registry.Struct<ProjectSettings>("ProjectSettings", "The settings of a project: the .eproj file below its header.")
 			.Field("Name", &ProjectSettings::Name, "Display name of the game; exported games name their user-data folder after it.")
 			.Field("StartScene", &ProjectSettings::StartScene, "Project-relative scene the game starts with; empty while none is chosen.")
@@ -656,7 +772,10 @@ namespace Engine {
 			.Field("Localization", &ProjectSettings::Localization, "Localized strings (M22).")
 			.Field("Ui", &ProjectSettings::Ui, "The game UI's navigation (M22).")
 			// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3B): after Ui, in ADR 0060's phase-9 ledger.
-			.Field("RenderLayers", &ProjectSettings::RenderLayers, "The render layers of entities and cameras (M52).");
+			.Field("RenderLayers", &ProjectSettings::RenderLayers, "The render layers of entities and cameras (M52).")
+			// M72 (Docs/Decisions/0096-m72-sound-through-walls-and-group-pitch.md decision 3E): after RenderLayers, in ADR 0091's
+			// phase 14 ledger.
+			.Field("Audio", &ProjectSettings::Audio, "Sound through walls (M72).");
 	}
 
 }
