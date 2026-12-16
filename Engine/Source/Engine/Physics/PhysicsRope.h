@@ -217,7 +217,8 @@ namespace Engine {
 	// `points` (2 or more, world space) of the catenary of `length` metres from `start` to `end` hanging along `down` (unit),
 	// spaced evenly by arc length from the start (the first `start`, the last `end`): straight when `length` is at most the ends'
 	// distance, a V when they are one above the other. The cable a rope is created with (PhysicsWorld::CreateRope, at its own
-	// spacing), and what an edit scene draws for a rope (Scene/RopeDebugDraw.h, Scene/RopeExtraction.h). Double, DetMath only.
+	// spacing, hanging along its world's gravity), and the rest cable an edit scene draws for a rope (the session's
+	// MakePhysicsRopeRestCable, Scene/PhysicsRopes.h, hanging along -Y). Double, DetMath only.
 	void ComputeRopeCatenary(const glm::dvec3& start, const glm::dvec3& end, double length, const glm::dvec3& down, std::span<glm::dvec3> points);
 
 }

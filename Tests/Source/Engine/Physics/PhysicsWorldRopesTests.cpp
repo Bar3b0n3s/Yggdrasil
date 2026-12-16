@@ -1854,6 +1854,155 @@ namespace Engine {
 			CHECK(largest < 0.2);
 		}
 
+		// The W70.3 physics review's finding 1: dropping a wrapped body keeps the other spans' strains, also when another run
+		// formed in the step before (it reads Continues false until the next step). A damped 100 kg load hangs on a 10 m cable at
+		// a Stiffness of 10^7 N from a static beam. A kinematic bump 0.5 m below the beam bends the cable by about 1.5 degrees,
+		// and a kinematic block 5 m below the beam pushes the cable 0.4 m aside and withdraws, leaving a material excess of -2.9
+		// cm (the model's geometric error, which a stiff taut cable keeps; at least 1 cm, checked). In the step after the block's
+		// run forms again on its way back, the bump is destroyed. Over the next 120 ticks End.Force moves by at most a quarter of
+		// the load's weight in a tick (0.12 times measured: the bump's own removal straightens the path by about 0.2 mm), and the
+		// excess through the drop and the step after it moves by no more than a millimetre, the most the return moves it in a
+		// step (0.08 mm measured). Re-based on the cable's material (a new layout while the new run read Continues false), the
+		// path dropped the whole excess at once: the cable went slack, End.Force moved by 3.1 times the weight in a tick and the
+		// excess by 2.9 cm.
+		TEST_CASE("PhysicsWorldRopes: dropping a wrapped body keeps the other spans' strains")
+		{
+			constexpr float Load = 100.0f;
+			Scope<PhysicsWorld> world = CreateWorld();
+			const BodyHandle beam = CreateBody(*world, glm::vec3(0.0f, 10.0f, 0.0f), PhysicsMotionType::Static, 1.0f, BoxShapeGeometry{ .HalfExtents = glm::vec3(0.2f) });
+			BodyDescription loadDescription;
+			loadDescription.Shape = CreateShape(SphereShapeGeometry{ .Radius = 0.2f });
+			loadDescription.MotionType = PhysicsMotionType::Dynamic;
+			loadDescription.Mass = Load;
+			loadDescription.LinearDamping = 1.0f;
+			loadDescription.AngularDamping = 1.0f;
+			loadDescription.AllowSleeping = false;
+			Result<BodyHandle> created = world->CreateBody(loadDescription);
+			REQUIRE(created.has_value());
+			const BodyHandle load = *created;
+			constexpr float BumpY = 9.5f;
+			constexpr float BumpTo = -0.108f;
+			const BodyHandle bump = CreateBody(*world, glm::vec3(-1.0f, BumpY, 0.0f), PhysicsMotionType::Kinematic, 1.0f, BoxShapeGeometry{ .HalfExtents = glm::vec3(0.1f, 0.1f, 0.5f) });
+			constexpr float PushY = 5.0f;
+			constexpr float PushTo = -0.3f;
+			constexpr uint32_t Half = 120;
+			const BodyHandle pusher = CreateBody(*world, glm::vec3(1.0f, PushY, 0.0f), PhysicsMotionType::Kinematic, 1.0f, BoxShapeGeometry{ .HalfExtents = glm::vec3(0.1f, 0.1f, 0.5f) });
+			PhysicsRopeSettings settings = MakeSettings(10.0f);
+			settings.Stiffness = 1.0e7f;
+			settings.Friction = 0.0f;
+			settings.Radius = 0.02f;
+			settings.SegmentLength = 0.25f;
+			const RopeHandle rope = CreateRope(*world, MakeRope(beam, load, settings));
+			const float weight = Load * 9.81f;
+			bool dropped = false;
+			uint32_t droppedAt = 0;
+			float pushX = 1.0f;
+			float force = 0.0f;
+			float largestChange = 0.0f;
+			float excessBefore = 0.0f;
+			float excessMove = 0.0f;
+			for (uint32_t tick = 0; tick < 180 + 3 * Half + 240; ++tick)
+			{
+				// The bump moves in over the first second; from tick 180 the block pushes in and out, then comes back.
+				if (!dropped)
+					world->MoveKinematic(bump, PhysicsPose{ .Position = glm::vec3(std::min(-1.0f + static_cast<float>(tick + 1) / 60.0f, BumpTo), BumpY, 0.0f) }, FixedDelta);
+				if (!dropped && tick >= 180)
+				{
+					const uint32_t phase = (tick - 179) % (2 * Half);
+					const float in = static_cast<float>(phase <= Half ? phase : 2 * Half - phase) / static_cast<float>(Half);
+					pushX = 1.0f + (PushTo - 1.0f) * in;
+				}
+				world->MoveKinematic(pusher, PhysicsPose{ .Position = glm::vec3(pushX, PushY, 0.0f) }, FixedDelta);
+				const uint32_t wrapsBefore = world->GetRopeState(rope).Wraps;
+				REQUIRE(world->Step(FixedDelta, 1).has_value());
+				const PhysicsRopeState state = world->GetRopeState(rope);
+				const float now = glm::length(state.End.Force);
+				if (dropped && tick <= droppedAt + 120)
+					largestChange = std::max(largestChange, std::abs(now - force));
+				if (dropped && tick == droppedAt + 1)
+					excessMove = std::max(excessMove, std::abs(state.MaterialExcess - excessBefore));
+				force = now;
+				if (!dropped && tick >= 180 + 2 * Half && state.Wraps > wrapsBefore)
+				{
+					excessBefore = state.MaterialExcess;
+					world->DestroyBody(bump);
+					dropped = true;
+					droppedAt = tick;
+					excessMove = std::abs(world->GetRopeState(rope).MaterialExcess - excessBefore);
+				}
+			}
+			REQUIRE(dropped);
+			CAPTURE(excessBefore);
+			CHECK(std::abs(excessBefore) >= 0.01f);
+			CHECK(largestChange <= 0.25f * weight);
+			CHECK(excessMove <= 0.001f);
+		}
+
+		// The W70.3 physics review's finding 2: the material excess returns only while Jolt solves the load path. A 100 kg load
+		// hangs on a 10 m cable at a Stiffness of 10^7 N from a static beam. A kinematic block pushes the cable sideways and
+		// withdraws, so its run forms and goes and leaves a material excess (-6.0 mm measured; at least 2 mm, checked), and the
+		// load sleeps. Over 600 more steps the start's Tension and MaxTension stay within 1 % of the load's weight of what they
+		// read when it slept (no change measured), and a 1 cm/s nudge wakes it with End.Force within twice its weight (0.98 times
+		// measured). Returned while it slept, the excess read as a falling spring pull: 272 N over the 600 steps.
+		TEST_CASE("PhysicsWorldRopes: a sleeping load's rope reads its weight while its material excess waits")
+		{
+			constexpr float Load = 100.0f;
+			Scope<PhysicsWorld> world = CreateWorld();
+			const BodyHandle beam = CreateBody(*world, glm::vec3(0.0f, 10.0f, 0.0f), PhysicsMotionType::Static, 1.0f, BoxShapeGeometry{ .HalfExtents = glm::vec3(0.2f) });
+			BodyDescription loadDescription;
+			loadDescription.Shape = CreateShape(SphereShapeGeometry{ .Radius = 0.2f });
+			loadDescription.MotionType = PhysicsMotionType::Dynamic;
+			loadDescription.Mass = Load;
+			loadDescription.LinearDamping = 1.0f;
+			loadDescription.AngularDamping = 1.0f;
+			Result<BodyHandle> created = world->CreateBody(loadDescription);
+			REQUIRE(created.has_value());
+			const BodyHandle load = *created;
+			const BodyHandle pusher = CreateBody(*world, glm::vec3(1.0f, 5.0f, 0.0f), PhysicsMotionType::Kinematic, 1.0f, BoxShapeGeometry{ .HalfExtents = glm::vec3(0.1f, 0.1f, 0.5f) });
+			PhysicsRopeSettings settings = MakeSettings(10.0f);
+			settings.Stiffness = 1.0e7f;
+			settings.Friction = 0.0f;
+			settings.Radius = 0.02f;
+			settings.SegmentLength = 0.25f;
+			const RopeHandle rope = CreateRope(*world, MakeRope(beam, load, settings));
+			uint32_t wrapped = 0;
+			for (uint32_t tick = 0; tick < 240; ++tick)
+			{
+				const float x = tick < 120 ? 1.0f - 1.1f * static_cast<float>(tick + 1) / 120.0f : -0.1f + 1.1f * static_cast<float>(tick - 119) / 120.0f;
+				world->MoveKinematic(pusher, PhysicsPose{ .Position = glm::vec3(x, 5.0f, 0.0f) }, FixedDelta);
+				REQUIRE(world->Step(FixedDelta, 1).has_value());
+				wrapped = std::max(wrapped, world->GetRopeState(rope).Wraps);
+			}
+			REQUIRE(wrapped >= 1);
+			uint32_t settled = 0;
+			while (!world->IsSleeping(load) && settled < 1200)
+			{
+				StepWorld(*world, 1);
+				++settled;
+			}
+			REQUIRE(world->IsSleeping(load));
+			const PhysicsRopeState asleep = world->GetRopeState(rope);
+			CAPTURE(asleep.MaterialExcess);
+			CHECK(std::abs(asleep.MaterialExcess) >= 0.002f);
+			float drift = 0.0f;
+			for (uint32_t tick = 0; tick < 600; ++tick)
+			{
+				StepWorld(*world, 1);
+				const PhysicsRopeState state = world->GetRopeState(rope);
+				drift = std::max({ drift, std::abs(state.Tension - asleep.Tension), std::abs(state.MaxTension - asleep.MaxTension) });
+			}
+			const float weight = Load * 9.81f;
+			world->SetLinearVelocity(load, glm::vec3(0.01f, 0.0f, 0.0f));
+			float strongest = 0.0f;
+			for (uint32_t tick = 0; tick < 120; ++tick)
+			{
+				StepWorld(*world, 1);
+				strongest = std::max(strongest, glm::length(world->GetRopeState(rope).End.Force));
+			}
+			CHECK(drift <= 0.01f * weight);
+			CHECK(strongest <= 2.0f * weight);
+		}
+
 		// The W70.3 self-review's finding 2, tested again: a cable that lies over an edge a few centimetres from its pinned end
 		// keeps clear of it. A 10 kg load hangs from a cable up a static box's left side, across its top and over its right edge
 		// to an end pinned 2.5 cm past and 2 cm below that edge, on a small static body beside the box: the edge lies on the last

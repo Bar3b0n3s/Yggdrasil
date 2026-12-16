@@ -464,6 +464,12 @@ namespace Engine {
 			}
 			if (!dropped)
 				continue;
+			// The runs left are the ones whose materials Materials holds from the last ApplyRopePath, so the path keeps them as
+			// the same layout, whatever the last step formed (a run formed then reads Continues false until the next step, and
+			// a new layout would base every segment on the cable's raw material, undoing the strain carry: the W70.3 physics
+			// review's finding 1).
+			for (Detail::PhysicsRopeRun& run : record->Runs)
+				run.Continues = true;
 			ApplyRopePath(*record, 0.0f);
 			WakeRope(*record);
 		}
@@ -1524,7 +1530,7 @@ namespace Engine {
 			else if (body == record.ConnectedBody)
 			{
 				span.Kind = SpanKind::EndFold;
-				span.Dropped = endInside || next >= count || !liesAlong(span.Exit + 1, count - 1, count - 1) || !foldLies(span);
+				span.Dropped = endInside || !liesAlong(span.Exit + 1, count - 1, count - 1) || !foldLies(span);
 			}
 			spans.push_back(span);
 			if (span.Kind == SpanKind::EndFold)
@@ -2270,11 +2276,12 @@ namespace Engine {
 		// segments joined by sliding runs) through each span's first segment, over RopeSettleTime, capped so the step it adds to
 		// that segment's tension stays a hundredth of the larger of it and the cable's weight, and at RopeSettleStep (the cable
 		// going back to its true length; in a stiff taut cable that is micrometres a step, so the excess waits for a slack or
-		// sliding phase). Only while the cable moves along the span: its runs slide, or it is a lone segment no sticking run
-		// bounds, or the winch moves the first. A sticking run holds its sides' material, and a capstan hold never creeps; a span
-		// the cable slides through returns its excess whatever another span's run holds (a cable tied off round a post while its
-		// free span wraps and unwraps another). The carry never leaves more than RopeExcessCap of Length: the backstop, which
-		// steps the stretch by what passes it (a short coarse cable swung over an edge, a frictional or loosely wound one).
+		// sliding phase). Only while Jolt solves the load path (its constraint is active) and the cable moves along the span: its
+		// runs slide, or it is a lone segment no sticking run bounds, or the winch moves the first. A sticking run holds its
+		// sides' material, and a capstan hold never creeps; a span the cable slides through returns its excess whatever another
+		// span's run holds (a cable tied off round a post while its free span wraps and unwraps another). The carry never leaves
+		// more than RopeExcessCap of Length: the backstop, which steps the stretch by what passes it (a short coarse cable swung
+		// over an edge, a frictional or loosely wound one).
 		const auto spanExcess = [&materials, &breaks](size_t first, size_t last)
 		{
 			double sum = -(static_cast<double>(breaks[first]) - static_cast<double>(breaks[last + 1]));
@@ -2293,6 +2300,10 @@ namespace Engine {
 			const double stiffness = record.Settings.Stiffness;
 			const double weight = static_cast<double>(record.Settings.MassPerMetre) * static_cast<double>(record.Settings.Length)
 				* static_cast<double>(glm::length(Detail::ToGlm(System->GetGravity())));
+			// Only while Jolt solves the load path (its constraint is active: a Dynamic body of it awake): a sleeping load's path
+			// would read the returned material as a growing spring pull each step, and meet it as one stretch step when it woke
+			// (the W70.3 physics review's finding 2).
+			const bool solving = record.Constraint->IsActive();
 			size_t first = 0;
 			while (first < materials.size())
 			{
@@ -2301,7 +2312,7 @@ namespace Engine {
 					++last;
 				const bool bounded = first > 0 || last < runs.size();
 				const double spanDelta = spanExcess(first, last);
-				if ((last > first || !bounded || (first == 0 && record.WinchSpeed != 0.0f)) && spanDelta != 0.0 && first < lengths.size())
+				if (solving && (last > first || !bounded || (first == 0 && record.WinchSpeed != 0.0f)) && spanDelta != 0.0 && first < lengths.size())
 				{
 					const double material = materials[first];
 					const double length = lengths[first];
