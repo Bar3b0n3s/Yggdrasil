@@ -304,6 +304,33 @@ namespace Engine {
 			return deepest;
 		}
 
+		// A sphere of `radius` at the world point `at`: its deepest contact with `body` within 0.1 mm (RopeAttachedInsideDepth) of
+		// touching, the normal (unit) from the body toward the sphere's centre, the way the body pushes it out; none when it lies
+		// clear (ClearRopeFormation's pinch test).
+		[[nodiscard]] std::optional<glm::vec3> GetRopeSpherePush(const JPH::Body& body, const glm::dvec3& at, float radius)
+		{
+			const JPH::RVec3 centreOfMass = body.GetCenterOfMassPosition();
+			const glm::dvec3 relative = at - glm::dvec3(centreOfMass.GetX(), centreOfMass.GetY(), centreOfMass.GetZ());
+			JPH::SphereShape sphere(radius);
+			sphere.SetEmbedded();
+			JPH::CollideShapeSettings settings;
+			settings.mMaxSeparationDistance = RopeAttachedInsideDepth;
+			JPH::AllHitCollisionCollector<JPH::CollideShapeCollector> hits;
+			JPH::CollisionDispatch::sCollideShapeVsShape(&sphere, body.GetShape(), JPH::Vec3::sOne(), JPH::Vec3::sOne(),
+				JPH::Mat44::sTranslation(Detail::ToJolt(glm::vec3(relative))), JPH::Mat44::sRotation(body.GetRotation()), JPH::SubShapeIDCreator(),
+				JPH::SubShapeIDCreator(), settings, hits);
+			std::optional<glm::vec3> push;
+			float deepest = -std::numeric_limits<float>::max();
+			for (const JPH::CollideShapeResult& hit : hits.mHits)
+			{
+				if (hit.mPenetrationAxis.LengthSq() <= 1.0e-12f || hit.mPenetrationDepth <= deepest)
+					continue;
+				deepest = hit.mPenetrationDepth;
+				push = Detail::ToGlm(-hit.mPenetrationAxis.Normalized());
+			}
+			return push;
+		}
+
 		// Whether `relative` (as GetRopePointDepth's) lies inside `body` at least `depth` (> 0) deep, to Jolt's collision
 		// tolerance: a point on the surface, or less than `depth` inside it, lies outside. Whether a free end still lies inside
 		// the body it was let go from (GatherRopeContacts).
@@ -465,8 +492,11 @@ namespace Engine {
 	// moves onto the face that link enters by: along that face's normal to its plane plus the radius and a hair, at rest. The
 	// first point has no link before it and stays (the start's attachment, or where a free start's cable began). The point
 	// before is out already, so the cable lies on the side it came from, keeping its layout along the face (a line formed into a
-	// floor lies on it). Three passes over the cable, for a point a first move put into another body; the cable's constraints
-	// settle the rest (its links shorter than their material are slack). The bodies are the rope's layer's, sensors skipped,
+	// floor lies on it). A point beyond a body (its link through it) moves only if the cable as formed comes back into that body
+	// after it, as a catenary dipping through a floor slab does, never because the point before it moved; and a point inside a
+	// body that another body touches from the opposite side (a cable formed under a box resting on a floor) stays where it
+	// formed, pinched, for its contacts to squash (the W70.4 pinch fixes). Three passes over the cable, for a point a first move
+	// put into another body; the cable's constraints settle the rest (its links shorter than their material are slack). The bodies are the rope's layer's, sensors skipped,
 	// in canonical order (RopeCandidate); the rays are cast in each body's frame from the point before and back from the point,
 	// against front faces only with convex shapes solid (a height field or a mesh has no inside: a point beneath one has no
 	// front face toward the point before), its pose relative to the body formed in double. Main thread.
@@ -487,6 +517,8 @@ namespace Engine {
 		JPH::RayCastSettings raySettings;
 		raySettings.SetBackFaceMode(JPH::EBackFaceMode::IgnoreBackFaces);
 		raySettings.mTreatConvexAsSolid = true;
+		// The points as formed: a point beyond a body moves only if the cable as formed comes back into that body after it.
+		const std::vector<glm::vec3> formed = record.Cable.GetPoints();
 		for (uint32_t pass = 0; pass < 3; ++pass)
 		{
 			bool moved = false;
@@ -544,6 +576,41 @@ namespace Engine {
 					const float leaves = cast(origin + direction, -direction, back) ? back.mFraction : 0.0f;
 					if (static_cast<double>(1.0f - hit.mFraction - leaves) * glm::length(placed - before) <= 4.0 * static_cast<double>(radius))
 						continue;
+					if (leaves > 0.0f)
+					{
+						// A point beyond the body, its link through it: only when the cable as formed comes back into the body after it (a
+						// catenary dipping through a floor slab and out of its underside, whose later points rise through it again). Tested
+						// by its link from the moved point before alone, a point outside every body moved because the one before it had:
+						// the first point formed inside a box moved to its entry face, the next point's link from there ran through the
+						// box, and every later point piled at that face (the W70.4 pinch fixes).
+						bool returns = false;
+						for (size_t later = index + 1; later < formed.size() && !returns; ++later)
+						{
+							const glm::dvec3 from = anchor + glm::dvec3(formed[later - 1]);
+							const glm::dvec3 to = anchor + glm::dvec3(formed[later]);
+							JPH::RayCastResult again;
+							returns = cast(inverse * Detail::ToJolt(glm::vec3(from - center)), inverse * Detail::ToJolt(glm::vec3(to - from)), again) && again.mFraction > 0.0f;
+						}
+						if (!returns)
+							continue;
+					}
+					else
+					{
+						// A point inside the body (or beneath its surface) that another body touches from the opposite side (their pushes'
+						// normals more than 120 degrees apart: a cable formed under a box resting on a floor) stays where it formed,
+						// pinched between them, and its contacts squash it there (decision 3D): moved onto the box's entry face, it left
+						// a link through the box that its load path read as stretch.
+						const std::optional<glm::vec3> push = GetRopeSpherePush(body, placed, radius);
+						const bool pinched = push.has_value() && std::any_of(candidates.begin(), candidates.end(), [&locks, &candidate, &placed, &push, radius](const Utils::RopeCandidate& other)
+						{
+							if (other.Body == candidate.Body)
+								return false;
+							const std::optional<glm::vec3> otherPush = GetRopeSpherePush(*locks.TryGetBody(other.Body), placed, radius);
+							return otherPush.has_value() && glm::dot(*push, *otherPush) < RopePinchNormalDot;
+						});
+						if (pinched)
+							continue;
+					}
 					const JPH::Vec3 entry = origin + direction * hit.mFraction;
 					const JPH::Vec3 normal = body.GetRotation() * body.GetShape()->GetSurfaceNormal(hit.mSubShapeID2, entry);
 					if (normal.LengthSq() <= 1.0e-12f)

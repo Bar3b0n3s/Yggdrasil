@@ -407,7 +407,8 @@ namespace Engine {
 		void FormRopeCable(Detail::PhysicsRopeRecord& record) const;
 		// After every formation of `record`'s cable (RopeCable::Form): each point after the first, but a pinned end's, whose link
 		// from the point before it runs through a body other than its ends' own for more than four radii moves onto the face that
-		// link enters by (PhysicsWorldRopes.cpp).
+		// link enters by, unless it lies beyond the body and the cable as formed never comes back into it, or it lies pinched
+		// between that body and another (PhysicsWorldRopes.cpp).
 		void ClearRopeFormation(Detail::PhysicsRopeRecord& record) const;
 		// Wakes `record`'s cable and its bodies.
 		void WakeRope(Detail::PhysicsRopeRecord& record);

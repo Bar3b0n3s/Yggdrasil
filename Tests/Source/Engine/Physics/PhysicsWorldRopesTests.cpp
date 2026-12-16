@@ -4532,6 +4532,89 @@ namespace Engine {
 			CHECK(asleepAt < 300);
 			CHECK(world->GetRopeState(rope).Sleeping);
 		}
+
+		TEST_CASE("PhysicsWorldRopes: a cable formed through a box in mid-air keeps its points outside the box where they formed")
+		{
+			// The W70.4 pinch fixes' formation (ADR 0094). A 2 m cable (radius 1 cm, spacing 0.1 m) given straight from a small
+			// static sphere at (-1, 5, 0) to a world point at (1, 5, 0), through a static 0.3 m box at (0, 5, 0). A point beyond
+			// the box moves only if the cable as formed comes back into the box after it, so once formed every point formed
+			// outside the box lies within a centimetre of where it formed, and the three formed inside lie out of the box by their
+			// radius, less a millimetre. Tested by its link from the moved point before it, every point after the box moved too,
+			// piling at the box's entry face.
+			Scope<PhysicsWorld> world = CreateWorld();
+			const glm::vec3 centre(0.0f, 5.0f, 0.0f);
+			constexpr float Half = 0.15f;
+			CreateBody(*world, centre, PhysicsMotionType::Static, 1.0f, BoxShapeGeometry{ .HalfExtents = glm::vec3(Half) });
+			const BodyHandle start = CreateBody(*world, glm::vec3(-1.0f, 5.0f, 0.0f), PhysicsMotionType::Static, 1.0f, SphereShapeGeometry{ .Radius = 0.005f });
+			PhysicsRopeSettings settings = MakeSettings(2.0f);
+			settings.Radius = 0.01f;
+			settings.SegmentLength = 0.1f;
+			PhysicsRopeDescription description = MakeRope(start, BodyHandle(), settings, glm::vec3(1.0f, 5.0f, 0.0f));
+			description.Points = { glm::dvec3(-1.0, 5.0, 0.0), glm::dvec3(1.0, 5.0, 0.0) };
+			const RopeHandle rope = CreateRope(*world, description);
+			const std::vector<glm::vec3> points = GetRopePointsFrom(*world, rope, glm::vec3(0.0f));
+			REQUIRE(points.size() == 21);
+			float farthest = 0.0f;
+			float shallowest = std::numeric_limits<float>::max();
+			uint32_t inside = 0;
+			for (size_t index = 1; index + 1 < points.size(); ++index)
+			{
+				const glm::vec3 formed(-1.0f + 0.1f * static_cast<float>(index), 5.0f, 0.0f);
+				if (std::abs(formed.x - centre.x) > Half + settings.Radius)
+					farthest = std::max(farthest, GetDistance(points[index], formed));
+				else
+				{
+					++inside;
+					shallowest = std::min(shallowest, glm::length(glm::max(glm::abs(points[index] - centre) - glm::vec3(Half), glm::vec3(0.0f))));
+				}
+			}
+			CAPTURE(farthest);
+			CAPTURE(shallowest);
+			CHECK(inside == 3u);
+			CHECK(farthest < 0.01f);
+			CHECK(shallowest > settings.Radius - 1.0e-3f);
+		}
+
+		TEST_CASE("PhysicsWorldRopes: a cable formed straight through a box resting on the floor lies under it and never pushes it")
+		{
+			// The W70.4 pinch fixes' formation (ADR 0094). A 10 kg box (0.3 m) rests on a static floor, and a 2.02 m cable
+			// (radius 1 cm, spacing 0.1 m) is formed straight along the floor through it, from a small static sphere 1 m to one
+			// side to a world point 1 m to the other. The points formed inside the box touch the floor beneath it, which pushes
+			// them up as the box pushes them down: they stay where they formed, pinched, and their contacts squash them there.
+			// Over 600 ticks the box moves under a millimetre, and the rope sleeps within 300 ticks. Moved onto the box's entry
+			// face, they left a link 1.16 m long through the box, whose load path read 35 % stretch: 349 kN flung the box 1.78 m.
+			Scope<PhysicsWorld> world = CreateWorld();
+			CreateBody(*world, glm::vec3(0.0f, -0.5f, 0.0f), PhysicsMotionType::Static, 1.0f, BoxShapeGeometry{ .HalfExtents = glm::vec3(50.0f, 0.5f, 50.0f) });
+			const BodyHandle start = CreateBody(*world, glm::vec3(-1.0f, 0.01f, 0.0f), PhysicsMotionType::Static, 1.0f, SphereShapeGeometry{ .Radius = 0.005f });
+			BodyDescription box;
+			box.Shape = CreateShape(BoxShapeGeometry{ .HalfExtents = glm::vec3(0.15f) });
+			box.Pose.Position = glm::vec3(0.0f, 0.15f, 0.0f);
+			box.Mass = 10.0f;
+			Result<BodyHandle> created = world->CreateBody(box);
+			REQUIRE_MESSAGE(created.has_value(), created.error().ToString());
+			PhysicsRopeSettings settings = MakeSettings(2.02f);
+			settings.Radius = 0.01f;
+			settings.SegmentLength = 0.1f;
+			PhysicsRopeDescription description = MakeRope(start, BodyHandle(), settings, glm::vec3(1.0f, 0.01f, 0.0f));
+			description.Points = { glm::dvec3(-1.0, 0.01, 0.0), glm::dvec3(1.0, 0.01, 0.0) };
+			const RopeHandle rope = CreateRope(*world, description);
+			const glm::vec3 rested = world->GetPose(*created).Position;
+			float moved = 0.0f;
+			int32_t asleepAt = -1;
+			for (uint32_t tick = 0; tick < 600; ++tick)
+			{
+				REQUIRE(world->Step(FixedDelta, 1).has_value());
+				moved = std::max(moved, GetDistance(world->GetPose(*created).Position, rested));
+				if (asleepAt < 0 && world->GetRopeState(rope).Sleeping)
+					asleepAt = static_cast<int32_t>(tick);
+			}
+			CAPTURE(moved);
+			CAPTURE(asleepAt);
+			CHECK(moved < 1.0e-3f);
+			CHECK(asleepAt >= 0);
+			CHECK(asleepAt < 300);
+			CHECK(world->GetRopeState(rope).Sleeping);
+		}
 	}
 
 }
