@@ -271,6 +271,7 @@ namespace Engine {
 		{
 			Scope<PhysicsWorld> World;
 			BodyHandle Bar{};
+			std::array<BodyHandle, 2> Loads{};
 			RopeHandle Rope{};
 		};
 
@@ -301,6 +302,7 @@ namespace Engine {
 			};
 			const BodyHandle left = createLoad(-1.65f);
 			const BodyHandle right = createLoad(1.65f);
+			capstan.Loads = { left, right };
 			PhysicsRopeSettings settings = MakeSettings(3.0f);
 			settings.Radius = 0.01f;
 			settings.SegmentLength = 0.1f;
@@ -4614,6 +4616,66 @@ namespace Engine {
 			CHECK(asleepAt >= 0);
 			CHECK(asleepAt < 300);
 			CHECK(world->GetRopeState(rope).Sleeping);
+		}
+
+		TEST_CASE("PhysicsWorldRopes: a cable over a bar with box loads against its sides comes to rest and sleeps")
+		{
+			// Coverage (the lead's decision; ADR 0094's W70.4 pinch fixes): the FeatureTest capstan without wind. Its 10 kg boxes
+			// hang under the bar's corners and rock about their own centres of mass, which linear damping holds still; the rocking
+			// decays at Jolt's default angular damping (0.05/s) alone: the left box's angular speed fell from 2.98 rad/s at tick
+			// 345 to 1.58 at tick 1,200 (0.545 over 13.3 s, against e^-0.67 = 0.51) and 0.97 at tick 1,900, the cable's tension
+			// holding at 94 to 107 N about their 98 N. The cable neither pumps the rocking nor damps it: the boxes' kinetic energy's
+			// peak over each 100 ticks from tick 400 never grows, and the rope and both boxes sleep within 2,400 ticks (at tick
+			// 2,210 measured; its peak fell by at least 0.019 J a window) and stay asleep.
+			BarCapstan capstan = MakeBarCapstan(0.5f);
+			PhysicsWorld& world = *capstan.World;
+			constexpr double LoadMass = 10.0;
+			constexpr double LoadInertia = LoadMass * (0.3 * 0.3 + 0.3 * 0.3) / 12.0;
+			const auto kinetic = [&world, &capstan]()
+			{
+				double sum = 0.0;
+				for (const BodyHandle load : capstan.Loads)
+				{
+					const glm::dvec3 velocity(world.GetLinearVelocity(load));
+					const glm::dvec3 spin(world.GetAngularVelocity(load));
+					sum += 0.5 * LoadMass * glm::dot(velocity, velocity) + 0.5 * LoadInertia * glm::dot(spin, spin);
+				}
+				return sum;
+			};
+			const auto allAsleep = [&world, &capstan]()
+			{
+				return world.GetRopeState(capstan.Rope).Sleeping && world.IsSleeping(capstan.Loads[0]) && world.IsSleeping(capstan.Loads[1]);
+			};
+			int32_t asleepAt = -1;
+			bool woke = false;
+			double peak = 0.0;
+			double lastPeak = std::numeric_limits<double>::max();
+			double worstGrowth = -std::numeric_limits<double>::max();
+			for (uint32_t tick = 0; tick < 2600; ++tick)
+			{
+				REQUIRE(world.Step(FixedDelta, 1).has_value());
+				if (tick >= 400 && asleepAt < 0)
+				{
+					peak = std::max(peak, kinetic());
+					if ((tick - 400) % 100 == 99)
+					{
+						if (lastPeak != std::numeric_limits<double>::max())
+							worstGrowth = std::max(worstGrowth, peak - lastPeak);
+						lastPeak = peak;
+						peak = 0.0;
+					}
+				}
+				if (asleepAt < 0 && allAsleep())
+					asleepAt = static_cast<int32_t>(tick);
+				else if (asleepAt >= 0 && !allAsleep())
+					woke = true;
+			}
+			CAPTURE(asleepAt);
+			CAPTURE(worstGrowth);
+			CHECK(asleepAt >= 0);
+			CHECK(asleepAt < 2400);
+			CHECK_FALSE(woke);
+			CHECK(worstGrowth <= 0.0);
 		}
 	}
 
