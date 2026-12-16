@@ -96,8 +96,8 @@ namespace Engine {
 		{
 			const std::span<const BuiltinAssetEntry> entries = GetProceduralBuiltinEntries();
 			// M6's 15 (7 meshes, 2 materials, 5 textures, the silent clip), M21's four sprite textures, M26's particle texture and
-			// its identity LUT, M31's dissolve noise, and M47's water normal and foam maps.
-			REQUIRE(entries.size() == 24);
+			// its identity LUT, M31's dissolve noise, M47's water normal and foam maps, and M70's RopeTube mesh.
+			REQUIRE(entries.size() == 25);
 			std::set<std::string> paths;
 			for (size_t index = 0; index < entries.size(); ++index)
 			{

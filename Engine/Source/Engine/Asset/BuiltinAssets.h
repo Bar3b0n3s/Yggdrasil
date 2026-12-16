@@ -39,7 +39,8 @@ namespace Engine {
 	{
 		BuiltinAssetHandles() = delete;
 
-		// engine://Meshes/{Cube, Sphere, Plane, Quad, Cylinder, Capsule, Cone} (procedural, unit size, §7.1).
+		// engine://Meshes/{Cube, Sphere, Plane, Quad, Cylinder, Capsule, Cone, RopeTube} (procedural, unit size, §7.1; M70's
+		// RopeTube, Docs/Decisions/0094-m70-ropes.md decision 3J).
 		static constexpr AssetHandle CubeMesh{ 0x0101 };
 		static constexpr AssetHandle SphereMesh{ 0x0102 };
 		static constexpr AssetHandle PlaneMesh{ 0x0103 };
@@ -47,6 +48,7 @@ namespace Engine {
 		static constexpr AssetHandle CylinderMesh{ 0x0105 };
 		static constexpr AssetHandle CapsuleMesh{ 0x0106 };
 		static constexpr AssetHandle ConeMesh{ 0x0107 };
+		static constexpr AssetHandle RopeTubeMesh{ 0x0108 };
 		// engine://Materials/{Default, Error} (procedural).
 		static constexpr AssetHandle DefaultMaterial{ 0x0141 };
 		static constexpr AssetHandle ErrorMaterial{ 0x0142 };

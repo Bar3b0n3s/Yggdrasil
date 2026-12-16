@@ -7,7 +7,7 @@
 #include <string_view>
 
 // The procedural built-in meshes (Architecture §7.1: engine://Meshes/{Cube, Sphere, Plane, Quad, Cylinder, Capsule, Cone}:
-// "deterministic generation, analytic tangents, unit size").
+// "deterministic generation, analytic tangents, unit size"; M70's RopeTube, Docs/Decisions/0094-m70-ropes.md decision 3J).
 
 namespace Engine {
 
@@ -19,8 +19,17 @@ namespace Engine {
 		Quad,     // 1 m x 1 m in XY facing +Z, one quad (sprites, UI-like geometry)
 		Cylinder, // diameter 1 m, height 1 m along Y, 32 segments, capped
 		Capsule,  // diameter 1 m, total height 2 m along Y (CapsuleCollider defaults Radius 0.5, HalfHeight 0.5), 32 segments, 8 rings per hemisphere
-		Cone      // base diameter 1 m at y = -0.5, apex at y = 0.5, 32 segments, capped
+		Cone,     // base diameter 1 m at y = -0.5, apex at y = 0.5, 32 segments, capped
+		// M70: a rope's tube, diameter 1 m and 1 m long along +Y, RopeTubeRings rings of RopeTubeSides sides, open at both ends,
+		// ring j at y = j / (RopeTubeRings - 1) - 0.5 and skinned with weight 1 to joint j (a rope's joint palette places each
+		// ring along its cable, decision 3J)
+		RopeTube
 	};
+
+	// M70 (Docs/Decisions/0094-m70-ropes.md decision 3J): the RopeTube's rings (its joints, at most MaxMeshSkinJoints) and the
+	// sides of each.
+	inline constexpr uint32_t RopeTubeRings = 256;
+	inline constexpr uint32_t RopeTubeSides = 8;
 
 	// "Cube", "Sphere", ...; the name in engine://Meshes/<Name>. "Unknown" for a value outside the enumeration (a pure
 	// name lookup, like FieldTypeToString). Pure and thread-safe.

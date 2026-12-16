@@ -73,6 +73,16 @@
 			"Generator": ""
 		},
 		{
+			"Handle": "0000000000000108",
+			"Path": "engine://Meshes/RopeTube",
+			"Type": "Mesh",
+			"Source": "Procedural",
+			"File": "",
+			"Importer": "",
+			"Settings": {},
+			"Generator": ""
+		},
+		{
 			"Handle": "0000000000000141",
 			"Path": "engine://Materials/Default",
 			"Type": "Material",

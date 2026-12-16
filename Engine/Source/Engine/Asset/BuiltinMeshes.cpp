@@ -405,6 +405,28 @@ namespace Engine {
 			return builder.Finish();
 		}
 
+		static MeshData GenerateRopeTube()
+		{
+			// M70 (Docs/Decisions/0094-m70-ropes.md decision 3J): the rows from the top ring down (V 0 at the top), as every
+			// surface of revolution here, so ring j, from the bottom, is row RopeTubeRings - 1 - j; each row's RopeTubeSides + 1
+			// vertices (the seam twice) are skinned to its ring's joint.
+			static_assert(RopeTubeRings <= MaxMeshSkinJoints, "each ring of the rope tube is a joint of its skin");
+			std::vector<ProfileRow> rows(RopeTubeRings);
+			for (uint32_t row = 0; row < RopeTubeRings; ++row)
+			{
+				const double along = static_cast<double>(row) / static_cast<double>(RopeTubeRings - 1);
+				rows[row] = { .Radius = RoundRadius, .Y = 0.5 - along, .NormalRadial = 1.0, .NormalY = 0.0, .V = along };
+			}
+			MeshBuilder builder;
+			builder.AddRevolution(rows, RopeTubeSides);
+			MeshData mesh = builder.Finish();
+			mesh.Skin.resize(mesh.Vertices.size());
+			for (size_t vertex = 0; vertex < mesh.Skin.size(); ++vertex)
+				mesh.Skin[vertex].Joints[0] = static_cast<uint16_t>(RopeTubeRings - 1 - vertex / (RopeTubeSides + 1));
+			mesh.SkinJointCount = RopeTubeRings;
+			return mesh;
+		}
+
 		static MeshData GenerateShape(BuiltinMesh mesh)
 		{
 			switch (mesh)
@@ -416,6 +438,7 @@ namespace Engine {
 				case BuiltinMesh::Cylinder: return GenerateCylinder();
 				case BuiltinMesh::Capsule:  return GenerateCapsule();
 				case BuiltinMesh::Cone:     return GenerateCone();
+				case BuiltinMesh::RopeTube: return GenerateRopeTube();
 			}
 			ENGINE_CORE_ASSERT(false, "Unknown BuiltinMesh {}", std::to_underlying(mesh));
 			return GenerateCube();
@@ -434,6 +457,7 @@ namespace Engine {
 			case BuiltinMesh::Cylinder: return "Cylinder";
 			case BuiltinMesh::Capsule:  return "Capsule";
 			case BuiltinMesh::Cone:     return "Cone";
+			case BuiltinMesh::RopeTube: return "RopeTube";
 		}
 		return "Unknown";
 	}
