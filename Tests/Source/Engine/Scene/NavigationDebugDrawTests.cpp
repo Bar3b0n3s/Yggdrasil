@@ -13,6 +13,7 @@
 #include "Engine/Scene/Components/NavAgentComponent.h"
 #include "Engine/Scene/Components/NavLinkComponent.h"
 #include "Engine/Scene/Components/NavObstacleComponent.h"
+#include "Engine/Scene/Components/NavPassageComponent.h"
 #include "Engine/Scene/Components/NavigationComponent.h"
 #include "Engine/Scene/Components/TransformComponent.h"
 #include "Engine/Scene/Entity.h"
@@ -41,7 +42,8 @@
 #include <vector>
 
 // The navigation view (Scene/NavigationDebugDraw.h; Docs/Decisions/0045-m30-navigation.md decision 12): the baked mesh's
-// polygon edges, and their way into a view through RenderViewFlags::Navigation and AppendRenderAnnotations.
+// polygon edges, and their way into a view through RenderViewFlags::Navigation and AppendRenderAnnotations. M73
+// (Docs/Decisions/0097-m73-doors-that-change-paths.md decision 3G): the passages in their state's colour.
 
 namespace Engine {
 
@@ -515,6 +517,154 @@ namespace Engine {
 			});
 			DebugDrawList unbaked;
 			CHECK(AppendNavigationDebugDraw(scene, setup.GetEditor().GetAssets(), unbaked) == NavigationDebugArcSegments + crowdLines);
+		}
+
+		// M73 (Docs/Decisions/0097-m73-doors-that-change-paths.md decision 3G): after the crowd, each passage's baked box as its
+		// twelve edges, then the polygon edges, a passage polygon's in its passage's state colour, as a link on a passage is;
+		// the state is the scene's at the call (Open, and ClosedByObstacles under a Box NavObstacle), so a switch redraws only
+		// the passage's lines.
+		TEST_CASE("NavigationDebugDraw: a passage's polygons are drawn in its state's colour and its box outlined")
+		{
+			Test::AutomationFixture setup("NavigationDebugDrawPassages");
+			Scene& scene = setup.GetEditor().GetScene();
+			AssetManager& assets = setup.GetEditor().GetAssets();
+			// A hall split at x = 0 by a wall whose doorway (z -1 to 1) holds the passage Door, and a ladder over the wall on a
+			// closed passage of its own (Hatch, a box that holds no column's centre, so it marks only its link).
+			static_cast<void>(Test::AddNavigationHall(scene, -6.0f, 6.0f));
+			Test::AddNavigationWall(scene, "Wall", 0.0f, -1.0f, 1.0f);
+			const glm::vec3 doorCenter(0.0f);
+			const glm::vec3 doorHalfExtents(0.6f, 1.25f, 1.0f);
+			Entity door = Test::AddNavPassage(scene, "Door", doorCenter, doorHalfExtents);
+			Entity hatch = Test::AddNavLink(scene, "Hatch", glm::vec3(-2.0f, 0.0f, 4.0f), glm::vec3(2.0f, 0.0f, 4.0f), NavLinkComponent{ .Kind = "Ladder" });
+			hatch.AddComponent<NavPassageComponent>(NavPassageComponent{ .HalfExtents = glm::vec3(0.01f, 1.0f, 0.01f), .Open = false, .Key = "Hatch" });
+			const Result<Json> baked = setup.Call("navigation.bake", Json::object());
+			REQUIRE_MESSAGE(baked.has_value(), baked.error().ToString());
+			const AssetHandle handle = scene.FindEntityByPath("/Navigation").GetComponent<NavigationComponent>().NavMesh.GetHandle();
+			const Result<AssetRef<Asset>> loaded = assets.Load(handle);
+			REQUIRE_MESSAGE(loaded.has_value(), loaded.error().ToString());
+			const AssetRef<NavMeshData> mesh = AssetCast<NavMeshData>(*loaded);
+			REQUIRE(mesh != nullptr);
+			REQUIRE(mesh->Passages.size() == 2);
+			REQUIRE(mesh->Agents.size() == 1);
+			size_t tileLinks = 0;
+			for (const NavMeshTile& tile : mesh->Agents[0].Tiles)
+				tileLinks += tile.Links.size();
+			REQUIRE(tileLinks == 1);
+
+			const size_t arcs = NavigationDebugArcSegments * 2; // the baked arc, then the authored one
+			const auto boxColor = [&mesh, &door](const glm::vec4& doorColor, size_t entry)
+			{
+				return mesh->Passages[entry].Entity == door.GetUUID() ? doorColor : NavigationDebugPassageClosedColor;
+			};
+			const auto draw = [&scene, &assets](DebugDrawList& debug)
+			{
+				const size_t lines = AppendNavigationDebugDraw(scene, assets, debug);
+				REQUIRE(debug.GetSize() == lines);
+				return lines;
+			};
+			const auto lineOf = [](const DebugDrawList& debug, size_t index)
+			{
+				const DebugLine* line = std::get_if<DebugLine>(&debug.GetCommands()[index].Shape);
+				REQUIRE(line != nullptr);
+				return *line;
+			};
+
+			DebugDrawList open;
+			const size_t lines = draw(open);
+			REQUIRE(lines > arcs + 24);
+			// The ladder's baked arc in its closed passage's colour; the authored arc stays white.
+			CHECK(open.GetCommands()[0].Color == NavigationDebugPassageClosedColor);
+			CHECK(open.GetCommands()[arcs - 1].Color == NavigationDebugAuthoredLinkColor);
+			// The boxes in table order: twelve lines each, the quad at MinY from the first corner, lifted, in its state's colour.
+			for (size_t entry = 0; entry < 2; ++entry)
+			{
+				const NavMeshPassage& passage = mesh->Passages[entry];
+				const DebugLine first = lineOf(open, arcs + entry * 12);
+				CHECK(first.From == glm::vec3(passage.Corners[0].x, passage.MinY + NavigationDebugLift, passage.Corners[0].y));
+				CHECK(first.To == glm::vec3(passage.Corners[1].x, passage.MinY + NavigationDebugLift, passage.Corners[1].y));
+				const DebugLine vertical = lineOf(open, arcs + entry * 12 + 11);
+				CHECK(vertical.To == glm::vec3(passage.Corners[3].x, passage.MaxY + NavigationDebugLift, passage.Corners[3].y));
+				for (size_t line = 0; line < 12; ++line)
+					CHECK(open.GetCommands()[arcs + entry * 12 + line].Color == boxColor(NavigationDebugPassageOpenColor, entry));
+			}
+			// The polygon edges: the doorway's polygons' in the open colour, all inside its box (two cells' margin, as the bake's
+			// case), none closed.
+			size_t doorEdges = 0;
+			for (size_t index = arcs + 24; index < lines; ++index)
+			{
+				const DebugDrawCommand& command = open.GetCommands()[index];
+				CHECK(command.Color != NavigationDebugPassageClosedColor);
+				if (command.Color != NavigationDebugPassageOpenColor)
+					continue;
+				++doorEdges;
+				const DebugLine line = lineOf(open, index);
+				CHECK(Test::IsInsideFootprint(line.From, doorCenter, doorHalfExtents, 0.4f));
+				CHECK(Test::IsInsideFootprint(line.To, doorCenter, doorHalfExtents, 0.4f));
+			}
+			CHECK(doorEdges >= 4);
+
+			// Closed: the same lines, the doorway's (its polygons' edges and its box) now in the closed colour.
+			door.Patch<NavPassageComponent>([](NavPassageComponent& passage)
+			{
+				passage.Open = false;
+			});
+			DebugDrawList closed;
+			REQUIRE(draw(closed) == lines);
+			const auto expectSwitched = [&open, &lineOf, lines](const DebugDrawList& switched)
+			{
+				size_t moved = 0;
+				for (size_t index = 0; index < lines; ++index)
+				{
+					const DebugDrawCommand& before = open.GetCommands()[index];
+					const DebugDrawCommand& after = switched.GetCommands()[index];
+					CHECK(lineOf(open, index).From == lineOf(switched, index).From);
+					if (before.Color == NavigationDebugPassageOpenColor)
+					{
+						CHECK(after.Color == NavigationDebugPassageClosedColor);
+						++moved;
+					}
+					else
+					{
+						CHECK(after.Color == before.Color);
+					}
+				}
+				return moved;
+			};
+			CHECK(expectSwitched(closed) == doorEdges + 12);
+
+			// Open, but ClosedByObstacles under a handcart's Box obstacle: closed; a Cylinder obstacle there leaves it open.
+			door.Patch<NavPassageComponent>([](NavPassageComponent& passage)
+			{
+				passage.Open = true;
+				passage.ClosedByObstacles = true;
+			});
+			Entity cart = scene.CreateEntity("Handcart");
+			cart.Patch<TransformComponent>([](TransformComponent& transform)
+			{
+				transform.Translation = glm::vec3(0.0f, 0.5f, 0.0f);
+			});
+			cart.AddComponent<NavObstacleComponent>(NavObstacleComponent{ .Shape = NavObstacleShape::Cylinder, .Radius = 0.5f });
+			DebugDrawList walker;
+			REQUIRE(draw(walker) == lines + NavigationDebugCircleSegments);
+			CHECK(walker.GetCommands()[arcs + NavigationDebugCircleSegments + (mesh->Passages[0].Entity == door.GetUUID() ? 0 : 12)].Color == NavigationDebugPassageOpenColor);
+			cart.Patch<NavObstacleComponent>([](NavObstacleComponent& obstacle)
+			{
+				obstacle.Shape = NavObstacleShape::Box;
+				obstacle.HalfExtents = glm::vec3(0.5f, 0.5f, 0.5f);
+			});
+			DebugDrawList blocked;
+			REQUIRE(draw(blocked) == lines + 4);
+			// Without the cart's four outline lines (after the authored arc), the lines are the closed door's.
+			DebugDrawList withoutCart;
+			for (size_t index = 0; index < blocked.GetSize(); ++index)
+			{
+				if (index < arcs || index >= arcs + 4)
+				{
+					const DebugLine line = lineOf(blocked, index);
+					withoutCart.AddLine(line.From, line.To, blocked.GetCommands()[index].Color);
+				}
+			}
+			CHECK(expectSwitched(withoutCart) == doorEdges + 12);
 		}
 	}
 

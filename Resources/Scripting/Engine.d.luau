@@ -392,8 +392,11 @@ export type NavigationAgentType = {Name: string, Radius: number, Height: number,
 -- An off-mesh link a path crosses: corners[Corner] is where it starts and corners[Corner + 1] where it ends, Link the NavLink's entity and Kind its Kind (Jump, Leap, Drop), so the script plays the leap. A link of a world's SubScene island, which the world's bake joins, names the id its placement under the anchor gives it, an entity that exists only while the island is loaded.
 export type NavigationLinkCrossing = {Corner: number, Link: Entity, Kind: string}
 
--- A navigation query's options: MinY leaves out every polygon of the surface that dips below it (a tide's water line), so nothing the query returns lies below it. AroundObstacles, FindPath's only (the other queries refuse it), routes the path round the scene's NavObstacles where the way round is walkable (a parked vehicle in the open), also from a start or to a goal right beside one; an obstacle that closes the only way, or one the start or the goal lies in, leaves the path across it.
-export type NavigationQueryOptions = {MinY: number?, AroundObstacles: boolean?}
+-- A NavPassage a path crosses: corners[Corner] is the last corner before the path enters it, Passage its entity, Key its key and Open whether it was open when the path was found (a closed one is crossed with its key). Re-plan in OnNavPassageChanged when one changes.
+export type NavigationPassageCrossing = {Corner: number, Passage: Entity, Key: string, Open: boolean}
+
+-- A navigation query's options: MinY leaves out every polygon of the surface that dips below it (a tide's water line), so nothing the query returns lies below it. AroundObstacles, FindPath's only (the other queries refuse it), routes the path round the scene's NavObstacles where the way round is walkable (a parked vehicle in the open), also from a start or to a goal right beside one; an obstacle that closes the only way, or one the start or the goal lies in, leaves the path across it (mark a lane it may block with a ClosedByObstacles NavPassage). The walking queries' passage keys (FindPath, Raycast, RandomPoint's spread, IsReachable; ClosestPoint refuses them): Keys pass the closed NavPassages holding one of them, Avoid keeps out of the NavPassages holding one of them and AvoidPassages out of those NavPassages, open or not (each at most 32 entries, keys of 1 to 32 bytes), and Access adds that entity's NavAccess to them.
+export type NavigationQueryOptions = {MinY: number?, AroundObstacles: boolean?, Keys: {string}?, Avoid: {string}?, AvoidPassages: {Entity}?, Access: Entity?}
 
 -- A walk along the navigation surface: Clear when nothing blocks it, Point where it ends on the surface, the blocking edge's horizontal Normal (pointing back along the walk; zero when Clear) and the Fraction of the way it got in XZ.
 export type NavigationRaycast = {Clear: boolean, Point: vector, Normal: vector, Fraction: number}
@@ -609,6 +612,8 @@ declare extern type Behaviour with
 	OnLateUpdate: (self: ScriptInstance, dt: number) -> ()
 	-- Called when Loc.SetLocale changes the session's locale, before that call returns: on every started, enabled behaviour that defines it, the caller's own included, in execution order, whether or not the world is paused (redraw texts here). Loc.SetLocale raises inside it. A new scene's behaviours after Scene.Load or Scene.Reload start in the locale without it. [All modes; Runtime|Test; mutates]
 	OnLocaleChanged: (self: ScriptInstance, locale: string, previous: string) -> ()
+	-- Called in Play in the fixed step's NavigationAgents phase when a NavPassage's open state or key changes (a script's write, a Box NavObstacle that covers or uncovers a ClosedByObstacles passage), before the crowd moves: on every started, enabled behaviour that defines it, in execution order, each change in the passage table's order; the queries already see the new state (re-plan a path that crosses it here). Never while the world is paused, and not for the state a session starts with. [All modes; Runtime|Test; mutates]
+	OnNavPassageChanged: (self: ScriptInstance, passage: Entity, open: boolean) -> ()
 	-- Called once before the instance's first update, in a start flush: for a scene's entities after every OnCreate when the session or a Scene.Load or Scene.Reload starts the scene; for an entity created during the session at the next fixed step's start flush, before that tick's OnFixedUpdate (or in the running start flush, when an OnStart, or an OnCreate run by a start flush or a scene's startup, creates it), never in the frame phase, so it reads the tick's input and fixed delta whatever the frame rate. Its physics bodies exist from then on. While no tick runs (time scale 0) an entity created meanwhile gets no OnStart, and so no OnUpdate, until the first tick after the scale returns. [All modes; Runtime|Test; mutates]
 	OnStart: (self: ScriptInstance) -> ()
 	-- Called on this SubScene anchor's behaviours in the fixed step whose SubScenes phase placed its island (or at the start, for a start island), after the island's OnStart and with its bodies made, before that tick's OnFixedUpdate, in canonical order of the anchors. [All modes; Runtime|Test; mutates]
@@ -1109,6 +1114,8 @@ declare extern type Entity with
 	function GetComponent(self, name: "VolumetricFog"): VolumetricFog?
 	function GetComponent(self, name: "NavAgent"): NavAgent?
 	function GetComponent(self, name: "NavObstacle"): NavObstacle?
+	function GetComponent(self, name: "NavPassage"): NavPassage?
+	function GetComponent(self, name: "NavAccess"): NavAccess?
 	function GetComponent(self, name: "HingeJoint"): HingeJoint?
 	function GetComponent(self, name: "SliderJoint"): SliderJoint?
 	function GetComponent(self, name: "DistanceJoint"): DistanceJoint?
@@ -1160,10 +1167,14 @@ declare extern type Entity with
 	MeshRenderer: MeshRenderer?
 	-- The entity name; a written name is UTF-8 without NUL and at most 256 bytes. [All modes; Runtime|Test; pure/read; setter mutates]
 	Name: string
+	-- The entity's NavAccess component, or nil when absent. [All modes; Runtime|Test; pure/read]
+	NavAccess: NavAccess?
 	-- The entity's NavAgent component, or nil when absent. [All modes; Runtime|Test; pure/read]
 	NavAgent: NavAgent?
 	-- The entity's NavObstacle component, or nil when absent. [All modes; Runtime|Test; pure/read]
 	NavObstacle: NavObstacle?
+	-- The entity's NavPassage component, or nil when absent. [All modes; Runtime|Test; pure/read]
+	NavPassage: NavPassage?
 	-- The entity's ParticleEmitter component, or nil when absent. [All modes; Runtime|Test; pure/read]
 	ParticleEmitter: ParticleEmitter?
 	-- The entity's ParticleLook component, or nil when absent. [All modes; Runtime|Test; pure/read]
@@ -1494,6 +1505,16 @@ declare extern type MeshRenderer with
 	Visible: boolean
 end
 
+-- The passages the entity may use and avoid: an Engine NavAgent's moves follow it, and a query's options take it with Access.
+declare extern type NavAccess with
+	-- Keys whose NavPassages the entity never passes, open or not (a cellar's ladder it keeps off); at most 32 keys of 1 to 32 bytes. A value a script writes holds at most 4096 bytes of text. [All modes; Runtime|Test; pure/read; setter mutates]
+	Avoid: {string}
+	-- NavPassages the entity never passes, open or not (a footbridge without a key); at most 32. [All modes; Runtime|Test; pure/read; setter mutates]
+	AvoidPassages: {Entity?}
+	-- The keys the entity holds: a closed NavPassage whose Key is one of them passes; at most 32 keys of 1 to 32 bytes. A value a script writes holds at most 4096 bytes of text. [All modes; Runtime|Test; pure/read; setter mutates]
+	Keys: {string}
+end
+
 -- An agent of the crowd: each tick the engine avoids every other agent and NavObstacle at DesiredVelocity, moves the entity by Move and writes Velocity.
 declare extern type NavAgent with
 	-- The Navigation component's agent type whose mesh an Engine agent walks and whose height (and radius when Radius is 0) it takes, at most 64 bytes; empty: the mesh's first. A value a script writes holds at most 4096 bytes of text. [All modes; Runtime|Test; pure/read; setter mutates]
@@ -1528,6 +1549,16 @@ declare extern type NavObstacle with
 	Radius: number
 	-- A cylinder (Radius and Height) or a box (HalfExtents), centred on the entity. [All modes; Runtime|Test; pure/read; setter mutates]
 	Shape: NavObstacleShape
+end
+
+-- A doorway, gate or bridge the next bake marks in the navigation mesh, which scripts open and close at run time: a closed passage is a wall to paths and the crowd, except for the queries and agents that hold its Key.
+declare extern type NavPassage with
+	-- Whether a Box NavObstacle covering the passage's baked box also closes it (a handcart in a lane); a Cylinder (a walker) never does. [All modes; Runtime|Test; pure/read; setter mutates]
+	ClosedByObstacles: boolean
+	-- The key that passes the passage while it is closed (NavAccess.Keys, a query's Keys), at most 32 bytes; empty: none passes it closed (a jammed lock). A value a script writes holds at most 4096 bytes of text. [All modes; Runtime|Test; pure/read; setter mutates]
+	Key: string
+	-- Whether paths and Engine agents pass; a closed passage is a wall but to the queries and agents that hold its Key, from the next NavigationAgents phase. [All modes; Runtime|Test; pure/read; setter mutates]
+	Open: boolean
 end
 
 -- Emits camera-facing textured particles from the entity: a presentation-only, seeded simulation that never changes the state hash and has no gameplay collision.
@@ -3036,12 +3067,16 @@ declare Math: {
 
 -- Queries of the play session's baked navigation mesh (the scene's Navigation component), deterministic and usable in every callback.
 declare Navigation: {
-	-- The point of the agent type's surface nearest to position within maxDistance metres (default 2, at most 10,000), or nil. [All modes; Runtime|Test; pure/read]
+	-- The point of the agent type's surface nearest to position within maxDistance metres (default 2, at most 10,000), or nil; whatever the NavPassages' state (it refuses the passage keys). [All modes; Runtime|Test; pure/read]
 	ClosestPoint: (position: vector, maxDistance: number?, agent: string?, options: NavigationQueryOptions?) -> vector?,
-	-- Four values: the path's corners (at most 256) from from's point on the mesh to to's, whether it reaches to, the off-mesh links it crosses (nil when none) and whether a cap cut it. An unreachable goal gives the partial path to the closest reachable point, not cut. The search visits the polygons of a tiled mesh's agent type it can reach (at most 65,535; 8,192 on a single-tile mesh baked before 0.10.0) and keeps a corridor of at most 4,096: a search that runs out ends at the polygon it reached nearest the goal, a longer corridor where it is cut, and a path at 256 corners; each reports that it does not reach to and that it was cut, so plan on from the path's end. With AroundObstacles the path goes round the scene's NavObstacles. nil, false, nil and false when either end is more than 2 m from the mesh or the scene has no mesh. agent names an agent type of the Navigation component (default: its first). [All modes; Runtime|Test; pure/read]
-	FindPath: (from: vector, to: vector, agent: string?, options: NavigationQueryOptions?) -> ({vector}?, boolean, {NavigationLinkCrossing}?, boolean),
+	-- Five values: the path's corners (at most 256) from from's point on the mesh to to's, whether it reaches to, the off-mesh links it crosses (nil when none), whether a cap cut it and the NavPassages it crosses (nil when none). A closed passage is a wall but to the options' keys; the ends are found whatever the passages' state, so a goal behind a closed one is unreachable (false, not cut; ask IsReachable first, which costs no search). An unreachable goal gives the partial path to the closest reachable point, not cut. The search visits the polygons of a tiled mesh's agent type it can reach (at most 65,535; 8,192 on a single-tile mesh baked before 0.10.0) and keeps a corridor of at most 4,096: a search that runs out ends at the polygon it reached nearest the goal, a longer corridor where it is cut, and a path at 256 corners; each reports that it does not reach to and that it was cut, so plan on from the path's end. With AroundObstacles the path goes round the scene's NavObstacles. nil, false, nil, false and nil when either end is more than 2 m from the mesh or the scene has no mesh. agent names an agent type of the Navigation component (default: its first). [All modes; Runtime|Test; pure/read]
+	FindPath: (from: vector, to: vector, agent: string?, options: NavigationQueryOptions?) -> ({vector}?, boolean, {NavigationLinkCrossing}?, boolean, {NavigationPassageCrossing}?),
 	-- The agent types of the scene's navigation mesh in its order, each as it was baked; empty when the scene has no mesh. [All modes; Runtime|Test; pure/read]
 	GetAgentTypes: () -> {NavigationAgentType},
+	-- Whether a NavPassage is open as the paths and the crowd see it: its Open, unless a Box NavObstacle covers a ClosedByObstacles passage, as the last NavigationAgents phase synced it (a write reaches it at the next fixed step's). nil for an entity the scene's mesh has no passage of. [All modes; Runtime|Test; pure/read]
+	IsPassageOpen: (passage: Entity) -> boolean?,
+	-- Whether the agent type can walk from from's point on the mesh to to's under the NavPassages' state and the options' keys, without a search (a walk of the mesh's reachability graph): a beat's precondition before FindPath. It agrees with FindPath's second value wherever no cap cuts the search. nil when either end is more than 2 m from the mesh or the scene has no mesh. [All modes; Runtime|Test; pure/read]
+	IsReachable: (from: vector, to: vector, agent: string?, options: NavigationQueryOptions?) -> boolean?,
 	-- A random point of the surface, uniform over its area: anywhere, or within radius metres (in XZ) of center on polygons reachable from it by walking, never across an off-mesh link. Draws from generator, or from the session's Random stream when omitted; nil, without a draw, when there is no area to draw from. [All modes; Runtime|Test; mutates]
 	RandomPoint: (center: vector?, radius: number?, agent: string?, generator: RandomGenerator?, options: NavigationQueryOptions?) -> vector?,
 	-- A straight walk along the surface from from's point on the mesh toward to's XZ: whether it is clear, where it stops and the blocking edge's normal; nil when from is more than 2 m from the mesh. [All modes; Runtime|Test; pure/read]

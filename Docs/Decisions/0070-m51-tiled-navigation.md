@@ -3,6 +3,7 @@
 - **Status:** accepted, the milestone's plan and record, in phase 9 of the Skerries program (`Docs/Decisions/0060-skerries-engine-program.md`).
   - **The record.** M51's builder amends this record on `milestone/m51` as each wave lands, in "The W51.1 record" to "The W51.3 record" (and the landing builder in "The W51.4 record"), making decision 3 exact where it leaves a choice to the milestone. The lead's reviews and the landing follow.
   - **Amends** ADR 0045 decisions 4 (format 2: tiles, portals, links), 7 (the tiled bake), 10 (the queries across tiles) and 15 (its first limit), and `Vendor/Detour/VENDOR.md`'s build configuration (`DT_VIRTUAL_QUERYFILTER`, decision 3F).
+  - **Amended by** `Docs/Decisions/0097-m73-doors-that-change-paths.md` (M73, phase 14): navmesh format 3 (a passage table and a passage index per polygon and per link; versions 1 and 2 still read, with no passages) and the query filter of decision 3F in two modes, walking and locating, with Detour's flags 0x1 and 0x2 (its decisions 3B, 3D and 3J).
   - Lead-owned.
 - **Date:** 2026-11-26.
 - **Decided by:**

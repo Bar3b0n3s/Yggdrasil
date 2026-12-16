@@ -2,6 +2,7 @@
 
 #include "Engine/Core/Base.h"
 #include "Engine/Core/Result.h"
+#include "Engine/Core/UUID.h"
 
 #include <glm/glm.hpp>
 
@@ -11,6 +12,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 // A play session's navigation (M30, Docs/Decisions/0045-m30-navigation.md decisions 10 and 11; World Tree's brief 1; M51,
@@ -39,6 +41,38 @@
 //   - Crafted payloads cannot hang a query: A* is bounded by the node pool (MaxNavigationQueryNodes; M62: a gridded agent
 //     type's sized to its mesh, at most MaxNavigationPoolNodes), the corridor and the corners by their caps, Raycast's walk
 //     across polygons by the agent's polygon count (of every tile), and M62's MoveAlongSurface by Detour's small node pool.
+//   - Passages (M73, Docs/Decisions/0097-m73-doors-that-change-paths.md decisions 3D and 3J): the mesh's passage table with
+//     each entry's run-time state (open, and the key that passes it closed), which the session's sync sets
+//     (SetPassageStates); every passage open with an empty key until then. Detour's flags: NavPolyWalkableFlag on every
+//     polygon and link, NavPolyPassageFlag also on a passage's (the filter's fast path; a mesh without passages answers
+//     every query bit for bit as before). The filter has two modes. Walking (the searches, Raycast's walk, MoveAlongSurface,
+//     FindRandomPointAround's spread, IsReachable) passes a passage's polygon or link when it is open and not avoided, or
+//     closed, keyed and not avoided (the query's Access, MakePassageAccess). Locating (every end and closest point:
+//     FindPath's, Raycast's and MoveAlongSurface's starts, FindPath's goal, FindClosestPoint, FindRandomPoint's draw)
+//     ignores passages, so a goal behind a closed passage is found and is unreachable (Complete false, Cut false); of two
+//     polygons equally near, one the walk passes wins over one it does not, so a point on a closed passage's edge is
+//     located on the ground beside it. A walk whose start lies in a passage it does not pass (decision 3D as the W73.2
+//     and W73.3 reviews amended it) goes by what borders the passage's polygons joined to the start's (across Detour's
+//     links; never an off-mesh link, never the passage's own polygons) on the start's side of the passage's door plane (the
+//     plane through the box's centre across its thinner horizontal axis, its X axis when the two are equal; a start on the
+//     plane takes that axis' side), within NavigationEndpointSearchDistance (2 m) of the start, three ways:
+//       - an exit, the nearest such point of a polygon the walk passes: the walk begins there with every passage filtered,
+//         so a start in front of a closed door never crosses it, and never leaves through a wall;
+//       - no exit, but a bordering polygon there that the walk does not pass (another closed or avoided passage, ground
+//         below MinY): the walk is confined to the start's polygon, so a citizen locked between two doors stays there:
+//         FindPath gives the start's point alone, neither Complete nor Cut (a goal in that polygon: the path to it),
+//         listing no passage either way; IsReachable is true only for a goal in that polygon; Raycast is blocked where
+//         it starts (not Clear, Point the start's point, Fraction 0); MoveAlongSurface stays at the start's point; and
+//         FindRandomPointAround draws in that polygon only;
+//       - no bordering polygon at all on the start's side within 2 m (a start more than 2 m from its side's end of a long
+//         passage, or a side that borders nothing): the walk passes the start's passage, leaving it either way.
+//     MinY holds in both modes.
+//   - The reachability graph (decision 3J item 6), per agent type and two-level, which IsReachable walks breadth first:
+//     per tile (by its user id, its payload index) the tile's nodes (each group of non-passage ground polygons joined by
+//     Detour's links within the tile, each passage's polygons joined within it, each off-mesh link stored in it) and the
+//     directed edges between them; a top level of the directed edges between tiles' nodes (Detour's portal links and the
+//     off-mesh links that land in another tile). Built in O(polygons + links); RebuildReachabilityTile rebuilds one tile's
+//     level and the top level's edges that touch it, the carving extra's hook (phase 16).
 // Not thread-safe (the query objects are scratch state): the main thread, like the scene it serves.
 
 namespace Engine {
@@ -46,6 +80,7 @@ namespace Engine {
 	class Random;
 	struct NavMeshData;
 	struct NavMeshLink;
+	struct NavMeshPassage;
 
 	// The positions a query takes: finite and at most this far from the origin on every axis (metres, as
 	// MaxPhysicsCoordinate). Callers check script arguments against it; the world asserts it.
@@ -93,6 +128,32 @@ namespace Engine {
 		bool operator==(const NavigationObstacle&) const = default;
 	};
 
+	// M73 (decision 3D): which passages a query's walk passes beside their state, one byte per entry of the mesh's passage
+	// table (NavigationWorld::MakePassageAccess): Allowed, a closed passage whose key the query holds; Avoided, a passage it
+	// never passes, open or not. Empty vectors (or a null Access) allow and avoid nothing.
+	struct NavigationPassageAccess
+	{
+		std::vector<uint8_t> Allowed{};
+		std::vector<uint8_t> Avoided{};
+	};
+
+	// M73: a passage's run-time state, as the session's sync sets it (Scene/NavigationPassages.h).
+	struct NavigationPassageState
+	{
+		bool Open = true;
+		std::string Key{}; // empty: no key passes it closed
+
+		bool operator==(const NavigationPassageState&) const = default;
+	};
+
+	// M73: one entry's new state (NavigationWorld::UpdatePassageStates): Key a view the caller keeps alive for the call.
+	struct NavigationPassageUpdate
+	{
+		size_t Passage = 0;
+		bool Open = true;
+		std::string_view Key{};
+	};
+
 	// A query's options (M51, Docs/Decisions/0070-m51-tiled-navigation.md decision 3G; the tide): MinY, when set, leaves out
 	// every polygon whose detail surface dips below it, and an off-mesh link whose ends do, so no point or corner a query
 	// returns lies below it.
@@ -115,6 +176,9 @@ namespace Engine {
 	{
 		std::optional<float> MinY{};                     // metres; finite and within MaxNavigationCoordinate (asserted)
 		std::span<const NavigationObstacle> Obstacles{}; // every value finite (asserted); empty: no detour
+		// M73 (decision 3D): the walk's keys and avoidances; null: no key, nothing avoided. Its vectors are empty or the passage
+		// table's size (asserted).
+		const NavigationPassageAccess* Access = nullptr;
 	};
 
 	// One off-mesh link a path crosses (M51 decision 3F): Corners[Corner] is its start and Corners[Corner + 1] its end (the
@@ -127,8 +191,19 @@ namespace Engine {
 		bool operator==(const NavigationLinkCrossing&) const = default;
 	};
 
+	// M73 (decision 3D): a passage a path's corridor crosses: Passage its entry of the passage table, Corners[Corner] the last
+	// corner before the path enters it, and whether it was open (its synced state) when the path was found.
+	struct NavigationPassageCrossing
+	{
+		size_t Corner = 0;
+		uint16_t Passage = 0;
+		bool Open = true;
+
+		bool operator==(const NavigationPassageCrossing&) const = default;
+	};
+
 	// FindPath's result: the path's corners, from the start's point on the mesh to its end, whether it ends at the goal, the
-	// links it crosses and (M62) whether a cap cut it.
+	// links it crosses, (M62) whether a cap cut it and (M73) the passages it crosses.
 	struct NavigationPath
 	{
 		std::vector<glm::vec3> Corners{}; // at least one
@@ -142,6 +217,57 @@ namespace Engine {
 		// corridor its MaxNavigationPathPolygons (DT_BUFFER_TOO_SMALL), or the corners the call's cap; false for a complete
 		// path and for one to an unreachable goal, so a false Complete with a true Cut means "plan on from the path's end".
 		bool Cut = false;
+		// M73: the passages its corridor crosses, in corridor order, each once a run of its polygons (or its link), up to the
+		// last corner kept.
+		std::vector<NavigationPassageCrossing> Passages{};
+	};
+
+	// M73 (decision 3J item 6): the reachability graph of an agent type, as DescribeReachability lists it for comparisons.
+	enum class NavigationReachabilityNodeKind : uint8_t
+	{
+		Ground,  // a group of non-passage ground polygons joined within its tile
+		Passage, // a passage's polygons joined within its tile
+		Link     // an off-mesh link stored in the tile
+	};
+
+	struct NavigationReachabilityNode
+	{
+		NavigationReachabilityNodeKind Kind = NavigationReachabilityNodeKind::Ground;
+		uint16_t Passage = 0; // 0 none, else 1 + its entry of the passage table
+
+		bool operator==(const NavigationReachabilityNode&) const = default;
+	};
+
+	// One tile's level: its nodes, each of its polygons' node (ground polygons, then its off-mesh links' polygons, in Detour's
+	// order) and its directed edges (from, to), sorted, each once.
+	struct NavigationReachabilityTile
+	{
+		int32_t X = 0;
+		int32_t Z = 0;
+		std::vector<NavigationReachabilityNode> Nodes{};
+		std::vector<uint32_t> PolygonNodes{};
+		std::vector<std::pair<uint32_t, uint32_t>> Edges{};
+
+		bool operator==(const NavigationReachabilityTile&) const = default;
+	};
+
+	// A top-level edge, between nodes of two tiles (by their payload index).
+	struct NavigationReachabilityEdge
+	{
+		uint32_t FromTile = 0;
+		uint32_t FromNode = 0;
+		uint32_t ToTile = 0;
+		uint32_t ToNode = 0;
+
+		auto operator<=>(const NavigationReachabilityEdge&) const = default;
+	};
+
+	struct NavigationReachabilityGraph
+	{
+		std::vector<NavigationReachabilityTile> Tiles{}; // in payload order
+		std::vector<NavigationReachabilityEdge> Edges{}; // sorted, each once
+
+		bool operator==(const NavigationReachabilityGraph&) const = default;
 	};
 
 	// An agent type of the mesh, as it was baked (Navigation.GetAgentTypes).
@@ -160,7 +286,8 @@ namespace Engine {
 		bool Clear = false;       // nothing blocks the walk: it reaches the target's XZ
 		glm::vec3 Point{ 0.0f };  // where the walk ends, on the surface: the target's point when Clear, else the blocking edge
 		glm::vec3 Normal{ 0.0f }; // the blocking edge's horizontal unit normal, facing the walk; zero when Clear
-		float Fraction = 0.0f;    // of the way from the start's point to the target, in XZ: 1 when Clear
+		// Of the way from where the walk begins (the start's point, or its passage's exit) to the target, in XZ: 1 when Clear.
+		float Fraction = 0.0f;
 	};
 
 	class NavigationWorld
@@ -207,6 +334,28 @@ namespace Engine {
 		// bidirectional). The bake keeps only joined links (decision 3D), so a baked mesh's paths take no other.
 		[[nodiscard]] bool IsLinkConnected(size_t agent, uint32_t link) const;
 
+		// M73 (decision 3D): the mesh's passage table (in UUID order) and each entry's state.
+		[[nodiscard]] size_t GetPassageCount() const;
+		[[nodiscard]] const NavMeshPassage& GetPassage(size_t passage) const; // passage below GetPassageCount(), asserted
+		[[nodiscard]] std::span<const NavMeshPassage> GetPassages() const;    // the whole table, never resized after Create
+		// The entry of `entity`'s passage, or nullopt.
+		[[nodiscard]] std::optional<size_t> FindPassage(UUID entity) const;
+		[[nodiscard]] bool IsPassageOpen(size_t passage) const;             // asserted below GetPassageCount()
+		[[nodiscard]] std::string_view GetPassageKey(size_t passage) const; // asserted below GetPassageCount()
+		// Sets every entry's state (`states` holds GetPassageCount() entries, asserted) and returns the entries whose open state
+		// or key changed, in table order. The key index (which passages each key passes) follows the keys.
+		[[nodiscard]] std::vector<size_t> SetPassageStates(std::span<const NavigationPassageState> states);
+		// Sets the states `updates` name (their entries below GetPassageCount() and strictly increasing, asserted; the others
+		// kept) and returns the entries whose open state or key changed, in that order; the key index rebuilt once when a key
+		// changed. The session's sync hands it only the entries whose state it found changed.
+		[[nodiscard]] std::vector<size_t> UpdatePassageStates(std::span<const NavigationPassageUpdate> updates);
+		// The access of a query or an agent holding `keys`, avoiding the passages of the keys `avoidKeys` and the passages of
+		// `avoidPassages`' entities: Allowed the passages whose (non-empty) key is one of `keys`, Avoided those whose key is one
+		// of `avoidKeys` or whose entity is one of `avoidPassages`; entities the table lacks and unknown keys add nothing.
+		// O(entries + the passages holding them).
+		[[nodiscard]] NavigationPassageAccess MakePassageAccess(std::span<const std::string> keys, std::span<const std::string> avoidKeys,
+			std::span<const UUID> avoidPassages) const;
+
 		// The path from `from` to `to` for agent type `agent` (below GetAgentCount()), each a position within
 		// MaxNavigationCoordinate (asserted): nullopt when either end has no point on the mesh within
 		// NavigationEndpointSearchDistance; otherwise the corners from the start's point to the goal's point (Complete), or
@@ -219,7 +368,11 @@ namespace Engine {
 		// engine 0.9.0 returned them (a goal Detour moved onto its polygon's coarse edge not Complete).
 		// The path lists each off-mesh link it crosses (Detour's straight path flags the corner that starts one). M62: Cut tells
 		// a path a cap cut (the node pool, the corridor, the corners) from one to an unreachable goal, and with the options'
-		// Obstacles the path goes round them (NavigationQueryOptions), within the corner cap.
+		// Obstacles the path goes round them (NavigationQueryOptions), within the corner cap. M73: a start in a passage the
+		// walk does not pass searches from where its walk begins (the file comment), the path's first corner the start's point
+		// and its second that point (under a cap of 1, the start's point alone, Cut); the crossings count both. A confined
+		// walk's path (the file comment) is the start's point alone, neither Complete nor Cut, unless the goal lies in the
+		// start's polygon, and lists no passage.
 		[[nodiscard]] std::optional<NavigationPath> FindPath(size_t agent, const glm::vec3& from, const glm::vec3& to, size_t maxCorners,
 			const NavigationQueryOptions& options = {});
 
@@ -229,9 +382,14 @@ namespace Engine {
 
 		// A straight walk along agent type `agent`'s surface from `from`'s point on the mesh (within
 		// NavigationEndpointSearchDistance) toward `to`'s XZ, polygon to polygon, as Detour's raycast walks: nullopt when
-		// `from` has no point on the mesh; otherwise where it ends and what blocks it (NavigationRaycast).
+		// `from` has no point on the mesh; otherwise where it ends and what blocks it (NavigationRaycast). M73: a start in a
+		// passage the walk does not pass walks from that passage's exit on its side (the file comment); a confined walk is
+		// not Clear, its Point the start's point and its Fraction 0.
 		[[nodiscard]] std::optional<NavigationRaycast> Raycast(size_t agent, const glm::vec3& from, const glm::vec3& to, const NavigationQueryOptions& options = {});
 
+		// M73: a start in a passage the walk does not pass first steps toward where its walk begins (the file comment), at
+		// most the move's length in XZ, through that passage for this move only; the rest of the move goes on from there. A
+		// confined walk ends at the start's point.
 		// M62 (Docs/Decisions/0083-m62-wildlife-crowds.md decision 3C; the crowd's Engine move): a move along agent type
 		// `agent`'s surface from `from`'s point on the mesh (its polygon the nearest within NavigationEndpointSearchDistance
 		// that the options pass) toward `to`'s XZ, each a position within MaxNavigationCoordinate (asserted), as Detour's
@@ -254,15 +412,43 @@ namespace Engine {
 		// across an off-mesh link (ADR 0070 decision 3F). Each
 		// attempt draws as FindRandomPoint does over those polygons; the first point within `radius` in XZ is the result,
 		// and after MaxNavigationRandomPointAttempts the last drawn polygon's point closest to `center`. nullopt (no draw)
-		// when the reached polygons have no area.
+		// when the reached polygons have no area. M73: the spread starts where the walk begins (the file comment); a confined
+		// walk reaches its start's polygon only.
 		[[nodiscard]] std::optional<glm::vec3> FindRandomPointAround(size_t agent, const glm::vec3& center, float radius, Random& random,
 			const NavigationQueryOptions& options = {});
+
+		// M73 (decision 3D): whether agent type `agent` can walk from `from`'s point on the mesh to `to`'s, each located as
+		// FindPath locates them (within NavigationEndpointSearchDistance, passages ignored): nullopt when either has no point;
+		// otherwise a breadth-first walk of the reachability graph under the options' Access from where the walk begins (a
+		// start in a passage the walk does not pass begins on its side of the door, as every walk does; a confined walk
+		// reaches only its start's polygon, the file comment), or with MinY (which the graph does not hold) of the polygons
+		// under the walking filter. It agrees with FindPath's Complete wherever no cap cuts the search. The options' Obstacles
+		// are FindPath's only (asserted empty).
+		[[nodiscard]] std::optional<bool> IsReachable(size_t agent, const glm::vec3& from, const glm::vec3& to, const NavigationQueryOptions& options = {});
+
+		// M73 (decision 3J item 6): rebuilds tile (x, z)'s level of agent type `agent`'s reachability graph and the top level's
+		// edges that touch it (its own and its eight neighbours'), as Create built them; a tile the agent type lacks changes
+		// nothing. The carving extra's hook, for a tile Detour rebuilt.
+		void RebuildReachabilityTile(size_t agent, int32_t x, int32_t z);
+		// The agent type's reachability graph, for comparisons (an agent type without tiles: an empty one).
+		[[nodiscard]] NavigationReachabilityGraph DescribeReachability(size_t agent) const;
 	private:
 		// M62: FindPath's detours round its options' obstacles (NavigationQueryOptions; NavigationWorld.cpp).
 		void DetourObstacles(size_t agent, NavigationPath& path, size_t maxCorners, const NavigationQueryOptions& options);
 
 		std::vector<Scope<Agent>> m_Agents{};
 		std::vector<NavMeshLink> m_Links{};
+		// M73: the passage table, each entry's state (open as a byte the filter reads, and its key), the passage of each link of
+		// the link table (0 none, else 1 + its entry) and, per key, its entries in table order. Never resized after Create:
+		// the agents' filters read them (documented back-references).
+		std::vector<NavMeshPassage> m_Passages{};
+		std::vector<uint8_t> m_PassageOpen{};
+		std::vector<std::string> m_PassageKeys{};
+		std::vector<uint16_t> m_LinkPassages{};
+		std::vector<std::pair<std::string, std::vector<uint16_t>>> m_KeyIndex{}; // sorted by key
+
+		// M73: the key index rebuilt from m_PassageKeys.
+		void RebuildKeyIndex();
 	};
 
 }

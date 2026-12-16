@@ -47,11 +47,15 @@
 //   - The links (M51, Docs/Decisions/0070-m51-tiled-navigation.md decision 3D): every effectively enabled entity's NavLink,
 //     in canonical order: its start at the entity's world position, its end at End through the entity's world transform,
 //     and its fields (Radius, Bidirectional, Cost, AgentTypes, Kind), checked against the component's ranges.
+//   - The passages (M73, Docs/Decisions/0097-m73-doors-that-change-paths.md decision 3C): every effectively enabled entity's
+//     NavPassage, in canonical order: its box as a NavModifier's (four yawed corners in the XZ plane and its vertical extent)
+//     and its Cost, checked against the component's range. Its Open, Key and ClosedByObstacles are run-time state the bake
+//     never reads.
 //   - The islands (M51's W51.4, Docs/Decisions/0070-m51-tiled-navigation.md decision 3C): in a world scene, every effectively
 //     enabled entity whose SubScene names a scene has its island placed under it in a bake-only copy of the scene, by
 //     PlaceSubScene (Scene/SubScenes.h) from the island's saved scene asset as an export loads it (ids derived from the anchor,
 //     the anchor's transform, the island's Navigation left out), and everything above is read from the copy: the islands'
-//     static colliders, modifiers and links join the world's in canonical order, so the world's one mesh covers its islands
+//     static colliders, modifiers, links and (M73) passages join the world's in canonical order, so the world's one mesh covers its islands
 //     and a saved island edit moves the hash. A scene without such an anchor is read as it is, so its input is unchanged.
 //     NavigationBakeScene is that placement, which project.validate also reads for the islands' links (NAV_LINK_INVALID).
 // Determinism: canonical order throughout, IEEE operations and DetMath only, so the input, and its hash, are identical in
@@ -70,6 +74,9 @@ namespace Engine {
 	// The version of the hash's layout (HashNavigationBakeInput), raised whenever what the bake reads or how it is laid out
 	// changes, so every committed mesh reads as stale until baked again.
 	inline constexpr uint32_t NavigationBakeInputVersion = 1;
+	// M73 (decision 3J item 8): the tag that opens the hash's passages block ("PASS", little-endian), written only when the input
+	// has passages, so a scene without them hashes as before and NavigationBakeInputVersion stays 1.
+	inline constexpr uint32_t NavBakePassagesTag = 0x53534150;
 
 	// One NavLink, in world space (M51).
 	struct NavBakeLink
@@ -96,6 +103,16 @@ namespace Engine {
 		float MaxY = 0.0f;
 	};
 
+	// One NavPassage's box, in world space (M73): the box a NavModifier's HalfExtents would make, and its cost.
+	struct NavBakePassage
+	{
+		UUID Entity{};
+		std::array<glm::vec2, 4> Corners{}; // as NavBakeModifier's
+		float MinY = 0.0f;
+		float MaxY = 0.0f;
+		float Cost = 1.0f;
+	};
+
 	struct NavigationBakeInput
 	{
 		UUID NavigationEntity{};        // the entity that holds the Navigation component
@@ -103,7 +120,8 @@ namespace Engine {
 		std::vector<glm::vec3> Vertices{};
 		std::vector<uint32_t> Indices{}; // 3 per triangle, each below Vertices.size()
 		std::vector<NavBakeModifier> Modifiers{};
-		std::vector<NavBakeLink> Links{}; // M51, in canonical order
+		std::vector<NavBakeLink> Links{};       // M51, in canonical order
+		std::vector<NavBakePassage> Passages{}; // M73, in canonical order
 		// Owners of bodies whose shape could not be described, in canonical order, then (M49) the Foliage entities whose colliders
 		// could not be, in canonical order.
 		std::vector<UUID> SkippedBodies{};
@@ -155,7 +173,8 @@ namespace Engine {
 	// ranges (an agent type count, name or size, a cell size, MinRegionArea) and for a layer name the project does not
 	// define, naming the body's owner, the NavModifier's or the NavLink's entity for a placement that is not finite (a world
 	// transform that overflows float's range, which Recast cannot voxelize), and naming the NavLink's entity for its Radius,
-	// Cost or Kind outside the component's ranges. In a world scene, NavigationBakeScene::Create's errors.
+	// Cost or Kind outside the component's ranges; (M73) naming the NavPassage's entity for a placement that is not finite and
+	// for a Cost outside the component's range. In a world scene, NavigationBakeScene::Create's errors.
 	[[nodiscard]] Result<NavigationBakeInput> CollectNavigationBakeInput(const Scene& scene, const PhysicsLayerTable& layers, AssetManager& assets);
 	// The same over a scene NavigationBakeScene::Create placed already, so a caller that also reads the islands places them once.
 	[[nodiscard]] Result<NavigationBakeInput> CollectNavigationBakeInput(const NavigationBakeScene& scene, const PhysicsLayerTable& layers, AssetManager& assets);
@@ -164,8 +183,10 @@ namespace Engine {
 	// type's name, radius, height, maximum slope and step; the layer names; CellSize, CellHeight and MinRegionArea); the
 	// vertices and the indices; the modifiers (kind, a Cost box's cost, corners, vertical extent); and, only when the input
 	// has links (M51), their block (each link's entity, ends, radius, direction, cost, agent types and kind), so a scene
-	// without links hashes as before. Not the Navigation entity, the skipped bodies, NavMesh or a NotWalkable or HeightBands
-	// box's Cost, which the bake never reads. Pure.
+	// without links hashes as before; then, only when the input has passages (M73), their tagged block (NavBakePassagesTag, the
+	// count, then each passage's entity, corners, vertical extent and cost), so a scene without passages hashes as before. Not
+	// the Navigation entity, the skipped bodies, NavMesh, a NotWalkable or HeightBands box's Cost or a passage's run-time state,
+	// which the bake never reads. Pure.
 	[[nodiscard]] Buffer SerializeNavigationBakeInput(const NavigationBakeInput& input);
 
 	// XXH64 of SerializeNavigationBakeInput: the NavMesh asset's InputHash. Pure.

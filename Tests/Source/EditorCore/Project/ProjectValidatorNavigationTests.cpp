@@ -18,8 +18,9 @@
 #include <utility>
 #include <vector>
 
-// The validator's navigation link code (M51, Docs/Decisions/0070-m51-tiled-navigation.md decision 3I), through
-// project.validate. The code's place in the validator's tables is ProjectValidatorTests.cpp's (ADR 0060's phase 9 ledger).
+// The validator's navigation link code (M51, Docs/Decisions/0070-m51-tiled-navigation.md decision 3I) and passage code (M73,
+// Docs/Decisions/0097-m73-doors-that-change-paths.md decision 3H), through project.validate. The codes' places in the
+// validator's tables are ProjectValidatorTests.cpp's (ADR 0060's phase 9 ledger, ADR 0091's phase 14 ledger).
 
 namespace Engine {
 
@@ -102,6 +103,70 @@ namespace Engine {
 				}
 			}
 			CHECK(reported);
+		}
+
+		// M73 (Docs/Decisions/0097-m73-doors-that-change-paths.md decision 3H): with the mesh loaded, each NavPassage the mesh holds
+		// no polygon or link of is reported on its entity (NavPassage.HalfExtents), and an island's, placed as the world's bake
+		// places it, on its anchor (SubScene.Scene), naming the island and the passage's path; a doorway's passage reports nothing,
+		// and nothing is reported before the bake.
+		TEST_CASE("ProjectValidator: NAV_PASSAGE_EMPTY reports a passage the scene's mesh holds nothing of, an island's on its anchor")
+		{
+			Test::AutomationFixture setup("NavigationPassageValidate");
+			EditorContext& editor = setup.GetEditor();
+			const OpenSceneId world = editor.GetActiveSceneId();
+			// The island, saved: a hatch 9 m above its root's floor, under a root Loft.
+			REQUIRE(setup.Call("scene.new", Json{ { "path", "Assets/Scenes/Island.scene" }, { "keepOpen", true } }).has_value());
+			REQUIRE(setup.Call("entity.create", Json{ { "name", "Loft" } }).has_value());
+			REQUIRE(setup.Call("entity.create",
+							 Json{ { "name", "Hatch" }, { "parent", "/Loft" },
+								 { "components", Json{ { "Transform", Json{ { "Translation", Json::array({ 0, 9, 0 }) } } }, { "NavPassage", Json::object() } } } })
+					.has_value());
+			REQUIRE(setup.Call("scene.save", Json::object()).has_value());
+			REQUIRE(setup.Call("project.refreshAssets", Json::object()).has_value());
+			// The world: a hall, a doorway's passage, an attic's above the floor and the island's anchor.
+			REQUIRE(setup.Call("scene.activate", Json{ { "scene", world } }).has_value());
+			Scene& scene = editor.GetScene();
+			static_cast<void>(Test::AddNavigationHall(scene, -12.0f, 12.0f));
+			Test::AddNavigationWall(scene, "Wall", 0.0f, -1.0f, 1.0f);
+			const Entity door = Test::AddNavPassage(scene, "Door", glm::vec3(0.0f), glm::vec3(0.6f, 1.25f, 1.0f));
+			const Entity attic = Test::AddNavPassage(scene, "Attic", glm::vec3(6.0f, 4.0f, 0.0f), glm::vec3(1.0f, 0.5f, 1.0f));
+			REQUIRE(setup.Call("entity.create", Json{ { "name", "Landfall" }, { "components", Json{ { "Transform", Json{ { "Translation", Json::array({ -6, 0, 0 }) } } }, { "SubScene", Json{ { "Scene", "Assets/Scenes/Island.scene" } } } } } })
+					.has_value());
+			const Entity anchor = scene.FindEntityByPath("/Landfall");
+			REQUIRE(anchor.IsValid());
+			// Each NAV_PASSAGE_EMPTY finding of the world's file as (its entity, component, field, message).
+			const auto findings = [&setup]()
+			{
+				const Result<Json> report = setup.Call("project.validate", Json::object());
+				REQUIRE_MESSAGE(report.has_value(), report.error().ToString());
+				std::vector<std::tuple<std::string, std::string, std::string, std::string>> found;
+				for (const Json& diagnostic : (*report)["diagnostics"])
+				{
+					if (diagnostic["code"] != Json("NAV_PASSAGE_EMPTY"))
+						continue;
+					found.emplace_back(diagnostic.value("entity", std::string()), diagnostic.value("component", std::string()), diagnostic.value("field", std::string()),
+						diagnostic.value("message", std::string()));
+				}
+				std::sort(found.begin(), found.end());
+				return found;
+			};
+			CHECK(findings().empty());
+			REQUIRE(setup.Call("navigation.bake", Json::object()).has_value());
+			const auto after = findings();
+			REQUIRE(after.size() == 2);
+			const auto& [atticEntity, atticComponent, atticField, atticMessage] = attic.GetUUID().ToString() < anchor.GetUUID().ToString() ? after[0] : after[1];
+			const auto& [anchorEntity, anchorComponent, anchorField, anchorMessage] = attic.GetUUID().ToString() < anchor.GetUUID().ToString() ? after[1] : after[0];
+			CHECK(atticEntity == attic.GetUUID().ToString());
+			CHECK(atticComponent == "NavPassage");
+			CHECK(atticField == "HalfExtents");
+			CHECK(atticMessage.contains("'/Attic'"));
+			CHECK(anchorEntity == anchor.GetUUID().ToString());
+			CHECK(anchorComponent == "SubScene");
+			CHECK(anchorField == "Scene");
+			CHECK(anchorMessage.contains("'/Loft/Hatch'"));
+			CHECK(anchorMessage.contains("Assets/Scenes/Island.scene"));
+			CHECK(anchorMessage.contains("'/Landfall'"));
+			static_cast<void>(door);
 		}
 	}
 

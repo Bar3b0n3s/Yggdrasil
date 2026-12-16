@@ -10,6 +10,7 @@
 #include "Engine/Scene/Components/NavObstacleComponent.h"
 #include "Engine/Scene/Entity.h"
 #include "Engine/Scene/NavigationObstacles.h"
+#include "Engine/Scene/NavigationPassages.h"
 #include "Engine/Scene/NavigationValidation.h"
 #include "Engine/Scene/Scene.h"
 #include "Engine/Scene/TransformSystem.h"
@@ -21,11 +22,13 @@
 #include <cstdint>
 #include <format>
 #include <optional>
+#include <span>
 #include <string>
 #include <utility>
+#include <vector>
 
 // The navigation view (NavigationDebugDraw.h; Docs/Decisions/0045-m30-navigation.md decision 12,
-// Docs/Decisions/0070-m51-tiled-navigation.md decision 3H).
+// Docs/Decisions/0070-m51-tiled-navigation.md decision 3H, Docs/Decisions/0097-m73-doors-that-change-paths.md decision 3G).
 
 namespace Engine {
 
@@ -157,8 +160,16 @@ namespace Engine {
 			return lines;
 		}
 
-		// Each baked link of `mesh` as an arc in its agent type's colour.
-		static size_t AppendMeshLinks(const NavMeshData& mesh, DebugDrawList& debug)
+		// M73: the colour of the passage a polygon or link names (1 + its entry of `states`), or nullopt for 0 (none).
+		[[nodiscard]] static std::optional<glm::vec4> GetPassageColor(std::span<const NavPassageState> states, uint16_t passage)
+		{
+			if (passage == 0 || passage > states.size())
+				return std::nullopt;
+			return states[passage - 1].Open ? NavigationDebugPassageOpenColor : NavigationDebugPassageClosedColor;
+		}
+
+		// Each baked link of `mesh` as an arc in its agent type's colour, or in its passage's (M73).
+		static size_t AppendMeshLinks(const NavMeshData& mesh, std::span<const NavPassageState> states, DebugDrawList& debug)
 		{
 			size_t lines = 0;
 			for (size_t agentIndex = 0; agentIndex < mesh.Agents.size(); ++agentIndex)
@@ -166,14 +177,45 @@ namespace Engine {
 				for (const NavMeshTile& tile : mesh.Agents[agentIndex].Tiles)
 				{
 					for (const NavMeshTileLink& link : tile.Links)
-						lines += AddLinkArc(debug, link.Start, link.End, !link.Bidirectional, GetNavigationDebugColor(agentIndex, true));
+					{
+						const glm::vec4 color = GetPassageColor(states, link.Passage).value_or(GetNavigationDebugColor(agentIndex, true));
+						lines += AddLinkArc(debug, link.Start, link.End, !link.Bidirectional, color);
+					}
 				}
 			}
 			return lines;
 		}
 
-		// Each tile's polygon edges of `mesh` (a shared one once, a portal to a held tile once, from the lower tile).
-		static size_t AppendMeshEdges(const NavMeshData& mesh, DebugDrawList& debug)
+		// M73: each passage's baked box as its twelve edges (the quad at MinY, the quad at MaxY, then the four verticals), lifted
+		// as the mesh's edges are, in its state's colour, in table order.
+		static size_t AppendPassageBoxes(const NavMeshData& mesh, std::span<const NavPassageState> states, DebugDrawList& debug)
+		{
+			size_t lines = 0;
+			for (size_t entry = 0; entry < mesh.Passages.size() && entry < states.size(); ++entry)
+			{
+				const NavMeshPassage& passage = mesh.Passages[entry];
+				const glm::vec4 color = states[entry].Open ? NavigationDebugPassageOpenColor : NavigationDebugPassageClosedColor;
+				const float bottom = passage.MinY + NavigationDebugLift;
+				const float top = passage.MaxY + NavigationDebugLift;
+				for (const float height : { bottom, top })
+				{
+					for (size_t corner = 0; corner < passage.Corners.size(); ++corner)
+					{
+						const glm::vec2 from = passage.Corners[corner];
+						const glm::vec2 to = passage.Corners[(corner + 1) % passage.Corners.size()];
+						debug.AddLine(glm::vec3(from.x, height, from.y), glm::vec3(to.x, height, to.y), color);
+					}
+				}
+				for (const glm::vec2& corner : passage.Corners)
+					debug.AddLine(glm::vec3(corner.x, bottom, corner.y), glm::vec3(corner.x, top, corner.y), color);
+				lines += 3 * passage.Corners.size();
+			}
+			return lines;
+		}
+
+		// Each tile's polygon edges of `mesh` (a shared one once, a portal to a held tile once, from the lower tile), an edge of
+		// a passage's polygon in its state's colour (M73).
+		static size_t AppendMeshEdges(const NavMeshData& mesh, std::span<const NavPassageState> states, DebugDrawList& debug)
 		{
 			size_t lines = 0;
 			const glm::vec3 lift(0.0f, NavigationDebugLift, 0.0f);
@@ -183,6 +225,11 @@ namespace Engine {
 				for (const NavMeshTile& tile : agent.Tiles)
 				{
 					const size_t slots = tile.VerticesPerPolygon;
+					// A tile's PolygonPassages is empty or one value a polygon (ValidateNavMeshData).
+					const auto passageOf = [&tile](size_t polygon) -> uint16_t
+					{
+						return tile.PolygonPassages.empty() ? uint16_t{ 0 } : tile.PolygonPassages[polygon];
+					};
 					for (size_t polygon = 0; polygon < tile.GetPolygonCount(); ++polygon)
 					{
 						const uint16_t* values = tile.Polygons.data() + polygon * 2 * slots;
@@ -208,7 +255,11 @@ namespace Engine {
 							{
 								continue;
 							}
-							const glm::vec4 color = GetNavigationDebugColor(agentIndex, border);
+							// M73: the drawing polygon's passage, else (an edge within the tile) the one across it.
+							uint16_t passage = passageOf(polygon);
+							if (passage == 0 && !border && !IsNavMeshPortal(neighbour))
+								passage = passageOf(neighbour);
+							const glm::vec4 color = GetPassageColor(states, passage).value_or(GetNavigationDebugColor(agentIndex, border));
 							debug.AddLine(GetNavMeshVertexPosition(agent, tile, values[edge]) + lift,
 								GetNavMeshVertexPosition(agent, tile, values[(edge + 1) % count]) + lift, color);
 							++lines;
@@ -239,9 +290,13 @@ namespace Engine {
 			const Result<AssetRef<Asset>> loaded = assets.Load(handle);
 			mesh = loaded.has_value() ? AssetCast<NavMeshData>(*loaded) : nullptr;
 		}
+		// M73: the passages' states as the scene holds them now, for their links', boxes' and polygons' colours.
+		std::vector<NavPassageState> states;
+		if (mesh != nullptr && !mesh->Passages.empty())
+			static_cast<void>(EvaluateNavPassages(scene, mesh->Passages, states));
 		// ADR 0079 decision 1, item 1(b): the links before the polygon edges, which on a large mesh fill the list's cap.
 		if (mesh != nullptr)
-			lines += Utils::AppendMeshLinks(*mesh, debug);
+			lines += Utils::AppendMeshLinks(*mesh, states, debug);
 		// M51: every authored link, joined or not, white.
 		scene.ForEachCanonical([&debug, &lines](ConstEntity entity)
 		{
@@ -254,10 +309,13 @@ namespace Engine {
 					NavigationDebugAuthoredLinkColor);
 			}
 		});
-		// M62: the crowd, after the links and before the polygon edges.
+		// M62: the crowd, after the links and before the polygon edges; then (M73) the passages' boxes.
 		lines += Utils::AppendCrowd(scene, mesh.get(), debug);
 		if (mesh != nullptr)
-			lines += Utils::AppendMeshEdges(*mesh, debug);
+		{
+			lines += Utils::AppendPassageBoxes(*mesh, states, debug);
+			lines += Utils::AppendMeshEdges(*mesh, states, debug);
+		}
 		const size_t dropped = debug.GetDroppedCount() - droppedBefore;
 		const AssetHandle shown = mesh != nullptr ? handle : AssetHandle{};
 		if (dropped > 0 && (log == nullptr || log->LoggedMesh != shown))
@@ -266,7 +324,7 @@ namespace Engine {
 				log->LoggedMesh = shown;
 			const std::string subject = shown.IsValid() ? std::format("navigation mesh '{}'", assets.GetReferencePath(shown)) : std::string("the scene's NavLinks and crowd");
 			ENGINE_CORE_WARN("The navigation view left out {} of the {} line(s) of {} beyond the debug draw list's {} commands, the polygon edges after "
-							 "the links and the crowd (an editor view logs it once per mesh)",
+							 "the links, the crowd and the passages' boxes (an editor view logs it once per mesh)",
 				dropped, lines, subject, DebugDrawList::MaxCommands);
 		}
 		return lines;

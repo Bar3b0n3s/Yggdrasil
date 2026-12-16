@@ -2,6 +2,7 @@
 
 - **Status:** accepted, the milestone's plan and record, in phase 11 of the Skerries program (`Docs/Decisions/0060-skerries-engine-program.md`).
   - **The record.** M62's builder amends this record on `milestone/m62` as each wave lands, in "The W62.1 record" to "The W62.3 record", making decision 3 exact where it leaves a choice to the milestone. The lead's reviews and the landing follow.
+  - **Amended by** `Docs/Decisions/0097-m73-doors-that-change-paths.md` (M73, phase 14): the NavigationAgents phase first syncs the mesh's passages and, in Play, dispatches `OnNavPassageChanged`, an `Engine` agent moving under its entity's `NavAccess` (its decision 3E), and `FindPath` returns a fifth value, the passages it crosses (its decision 3F).
   - Lead-owned.
 - **Date:** 2026-12-07.
 - **Decided by:**

@@ -1,0 +1,9 @@
+{
+	"Format": "ValidationFixture",
+	"Version": 1,
+	"Scope": "Project",
+	"Codes": ["NAV_ACCESS_UNKNOWN_KEY"],
+	"TestComponents": false,
+	"Expand": [],
+	"NonCanonical": []
+}

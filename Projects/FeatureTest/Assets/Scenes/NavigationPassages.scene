@@ -1,0 +1,1264 @@
+{
+	"Format": "Scene",
+	"Version": 1,
+	"Name": "NavigationPassages",
+	"Seed": 0,
+	"ComponentVersions": {
+		"Transform": 1,
+		"MeshRenderer": 1,
+		"Camera": 1,
+		"DirectionalLight": 1,
+		"RigidBody": 1,
+		"BoxCollider": 1,
+		"Script": 2,
+		"Navigation": 1,
+		"NavLink": 1,
+		"NavAgent": 1,
+		"NavObstacle": 1,
+		"NavPassage": 1,
+		"NavAccess": 1
+	},
+	"Entities": [
+		{
+			"ID": "b4ab4c0653ad2e8b",
+			"Name": "Camera",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 42, 34],
+					"Rotation": [-0.43837115, 0, 0, 0.89879405],
+					"Scale": [1, 1, 1]
+				},
+				"Camera": {
+					"Projection": "Perspective",
+					"VerticalFov": 60,
+					"OrthographicSize": 10,
+					"NearClip": 0.1,
+					"FarClip": 1000,
+					"Primary": true,
+					"Clear": "Color",
+					"ClearColor": [0.2, 0.23, 0.27]
+				}
+			}
+		},
+		{
+			"ID": "557ee3998f5c4055",
+			"Name": "Sun",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [-0.4460149, 0.22957529, 0.11950933, 0.85678667],
+					"Scale": [1, 1, 1]
+				},
+				"DirectionalLight": {
+					"Color": [1, 1, 1],
+					"Intensity": 2,
+					"CastShadows": false,
+					"ShadowDistance": 100,
+					"CascadeCount": 4,
+					"CascadeSplitLambda": 0.75,
+					"LightAngle": 1,
+					"DepthBias": 1,
+					"NormalBias": 1
+				}
+			}
+		},
+		{
+			"ID": "580d32c768ddf4a6",
+			"Name": "Ground",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				}
+			}
+		},
+		{
+			"ID": "f89a7550287e0e3d",
+			"Name": "West",
+			"Parent": "580d32c768ddf4a6",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-18, -1.5, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [4, 3, 28]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"BoxCollider": {
+					"HalfExtents": [0.5, 0.5, 0.5],
+					"Offset": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"IsTrigger": false
+				}
+			}
+		},
+		{
+			"ID": "31665365b7914b82",
+			"Name": "East",
+			"Parent": "580d32c768ddf4a6",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [4, -1.5, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [32, 3, 28]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"BoxCollider": {
+					"HalfExtents": [0.5, 0.5, 0.5],
+					"Offset": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"IsTrigger": false
+				}
+			}
+		},
+		{
+			"ID": "4e80ae58c7b1243a",
+			"Name": "North",
+			"Parent": "580d32c768ddf4a6",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-14, -1.5, -8],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [4, 3, 12]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"BoxCollider": {
+					"HalfExtents": [0.5, 0.5, 0.5],
+					"Offset": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"IsTrigger": false
+				}
+			}
+		},
+		{
+			"ID": "6f95dc341cded8a4",
+			"Name": "South",
+			"Parent": "580d32c768ddf4a6",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-14, -1.5, 8],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [4, 3, 12]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"BoxCollider": {
+					"HalfExtents": [0.5, 0.5, 0.5],
+					"Offset": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"IsTrigger": false
+				}
+			}
+		},
+		{
+			"ID": "c9166984afea54a4",
+			"Name": "Cellar",
+			"Parent": "580d32c768ddf4a6",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-14, -2.75, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [4, 0.5, 4]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"BoxCollider": {
+					"HalfExtents": [0.5, 0.5, 0.5],
+					"Offset": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"IsTrigger": false
+				}
+			}
+		},
+		{
+			"ID": "19627169e2e55d58",
+			"Name": "Inn",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				}
+			}
+		},
+		{
+			"ID": "b65886a14605baef",
+			"Name": "NorthWall",
+			"Parent": "19627169e2e55d58",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-6, 1.5, -4],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [8, 3, 0.3]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"BoxCollider": {
+					"HalfExtents": [0.5, 0.5, 0.5],
+					"Offset": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"IsTrigger": false
+				}
+			}
+		},
+		{
+			"ID": "a6cb009b1241be56",
+			"Name": "SouthWallWest",
+			"Parent": "19627169e2e55d58",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-9.5, 1.5, 4],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 3, 0.3]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"BoxCollider": {
+					"HalfExtents": [0.5, 0.5, 0.5],
+					"Offset": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"IsTrigger": false
+				}
+			}
+		},
+		{
+			"ID": "700b55a78120f53c",
+			"Name": "SouthWallEast",
+			"Parent": "19627169e2e55d58",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-4.5, 1.5, 4],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [5, 3, 0.3]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"BoxCollider": {
+					"HalfExtents": [0.5, 0.5, 0.5],
+					"Offset": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"IsTrigger": false
+				}
+			}
+		},
+		{
+			"ID": "8b93f4c0134354f1",
+			"Name": "WestWall",
+			"Parent": "19627169e2e55d58",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-10, 1.5, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.3, 3, 8]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"BoxCollider": {
+					"HalfExtents": [0.5, 0.5, 0.5],
+					"Offset": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"IsTrigger": false
+				}
+			}
+		},
+		{
+			"ID": "e3246ea51863a6b0",
+			"Name": "EastWallNorth",
+			"Parent": "19627169e2e55d58",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-2, 1.5, -2.5],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.3, 3, 3]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"BoxCollider": {
+					"HalfExtents": [0.5, 0.5, 0.5],
+					"Offset": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"IsTrigger": false
+				}
+			}
+		},
+		{
+			"ID": "4aba886831952d39",
+			"Name": "EastWallSouth",
+			"Parent": "19627169e2e55d58",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-2, 1.5, 2.5],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.3, 3, 3]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"BoxCollider": {
+					"HalfExtents": [0.5, 0.5, 0.5],
+					"Offset": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"IsTrigger": false
+				}
+			}
+		},
+		{
+			"ID": "3efcf87d86ebb957",
+			"Name": "InnerWallNorth",
+			"Parent": "19627169e2e55d58",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-6, 1.5, -2.5],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.3, 3, 3]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"BoxCollider": {
+					"HalfExtents": [0.5, 0.5, 0.5],
+					"Offset": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"IsTrigger": false
+				}
+			}
+		},
+		{
+			"ID": "052a39260d461883",
+			"Name": "InnerWallSouth",
+			"Parent": "19627169e2e55d58",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-6, 1.5, 2.5],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.3, 3, 3]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"BoxCollider": {
+					"HalfExtents": [0.5, 0.5, 0.5],
+					"Offset": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"IsTrigger": false
+				}
+			}
+		},
+		{
+			"ID": "18ace09676e2b2a1",
+			"Name": "FrontDoor",
+			"Parent": "19627169e2e55d58",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-2, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"NavPassage": {
+					"HalfExtents": [0.6, 1.25, 1],
+					"Cost": 1,
+					"Open": true,
+					"Key": "Inn",
+					"ClosedByObstacles": false
+				}
+			}
+		},
+		{
+			"ID": "ac95368ba0922b0e",
+			"Name": "BackDoor",
+			"Parent": "19627169e2e55d58",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-8, 0, 4],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"NavPassage": {
+					"HalfExtents": [1, 1.25, 0.6],
+					"Cost": 1,
+					"Open": true,
+					"Key": "Inn",
+					"ClosedByObstacles": false
+				}
+			}
+		},
+		{
+			"ID": "63cb5dab4a91e8ce",
+			"Name": "Workshop",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				}
+			}
+		},
+		{
+			"ID": "9d5fc219ae904ced",
+			"Name": "NorthWall",
+			"Parent": "63cb5dab4a91e8ce",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [7, 1.5, -12],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [6, 3, 0.3]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"BoxCollider": {
+					"HalfExtents": [0.5, 0.5, 0.5],
+					"Offset": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"IsTrigger": false
+				}
+			}
+		},
+		{
+			"ID": "9b879ce730aca1ba",
+			"Name": "SouthWallWest",
+			"Parent": "63cb5dab4a91e8ce",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [5, 1.5, -6],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [2, 3, 0.3]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"BoxCollider": {
+					"HalfExtents": [0.5, 0.5, 0.5],
+					"Offset": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"IsTrigger": false
+				}
+			}
+		},
+		{
+			"ID": "6421c409d8c128c1",
+			"Name": "SouthWallEast",
+			"Parent": "63cb5dab4a91e8ce",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [9, 1.5, -6],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [2, 3, 0.3]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"BoxCollider": {
+					"HalfExtents": [0.5, 0.5, 0.5],
+					"Offset": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"IsTrigger": false
+				}
+			}
+		},
+		{
+			"ID": "1c553513c7096f05",
+			"Name": "WestWall",
+			"Parent": "63cb5dab4a91e8ce",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [4, 1.5, -9],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.3, 3, 6]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"BoxCollider": {
+					"HalfExtents": [0.5, 0.5, 0.5],
+					"Offset": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"IsTrigger": false
+				}
+			}
+		},
+		{
+			"ID": "fb6d271462ce1984",
+			"Name": "EastWall",
+			"Parent": "63cb5dab4a91e8ce",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [10, 1.5, -9],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.3, 3, 6]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"BoxCollider": {
+					"HalfExtents": [0.5, 0.5, 0.5],
+					"Offset": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"IsTrigger": false
+				}
+			}
+		},
+		{
+			"ID": "218956ec15100ef6",
+			"Name": "Door",
+			"Parent": "63cb5dab4a91e8ce",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [7, 0, -6],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"NavPassage": {
+					"HalfExtents": [1, 1.25, 0.6],
+					"Cost": 2,
+					"Open": false,
+					"Key": "Workshop",
+					"ClosedByObstacles": false
+				}
+			}
+		},
+		{
+			"ID": "0e4f8af5a120cf65",
+			"Name": "Shed",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				}
+			}
+		},
+		{
+			"ID": "96600b1574b2f356",
+			"Name": "NorthWall",
+			"Parent": "0e4f8af5a120cf65",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [14, 1.5, -12],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [4, 3, 0.3]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"BoxCollider": {
+					"HalfExtents": [0.5, 0.5, 0.5],
+					"Offset": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"IsTrigger": false
+				}
+			}
+		},
+		{
+			"ID": "102c0a0365667167",
+			"Name": "SouthWallWest",
+			"Parent": "0e4f8af5a120cf65",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [12.5, 1.5, -8],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 3, 0.3]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"BoxCollider": {
+					"HalfExtents": [0.5, 0.5, 0.5],
+					"Offset": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"IsTrigger": false
+				}
+			}
+		},
+		{
+			"ID": "691e3d5f6a21e183",
+			"Name": "SouthWallEast",
+			"Parent": "0e4f8af5a120cf65",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [15.5, 1.5, -8],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 3, 0.3]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"BoxCollider": {
+					"HalfExtents": [0.5, 0.5, 0.5],
+					"Offset": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"IsTrigger": false
+				}
+			}
+		},
+		{
+			"ID": "b648058e09ab9827",
+			"Name": "WestWall",
+			"Parent": "0e4f8af5a120cf65",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [12, 1.5, -10],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.3, 3, 4]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"BoxCollider": {
+					"HalfExtents": [0.5, 0.5, 0.5],
+					"Offset": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"IsTrigger": false
+				}
+			}
+		},
+		{
+			"ID": "326c383fa24801ac",
+			"Name": "EastWall",
+			"Parent": "0e4f8af5a120cf65",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [16, 1.5, -10],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.3, 3, 4]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"BoxCollider": {
+					"HalfExtents": [0.5, 0.5, 0.5],
+					"Offset": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"IsTrigger": false
+				}
+			}
+		},
+		{
+			"ID": "6fcac874259492fd",
+			"Name": "Door",
+			"Parent": "0e4f8af5a120cf65",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [14, 0, -8],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"NavPassage": {
+					"HalfExtents": [1, 1.25, 0.6],
+					"Cost": 1,
+					"Open": true,
+					"Key": "Shed",
+					"ClosedByObstacles": false
+				}
+			}
+		},
+		{
+			"ID": "2948b0def8ec8579",
+			"Name": "Stream",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				}
+			}
+		},
+		{
+			"ID": "cf6153b0dcdf09ad",
+			"Name": "FenceWest",
+			"Parent": "2948b0def8ec8579",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-9, 1.5, 8],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [22, 3, 0.3]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"BoxCollider": {
+					"HalfExtents": [0.5, 0.5, 0.5],
+					"Offset": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"IsTrigger": false
+				}
+			}
+		},
+		{
+			"ID": "003349268b2a562a",
+			"Name": "FenceEast",
+			"Parent": "2948b0def8ec8579",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [12, 1.5, 8],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [16, 3, 0.3]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"BoxCollider": {
+					"HalfExtents": [0.5, 0.5, 0.5],
+					"Offset": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"IsTrigger": false
+				}
+			}
+		},
+		{
+			"ID": "2db9e8459a0daff3",
+			"Name": "Footbridge",
+			"Parent": "2948b0def8ec8579",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [3, 0, 8],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"NavPassage": {
+					"HalfExtents": [1, 1.25, 0.6],
+					"Cost": 1,
+					"Open": true,
+					"Key": "",
+					"ClosedByObstacles": true
+				}
+			}
+		},
+		{
+			"ID": "8a2cbdeede232a1b",
+			"Name": "Navigation",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"Navigation": {
+					"NavMesh": "706166e3c2845f47",
+					"AgentTypes": [
+						{
+							"Name": "Citizen",
+							"Radius": 0.3,
+							"Height": 1.8,
+							"MaxSlope": 45,
+							"MaxStep": 0.4
+						}
+					],
+					"Layers": [],
+					"CellSize": 0.2,
+					"CellHeight": 0.1,
+					"MinRegionArea": 1
+				}
+			}
+		},
+		{
+			"ID": "7b9b2f8683144ce7",
+			"Name": "Ladder",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-11, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"NavLink": {
+					"End": [-2.5, -2.5, 0],
+					"Bidirectional": true,
+					"Radius": 0.5,
+					"Cost": 1,
+					"AgentTypes": [],
+					"Kind": "Ladder"
+				},
+				"NavPassage": {
+					"HalfExtents": [0.01, 0.5, 0.01],
+					"Cost": 1,
+					"Open": true,
+					"Key": "Cellar",
+					"ClosedByObstacles": false
+				}
+			}
+		},
+		{
+			"ID": "2a93584198cbb604",
+			"Name": "Handcart",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [6.5, 0.5, 6],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"RigidBody": {
+					"Type": "Dynamic",
+					"Mass": 40,
+					"Friction": 0.5,
+					"Restitution": 0,
+					"LinearDamping": 0.05,
+					"AngularDamping": 0.05,
+					"GravityFactor": 1,
+					"MotionQuality": "Discrete",
+					"AllowSleeping": true,
+					"LockTranslation": [false, false, false],
+					"LockRotation": [false, false, false],
+					"Layer": "Default",
+					"MaxLinearVelocity": 500,
+					"MaxAngularVelocity": 47.12,
+					"EnhancedInternalEdgeRemoval": false,
+					"InitialLinearVelocity": [0, 0, 0],
+					"InitialAngularVelocity": [0, 0, 0]
+				},
+				"BoxCollider": {
+					"HalfExtents": [0.8, 0.5, 0.6],
+					"Offset": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"IsTrigger": false
+				},
+				"NavObstacle": {
+					"Shape": "Box",
+					"Radius": 0.5,
+					"Height": 2,
+					"HalfExtents": [0.8, 0.5, 0.6]
+				}
+			}
+		},
+		{
+			"ID": "98b1416b7e615c26",
+			"Name": "Body",
+			"Parent": "2a93584198cbb604",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1.6, 1, 1.2]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "12adc93ad988cb53",
+			"Name": "Town",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"Script": {
+					"Scripts": [
+						{
+							"Script": "08a537d1a0813671",
+							"Fields": {
+								"CycleTicks": 600
+							},
+							"ExecutionOrder": 0
+						},
+						{
+							"Script": "35b5ca9f4a1309bf",
+							"Fields": {},
+							"ExecutionOrder": 0
+						}
+					]
+				}
+			}
+		},
+		{
+			"ID": "c7c395b109629178",
+			"Name": "Innkeeper",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-8, 0, -2],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"Script": {
+					"Scripts": [
+						{
+							"Script": "cf646670f2e95f34",
+							"Fields": {
+								"Goal": [10, 0, 0],
+								"StartTick": 30
+							},
+							"ExecutionOrder": 0
+						}
+					]
+				},
+				"NavAgent": {
+					"AgentType": "Citizen",
+					"Radius": 0,
+					"MaxSpeed": 2,
+					"MaxAcceleration": 20,
+					"DesiredVelocity": [0, 0, 0],
+					"Velocity": [0, 0, 0],
+					"Avoidance": true,
+					"Priority": 50,
+					"Move": "Engine",
+					"MinY": -1e+09
+				}
+			}
+		},
+		{
+			"ID": "2081bb8168251929",
+			"Name": "Body",
+			"Parent": "c7c395b109629178",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0.9, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.5, 0.9, 0.5]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000106",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "a872d678615650fe",
+			"Name": "Housekeeper",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [7, 0, -2],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"Script": {
+					"Scripts": [
+						{
+							"Script": "3622e77a2aac1d21",
+							"Fields": {
+								"Goal": [7, 0, -9],
+								"StartTick": 30
+							},
+							"ExecutionOrder": 0
+						}
+					]
+				},
+				"NavAgent": {
+					"AgentType": "Citizen",
+					"Radius": 0,
+					"MaxSpeed": 2,
+					"MaxAcceleration": 20,
+					"DesiredVelocity": [0, 0, 0],
+					"Velocity": [0, 0, 0],
+					"Avoidance": true,
+					"Priority": 50,
+					"Move": "Engine",
+					"MinY": -1e+09
+				},
+				"NavAccess": {
+					"Keys": ["Workshop"],
+					"Avoid": [],
+					"AvoidPassages": ["2db9e8459a0daff3"]
+				}
+			}
+		},
+		{
+			"ID": "05d48c07822a973a",
+			"Name": "Body",
+			"Parent": "a872d678615650fe",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0.9, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.5, 0.9, 0.5]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000106",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "fec6d54c27385ed2",
+			"Name": "Stationmaster",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [7, 0, 2],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"Script": {
+					"Scripts": [
+						{
+							"Script": "3622e77a2aac1d21",
+							"Fields": {
+								"Goal": [7, 0, -9],
+								"StartTick": 300
+							},
+							"ExecutionOrder": 0
+						}
+					]
+				},
+				"NavAgent": {
+					"AgentType": "Citizen",
+					"Radius": 0,
+					"MaxSpeed": 2,
+					"MaxAcceleration": 20,
+					"DesiredVelocity": [0, 0, 0],
+					"Velocity": [0, 0, 0],
+					"Avoidance": true,
+					"Priority": 50,
+					"Move": "Engine",
+					"MinY": -1e+09
+				},
+				"NavAccess": {
+					"Keys": [],
+					"Avoid": ["Cellar"],
+					"AvoidPassages": []
+				}
+			}
+		},
+		{
+			"ID": "9664ef381e3902a1",
+			"Name": "Body",
+			"Parent": "fec6d54c27385ed2",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0.9, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.5, 0.9, 0.5]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000106",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		}
+	]
+}

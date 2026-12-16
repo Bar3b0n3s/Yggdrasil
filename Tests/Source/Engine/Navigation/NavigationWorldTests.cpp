@@ -1030,6 +1030,27 @@ namespace Engine {
 			CHECK(DigestQueries(*world, mesh->Agents.size()) == 0x0ea1d64ab2d25e0eULL);
 		}
 
+		// M73 (Docs/Decisions/0097-m73-doors-that-change-paths.md decision 3D): a mesh without passages carries no passage flag, so
+		// the walking filter never reads a passage table and every query answers bit for bit as before. The fixtures are
+		// FeatureTest's version 2 meshes as engine 0.14.0 baked them (Tests/Data/Navigation/NavigationV2.navmesh, the arena with
+		// its NotWalkable and Cost boxes; NavigationLinksV2.navmesh, the ridge with its HeightBands box and links), and the digests
+		// were recorded on W73.1's tree, whose query code was M62's. A drift is a bug of the passages' fast path, never a digest
+		// to update.
+		TEST_CASE("NavigationWorld: a mesh without passages answers every query as before")
+		{
+			for (const auto& [name, expected] : { std::pair<const char*, uint64_t>("Navigation/NavigationV2.navmesh", 0xe19dae7b000b8eabULL),
+					 std::pair<const char*, uint64_t>("Navigation/NavigationLinksV2.navmesh", 0xd89cb1e4f87ed1cdULL) })
+			{
+				CAPTURE(name);
+				const Result<Buffer> source = FileSystem::ReadFile(Test::GetTestDataPath(name));
+				REQUIRE_MESSAGE(source.has_value(), source.error().ToString());
+				const Result<NavMeshData> mesh = ReadNavMeshSource(*source);
+				REQUIRE_MESSAGE(mesh.has_value(), mesh.error().ToString());
+				Scope<NavigationWorld> world = CreateWorld(*mesh);
+				CHECK(DigestQueries(*world, mesh->Agents.size()) == expected);
+			}
+		}
+
 		// The review of W51.1 (Docs/Decisions/0070-m51-tiled-navigation.md departure (c)): a connection that lands in another
 		// tile takes three links in its own tile, of which Detour budgets two; five from one square tile, each into its own
 		// unjoined rectangle of the next tile, all join only because the tile's Detour data also reads each of them reversed

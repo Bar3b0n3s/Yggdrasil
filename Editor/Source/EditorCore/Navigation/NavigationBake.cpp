@@ -123,20 +123,46 @@ namespace Engine {
 		result.Entity = input.NavigationEntity;
 		result.InputHash = mesh.InputHash;
 		result.SkippedBodies = input.SkippedBodies;
+		// M73: the passage table's entries some polygon or link of any agent type names.
+		std::vector<uint8_t> marked(mesh.Passages.size(), 0);
 		for (const NavMeshAgent& agent : mesh.Agents)
 		{
 			size_t vertices = 0;
 			size_t links = 0;
+			size_t passages = 0;
 			for (const NavMeshTile& tile : agent.Tiles)
 			{
 				vertices += tile.GetVertexCount();
 				links += tile.Links.size();
+				for (const uint16_t passage : tile.PolygonPassages)
+				{
+					if (passage == 0)
+						continue;
+					++passages;
+					marked[passage - 1U] = 1;
+				}
+				for (const NavMeshTileLink& link : tile.Links)
+				{
+					if (link.Passage != 0)
+						marked[link.Passage - 1U] = 1;
+				}
 			}
 			result.Agents.push_back({ .Name = agent.Name,
 				.Polygons = static_cast<uint32_t>(agent.GetPolygonCount()),
 				.Vertices = static_cast<uint32_t>(vertices),
 				.Tiles = static_cast<uint32_t>(agent.Tiles.size()),
-				.Links = static_cast<uint32_t>(links) });
+				.Links = static_cast<uint32_t>(links),
+				.Passages = static_cast<uint32_t>(passages) });
+		}
+		// The passages that marked nothing, in the input's canonical order (the table is sorted by UUID).
+		for (const NavBakePassage& passage : input.Passages)
+		{
+			const auto found = std::lower_bound(mesh.Passages.begin(), mesh.Passages.end(), passage.Entity.GetValue(), [](const NavMeshPassage& entry, uint64_t value)
+			{
+				return entry.Entity.GetValue() < value;
+			});
+			if (found == mesh.Passages.end() || found->Entity != passage.Entity || marked[static_cast<size_t>(found - mesh.Passages.begin())] == 0)
+				result.EmptyPassages.push_back(passage.Entity);
 		}
 		// The links the bake left out: those of the input its link table does not name (sorted once, searched per link).
 		std::vector<uint64_t> kept;

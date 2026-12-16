@@ -67,6 +67,12 @@ namespace Engine {
 			std::string_view Locale{};
 			std::string_view Previous{};
 		};
+		// M73 (Docs/Decisions/0097-m73-doors-that-change-paths.md decision 3E): OnNavPassageChanged's arguments after self.
+		struct PassageChange
+		{
+			UUID Passage{};
+			bool Open = true;
+		};
 
 		struct Instance
 		{
@@ -224,9 +230,10 @@ namespace Engine {
 		void InvokeDeferredCreates();
 		// `event` is a physics callback's (its other entity and contact), `animation` OnAnimationEvent's (its AnimationEvent),
 		// `locale` OnLocaleChanged's (the new locale and the previous one; M38), `jointBreak` OnJointBreak's (its force and
-		// torque; M37).
+		// torque; M37), `passage` OnNavPassageChanged's (the passage's entity and whether it is open; M73).
 		void Invoke(InstanceKey key, std::string_view callback, const PhysicsEvent* event = nullptr, bool destroying = false,
-			const AnimationEventRecord* animation = nullptr, const LocaleChange* locale = nullptr, const PhysicsJointBreak* jointBreak = nullptr);
+			const AnimationEventRecord* animation = nullptr, const LocaleChange* locale = nullptr, const PhysicsJointBreak* jointBreak = nullptr,
+			const PassageChange* passage = nullptr);
 		// The 3D callbacks (OnCollisionEnter, ...), or with `is2D` the 2D ones (OnCollisionEnter2D, ...; M21).
 		void InvokePhysics(InstanceKey key, const PhysicsEvent& event, bool is2D = false);
 		void InvokeAnimation(InstanceKey key, const AnimationEventRecord& event);

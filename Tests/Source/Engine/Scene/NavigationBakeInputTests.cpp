@@ -15,6 +15,8 @@
 #include "Engine/Scene/Components/FoliageComponent.h"
 #include "Engine/Scene/Components/MeshColliderComponent.h"
 #include "Engine/Scene/Components/NavLinkComponent.h"
+#include "Engine/Scene/Components/NavModifierComponent.h"
+#include "Engine/Scene/Components/NavPassageComponent.h"
 #include "Engine/Scene/Components/RigidBodyComponent.h"
 #include "Engine/Scene/Components/SphereColliderComponent.h"
 #include "Engine/Scene/Components/SubSceneComponent.h"
@@ -700,6 +702,137 @@ namespace Engine {
 			REQUIRE_FALSE(refused.has_value());
 			CHECK(refused.error().GetCode() == ErrorCode::Validation);
 			CHECK(refused.error().GetMessageText().contains(link.GetUUID().ToString()));
+		}
+
+		// M73 (Docs/Decisions/0097-m73-doors-that-change-paths.md decisions 3C and 3J item 8): every effectively enabled NavPassage,
+		// in canonical order, its box as a NavModifier's of the same HalfExtents and its Cost; the hash's tagged passages block
+		// follows the links' place only when the scene has passages, so the arena hashes as engine 0.9.0's code hashed it, and a
+		// passage's run-time state (Open, Key, ClosedByObstacles) never moves the hash.
+		TEST_CASE("NavigationBakeInput: passages are read in canonical order and hashed in a block of their own, so a scene without them hashes as before")
+		{
+			Test::AssetTestFixture assets;
+			assets.OpenProject();
+			Test::SceneTestFixture fixture;
+			Scene& scene = fixture.GetScene();
+			static_cast<void>(Test::AddNavigationArena(scene));
+			const auto collect = [&scene, &assets]()
+			{
+				Result<NavigationBakeInput> input = CollectNavigationBakeInput(scene, MakeLayers(), assets.GetManager());
+				REQUIRE_MESSAGE(input.has_value(), input.error().ToString());
+				return std::move(*input);
+			};
+			CHECK(HashNavigationBakeInput(collect()) == ArenaBakeInputHash);
+			// A disabled passage reads nothing.
+			Entity front = Test::AddNavPassage(scene, "Front", glm::vec3(-2.0f, 0.0f, 2.0f), glm::vec3(0.6f, 1.25f, 1.0f));
+			front.SetActive(false);
+			CHECK(HashNavigationBakeInput(collect()) == ArenaBakeInputHash);
+			front.SetActive(true);
+			Entity back = Test::AddNavPassage(scene, "Back", glm::vec3(2.0f, 0.5f, -2.0f), glm::vec3(0.5f, 1.0f, 1.5f),
+				NavPassageComponent{ .Cost = 3.0f, .Open = false, .Key = "Inn", .ClosedByObstacles = true });
+			back.Patch<TransformComponent>([](TransformComponent& transform)
+			{
+				transform.Rotation = glm::angleAxis(glm::radians(30.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+				transform.Scale = glm::vec3(2.0f, 1.0f, 1.0f);
+			});
+			const NavigationBakeInput input = collect();
+			REQUIRE(input.Passages.size() == 2);
+			std::vector<UUID> canonical;
+			scene.ForEachCanonical([&canonical](ConstEntity entity)
+			{
+				if (entity.HasComponent<NavPassageComponent>())
+					canonical.push_back(entity.GetUUID());
+			});
+			CHECK(input.Passages[0].Entity == canonical[0]);
+			CHECK(input.Passages[1].Entity == canonical[1]);
+			const NavBakePassage& baked = input.Passages[0].Entity == back.GetUUID() ? input.Passages[0] : input.Passages[1];
+			CHECK(baked.Cost == 3.0f);
+			// The box is the one a NavModifier of the same HalfExtents on the entity makes.
+			back.AddComponent<NavModifierComponent>(NavModifierComponent{ .Kind = NavModifierKind::NotWalkable, .HalfExtents = glm::vec3(0.5f, 1.0f, 1.5f) });
+			const NavigationBakeInput withModifier = collect();
+			back.RemoveComponent<NavModifierComponent>();
+			const auto modifier = std::find_if(withModifier.Modifiers.begin(), withModifier.Modifiers.end(), [&back](const NavBakeModifier& candidate)
+			{
+				return candidate.Entity == back.GetUUID();
+			});
+			REQUIRE(modifier != withModifier.Modifiers.end());
+			CHECK(baked.Corners == modifier->Corners);
+			CHECK(baked.MinY == modifier->MinY);
+			CHECK(baked.MaxY == modifier->MaxY);
+			// The bytes: the input without its passages', then the tagged block ("PASS", the count, each passage's entity, its
+			// four corners, its vertical extent and its cost).
+			NavigationBakeInput without = input;
+			without.Passages.clear();
+			const Buffer all = SerializeNavigationBakeInput(input);
+			const Buffer base = SerializeNavigationBakeInput(without);
+			REQUIRE(all.size() == base.size() + 8 + 2 * (8 + 8 * 4 + 3 * 4));
+			CHECK(std::equal(base.begin(), base.end(), all.begin()));
+			CHECK(static_cast<char>(all[base.size()]) == 'P');
+			CHECK(static_cast<char>(all[base.size() + 3]) == 'S');
+			CHECK(HashNavigationBakeInput(without) == ArenaBakeInputHash);
+			// The run-time state never moves the hash; the box, its placement and the cost do.
+			const uint64_t current = HashNavigationBakeInput(input);
+			back.Patch<NavPassageComponent>([](NavPassageComponent& passage)
+			{
+				passage.Open = true;
+				passage.Key = "Workshop";
+				passage.ClosedByObstacles = false;
+			});
+			CHECK(HashNavigationBakeInput(collect()) == current);
+			uint64_t previous = current;
+			const std::vector<std::function<void()>> edits = {
+				[&back]()
+			{
+				back.Patch<NavPassageComponent>([](NavPassageComponent& passage)
+				{
+					passage.HalfExtents.z = 2.0f;
+				});
+			},
+				[&back]()
+			{
+				back.Patch<NavPassageComponent>([](NavPassageComponent& passage)
+				{
+					passage.Cost = 4.0f;
+				});
+			},
+				[&front]()
+			{
+				front.Patch<TransformComponent>([](TransformComponent& transform)
+				{
+					transform.Translation.y += 0.5f;
+				});
+			},
+			};
+			for (size_t edit = 0; edit < edits.size(); ++edit)
+			{
+				CAPTURE(edit);
+				edits[edit]();
+				const uint64_t next = HashNavigationBakeInput(collect());
+				CHECK(next != previous);
+				previous = next;
+			}
+			// A Cost outside the component's range is refused, naming the passage's entity.
+			back.Patch<NavPassageComponent>([](NavPassageComponent& passage)
+			{
+				passage.Cost = 0.5f;
+			});
+			const Result<NavigationBakeInput> refused = CollectNavigationBakeInput(scene, MakeLayers(), assets.GetManager());
+			REQUIRE_FALSE(refused.has_value());
+			CHECK(refused.error().GetCode() == ErrorCode::Validation);
+			CHECK(refused.error().GetMessageText().contains(back.GetUUID().ToString()));
+			// A box beyond the mesh's coordinate range (the passage table holds it) is refused, naming its entity (the W73.1
+			// review's finding 8).
+			back.Patch<NavPassageComponent>([](NavPassageComponent& passage)
+			{
+				passage.Cost = 1.0f;
+			});
+			front.Patch<TransformComponent>([](TransformComponent& transform)
+			{
+				transform.Translation.x = 2.0e9f;
+			});
+			const Result<NavigationBakeInput> far = CollectNavigationBakeInput(scene, MakeLayers(), assets.GetManager());
+			REQUIRE_FALSE(far.has_value());
+			CHECK(far.error().GetCode() == ErrorCode::Validation);
+			CHECK(far.error().GetMessageText().contains(front.GetUUID().ToString()));
 		}
 
 		// M51 (the W51.2 review): the bake input refuses a NavLink whose Radius or Cost lies outside the component's ranges,

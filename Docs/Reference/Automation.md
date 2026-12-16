@@ -1693,6 +1693,7 @@ Param: none.
 | `agents` | `Array<NavigationBakeAgent>` | Each agent type's mesh, in the Navigation component's order. |
 | `skippedBodies` | `Array<EntitySummary>` | Static bodies whose shape could not be described (PHYSICS_INVALID_SHAPE in project.validate), then the Foliage entities whose colliders could not be, left out of the bake. An entity of a world scene's SubScene island has the id its placement under its anchor gives it, and no name or path. |
 | `unconnectedLinks` | `Array<EntitySummary>` | NavLinks the bake could not join to the mesh for any of their agent types (an end without a polygon within its Radius, ends more than a tile apart), left out of the mesh (NAV_LINK_INVALID in project.validate); an island's NavLink is named as skippedBodies names an island's entity. |
+| `emptyPassages` | `Array<EntitySummary>` | NavPassages that marked no polygon and no link for any agent type (a doorway narrower than twice an agent's radius, a box off the floor), so they switch nothing (NAV_PASSAGE_EMPTY in project.validate); an island's NavPassage is named as skippedBodies names an island's entity. |
 
 Example: Bake the active scene's navigation mesh.
 

@@ -7,9 +7,11 @@
 #include "Engine/Reflection/TypeRegistry.h"
 #include "Engine/Reflection/ValidationContext.h"
 #include "Engine/Scene/ComponentRegistration.h"
+#include "Engine/Scene/Components/NavAccessComponent.h"
 #include "Engine/Scene/Components/NavAgentComponent.h"
 #include "Engine/Scene/Components/NavLinkComponent.h"
 #include "Engine/Scene/Components/NavObstacleComponent.h"
+#include "Engine/Scene/Components/NavPassageComponent.h"
 
 #include <format>
 #include <set>
@@ -23,7 +25,9 @@
 // links. These three are the editor's bake's input, so none is script-visible: scripts reach the baked mesh through the
 // Navigation namespace's queries, which name each link a path crosses. After them (M62,
 // Docs/Decisions/0083-m62-wildlife-crowds.md decision 3A), the run-time NavAgent and NavObstacle, never the bake's input, are
-// the category's script-visible components: the crowd the NavigationAgents phase moves and the shapes it avoids.
+// the category's script-visible components: the crowd the NavigationAgents phase moves and the shapes it avoids. After them
+// (M73, Docs/Decisions/0097-m73-doors-that-change-paths.md decision 3A), the NavPassage doorways a bake marks and scripts
+// switch at run time, and the NavAccess keys and avoidances an entity's agent and queries carry.
 
 namespace Engine {
 
@@ -94,6 +98,53 @@ namespace Engine {
 		{
 			if (agent.AgentType.size() > MaxNavAgentNameLength)
 				agent.AgentType.clear();
+		}
+
+		// M73: a Key of at most MaxNavPassageKeyLength bytes (empty: no key passes the passage closed).
+		static void ValidateNavPassage(const NavPassageComponent& passage, ValidationContext& context)
+		{
+			if (passage.Key.size() > MaxNavPassageKeyLength)
+				context.Error("Key", std::format("must have at most {} bytes, not {}", MaxNavPassageKeyLength, passage.Key.size()));
+		}
+
+		static void MakeNavPassageValid(NavPassageComponent& passage, Random& /*random*/)
+		{
+			if (passage.Key.size() > MaxNavPassageKeyLength)
+				passage.Key.clear();
+		}
+
+		// M73: at most MaxNavAccessEntries keys, avoided keys and avoided passages, each key 1 to MaxNavPassageKeyLength bytes.
+		static void ValidateNavAccess(const NavAccessComponent& access, ValidationContext& context)
+		{
+			const auto checkKeys = [&context](std::string_view field, const std::vector<std::string>& keys)
+			{
+				if (keys.size() > MaxNavAccessEntries)
+					context.Error(field, std::format("must hold at most {} keys, not {}", MaxNavAccessEntries, keys.size()));
+				for (const std::string& key : keys)
+				{
+					if (key.empty() || key.size() > MaxNavPassageKeyLength)
+						context.Error(field, std::format("a key must have 1 to {} bytes, not {}", MaxNavPassageKeyLength, key.size()));
+				}
+			};
+			checkKeys("Keys", access.Keys);
+			checkKeys("Avoid", access.Avoid);
+			if (access.AvoidPassages.size() > MaxNavAccessEntries)
+				context.Error("AvoidPassages", std::format("must hold at most {} passages, not {}", MaxNavAccessEntries, access.AvoidPassages.size()));
+		}
+
+		static void MakeNavAccessValid(NavAccessComponent& access, Random& /*random*/)
+		{
+			for (std::vector<std::string>* keys : { &access.Keys, &access.Avoid })
+			{
+				std::erase_if(*keys, [](const std::string& key)
+				{
+					return key.empty() || key.size() > MaxNavPassageKeyLength;
+				});
+				if (keys->size() > MaxNavAccessEntries)
+					keys->resize(MaxNavAccessEntries);
+			}
+			if (access.AvoidPassages.size() > MaxNavAccessEntries)
+				access.AvoidPassages.resize(MaxNavAccessEntries);
 		}
 
 		static void MakeNavigationValid(NavigationComponent& navigation, Random& /*random*/)
@@ -242,6 +293,46 @@ namespace Engine {
 			.Field("HalfExtents", &NavObstacleComponent::HalfExtents,
 				"Half the box's size along the entity's axes, in metres; the entity's scale applies and its rotation's yaw turns it.",
 				{ .Min = 0.01, .Max = 1000.0, .Unit = "m" });
+
+		// M73 (Docs/Decisions/0097-m73-doors-that-change-paths.md decision 3A): the passages, after NavObstacle. HalfExtents and
+		// Cost are the bake's input, hidden from scripts (a write would change nothing until a rebake).
+		RegisterComponent<NavPassageComponent>(registry, "NavPassage",
+			"A doorway, gate or bridge the next bake marks in the navigation mesh, which scripts open and close at run time: a closed passage "
+			"is a wall to paths and the crowd, except for the queries and agents that hold its Key.")
+			.Category("Navigation")
+			.Version(1)
+			.Requires<TransformComponent>()
+			.Field("HalfExtents", &NavPassageComponent::HalfExtents,
+				"Half the passage's box along the entity's axes, in metres, which the next bake marks; the entity's scale applies and its "
+				"rotation's yaw turns it. Reach below the doorway's floor and across its threshold.",
+				{ .Min = 0.01, .Max = 10000.0, .Unit = "m", .Scriptable = false })
+			.Field("Cost", &NavPassageComponent::Cost, "How many times its length a path through the passage costs, from the next bake.",
+				{ .Min = 1.0, .Max = static_cast<double>(MaxNavAreaCost), .Scriptable = false })
+			.Field("Open", &NavPassageComponent::Open,
+				"Whether paths and Engine agents pass; a closed passage is a wall but to the queries and agents that hold its Key, from the "
+				"next NavigationAgents phase.")
+			.Field("Key", &NavPassageComponent::Key,
+				"The key that passes the passage while it is closed (NavAccess.Keys, a query's Keys), at most 32 bytes; empty: none passes it "
+				"closed (a jammed lock).")
+			.Field("ClosedByObstacles", &NavPassageComponent::ClosedByObstacles,
+				"Whether a Box NavObstacle covering the passage's baked box also closes it (a handcart in a lane); a Cylinder (a walker) never "
+				"does.")
+			.Validate(&Utils::ValidateNavPassage)
+			.Generate(&Utils::MakeNavPassageValid);
+
+		RegisterComponent<NavAccessComponent>(registry, "NavAccess",
+			"The passages the entity may use and avoid: an Engine NavAgent's moves follow it, and a query's options take it with Access.")
+			.Category("Navigation")
+			.Version(1)
+			.Requires<TransformComponent>()
+			.Field("Keys", &NavAccessComponent::Keys,
+				"The keys the entity holds: a closed NavPassage whose Key is one of them passes; at most 32 keys of 1 to 32 bytes.")
+			.Field("Avoid", &NavAccessComponent::Avoid,
+				"Keys whose NavPassages the entity never passes, open or not (a cellar's ladder it keeps off); at most 32 keys of 1 to 32 bytes.")
+			.Field("AvoidPassages", &NavAccessComponent::AvoidPassages,
+				"NavPassages the entity never passes, open or not (a footbridge without a key); at most 32.")
+			.Validate(&Utils::ValidateNavAccess)
+			.Generate(&Utils::MakeNavAccessValid);
 	}
 
 }

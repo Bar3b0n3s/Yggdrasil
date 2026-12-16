@@ -40,6 +40,9 @@ namespace Engine {
 		// M50 (Docs/Decisions/0069-m50-island-scenes-in-one-world.md decision 3E): OnSubSceneLoaded and OnSubSceneUnloaded in a play
 		// session (Session/PlaySessionSubScenesTests.cpp).
 		void RunSubSceneCoverage(RunModes mode, std::vector<ScriptApiCoverage>& snapshots);
+		// M73 (Docs/Decisions/0097-m73-doors-that-change-paths.md decision 3G): OnNavPassageChanged in a play session
+		// (Session/NavigationAgentsPassageTests.cpp).
+		void RunNavPassageCallbackCoverage(RunModes mode, std::vector<ScriptApiCoverage>& snapshots);
 
 		static int RecordScriptLifecycle(ScriptCall& call)
 		{
@@ -472,6 +475,7 @@ return Script.Define("UiCoverage", T)
 			RunLocaleCallbackCoverage(mode, snapshots);
 			RunJointBreakCallbackCoverage(mode, snapshots);
 			RunSubSceneCoverage(mode, snapshots);
+			RunNavPassageCallbackCoverage(mode, snapshots);
 			if (mode == RunModes::Editor)
 				RunBehaviourReloadCoverage(snapshots);
 			REQUIRE(snapshots.size() > firstSnapshot);

@@ -48,11 +48,14 @@ namespace Engine {
 			result.Changed = baked.Changed;
 			result.InputHash = std::format("{:016x}", baked.InputHash);
 			for (const NavigationBakeAgentSummary& agent : baked.Agents)
-				result.Agents.push_back({ .Name = agent.Name, .Polygons = agent.Polygons, .Vertices = agent.Vertices, .Tiles = agent.Tiles, .Links = agent.Links });
+				result.Agents.push_back(
+					{ .Name = agent.Name, .Polygons = agent.Polygons, .Vertices = agent.Vertices, .Tiles = agent.Tiles, .Links = agent.Links, .Passages = agent.Passages });
 			for (const UUID& owner : baked.SkippedBodies)
 				result.SkippedBodies.push_back(Utils::SummarizeBakedEntity(context, bakedScene, owner));
 			for (const UUID& link : baked.UnconnectedLinks)
 				result.UnconnectedLinks.push_back(Utils::SummarizeBakedEntity(context, bakedScene, link));
+			for (const UUID& passage : baked.EmptyPassages)
+				result.EmptyPassages.push_back(Utils::SummarizeBakedEntity(context, bakedScene, passage));
 			return result;
 		}
 
@@ -65,7 +68,9 @@ namespace Engine {
 			.Field("polygons", &NavigationBakeAgent::Polygons, "The mesh's walkable polygons (0 when the agent type walks nowhere).")
 			.Field("vertices", &NavigationBakeAgent::Vertices, "The mesh's polygon vertices.")
 			.Field("tiles", &NavigationBakeAgent::Tiles, "The mesh's tiles on the world grid, each 256 cells of CellSize a side (0 when it walks nowhere).")
-			.Field("links", &NavigationBakeAgent::Links, "The NavLink off-mesh links the mesh joined for this agent type.");
+			.Field("links", &NavigationBakeAgent::Links, "The NavLink off-mesh links the mesh joined for this agent type.")
+			.Field("passages", &NavigationBakeAgent::Passages,
+				"The mesh's polygons a NavPassage marked, which scripts open and close at run time (0 when the scene has no passage).");
 		registry.Struct<NavigationBakeMethodResult>("NavigationBakeMethodResult", "The navigation mesh navigation.bake baked.")
 			.Field("entity", &NavigationBakeMethodResult::Entity, "The entity whose Navigation component now references the mesh.")
 			.Field("path", &NavigationBakeMethodResult::Path,
@@ -82,7 +87,11 @@ namespace Engine {
 			.Field("unconnectedLinks", &NavigationBakeMethodResult::UnconnectedLinks,
 				"NavLinks the bake could not join to the mesh for any of their agent types (an end without a polygon within its Radius, ends more "
 				"than a tile apart), left out of the mesh (NAV_LINK_INVALID in project.validate); an island's NavLink is named as skippedBodies "
-				"names an island's entity.");
+				"names an island's entity.")
+			.Field("emptyPassages", &NavigationBakeMethodResult::EmptyPassages,
+				"NavPassages that marked no polygon and no link for any agent type (a doorway narrower than twice an agent's radius, a box off the "
+				"floor), so they switch nothing (NAV_PASSAGE_EMPTY in project.validate); an island's NavPassage is named as skippedBodies names "
+				"an island's entity.");
 	}
 
 	void RegisterNavigationMethods(MethodRegistry& methods)

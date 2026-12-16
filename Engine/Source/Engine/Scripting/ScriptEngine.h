@@ -26,6 +26,7 @@ namespace Engine {
 
 	class ScriptApiRegistry;
 	class TaskScheduler;
+	struct NavPassageChange;
 
 	namespace Detail {
 
@@ -245,6 +246,14 @@ namespace Engine {
 		// (§11.7). A read-only engine dispatches nothing.
 		[[nodiscard]] Status CheckLocaleChange() const;
 		[[nodiscard]] Status NotifyLocaleChanged(std::string_view previous);
+		// M73 (Docs/Decisions/0097-m73-doors-that-change-paths.md decision 3E): the NavigationAgents phase's sync found
+		// `changes` (passages whose open state or key changed, in the passage table's order): delivers
+		// OnNavPassageChanged(self, passage, open) for each change in order to every started, enabled instance (not pending
+		// destruction, not fault-disabled) whose behaviour defines it, in (ExecutionOrder, canonical entity, slot) order from a
+		// snapshot taken before the first call (OnLocaleChanged's shape), each still eligible when its turn comes; an instance
+		// created during the dispatch receives nothing (its OnStart reads the state), and an unstarted instance holds nothing.
+		// A fault disables only its instance (§11.7). A read-only or stopped engine dispatches nothing. Main thread.
+		void DispatchNavPassageChanges(std::span<const NavPassageChange> changes);
 		// Idempotent. OnDestroy for all remaining instances and cancellation while host/scene/services still exist.
 		void Stop();
 

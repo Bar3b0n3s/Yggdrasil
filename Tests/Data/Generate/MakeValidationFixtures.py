@@ -96,7 +96,7 @@ COMPONENT_ORDER = [
     "Animator", "SkinnedMesh", "BoneAttachment", "AnimatorIk", "ParticleEmitter", "ParticleLook", "Trail",
     "ParticleWorld", "IrradianceVolume", "ReflectionProbe", "PlanarReflection", "Terrain", "TerrainCollider", "Foliage",
     "MaterialParameters", "Fog", "VolumetricFog",
-    "Navigation", "NavModifier", "NavLink", "NavAgent", "NavObstacle",
+    "Navigation", "NavModifier", "NavLink", "NavAgent", "NavObstacle", "NavPassage", "NavAccess",
     "HingeJoint", "SliderJoint", "DistanceJoint", "FixedJoint", "WheeledVehicle", "VehicleWheel", "RenderDistance",
     "Wind", "Water", "Buoyancy", "Decal", "DecalSet", "Weather", "ValidatorTarget",
     "ValidatorFollower",
@@ -1304,6 +1304,23 @@ return Script.Define("Jumper", Jumper)
     item = fixture("RENDER_VOLUMETRIC_FOG_EMPTY")
     item.entities.append(entity("e000000000000003", "Mist", {
         "Transform": transform(), "Fog": {"Density": 0, "HeightDensity": 0}, "VolumetricFog": {}}))
+
+    # M73 (Docs/Decisions/0097-m73-doors-that-change-paths.md decision 3H): a NavPassage the scene's mesh, baked over
+    # nothing before the passage was added (so NAV_MESH_STALE too), holds no polygon or link of.
+    item = fixture("NAV_PASSAGE_EMPTY", ["NAV_PASSAGE_EMPTY", "NAV_MESH_STALE"])
+    item.add("Project/Assets/Navigation/Main.navmesh", navmesh(0))
+    item.add_json("Project/Assets/Navigation/Main.navmesh.meta", meta("4e41000000000001", "NavMesh", "NavMesh"))
+    item.entities.append(entity("e000000000000042", "Navigation", {
+        "Transform": transform(), "Navigation": {"NavMesh": "4e41000000000001"}}))
+    item.entities.append(entity("e000000000000043", "FrontDoor", {
+        "Transform": transform(0, 0, 3), "NavPassage": {"Key": "Inn"}}))
+
+    # M73 (decision 3H): a NavAccess holding a key no NavPassage of the scene holds.
+    item = fixture("NAV_ACCESS_UNKNOWN_KEY")
+    item.entities.append(entity("e000000000000043", "BackDoor", {
+        "Transform": transform(0, 0, 3), "NavPassage": {"Key": "Inn"}}))
+    item.entities.append(entity("e000000000000044", "Housekeeper", {
+        "Transform": transform(2, 0, 0), "NavAccess": {"Keys": ["Inn", "Workshop"]}}))
 
     return fixtures
 

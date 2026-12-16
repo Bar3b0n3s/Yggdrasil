@@ -6,6 +6,7 @@
 #include "Engine/Navigation/NavigationWorld.h"
 #include "Engine/Physics/CharacterController.h"
 #include "Engine/Scene/Components/CharacterControllerComponent.h"
+#include "Engine/Scene/Components/NavAccessComponent.h"
 #include "Engine/Scene/Components/NavAgentComponent.h"
 #include "Engine/Scene/Components/RuntimeComponents.h"
 #include "Engine/Scene/Entity.h"
@@ -21,6 +22,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <span>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -99,6 +102,24 @@ namespace Engine {
 			return std::isfinite(horizontal.x) && std::isfinite(horizontal.y) ? horizontal : glm::vec2(0.0f);
 		}
 
+	}
+
+	std::vector<NavPassageChange> SyncNavigationPassages(Scene& scene, NavigationWorld& navigation)
+	{
+		std::vector<NavPassageChange> changes;
+		const std::span<const NavMeshPassage> table = navigation.GetPassages();
+		if (table.empty())
+			return changes;
+		// The keys are views of the components' strings, applied before anything writes to the scene.
+		std::vector<NavigationPassageUpdate> updates;
+		scene.AddEntitiesVisited(VisitNavPassageStates(scene, table, [&navigation, &updates](size_t entry, bool open, std::string_view key)
+		{
+			if (navigation.IsPassageOpen(entry) != open || navigation.GetPassageKey(entry) != key)
+				updates.push_back(NavigationPassageUpdate{ .Passage = entry, .Open = open, .Key = key });
+		}));
+		for (const size_t passage : navigation.UpdatePassageStates(updates))
+			changes.push_back(NavPassageChange{ .Passage = table[passage].Entity, .Open = navigation.IsPassageOpen(passage) });
+		return changes;
 	}
 
 	void StepNavigationAgents(Scene& scene, NavigationWorld* navigation, PhysicsSystem& physics, float deltaTime)
@@ -198,6 +219,13 @@ namespace Engine {
 						NavigationQueryOptions options;
 						if (agent.Agent.MinY > NavAgentNoMinY)
 							options.MinY = agent.Agent.MinY;
+						// M73: its NavAccess's keys and avoidances.
+						NavigationPassageAccess access;
+						if (const NavAccessComponent* keys = entity.TryGetComponent<NavAccessComponent>(); keys != nullptr && navigation->GetPassageCount() > 0)
+						{
+							access = navigation->MakePassageAccess(keys->Keys, keys->Avoid, keys->AvoidPassages);
+							options.Access = &access;
+						}
 						// The separated candidate is scene data pushed by any overlap, so it is bounded as a query takes it (the W62.1
 						// review's finding 1).
 						const glm::vec2 bounded = glm::clamp(result.Candidate, glm::vec2(-MaxNavigationCoordinate), glm::vec2(MaxNavigationCoordinate));

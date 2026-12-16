@@ -3,6 +3,7 @@
 #include "Engine/Asset/NavMeshData.h"
 #include "Engine/Core/Base.h"
 #include "Engine/Scene/Components/NavLinkComponent.h"
+#include "Engine/Scene/Components/NavPassageComponent.h"
 #include "Engine/Scene/Entity.h"
 
 #include <glm/glm.hpp>
@@ -111,6 +112,20 @@ namespace Engine {
 		inline constexpr float NavBeachDryX = -10.0f;
 		inline constexpr float NavBeachWetX = 10.0f;
 		Entity AddNavigationBeach(Scene& scene);
+
+		// M73 (Docs/Decisions/0097-m73-doors-that-change-paths.md): a hall of rooms with doorways. AddNavigationHall fills
+		// `scene` with a floor whose top is at y = 0 over x in [minX, maxX] and z in [-NavHallHalfDepth, NavHallHalfDepth] (an
+		// implicit static box "Floor") under a Navigation component of one agent type, "Small" (0.4 m radius, 1.8 m tall, 45
+		// degrees, 0.4 m steps), at 0.2 m cells (51.2 m tiles) and 0.1 m cell heights, and returns the Navigation entity.
+		// AddNavigationWall adds a wall NavHallWallHalfThickness either side of x = `x`, NavHallWallHeight tall, across the
+		// hall's depth but for the doorway from z = `doorMinZ` to `doorMaxZ` (two implicit static boxes, `name`A and `name`B).
+		// AddNavPassage adds a root entity `name` at `center` with `passage`, its HalfExtents `halfExtents`.
+		inline constexpr float NavHallHalfDepth = 6.0f;
+		inline constexpr float NavHallWallHalfThickness = 0.15f;
+		inline constexpr float NavHallWallHeight = 3.0f;
+		Entity AddNavigationHall(Scene& scene, float minX, float maxX);
+		void AddNavigationWall(Scene& scene, std::string_view name, float x, float doorMinZ, float doorMaxZ);
+		Entity AddNavPassage(Scene& scene, std::string_view name, const glm::vec3& center, const glm::vec3& halfExtents, NavPassageComponent passage = {});
 
 	}
 

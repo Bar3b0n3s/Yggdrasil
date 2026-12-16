@@ -9,7 +9,11 @@ each agent type's tiles and links and the NavLinks it could not join, and Naviga
 crosses. W51.4 (decision 3C, at M51's merge over M50): a world's bake gathers its SubScene islands. M62
 (Docs/Decisions/0083-m62-wildlife-crowds.md decision 3K): NavAgents and a NavObstacle made through edit.batch avoid
 each other in a lockstep play, entity.get reads each agent's Velocity, project.validate reports NAV_AGENT_INVALID, and
-the navigation view draws the agents and the obstacle."""
+the navigation view draws the agents and the obstacle. M73 (Docs/Decisions/0097-m73-doors-that-change-paths.md decision
+3L): navigation.bake reports each agent type's passage polygons and the NavPassages that marked nothing, which
+project.validate reports as NAV_PASSAGE_EMPTY; in play, entity.update closes and opens a passage, which the next fixed
+step's queries follow (Navigation.FindPath, IsReachable, IsPassageOpen); project.validate reports a NavAccess key no
+passage holds as NAV_ACCESS_UNKNOWN_KEY; and the navigation view draws an open and a closed passage in their colours."""
 
 from __future__ import annotations
 
@@ -151,6 +155,94 @@ def build_terraces(client: engine_client.EngineClient) -> None:
     client.call("scene.save")
 
 
+def build_hall(client: engine_client.EngineClient) -> None:
+    """A hall of two rooms joined by a doorway at x = 0 with its passage, an attic's passage above the floor and a
+    Navigation component of one agent type."""
+    client.call("entity.create", {"name": "Floor", "components": {
+        "Transform": {"Translation": [0, -0.5, 0]}, "BoxCollider": {"HalfExtents": [12, 0.5, 6]}}})
+    for name, z, half in (("WallNorth", -3.5, 2.5), ("WallSouth", 3.5, 2.5)):
+        client.call("entity.create", {"name": name, "components": {
+            "Transform": {"Translation": [0, 1.5, z]}, "BoxCollider": {"HalfExtents": [0.15, 1.5, half]}}})
+    client.call("entity.create", {"name": "Door", "components": {
+        "Transform": {}, "NavPassage": {"HalfExtents": [0.6, 1.25, 1.0], "Key": "Inn"}}})
+    client.call("entity.create", {"name": "Attic", "components": {
+        "Transform": {"Translation": [6, 4, 0]}, "NavPassage": {"HalfExtents": [1.0, 0.5, 1.0]}}})
+    client.call("entity.create", {"name": "Navigation", "components": {"Navigation": {"AgentTypes": [
+        {"Name": "Small", "Radius": 0.4, "Height": 1.8, "MaxSlope": 45, "MaxStep": 0.4}]}}})
+    client.call("scene.save")
+
+
+class NavigationPassageTests(AutomationTestCase):
+    def test_the_bake_counts_each_agent_types_passage_polygons_and_names_the_passages_that_marked_nothing(self) -> None:
+        # M73 decision 3C: the doorway's passage marks the polygons of its box, which each agent type's summary counts;
+        # the attic's, above the floor, marks nothing, so the bake names it and project.validate reports it (3H).
+        client, root = self.open_editor_with_scene()
+        build_hall(client)
+        baked = client.call("navigation.bake")
+        self.assertEqual(len(baked["agents"]), 1)
+        self.assertGreater(baked["agents"][0]["passages"], 0)
+        self.assertLess(baked["agents"][0]["passages"], baked["agents"][0]["polygons"])
+        self.assertEqual([passage["name"] for passage in baked["emptyPassages"]], ["Attic"])
+        self.assertEqual((root / baked["path"]).read_bytes()[4], 3, "the bake writes format 3")
+        report = client.call("project.validate")
+        empty = [diagnostic for diagnostic in report["diagnostics"] if diagnostic["code"] == "NAV_PASSAGE_EMPTY"]
+        self.assertEqual(len(empty), 1, report["diagnostics"])
+        self.assertEqual(empty[0]["component"], "NavPassage")
+        self.assertEqual(empty[0]["field"], "HalfExtents")
+        self.assertIn("/Attic", empty[0]["message"])
+
+    def test_a_passage_closed_in_play_walls_the_next_steps_queries_and_its_key_or_opening_lets_them_pass(self) -> None:
+        # M73 decisions 3D to 3F: in a lockstep play, entity.update writes the doorway's Open; the next fixed step's
+        # sync hands it to the navigation world, so IsPassageOpen reads it, IsReachable and FindPath find no way (not
+        # reached, not cut: the goal is located, never moved), the passage's key passes it, and opening it again lets
+        # FindPath through, its fifth value naming the passage it crosses.
+        client, _ = self.open_editor_with_scene()
+        build_hall(client)
+        client.call("navigation.bake")
+        client.call("scene.save")
+        client.call("play.start", {"lockstep": True})
+
+        def evaluate(code: str) -> object:
+            return client.call("script.eval", {"context": "play", "code": code})["value"]
+
+        query = ("local door = Scene.FindByName('Door') "
+                 "local from, to = vector.create(-6, 0, 0), vector.create(6, 0, 0) "
+                 "local _, reached, _, cut, passages = Navigation.FindPath(from, to) "
+                 "return {Navigation.IsPassageOpen(door), Navigation.IsReachable(from, to), reached, cut, "
+                 "passages ~= nil and #passages or 0, passages ~= nil and passages[1].Passage == door, "
+                 "Navigation.IsReachable(from, to, nil, {Keys = {'Inn'}})}")
+        self.assertEqual(evaluate(query), [True, True, True, False, 1, True, True])
+        door = {"entity": "/Door", "target": "play"}
+        client.call("entity.update", {**door, "components": {"NavPassage": {"Open": False}}})
+        client.call("play.step", {"ticks": 1})
+        self.assertEqual(evaluate(query), [False, False, False, False, 0, False, True])
+        client.call("entity.update", {**door, "components": {"NavPassage": {"Open": True}}})
+        client.call("play.step", {"ticks": 1})
+        self.assertEqual(evaluate(query), [True, True, True, False, 1, True, True])
+        client.call("play.stop")
+
+    def test_project_validate_reports_a_passage_that_marked_nothing_and_a_key_no_passage_holds(self) -> None:
+        # M73 decision 3H: NAV_PASSAGE_EMPTY on the attic's passage, above the floor; NAV_ACCESS_UNKNOWN_KEY on a
+        # NavAccess whose key no NavPassage of the scene holds, which a passage holding it clears; both warnings, not
+        # fixable.
+        client, _ = self.open_editor_with_scene()
+        build_hall(client)
+        client.call("navigation.bake")
+        client.call("entity.create", {"name": "Porter", "components": {
+            "Transform": {"Translation": [-6, 0, 0]}, "NavAccess": {"Keys": ["Inn", "Cellar"]}}})
+        found = {diagnostic["code"]: diagnostic for diagnostic in client.call("project.validate")["diagnostics"]
+                 if diagnostic["code"].startswith("NAV_")}
+        self.assertEqual(sorted(found), ["NAV_ACCESS_UNKNOWN_KEY", "NAV_PASSAGE_EMPTY"])
+        unknown = found["NAV_ACCESS_UNKNOWN_KEY"]
+        self.assertEqual((unknown["component"], unknown["field"]), ("NavAccess", "Keys"))
+        self.assertIn("Cellar", unknown["message"])
+        for diagnostic in found.values():
+            self.assertEqual(diagnostic["severity"], "Warning")
+            self.assertFalse(diagnostic["autoFixable"])
+        client.call("entity.update", {"entity": "/Attic", "components": {"NavPassage": {"Key": "Cellar"}}})
+        self.assertNotIn("NAV_ACCESS_UNKNOWN_KEY", navigation_codes(client))
+
+
 class NavigationLinkTests(AutomationTestCase):
     def test_the_bake_joins_a_link_and_reports_the_one_it_cannot_and_paths_report_their_crossings(self) -> None:
         # M51 decisions 3D and 3F: the bake stores each NavLink in its start's tile for each agent type and keeps only
@@ -226,6 +318,42 @@ class NavigationViewTests(AutomationTestCase):
         repeated = Path(client.call("viewport.screenshot", params)["path"])
         self.assertNotEqual(linked.read_bytes(), unlinked.read_bytes())
         self.assertEqual(repeated.read_bytes(), unlinked.read_bytes())
+
+    def test_the_navigation_view_draws_an_open_and_a_closed_passage_in_their_colours(self) -> None:
+        # M73 decision 3G (decision 3L's Python case): annotate.navMesh draws an open passage's box and polygons in
+        # green and a closed one's in red (the attic's box, which marked nothing, closed; the doorway open), and closing
+        # the doorway turns its green to red; the same capture twice gives the same image.
+        if not self.require_gpu():
+            return
+        client, _ = self.open_editor_with_scene(renderer="vulkan")
+        build_hall(client)
+        client.call("navigation.bake")
+        client.call("entity.update", {"entity": "/Attic", "components": {"NavPassage": {"Open": False}}})
+        client.call("entity.create", {"name": "Camera", "components": {
+            "Transform": {"Translation": [0, 14, 0.001], "EulerAngles": [-90, 0, 0]},
+            "Camera": {"Primary": True, "Clear": "Color", "ClearColor": [0, 0, 0]}}})
+        params = {"view": "game", "width": 160, "height": 120, "annotate": {"navMesh": True}}
+
+        def colours(path: Path) -> tuple[int, int]:
+            """The capture's green and red pixels: the open and the closed passage colours."""
+            width, height, pixels = png_pixels(path)
+            green = red = 0
+            for pixel in range(0, width * height * 4, 4):
+                r, g, b = pixels[pixel], pixels[pixel + 1], pixels[pixel + 2]
+                green += g > 180 and r < 120 and b < 120
+                red += r > 180 and g < 120 and b < 120
+            return green, red
+
+        open_door = Path(client.call("viewport.screenshot", params)["path"])
+        repeated = Path(client.call("viewport.screenshot", params)["path"])
+        self.assertEqual(repeated.read_bytes(), open_door.read_bytes())
+        green, red = colours(open_door)
+        self.assertGreater(green, 10)
+        self.assertGreater(red, 10)
+        client.call("entity.update", {"entity": "/Door", "components": {"NavPassage": {"Open": False}}})
+        closed_green, closed_red = colours(Path(client.call("viewport.screenshot", params)["path"]))
+        self.assertEqual(closed_green, 0)
+        self.assertGreater(closed_red, red)
 
 
 WORLD = "Assets/Scenes/Main.scene"

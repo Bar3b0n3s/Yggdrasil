@@ -16,6 +16,7 @@
 #include "Engine/Scene/Components/MeshColliderComponent.h"
 #include "Engine/Scene/Components/MeshRendererComponent.h"
 #include "Engine/Scene/Components/NavLinkComponent.h"
+#include "Engine/Scene/Components/NavPassageComponent.h"
 #include "Engine/Scene/Components/SubSceneComponent.h"
 #include "Engine/Scene/Entity.h"
 #include "Engine/Scene/PhysicsComposition.h"
@@ -38,7 +39,7 @@
 #include <vector>
 
 // The navigation bake's input (NavigationBakeInput.h; Docs/Decisions/0045-m30-navigation.md decision 6,
-// Docs/Decisions/0070-m51-tiled-navigation.md decision 3D).
+// Docs/Decisions/0070-m51-tiled-navigation.md decision 3D, Docs/Decisions/0097-m73-doors-that-change-paths.md decision 3C).
 
 namespace Engine {
 
@@ -306,9 +307,9 @@ namespace Engine {
 			return {};
 		}
 
-		// The modifier box of `entity`'s NavModifier (see the file comment): the yaw axes from the world rotation's X axis
-		// (its Z axis when X points straight up or down), with square roots only.
-		static NavBakeModifier MakeModifier(ConstEntity entity, const NavModifierComponent& modifier)
+		// The box of `halfExtents` round `entity` (a NavModifier's, M73's NavPassage's; see the file comment): the yaw axes from
+		// the world rotation's X axis (its Z axis when X points straight up or down), with square roots only.
+		static void MakeYawedBox(ConstEntity entity, const glm::vec3& halfExtents, std::array<glm::vec2, 4>& corners, float& minY, float& maxY)
 		{
 			const glm::mat4 world = TransformSystem::ComputeWorldMatrix(entity);
 			const glm::vec3 center(world[3]);
@@ -331,17 +332,52 @@ namespace Engine {
 				axisX = glm::vec2(axisZ.y, -axisZ.x);
 			}
 			const glm::vec2 center2(center.x, center.z);
-			const glm::vec2 alongX = axisX * (modifier.HalfExtents.x * scale.x);
-			const glm::vec2 alongZ = axisZ * (modifier.HalfExtents.z * scale.z);
-			const float halfHeight = modifier.HalfExtents.y * scale.y;
+			const glm::vec2 alongX = axisX * (halfExtents.x * scale.x);
+			const glm::vec2 alongZ = axisZ * (halfExtents.z * scale.z);
+			const float halfHeight = halfExtents.y * scale.y;
+			corners = { center2 + alongX + alongZ, center2 + alongX - alongZ, center2 - alongX - alongZ, center2 - alongX + alongZ };
+			minY = center.y - halfHeight;
+			maxY = center.y + halfHeight;
+		}
+
+		// The modifier box of `entity`'s NavModifier (see the file comment).
+		static NavBakeModifier MakeModifier(ConstEntity entity, const NavModifierComponent& modifier)
+		{
 			NavBakeModifier box;
 			box.Entity = entity.GetUUID();
 			box.Kind = modifier.Kind;
 			box.Cost = modifier.Cost;
-			box.Corners = { center2 + alongX + alongZ, center2 + alongX - alongZ, center2 - alongX - alongZ, center2 - alongX + alongZ };
-			box.MinY = center.y - halfHeight;
-			box.MaxY = center.y + halfHeight;
+			MakeYawedBox(entity, modifier.HalfExtents, box.Corners, box.MinY, box.MaxY);
 			return box;
+		}
+
+		// M73: the box and cost of `entity`'s NavPassage (see the file comment).
+		static NavBakePassage MakePassage(ConstEntity entity, const NavPassageComponent& passage)
+		{
+			NavBakePassage box;
+			box.Entity = entity.GetUUID();
+			box.Cost = passage.Cost;
+			MakeYawedBox(entity, passage.HalfExtents, box.Corners, box.MinY, box.MaxY);
+			return box;
+		}
+
+		// M73: whether every corner and the vertical extent of `passage` lie within MaxNavMeshCoordinate of the origin, as the
+		// mesh's passage table holds them (ValidateNavMeshData).
+		[[nodiscard]] static bool IsWithinNavMeshCoordinates(const NavBakePassage& passage)
+		{
+			bool within = std::abs(passage.MinY) <= MaxNavMeshCoordinate && std::abs(passage.MaxY) <= MaxNavMeshCoordinate;
+			for (const glm::vec2& corner : passage.Corners)
+				within = within && std::abs(corner.x) <= MaxNavMeshCoordinate && std::abs(corner.y) <= MaxNavMeshCoordinate;
+			return within;
+		}
+
+		// Whether every corner and the vertical extent of `passage` are finite.
+		[[nodiscard]] static bool IsFinite(const NavBakePassage& passage)
+		{
+			bool finite = std::isfinite(passage.MinY) && std::isfinite(passage.MaxY);
+			for (const glm::vec2& corner : passage.Corners)
+				finite = finite && std::isfinite(corner.x) && std::isfinite(corner.y);
+			return finite;
 		}
 
 	}
@@ -519,6 +555,45 @@ namespace Engine {
 			}
 			for (const NavBakeLink& link : input.Links)
 				ENGINE_TRY(Utils::CheckLink(link));
+
+			// M73: every effectively enabled NavPassage, in canonical order, its box as a NavModifier's; its box is stored in the
+			// mesh's passage table, so it lies within MaxNavMeshCoordinate of the origin (the W73.1 review's finding 8).
+			std::optional<UUID> unplacedPassage;
+			std::optional<UUID> farPassage;
+			scene.ForEachCanonical([&input, &unplacedPassage, &farPassage](ConstEntity entity)
+			{
+				if (unplacedPassage.has_value() || farPassage.has_value() || !entity.IsActive())
+					return;
+				if (const NavPassageComponent* passage = entity.TryGetComponent<NavPassageComponent>())
+				{
+					input.Passages.push_back(Utils::MakePassage(entity, *passage));
+					if (!Utils::IsFinite(input.Passages.back()))
+						unplacedPassage = entity.GetUUID();
+					else if (!Utils::IsWithinNavMeshCoordinates(input.Passages.back()))
+						farPassage = entity.GetUUID();
+				}
+			});
+			if (unplacedPassage.has_value())
+			{
+				return std::unexpected(Error(ErrorCode::Validation,
+					std::format("the NavPassage of {} is placed where a coordinate is not finite: its world transform overflows", unplacedPassage->ToString()))
+						.WithHint("keep the entity's and its parents' translations and scales within float's range"));
+			}
+			if (farPassage.has_value())
+			{
+				return std::unexpected(Error(ErrorCode::Validation,
+					std::format("the NavPassage of {} has a box reaching beyond {} metres of the origin, which a navigation mesh cannot hold", farPassage->ToString(),
+						MaxNavMeshCoordinate))
+						.WithHint("move the NavPassage to the doorway it marks"));
+			}
+			for (const NavBakePassage& passage : input.Passages)
+			{
+				if (!(passage.Cost >= 1.0f && passage.Cost <= MaxNavAreaCost))
+				{
+					return MakeError(ErrorCode::Validation, "the NavPassage of {} has the Cost {}; a passage's cost is in [1, {}]", passage.Entity.ToString(), passage.Cost,
+						MaxNavAreaCost);
+				}
+			}
 			return input;
 		}
 
@@ -680,6 +755,25 @@ namespace Engine {
 				for (const std::string& agent : link.AgentTypes)
 					writer.WriteString(agent);
 				writer.WriteString(link.Kind);
+			}
+		}
+		// The passages (M73), a tagged block written only when the scene has passages, so a scene without them hashes as before
+		// and its committed mesh stays current (NavigationBakeInputVersion stays 1).
+		if (!input.Passages.empty())
+		{
+			writer.WriteU32(NavBakePassagesTag);
+			writer.WriteU32(static_cast<uint32_t>(input.Passages.size()));
+			for (const NavBakePassage& passage : input.Passages)
+			{
+				writer.WriteU64(passage.Entity.GetValue());
+				for (const glm::vec2& corner : passage.Corners)
+				{
+					writer.WriteF32(corner.x);
+					writer.WriteF32(corner.y);
+				}
+				writer.WriteF32(passage.MinY);
+				writer.WriteF32(passage.MaxY);
+				writer.WriteF32(passage.Cost);
 			}
 		}
 		return writer.TakeBuffer();

@@ -100,6 +100,8 @@ namespace Engine {
 			REQUIRE_MESSAGE(world.has_value(), world.error().ToString());
 			Test::ScriptTestFixture fixture({ .Mode = mode, .TestMode = true });
 			fixture.Navigation = world->get();
+			// M73: an entity the arena's mesh holds no passage of.
+			static_cast<void>(fixture.GetScene().CreateEntity("Probe"));
 			REQUIRE(fixture.Start());
 			const auto result = fixture.Evaluate(R"(
 local path, complete = Navigation.FindPath(vector.create(-6, 0, -8), vector.create(-6, 0, -2), "Large")
@@ -114,6 +116,8 @@ assert(not pcall(function() return Navigation.FindPath(vector.zero, vector.zero,
 local types = Navigation.GetAgentTypes()
 assert(#types == 2 and types[1].Name == "Small" and types[2].Name == "Large")
 assert(Navigation.ClosestPoint(vector.create(0, 0.9, 0), nil, nil, {MinY = -1}) ~= nil)
+assert(Navigation.IsReachable(vector.create(-6, 0, -8), vector.create(-6, 0, -2), "Large") == true)
+assert(Navigation.IsPassageOpen(Scene.FindByName("Probe")) == nil)
 return true
 )");
 			REQUIRE_MESSAGE(result.has_value(), result.error().ToString());
@@ -215,12 +219,22 @@ return true
 					 "Navigation.RandomPoint(vector.zero)",
 					 "Navigation.RandomPoint(nil, 3)",
 					 "Navigation.RandomPoint(nil, nil, 'Huge', Random.New(1))",
+					 // M73 (the W73.2 review, finding 3): the passage options' limits, in every walking query.
+					 "Navigation.FindPath(vector.zero, vector.zero, 'Small', {AvoidPassages = table.create(33, Scene.FindByName('Floor'))})",
+					 "Navigation.IsReachable(vector.zero, vector.zero, 'Small', {Avoid = table.create(33, 'Inn')})",
+					 "Navigation.Raycast(vector.zero, vector.create(1, 0, 1), 'Small', {Keys = {string.rep('k', 33)}})",
+					 "Navigation.RandomPoint(vector.zero, 3, 'Small', Random.New(1), {Avoid = {''}})",
+					 "Navigation.FindPath(vector.zero, vector.zero, 'Small', {Access = 'x'})",
 				 })
 			{
 				CAPTURE(call);
 				CHECK(Evaluate(setup, std::string("return (pcall(function() return ") + std::string(call) + " end))") == Json(false));
 			}
 			CHECK(Evaluate(setup, "return (pcall(function() return Navigation.FindPath(vector.zero, vector.zero, 'Small') end))") == Json(true));
+			// At the limits: 32 entries of each list, keys of 32 bytes.
+			CHECK(Evaluate(setup, "return (pcall(function() return Navigation.FindPath(vector.zero, vector.zero, 'Small', {Keys = table.create(32, "
+								  "string.rep('k', 32)), Avoid = table.create(32, 'Inn'), AvoidPassages = table.create(32, Scene.FindByName('Floor'))}) end))")
+				== Json(true));
 			CallOrFail(setup, "play.stop", Json::object());
 		}
 
@@ -291,12 +305,13 @@ return {crossing.Kind, crossing.Link == Scene.FindByName("Leap"), start.x < 20 a
 			CHECK(crossed[2] == true);
 			CHECK(crossed[3] == true); // the link rises the terrace's 2 m
 			// A path on one terrace crosses nothing: the third value is nil. M62 (Docs/Decisions/0083-m62-wildlife-crowds.md decision
-			// 3F): FindPath always returns four values, the fourth whether a cap cut the path, so the count is 4, not 2.
+			// 3F): FindPath returns whether a cap cut the path fourth, and (M73, Docs/Decisions/0097-m73-doors-that-change-paths.md
+			// decision 3F) the passages it crosses fifth, so the count is 5, not 2.
 			const Json none = Evaluate(setup, R"(
 local path, complete, crossings = Navigation.FindPath(vector.create(5, 0, 7), vector.create(15, 0, 7))
 return {path ~= nil, complete, crossings == nil, select("#", Navigation.FindPath(vector.create(5, 0, 7), vector.create(15, 0, 7)))}
 )");
-			CHECK(none == Json::array({ true, true, true, 4 }));
+			CHECK(none == Json::array({ true, true, true, 5 }));
 			static_cast<void>(leap);
 			CallOrFail(setup, "play.stop", Json::object());
 		}
@@ -386,8 +401,9 @@ return {listed, near(types[1].Radius, 0.4), near(types[2].Radius, 1), near(types
 		}
 
 		// M62 (Docs/Decisions/0083-m62-wildlife-crowds.md decision 3F): FindPath takes AroundObstacles, gathering the scene's
-		// effectively enabled NavObstacles in canonical order, and always returns four values, the fourth whether a cap cut
-		// the path; ClosestPoint, Raycast and RandomPoint refuse the key, and a non-boolean AroundObstacles is refused.
+		// effectively enabled NavObstacles in canonical order, and always returns the fourth value, whether a cap cut the path
+		// (M73: and a fifth, the passages it crosses); ClosestPoint, Raycast and RandomPoint refuse the key, and a non-boolean
+		// AroundObstacles is refused.
 		TEST_CASE("ScriptNavigation: FindPath takes AroundObstacles and returns whether a cap cut it, and the other queries refuse AroundObstacles")
 		{
 			{
@@ -406,7 +422,7 @@ return {listed, near(types[1].Radius, 0.4), near(types[2].Radius, 1), near(types
 local from, to = vector.create(10, 0, 1.2), vector.create(20, 0, 1.2)
 local straight, complete, crossings, cut = Navigation.FindPath(from, to)
 assert(#straight == 2 and complete and crossings == nil and cut == false)
-assert(select("#", Navigation.FindPath(from, to)) == 4)
+assert(select("#", Navigation.FindPath(from, to)) == 5)
 local round, roundComplete, _, roundCut = Navigation.FindPath(from, to, nil, {AroundObstacles = true})
 assert(#round == 4 and roundComplete and roundCut == false, "round the buggy's +Z side")
 assert(round[2].z > 3.4 and round[3].z > 3.4)

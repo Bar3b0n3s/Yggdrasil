@@ -1,10 +1,15 @@
 #pragma once
 
 #include "Engine/Core/Base.h"
+#include "Engine/Scene/NavigationPassages.h"
+
+#include <vector>
 
 // The NavigationAgents phase's pass (M62, Docs/Decisions/0083-m62-wildlife-crowds.md decision 3C; PlaySessionPhase
 // NavigationAgents, step 4d): the scene's NavAgents and NavObstacles read, the crowd solved (Navigation/NavigationCrowd.h)
-// and each agent moved by its Move. It lives in Session because Scene does not include Navigation; it keeps no state.
+// and each agent moved by its Move. M73 (Docs/Decisions/0097-m73-doors-that-change-paths.md decision 3E): first the sync of the
+// mesh's passages (SyncNavigationPassages), whose changes the session hands to the scripts, then the crowd, an Engine agent's
+// moves under its entity's NavAccess. It lives in Session because Scene does not include Navigation; it keeps no state.
 
 namespace Engine {
 
@@ -29,6 +34,17 @@ namespace Engine {
 	//     Velocity is (candidate - position) in XZ over the step, each component within MaxCharacterSpeed, handed to
 	//     PhysicsSystem::MoveCharacter as a Walk (its Transform never written); a Report agent's Velocity is its avoidance
 	//     velocity. Velocity is written only when its bits change. Main thread.
+	// M73: an Engine agent moves under its entity's NavAccess (NavigationWorld::MakePassageAccess of its Keys, Avoid and
+	// AvoidPassages), so a closed passage stops it unless it holds the key.
 	void StepNavigationAgents(Scene& scene, NavigationWorld* navigation, PhysicsSystem& physics, float deltaTime);
+
+	// M73 (decision 3E): the sync of `navigation`'s passages from `scene`: every entry of the world's table evaluated in place
+	// (Scene/NavigationPassages.h's VisitNavPassageStates over NavigationWorld::GetPassages, its visits counted in
+	// EntitiesVisited; no copy of the table, keys compared as views of the components' strings), and only the entries whose
+	// state differs from the world's handed to NavigationWorld::UpdatePassageStates (the W73.2 review, finding 8). Returns the
+	// changes (the passage's entity and its new open state) in the passage table's order, which the scripts must hear.
+	// Nothing without a passage. The session's start and each scene replacement call it once without an event; the
+	// NavigationAgents phase each fixed step, before the crowd. Main thread.
+	[[nodiscard]] std::vector<NavPassageChange> SyncNavigationPassages(Scene& scene, NavigationWorld& navigation);
 
 }

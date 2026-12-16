@@ -25,8 +25,8 @@
 #include <vector>
 
 // Navigation meshes (M30, Docs/Decisions/0045-m30-navigation.md decision 4; M51, Docs/Decisions/0070-m51-tiled-navigation.md
-// decision 3B): the format version 2 (tiles on the world grid, portals and links) and version 1's source, their
-// validation and their fuzz target.
+// decision 3B; M73, Docs/Decisions/0097-m73-doors-that-change-paths.md decision 3B): the format version 3 (tiles on the world
+// grid, portals and links, and M73's passages) and the sources of versions 1 and 2, their validation and their fuzz target.
 
 namespace Engine {
 
@@ -178,6 +178,97 @@ namespace Engine {
 			return mesh.Agents[0].Tiles[0].Links[0];
 		}
 
+		// M73: MakeLinkedMesh() with a passage table of two doorways (UUIDs 0x31 and 0x42, sorted), tile 0's polygon in the
+		// first, tile 2's in the second, tile 1's in none, and tile 0's link on the second.
+		NavMeshData MakePassageMesh()
+		{
+			NavMeshData mesh = MakeLinkedMesh();
+			mesh.Passages = {
+				NavMeshPassage{ .Entity = UUID(0x31),
+					.Corners = { glm::vec2(40.0f, 33.0f), glm::vec2(40.0f, 31.0f), glm::vec2(30.0f, 31.0f), glm::vec2(30.0f, 33.0f) },
+					.MinY = -1.0f,
+					.MaxY = 2.0f },
+				NavMeshPassage{ .Entity = UUID(0x42),
+					.Corners = { glm::vec2(161.0f, 41.0f), glm::vec2(161.0f, 39.0f), glm::vec2(159.0f, 39.0f), glm::vec2(159.0f, 41.0f) },
+					.MinY = -0.5f,
+					.MaxY = 0.5f },
+			};
+			mesh.Agents[0].Tiles[0].PolygonPassages = { 1 };
+			mesh.Agents[0].Tiles[2].PolygonPassages = { 2 };
+			FirstLink(mesh).Passage = 2;
+			return mesh;
+		}
+
+		// The version 2 source (M51's layout: the payload without M73's passage table, polygon passages and link passages) of
+		// `mesh`, which holds no passage.
+		Buffer WriteVersion2Source(const NavMeshData& mesh)
+		{
+			BinaryWriter writer;
+			for (const char character : NavMeshSourceMagic)
+				writer.WriteU8(static_cast<uint8_t>(character));
+			writer.WriteU32(2);
+			writer.WriteU64(mesh.InputHash);
+			writer.WriteU32(static_cast<uint32_t>(mesh.AreaCosts.size()));
+			for (const float cost : mesh.AreaCosts)
+				writer.WriteF32(cost);
+			writer.WriteU32(static_cast<uint32_t>(mesh.Links.size()));
+			for (const NavMeshLink& link : mesh.Links)
+			{
+				writer.WriteU64(link.Entity.GetValue());
+				writer.WriteString(link.Kind);
+			}
+			writer.WriteU32(static_cast<uint32_t>(mesh.Agents.size()));
+			for (const NavMeshAgent& agent : mesh.Agents)
+			{
+				writer.WriteString(agent.Name);
+				for (const float value : { agent.Radius, agent.Height, agent.MaxSlope, agent.MaxStep, agent.CellSize, agent.CellHeight })
+					writer.WriteF32(value);
+				writer.WriteU32(agent.TileCells);
+				writer.WriteU32(static_cast<uint32_t>(agent.Tiles.size()));
+				for (const NavMeshTile& tile : agent.Tiles)
+				{
+					writer.WriteI32(tile.X);
+					writer.WriteI32(tile.Z);
+					for (const glm::vec3& bound : { tile.BoundsMin, tile.BoundsMax })
+					{
+						for (glm::length_t axis = 0; axis < 3; ++axis)
+							writer.WriteF32(bound[axis]);
+					}
+					writer.WriteU32(tile.VerticesPerPolygon);
+					writer.WriteU32(static_cast<uint32_t>(tile.GetVertexCount()));
+					for (const uint16_t value : tile.Vertices)
+						writer.WriteU16(value);
+					writer.WriteU32(static_cast<uint32_t>(tile.GetPolygonCount()));
+					for (const uint16_t value : tile.Polygons)
+						writer.WriteU16(value);
+					for (const uint8_t area : tile.Areas)
+						writer.WriteU8(area);
+					for (const uint32_t value : tile.DetailMeshes)
+						writer.WriteU32(value);
+					writer.WriteU32(static_cast<uint32_t>(tile.DetailVertices.size() / 3));
+					for (const float value : tile.DetailVertices)
+						writer.WriteF32(value);
+					writer.WriteU32(static_cast<uint32_t>(tile.DetailTriangles.size() / 4));
+					for (const uint8_t value : tile.DetailTriangles)
+						writer.WriteU8(value);
+					writer.WriteU32(static_cast<uint32_t>(tile.Links.size()));
+					for (const NavMeshTileLink& link : tile.Links)
+					{
+						for (const glm::vec3& end : { link.Start, link.End })
+						{
+							for (glm::length_t axis = 0; axis < 3; ++axis)
+								writer.WriteF32(end[axis]);
+						}
+						writer.WriteF32(link.Radius);
+						writer.WriteU8(link.Bidirectional ? 1 : 0);
+						writer.WriteU8(link.Area);
+						writer.WriteU32(link.Link);
+					}
+				}
+			}
+			return writer.TakeBuffer();
+		}
+
 		// The version 1 source (engine 0.9.0's layout: per agent its settings, its bounds and one polygon mesh) of `mesh`,
 		// whose agent types each hold one tile; with `emptySecond`, its second agent type written without polygons (its
 		// tile's bounds kept).
@@ -293,7 +384,7 @@ namespace Engine {
 		TEST_CASE("NavMeshData: the artifact names its type and format version, and its loader is registered")
 		{
 			CHECK(NavMeshData::StaticType == AssetType::NavMesh);
-			CHECK(NavMeshData::FormatVersion == 2);
+			CHECK(NavMeshData::FormatVersion == 3);
 			CHECK(GetCookedFormatVersion(AssetType::NavMesh) == NavMeshData::FormatVersion);
 			AssetLoaderRegistry loaders;
 			RegisterBuiltinLoaders(loaders);
@@ -303,10 +394,13 @@ namespace Engine {
 				LoadCookedNavMesh(WriteCookedArtifact(AssetType::NavMesh, NavMeshData::FormatVersion + 1, 1, payload));
 			REQUIRE_FALSE(newer.has_value());
 			CHECK(newer.error().GetCode() == ErrorCode::UnsupportedVersion);
-			// The caches rebuild an artifact at another payload version (CookedFormat.h): a version 1 artifact is refused too.
-			const Result<AssetRef<NavMeshData>> older = LoadCookedNavMesh(WriteCookedArtifact(AssetType::NavMesh, 1, 1, payload));
-			REQUIRE_FALSE(older.has_value());
-			CHECK(older.error().GetCode() == ErrorCode::UnsupportedVersion);
+			// The caches rebuild an artifact at another payload version (CookedFormat.h): a version 1 or 2 artifact is refused too.
+			for (const uint16_t version : { uint16_t{ 1 }, uint16_t{ 2 } })
+			{
+				const Result<AssetRef<NavMeshData>> older = LoadCookedNavMesh(WriteCookedArtifact(AssetType::NavMesh, version, 1, payload));
+				REQUIRE_FALSE(older.has_value());
+				CHECK(older.error().GetCode() == ErrorCode::UnsupportedVersion);
+			}
 			const Result<AssetRef<NavMeshData>> cooked = LoadCookedNavMesh(CookNavMesh(MakeMesh(), 1));
 			REQUIRE_MESSAGE(cooked.has_value(), cooked.error().ToString());
 			CHECK((*cooked)->Agents == MakeMesh().Agents);
@@ -574,10 +668,11 @@ namespace Engine {
 		TEST_CASE("NavMeshData: a count past its limit, a truncated payload, trailing bytes, another magic and another version are refused")
 		{
 			const Buffer payload = SerializeNavMeshPayload(MakeMesh());
-			// The payload: InputHash (uint64), the area cost count (uint32) and its one cost, the link count (uint32), then the
-			// agent count (uint32).
+			// The payload: InputHash (uint64), the area cost count (uint32) and its one cost, the link count (uint32), the passage
+			// count (uint32, M73), then the agent count (uint32).
 			constexpr size_t LinkCountOffset = 8 + 4 + 4;
-			constexpr size_t AgentCountOffset = LinkCountOffset + 4;
+			constexpr size_t PassageCountOffset = LinkCountOffset + 4;
+			constexpr size_t AgentCountOffset = PassageCountOffset + 4;
 			const auto withU32 = [&payload](size_t offset, uint32_t value)
 			{
 				Buffer changed = payload;
@@ -593,6 +688,8 @@ namespace Engine {
 			}
 			CHECK(DeserializeNavMeshPayload(withU32(LinkCountOffset, MaxNavMeshLinks + 1)).error().GetCode() == ErrorCode::Parse);
 			CHECK(DeserializeNavMeshPayload(withU32(LinkCountOffset, 0xFFFFFFFFU)).error().GetCode() == ErrorCode::Parse);
+			CHECK(DeserializeNavMeshPayload(withU32(PassageCountOffset, MaxNavMeshPassages + 1)).error().GetCode() == ErrorCode::Parse);
+			CHECK(DeserializeNavMeshPayload(withU32(PassageCountOffset, 0xFFFFFFFFU)).error().GetCode() == ErrorCode::Parse);
 			Buffer truncated = payload;
 			truncated.pop_back();
 			CHECK(DeserializeNavMeshPayload(truncated).error().GetCode() == ErrorCode::Parse);
@@ -606,7 +703,7 @@ namespace Engine {
 			CHECK(ReadNavMeshSource(magic).error().GetCode() == ErrorCode::Parse);
 			const Buffer source = WriteNavMeshSource(MakeMesh());
 			CHECK(ReadNavMeshSource(std::span(source).first(3)).error().GetCode() == ErrorCode::Parse);
-			for (const uint8_t other : { uint8_t{ 0 }, uint8_t{ 3 } })
+			for (const uint8_t other : { uint8_t{ 0 }, uint8_t{ 4 } })
 			{
 				Buffer version = source;
 				version[4] = std::byte{ other };
@@ -675,7 +772,7 @@ namespace Engine {
 			CHECK(SerializeNavMeshPayload(*read) == payload);
 			const Buffer source = WriteNavMeshSource(mesh);
 			REQUIRE(source.size() == 8 + payload.size());
-			CHECK(source[4] == std::byte{ 2 });
+			CHECK(source[4] == std::byte{ NavMeshData::FormatVersion });
 			const Result<NavMeshData> fromSource = ReadNavMeshSource(source);
 			REQUIRE_MESSAGE(fromSource.has_value(), fromSource.error().ToString());
 			CHECK(fromSource->Agents == mesh.Agents);
@@ -720,7 +817,7 @@ namespace Engine {
 			CHECK(read->Agents[1].Tiles.empty());
 			CHECK(read->Agents[1].Name == "Large");
 			CHECK(read->Agents[1].Radius == 1.0f);
-			// A version 2 source of it reads back equal.
+			// A source of the newest version of it reads back equal.
 			const Result<NavMeshData> again = ReadNavMeshSource(WriteNavMeshSource(*read));
 			REQUIRE_MESSAGE(again.has_value(), again.error().ToString());
 			CHECK(again->Agents == read->Agents);
@@ -742,6 +839,158 @@ namespace Engine {
 				REQUIRE(agent.Tiles.size() == 1);
 				CHECK(agent.Tiles[0].GetPolygonCount() > 0);
 			}
+		}
+
+		// M73 (Docs/Decisions/0097-m73-doors-that-change-paths.md decision 3B): format 3 holds the passage table with each entry's
+		// baked box, a tile's passage per polygon and a link's passage, and writes equal meshes as equal bytes.
+		TEST_CASE("NavMeshData: a version 3 payload and source round-trip their passages byte for byte")
+		{
+			const NavMeshData mesh = MakePassageMesh();
+			REQUIRE(IsValid(mesh));
+			const Buffer payload = SerializeNavMeshPayload(mesh);
+			const Result<NavMeshData> read = DeserializeNavMeshPayload(payload);
+			REQUIRE_MESSAGE(read.has_value(), read.error().ToString());
+			CHECK(read->Passages == mesh.Passages);
+			CHECK(read->Links == mesh.Links);
+			CHECK(read->Agents == mesh.Agents);
+			CHECK(read->Agents[0].Tiles[0].PolygonPassages == std::vector<uint16_t>{ 1 });
+			CHECK(read->Agents[0].Tiles[1].PolygonPassages.empty());
+			CHECK(read->Agents[0].Tiles[0].Links[0].Passage == 2);
+			CHECK(read->Agents[0].Tiles[2].Links[0].Passage == 0);
+			CHECK(SerializeNavMeshPayload(*read) == payload);
+			// Beyond the same mesh without passages (whose payload holds the empty table's count, each tile's count and each link's
+			// passage too): the table's two entries of 48 bytes and two tiles' one value each.
+			CHECK(payload.size() == SerializeNavMeshPayload(MakeLinkedMesh()).size() + 2 * 48 + 2 * 2);
+			const Buffer source = WriteNavMeshSource(mesh);
+			REQUIRE(source.size() == 8 + payload.size());
+			CHECK(source[4] == std::byte{ 3 });
+			const Result<NavMeshData> fromSource = ReadNavMeshSource(source);
+			REQUIRE_MESSAGE(fromSource.has_value(), fromSource.error().ToString());
+			CHECK(fromSource->Passages == mesh.Passages);
+			CHECK(fromSource->Agents == mesh.Agents);
+			// The cooked artifact carries it too.
+			const Result<AssetRef<NavMeshData>> cooked = LoadCookedNavMesh(CookNavMesh(mesh, 1));
+			REQUIRE_MESSAGE(cooked.has_value(), cooked.error().ToString());
+			CHECK((*cooked)->Passages == mesh.Passages);
+			CHECK((*cooked)->Agents == mesh.Agents);
+		}
+
+		// Engine 0.9.0's and M51's meshes stay readable without a rebake: each reads with no passage, as the mesh it was written
+		// from, and a world built from it answers as one built from that mesh.
+		TEST_CASE("NavMeshData: version 1 and 2 sources read with no passages and answer as before")
+		{
+			const NavMeshData linked = MakeLinkedMesh();
+			const Result<NavMeshData> version2 = ReadNavMeshSource(WriteVersion2Source(linked));
+			REQUIRE_MESSAGE(version2.has_value(), version2.error().ToString());
+			CHECK(version2->InputHash == linked.InputHash);
+			CHECK(version2->AreaCosts == linked.AreaCosts);
+			CHECK(version2->Links == linked.Links);
+			CHECK(version2->Passages.empty());
+			CHECK(version2->Agents == linked.Agents);
+			for (const NavMeshTile& tile : version2->Agents[0].Tiles)
+			{
+				CHECK(tile.PolygonPassages.empty());
+				for (const NavMeshTileLink& link : tile.Links)
+					CHECK(link.Passage == 0);
+			}
+			const Result<NavMeshData> version1 = ReadNavMeshSource(WriteVersion1Source(MakeMesh(), false));
+			REQUIRE_MESSAGE(version1.has_value(), version1.error().ToString());
+			CHECK(version1->Passages.empty());
+			CHECK(version1->Agents[0].Tiles[0].PolygonPassages.empty());
+			const Result<Buffer> fixture = FileSystem::ReadFile(Test::GetTestDataPath("Navigation/NavigationV1.navmesh"));
+			REQUIRE_MESSAGE(fixture.has_value(), fixture.error().ToString());
+			const Result<NavMeshData> recorded = ReadNavMeshSource(*fixture);
+			REQUIRE_MESSAGE(recorded.has_value(), recorded.error().ToString());
+			CHECK(recorded->Passages.empty());
+			// A world of the version 2 source answers as one of the mesh: the path across the three tiles and the link's crossing.
+			Result<Scope<NavigationWorld>> fromSource = NavigationWorld::Create(*version2);
+			Result<Scope<NavigationWorld>> fromMesh = NavigationWorld::Create(linked);
+			REQUIRE_MESSAGE(fromSource.has_value(), fromSource.error().ToString());
+			REQUIRE_MESSAGE(fromMesh.has_value(), fromMesh.error().ToString());
+			for (const auto& [from, to] : { std::pair(glm::vec3(10.0f, 0.0f, 10.0f), glm::vec3(180.0f, 0.0f, 50.0f)),
+					 std::pair(glm::vec3(32.0f, 0.0f, 32.0f), glm::vec3(100.0f, 0.0f, 32.0f)), std::pair(glm::vec3(160.0f, 0.0f, 40.0f), glm::vec3(5.0f, 0.0f, 5.0f)) })
+			{
+				const std::optional<NavigationPath> expected = (*fromMesh)->FindPath(0, from, to, 64);
+				const std::optional<NavigationPath> actual = (*fromSource)->FindPath(0, from, to, 64);
+				REQUIRE(expected.has_value());
+				REQUIRE(actual.has_value());
+				CHECK(actual->Corners == expected->Corners);
+				CHECK(actual->Complete == expected->Complete);
+				CHECK(actual->Crossings == expected->Crossings);
+			}
+		}
+
+		// M73: the passage table sorted by UUID without duplicates, within MaxNavMeshPassages, each box finite and within the
+		// coordinate limit with its MinY at most its MaxY; a tile's polygon passages none or one per polygon; every passage index
+		// at most the table's size. An entry no polygon or link names is valid.
+		TEST_CASE("NavMeshData: passage tables, polygon passages and link passages outside the format's rules are refused")
+		{
+			const auto refused = [](const std::function<void(NavMeshData&)>& change)
+			{
+				NavMeshData mesh = MakePassageMesh();
+				change(mesh);
+				const Status status = ValidateNavMeshData(mesh);
+				return !status.has_value() && status.error().GetCode() == ErrorCode::Validation;
+			};
+			CHECK(refused([](NavMeshData& mesh)
+			{
+				std::swap(mesh.Passages[0], mesh.Passages[1]);
+			}));
+			CHECK(refused([](NavMeshData& mesh)
+			{
+				mesh.Passages[1].Entity = mesh.Passages[0].Entity;
+			}));
+			CHECK(refused([](NavMeshData& mesh)
+			{
+				mesh.Passages[0].Corners[2].x = std::numeric_limits<float>::infinity();
+			}));
+			CHECK(refused([](NavMeshData& mesh)
+			{
+				mesh.Passages[1].Corners[1].y = -2.0e9f;
+			}));
+			CHECK(refused([](NavMeshData& mesh)
+			{
+				mesh.Passages[0].MaxY = std::numeric_limits<float>::quiet_NaN();
+			}));
+			CHECK(refused([](NavMeshData& mesh)
+			{
+				mesh.Passages[0].MinY = mesh.Passages[0].MaxY + 1.0f;
+			}));
+			CHECK(refused([](NavMeshData& mesh)
+			{
+				mesh.Passages.resize(MaxNavMeshPassages + 1);
+				for (size_t index = 0; index < mesh.Passages.size(); ++index)
+					mesh.Passages[index].Entity = UUID(index + 1);
+			}));
+			CHECK(refused([](NavMeshData& mesh)
+			{
+				mesh.Agents[0].Tiles[1].PolygonPassages = { 0, 0 };
+			}));
+			CHECK(refused([](NavMeshData& mesh)
+			{
+				mesh.Agents[0].Tiles[0].PolygonPassages = { 3 };
+			}));
+			CHECK(refused([](NavMeshData& mesh)
+			{
+				FirstLink(mesh).Passage = 3;
+			}));
+			CHECK(refused([](NavMeshData& mesh)
+			{
+				mesh.Passages.clear();
+			}));
+			// The largest table, an index at its size, all-zero polygon passages and an entry nothing names are valid.
+			NavMeshData largest = MakePassageMesh();
+			const NavMeshPassage doorway = largest.Passages[1];
+			largest.Passages.resize(MaxNavMeshPassages, doorway);
+			for (size_t index = 0; index < largest.Passages.size(); ++index)
+				largest.Passages[index].Entity = UUID(index + 1);
+			largest.Agents[0].Tiles[0].PolygonPassages = { static_cast<uint16_t>(MaxNavMeshPassages) };
+			largest.Agents[0].Tiles[1].PolygonPassages = { 0 };
+			CHECK(IsValid(largest));
+			// The largest table round-trips through the reader.
+			const Result<NavMeshData> roundTrip = DeserializeNavMeshPayload(SerializeNavMeshPayload(largest));
+			REQUIRE_MESSAGE(roundTrip.has_value(), roundTrip.error().ToString());
+			CHECK(roundTrip->Passages.size() == MaxNavMeshPassages);
 		}
 
 		TEST_CASE("NavMeshData: tiles off the grid, out of order or past the reach, and portals off their border or without length, are refused")
@@ -934,16 +1183,18 @@ namespace Engine {
 			CHECK(IsValid(MakeBlockMesh(false, 513)));
 		}
 
-		// M51 extends the seeds (Docs/Decisions/0070-m51-tiled-navigation.md decision 3B): a version 2 payload of one ungridded
-		// tile per agent type, one of tiles on the grid with portals and links, and two version 1 sources through
-		// ReadNavMeshSource (a hand-made one and FeatureTest's mesh as engine 0.9.0 baked it), each iteration mutating one of
-		// them in turn.
+		// M51 extends the seeds (Docs/Decisions/0070-m51-tiled-navigation.md decision 3B): a payload of one ungridded tile per
+		// agent type, one of tiles on the grid with portals and links, and two version 1 sources through ReadNavMeshSource (a
+		// hand-made one and FeatureTest's mesh as engine 0.9.0 baked it), each iteration mutating one of them in turn. M73
+		// (Docs/Decisions/0097-m73-doors-that-change-paths.md decision 6): the payloads are format 3's, and a third of tiles with
+		// passages, polygon passages and a link's passage joins them, with a version 2 source of the linked mesh.
 		TEST_CASE("NavMeshData: 10,000 seeded mutations of a payload never crash" * doctest::test_suite(Test::FuzzSuite))
 		{
-			const std::vector<Buffer> payloads = { SerializeNavMeshPayload(MakeMesh()), SerializeNavMeshPayload(MakeLinkedMesh()) };
+			const std::vector<Buffer> payloads = { SerializeNavMeshPayload(MakeMesh()), SerializeNavMeshPayload(MakeLinkedMesh()),
+				SerializeNavMeshPayload(MakePassageMesh()) };
 			const Result<Buffer> fixture = FileSystem::ReadFile(Test::GetTestDataPath("Navigation/NavigationV1.navmesh"));
 			REQUIRE_MESSAGE(fixture.has_value(), fixture.error().ToString());
-			const std::vector<Buffer> sources = { WriteVersion1Source(MakeMesh(), false), *fixture };
+			const std::vector<Buffer> sources = { WriteVersion1Source(MakeMesh(), false), *fixture, WriteVersion2Source(MakeLinkedMesh()) };
 			for (const Buffer& payload : payloads)
 				REQUIRE(DeserializeNavMeshPayload(payload).has_value());
 			for (const Buffer& source : sources)
@@ -953,8 +1204,8 @@ namespace Engine {
 				const size_t corpus = static_cast<size_t>(index % (payloads.size() + sources.size()));
 				Buffer mutated = corpus < payloads.size() ? payloads[corpus] : sources[corpus - payloads.size()];
 				Test::MutateBytes(mutated, random);
-				// A payload the reader accepts is a valid mesh, which serializes to the bytes it was read from; a version 1
-				// source's mesh writes a version 2 source that reads back equal.
+				// A payload the reader accepts is a valid mesh, which serializes to the bytes it was read from; a version 1 or 2
+				// source's mesh writes a source of the newest version that reads back equal.
 				const Result<NavMeshData> read = corpus < payloads.size() ? DeserializeNavMeshPayload(mutated) : ReadNavMeshSource(mutated);
 				if (!read.has_value())
 					return false;
