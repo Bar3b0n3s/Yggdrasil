@@ -3,6 +3,7 @@
 
 #include "Engine/Core/Assert.h"
 #include "Engine/Core/DetMath.h"
+#include "Engine/Core/Profiler.h"
 #include "Engine/Physics/PhysicsJoint.h"
 #include "Engine/Physics/PhysicsLayers.h"
 #include "Engine/Physics/Private/PhysicsConversions.h"
@@ -626,6 +627,7 @@ namespace Engine {
 
 	void PhysicsWorld::State::PrepareRopes()
 	{
+		ENGINE_PROFILE_SCOPE("PhysicsWorld::PrepareRopes");
 		// What each cable gave the Dynamic bodies it holds and touches in the last step, at the start of this one (so a body's
 		// velocity between steps is its solve's): a sleeping body takes it only when it would move faster than Jolt's sleep
 		// threshold, smaller pulls on a resting body being what its contacts hold anyway.
@@ -664,6 +666,7 @@ namespace Engine {
 
 	void PhysicsWorld::State::StepRopes(float deltaTime)
 	{
+		ENGINE_PROFILE_SCOPE("PhysicsWorld::StepRopes");
 		const glm::vec3 gravity = Detail::ToGlm(System->GetGravity());
 		const JPH::BodyLockInterfaceNoLock& locks = System->GetBodyLockInterfaceNoLock();
 		// What the cable gives a Dynamic body (its ends, what it touches) at a world point, kept for the next step's start (its

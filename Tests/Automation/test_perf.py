@@ -2188,10 +2188,11 @@ class PerfTests(unittest.TestCase):
         self.assertTrue(components["Rendering"]["PostProcess"]["BloomEnabled"])
 
     def test_the_ropes_part_alternates_a_90_m_hoist_with_its_joint_twin_against_its_budget(self) -> None:
-        # M70 (Docs/Decisions/0094-m70-ropes.md decision 3L): ropes/Hoist90m/tickMs, a 90 m rope's time per tick from a
-        # hovering 2,250 kg body over a ledge to a 300 kg load in a gusting Wind, less the same scene with the load on a
-        # DistanceJoint, the two sessions alternating (budget 0.3 ms). The part follows the volumetric part, and its
-        # budget the entry before it (phase 14's ledger: M69's joints come between at the landing).
+        # M70 (Docs/Decisions/0094-m70-ropes.md decision 3L): ropes/Hoist90m/tickMs (budget 0.3 ms), the ropes' own
+        # zones per tick of a 90 m rope from a hovering 2,250 kg body over a ledge to a 300 kg load in a gusting Wind;
+        # lockstep sessions of it and of the same scene with the load on a DistanceJoint alternate as a cross-check.
+        # The part follows the volumetric part, and its budget the entry before it (phase 14's ledger: M69's joints
+        # come between at the landing).
         self.assertEqual(Perf.CAPTURE_PARTS[Perf.CAPTURE_PARTS.index("volumetric") + 1], "ropes")
         budgets = list(perf.BUDGETS)
         self.assertEqual(budgets[budgets.index(Perf.VOLUMETRIC_ULTRA_METRIC) + 1], Perf.ROPES_METRIC)
@@ -2226,6 +2227,22 @@ class PerfTests(unittest.TestCase):
         load = roped["Load"]["Transform"]
         self.assertAlmostEqual((start[1] - 0.75) - (load["Translation"][1] + 0.3), 90)
         self.assertEqual(hoist["Script"]["Scripts"][0]["Script"], Perf.ROPES_HOVER)
+        # The metric is the ropes' own work in a tick, from the profiler (M73's switching-tick form): each fixed step
+        # that holds the world's rope step sums the rope zones inside it, on its own thread; a step without it counts
+        # no tick.
+        self.assertIn(Perf.ROPES_STEP_ZONE, Perf.ROPES_ZONES)
+        self.assertIn("PhysicsWorld::PrepareRopes", Perf.ROPES_ZONES)
+        self.assertIn("PhysicsSystem::WriteRopeStates", Perf.ROPES_ZONES)
+
+        def zone(name: str, start: int, duration: int, thread: int = 1) -> dict:
+            return {"ph": "X", "name": name, "ts": start, "dur": duration, "tid": thread}
+
+        events = [zone(Perf.SUB_SCENES_STEP_ZONE, 0, 1000), zone("PhysicsSystem::ApplyRopeItem", 10, 20),
+                  zone("PhysicsWorld::PrepareRopes", 40, 30), zone(Perf.ROPES_STEP_ZONE, 100, 400),
+                  zone("PhysicsSystem::WriteRopeStates", 600, 50), zone("PhysicsSystem::CreateBodies", 700, 90),
+                  zone(Perf.ROPES_STEP_ZONE, 200, 300, thread=2),
+                  zone(Perf.SUB_SCENES_STEP_ZONE, 2000, 500), zone("PhysicsSystem::WriteRopeStates", 2100, 40)]
+        self.assertEqual(Perf.rope_tick_sums(events), [0.5])
 
     def test_the_volumetric_costs_alternate_five_sets_in_one_session_and_need_the_volume_and_the_rain(self) -> None:
         # The Layers8 fix's form: the Medium, Low, High, Ultra and baseline sets alternate run by run in one session,

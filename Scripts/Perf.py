@@ -282,10 +282,15 @@ The "ropes" part (M70, Docs/Decisions/0094-m70-ropes.md decision 3L), in the --r
 Assets/Perf/RopesHoist90m.scene: a 2,250 kg body hovered by Assets/Scripts/Perf/PerfHover.luau 100 m up beside an
 overhanging ledge 40 m up, a ROPES_LENGTH m Rope (SegmentLength ROPES_SEGMENT: 180 links) to a 300 kg load, a gusting
 scene Wind across them, the hover drifting over the ledge so the cable lies across its edge and the load swings below
-it; and Assets/Perf/RopesHoist90mJoint.scene, the same with the load on a DistanceJoint in the rope's place. Their
-lockstep sessions alternate, ROPES_PAIRS of each, each warmed up ROPES_WARM_UP_TICKS ticks (the drift) and then stepped
-SCENE_CHUNKS calls of SCENE_CHUNK_TICKS ticks with render "None"; each rope call's time per tick less the joint calls'
-median is ropes/Hoist90m/tickMs (budget 0.3 ms), with the joint scene's median printed beside it.
+it; and Assets/Perf/RopesHoist90mJoint.scene, the same with the load on a DistanceJoint in the rope's place.
+ropes/Hoist90m/tickMs (budget 0.3 ms) is the ropes' own work in a tick, read from the profiler as M73's switching-tick
+metric is (Docs/Decisions/0097-m73-doors-that-change-paths.md): in ROPES_PAIRS real-time sessions of the rope's scene,
+once ROPES_WARM_UP_TICKS ticks have run (the drift), profiler captures of ROPES_PROFILE_FRAMES frames until
+ROPES_PROFILE_TICKS ticks are sampled, each tick's ROPES_ZONES summed inside its fixed step (PlaySession::FixedStep):
+the session's rope phases and the world's rope step before and after Jolt's update. As a cross-check, lockstep
+sessions of both scenes alternate, ROPES_PAIRS of each, warmed up alike and then stepped SCENE_CHUNKS calls of
+SCENE_CHUNK_TICKS ticks with render "None": each rope call's time per tick less the joint calls' median is printed
+beside the metric with the joint scene's median.
 
 A GPU sample (Docs/Decisions/0073-phase-10-setup-follow-ups.md decision 1 item 3 and its p10s-perf record) is the game
 view's GPU rows after a play.step of a run of rendered ticks under sustained load, LOOK_SAMPLE_TICKS of them in the look
@@ -402,6 +407,16 @@ ROPES_HOIST_START = [4.0, 100.0, 0.0]  # over the load, 2 m beyond the ledge's e
 ROPES_HOIST_AIM = -4.0  # metres along X: 6 m in over the ledge, so the cable lies across its edge
 ROPES_PAIRS = 5  # alternating sessions of each scene
 ROPES_WARM_UP_TICKS = 600  # the hover's drift over the ledge, at 2 m/s, and the swing it starts
+# The zones of the ropes' work in a tick (summed inside its PlaySession::FixedStep zone): the session's rope phases
+# (PhysicsSystemRopes.cpp) and the world's rope step before and after Jolt's update (PhysicsWorldRopes.cpp). A tick
+# counts when its fixed step holds ROPES_STEP_ZONE.
+ROPES_STEP_ZONE = "PhysicsWorld::StepRopes"
+ROPES_ZONES = ("PhysicsSystem::SynchronizeRopes", "PhysicsSystem::ApplyRopeItem", "PhysicsWorld::PrepareRopes",
+               ROPES_STEP_ZONE, "PhysicsSystem::BreakRopes", "PhysicsSystem::WriteRopeStates")
+ROPES_PROFILE_FRAMES = 240  # each capture's frames
+ROPES_PROFILE_TICKS = 240  # the ticks a real-time session samples
+ROPES_PROFILE_CAPTURES = 4  # the most captures a session takes to sample them
+ROPES_WARM_UP_SECONDS = 60.0  # the most a real-time session's warm-up may take
 ROPES_HOVER_SOURCE = """--!strict
 -- Perf.py's ropes part (M70): a deterministic PD hover of its body at the height it starts at, holding its own and
 -- its load's weight (LoadMass), its horizontal target moving toward AimX at 2 m/s. It reads no rope, so the rope's
@@ -2537,9 +2552,35 @@ class Capture:
         self.metrics.append(metric)
         self.console.print(f"  {WATER_BUOYANCY_METRIC}: median {metric.median:.3f} ms per tick")
 
+    def rope_ticks(self, client: Any) -> list[float]:
+        """In the active rope scene played in real time, once ROPES_WARM_UP_TICKS ticks have run: profiler captures of
+        ROPES_PROFILE_FRAMES frames until ROPES_PROFILE_TICKS ticks are sampled (at most ROPES_PROFILE_CAPTURES), each
+        tick's ROPES_ZONES summed (rope_tick_sums), in ms. ValueError when the warm-up outlasts ROPES_WARM_UP_SECONDS
+        or no tick holds the rope's step."""
+        self.call(client, "play.start", {"lockstep": False}, timeout=STEP_TIMEOUT_SECONDS)
+        sums: list[float] = []
+        try:
+            deadline = time.monotonic() + ROPES_WARM_UP_SECONDS
+            while self.call(client, "play.state", {})["tick"] < ROPES_WARM_UP_TICKS:
+                if time.monotonic() > deadline:
+                    raise ValueError(f"the session ran no {ROPES_WARM_UP_TICKS} ticks in {ROPES_WARM_UP_SECONDS:.0f} s")
+                time.sleep(0.25)
+            for _ in range(ROPES_PROFILE_CAPTURES):
+                trace = self.call(client, "profiler.capture", {"frames": ROPES_PROFILE_FRAMES},
+                                  timeout=STEP_TIMEOUT_SECONDS)
+                sums.extend(rope_tick_sums(read_trace_events(Path(trace["path"]))))
+                if len(sums) >= ROPES_PROFILE_TICKS:
+                    break
+        finally:
+            self.call(client, "play.stop", {})
+        if not sums:
+            raise ValueError(f"no tick of the profiler captures holds a {ROPES_STEP_ZONE} zone")
+        return sums[:ROPES_PROFILE_TICKS]
+
     def ropes(self, client: Any) -> None:
-        """ropes/Hoist90m/tickMs, with the joint scene's median printed (module docstring); an engine error makes it a
-        warning."""
+        """ropes/Hoist90m/tickMs from the ropes' zones, with the lockstep sessions' difference from the joint scene
+        printed beside it (module docstring); an engine error or a capture without the zones makes it a warning."""
+        zones: list[float] = []
         rope: list[float] = []
         joint: list[float] = []
         try:
@@ -2562,14 +2603,19 @@ class Capture:
                         samples.extend(self.step_chunks(client, "None"))
                     finally:
                         self.call(client, "play.stop", {})
+                    if path == ROPES_SCENE:
+                        zones.extend(self.rope_ticks(client))
         except (self.engine_client.EngineError, ValueError) as error:
             engine_error = isinstance(error, self.engine_client.EngineError)
             detail = f"{error.method}: {error.detail}" if engine_error else str(error)
             self.warnings.append(f"{ROPES_METRIC}: {detail}; not captured")
             return
+        self.cpu_metric(ROPES_METRIC, zones, f"of the ropes' zones per tick ({len(zones)} ticks of {ROPES_PAIRS} "
+                        f"real-time sessions)")
         baseline = perf.summarize("baseline", "ms", joint).median
-        self.cpu_metric(ROPES_METRIC, cost_samples(rope, joint),
-                        f"per tick over the joint scene's {baseline:.3f} ms ({ROPES_PAIRS} sessions of each)")
+        difference = perf.summarize("difference", "ms", cost_samples(rope, joint)).median
+        self.console.print(f"    the cross-check: a lockstep tick {difference:.3f} ms over the joint scene's "
+                           f"{baseline:.3f} ms ({ROPES_PAIRS} sessions of each)")
 
     def audio_zones(self, client: Any, code: str | None) -> list[float]:
         """The durations, in ms, of the AUDIO_PULL_ZONE zones of an AUDIO_PROFILE_FRAMES-frame profiler capture of the
@@ -3017,6 +3063,18 @@ def read_trace_events(trace: Path) -> list[dict[str, Any]]:
     events = document.get("traceEvents", []) if isinstance(document, dict) else document
     return [event for event in events if isinstance(event, dict) and event.get("ph") == "X"
             and isinstance(event.get("ts"), (int, float)) and isinstance(event.get("dur"), (int, float))]
+
+
+def rope_tick_sums(events: list[dict[str, Any]]) -> list[float]:
+    """For each PlaySession::FixedStep zone of a profiler trace's complete events that holds a ROPES_STEP_ZONE zone on
+    its thread, in time order: the summed durations of the ROPES_ZONES zones inside it, in ms."""
+    spans = TraceSpans(events)
+    sums: list[float] = []
+    for step in spans.named(SUB_SCENES_STEP_ZONE):
+        inner = [event for event in spans.inside(step) if event.get("name") in ROPES_ZONES]
+        if any(event.get("name") == ROPES_STEP_ZONE for event in inner):
+            sums.append(sum(float(event["dur"]) for event in inner) / 1000.0)
+    return sums
 
 
 class TraceSpans:

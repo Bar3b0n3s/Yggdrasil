@@ -1,6 +1,7 @@
 #include "EnginePCH.h"
 #include "Engine/Scene/PhysicsSystem.h"
 
+#include "Engine/Core/Profiler.h"
 #include "Engine/Scene/Components/IDComponent.h"
 #include "Engine/Scene/Components/RopeComponent.h"
 #include "Engine/Scene/Components/RopeStateComponent.h"
@@ -104,6 +105,7 @@ namespace Engine {
 
 	void PhysicsSystem::State::SynchronizeRopes()
 	{
+		ENGINE_PROFILE_SCOPE("PhysicsSystem::SynchronizeRopes");
 		if (!RopesChanged)
 			return;
 		RopesChanged = false;
@@ -453,6 +455,7 @@ namespace Engine {
 
 	void PhysicsSystem::State::ApplyRopeItem(const SimStep& step)
 	{
+		ENGINE_PROFILE_SCOPE("PhysicsSystem::ApplyRopeItem");
 		if (Ropes.empty())
 			return;
 		Scene& scene = *Specification.RuntimeScene;
@@ -508,6 +511,7 @@ namespace Engine {
 
 	void PhysicsSystem::State::BreakRopes(uint64_t tick)
 	{
+		ENGINE_PROFILE_SCOPE("PhysicsSystem::BreakRopes");
 		LastRopeBreaks.clear();
 		Scene& scene = *Specification.RuntimeScene;
 		for (auto& [id, entry] : Ropes)
@@ -528,6 +532,7 @@ namespace Engine {
 
 	void PhysicsSystem::State::WriteRopeStates()
 	{
+		ENGINE_PROFILE_SCOPE("PhysicsSystem::WriteRopeStates");
 		if (Ropes.empty())
 			return;
 		Scene& scene = *Specification.RuntimeScene;

@@ -3,6 +3,7 @@
 - **Status:** accepted, the milestone's plan and record, in phase 8 of the Skerries program (`Docs/Decisions/0060-skerries-engine-program.md`).
   - **The record.** M44's builder amends this record on `milestone/m44` as each wave lands, in "The W44.1 record" to "The W44.3 record", making decision 3 exact where it leaves a choice. The lead's reviews and the landing follow.
   - Lead-owned.
+- **Amended by ADR 0094** (M70, its decision 3H, which amends this record's decision 3): a change of only a Dynamic body's `Mass` or `MassOverride` writes its mass in place (`PhysicsWorld::SetBodyMass`), keeping its handle, velocities, contacts, joints, vehicle and ropes, instead of making the body again.
 - **Date:** 2026-11-24.
 - **Decided by:** the lead, from ADR 0060's design default for M44 (decision 4) and the vehicles research note (`bin/Reviews/P8/research/vehicles.md`, S02 and "Across the group", kept outside the repository).
 - **Base:** main `3aaf4b10`, engine 0.8.0. Every value this record calls today's was read from the code and data at that commit.
