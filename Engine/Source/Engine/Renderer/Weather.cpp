@@ -1,6 +1,8 @@
 #include "EnginePCH.h"
 #include "Engine/Renderer/Weather.h"
 
+#include "Engine/Core/Hash.h"
+
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <algorithm>
@@ -99,6 +101,16 @@ namespace Engine {
 		frame.OcclusionViewProjection = anchored ? projection * glm::translate(glm::dmat4(1.0), anchor) : projection;
 		frame.OcclusionTexelDepth = 2.0 * extent / static_cast<double>(PrecipitationOcclusionSize) / depthRange;
 		return frame;
+	}
+
+	uint64_t MakeWeatherOcclusionKey(const WeatherFrame& frame)
+	{
+		XXH64Hasher hasher;
+		const glm::dvec3 corner = frame.BoxMin + frame.Anchor;
+		hasher.Update(std::as_bytes(std::span<const glm::i64vec3>(&frame.OcclusionCell, 1)));
+		hasher.Update(std::as_bytes(std::span<const glm::dvec3>(&corner, 1)));
+		hasher.Update(std::as_bytes(std::span<const glm::dvec3>(&frame.FallDirection, 1)));
+		return hasher.Digest() | 1U;
 	}
 
 	WeatherConstants MakeWeatherConstants(const RenderWeather& weather, const WeatherFrame& frame, std::optional<double> previousTime,

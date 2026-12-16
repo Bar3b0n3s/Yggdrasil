@@ -2668,6 +2668,10 @@ namespace Engine {
 			.PrecipitationTarget = frame.PrecipitationOcclusion ? PrecipitationOcclusionTarget.Get() : nullptr,
 			.PrecipitationFramebuffer = frame.PrecipitationOcclusion ? PrecipitationOcclusionFramebuffer.Get() : nullptr,
 			.OriginCell = GetRenderOriginCell(snapshot.Origin), // M68 (decision 3E)
+			// M68 (decision 3F, as the W68.3 review's measure decided): the cached maps keyed on absolute data, so an origin move
+			// reuses them: the lights the spot atlas was planned from and the precipitation face's key.
+			.Lights = snapshot.Lights,
+			.PrecipitationKey = frame.PrecipitationOcclusion ? MakeWeatherOcclusionKey(frame.WeatherGeometry) : 0U,
 		};
 		auto result = Pipelines->Shadows->Record(*frame.CommandList, *frame.Recording, ShadowBindings, inputs);
 		if (!result)

@@ -195,8 +195,9 @@ origin's reach (stats.get's renderOrigin), with layers for the static shadow cac
 starts (origin_move_ops: the gale removed, FOLIAGE_ORIGIN_MOVE_LAMPS shadowed point lights and as many shadowed spot
 lights ahead of the camera, and rain), it prints the GPU rows of FOLIAGE_ORIGIN_MOVE_PASSES of the frame whose origin
 moved beside its neighbours', with each frame's reused point and spot maps and whether its precipitation face drew
-(decision 3F's measure: the static shadow cache redraws once on an origin move; no metric), and warns that the print is
-void when the move's frame reused a layer or a frame beside it redrew one. And (M56,
+(decision 3F's measure; no metric): the cache keys its maps on absolute data (as the W68.3 review's measure decided,
+after the move's frame drew 0.54 ms more when they were keyed on the origin), so it warns when the move's frame or a
+frame beside it redrew a cached layer. And (M56,
 Docs/Decisions/0076-m56-audio-effects-and-ambience.md decision 3L; the "audio" part, in the --renderer none editor,
 whose engine mixes on the main thread without a device) a generated 48 kHz clip (Assets/Perf/Audio64.sfx) looped by 64
 spatial voices, half in Sfx and half in Ambience, on an 8 x 8 grid around a listener, played in real time under a
@@ -746,15 +747,15 @@ FOLIAGE_ORIGIN_MOVE_TICKS = 20  # rendered ticks of steps: the move's frame and 
 FOLIAGE_ORIGIN_MOVE_READS = 6  # stats.get reads after each tick (and one after each step, before it), each answered in
 # a frame of its own: they see the GPU rows of the frames from two before the tick's to three after it
 FOLIAGE_ORIGIN_MOVE_SHOWN = 2  # frames printed on each side of the move's
-# The origin move's layers (the W68.3 review's finding 2): what the static shadow cache keeps and the move redraws,
-# decision 3F's worst case, added unsaved to the corner scene for its session (origin_move_ops).
+# The origin move's layers (the W68.3 review's finding 2): what the static shadow cache keeps, decision 3F's worst case,
+# which the move's frame must reuse as its neighbours do, added unsaved to the corner scene for its session
+# (origin_move_ops).
 FOLIAGE_ORIGIN_MOVE_LAMPS = 16  # shadowed point lights and as many shadowed spot lights: MaxPointShadowLights and
 # MaxSpotShadowLights
 FOLIAGE_ORIGIN_MOVE_LAMP_COLUMNS = 4
 FOLIAGE_ORIGIN_MOVE_LAMP_SPACING = 6.0  # metres between two rows of lamps ahead of the camera, the first 28 m ahead
 FOLIAGE_ORIGIN_MOVE_RAIN_AREA = 30.0  # metres: the rain box's cells of 15 m (half its Area) hold the camera's x from
-# 24,825 to 24,840 m in one, around the move at 24,834 m, so of the frames shown only the move's redraws the
-# precipitation face
+# 24,825 to 24,840 m in one, around the move at 24,834 m, so no frame shown moves the precipitation face
 FOLIAGE_ORIGIN_MOVE_PASSES = ("DirectionalShadows", "SpotShadows", "PointShadows", "TerrainShadows",
                               "PrecipitationOcclusion", "DepthNormal", "ForwardOpaque")
 FOLIAGE_WALKER_SOURCE = """--!strict
@@ -1984,16 +1985,15 @@ class Capture:
 
     def origin_move_views(self, client: Any) -> list[dict[str, Any]]:
         """The game views of the corner scene's origin move (module docstring): with origin_move_ops' layers added to
-        the scene, unsaved (the W68.3 review's finding 2: layers the static shadow cache keeps, so the move's frame
-        shows their redraw, decision 3F's measure), in a lockstep session, after LOOK_WARM_UP_TICKS rendered ticks, the
-        camera is placed FOLIAGE_ORIGIN_MOVE_START m east of its render origin (within its reach) and settles for as
-        many ticks, then steps FOLIAGE_ORIGIN_MOVE_STEP m east before each of FOLIAGE_ORIGIN_MOVE_TICKS rendered ticks,
-        the stats' game view read once after the step and FOLIAGE_ORIGIN_MOVE_READS times after each tick (the editor
+        the scene, unsaved (the W68.3 review's finding 2: layers the static shadow cache keeps, which the move's frame
+        must reuse, decision 3F's measure), in a lockstep session, after LOOK_WARM_UP_TICKS rendered ticks, the camera
+        is placed FOLIAGE_ORIGIN_MOVE_START m east of its render origin (within its reach) and settles for as many
+        ticks, then steps FOLIAGE_ORIGIN_MOVE_STEP m east before each of FOLIAGE_ORIGIN_MOVE_TICKS rendered ticks, the
+        stats' game view read once after the step and FOLIAGE_ORIGIN_MOVE_READS times after each tick (the editor
         renders its views every frame, so the reads see the frames that follow the tick's and, a few frames later, their
         GPU samples). The read after the step reports the frame the step was made in, which may already render the moved
         camera: without it that frame went unread, so the first frame seen at the new origin might not have been the
-        move's, whose cache columns would then show reuse. The session is stopped again and the empty scene opened,
-        discarding the layers."""
+        move's. The session is stopped again and the empty scene opened, discarding the layers."""
         self.call(client, "scene.open", {"path": FOLIAGE_CORNER_SCENE, "discardChanges": True},
                   timeout=STEP_TIMEOUT_SECONDS)
         self.call(client, "edit.batch", {"label": "Perf: the origin move's layers", "ops": origin_move_ops()},
@@ -2068,11 +2068,11 @@ class Capture:
             self.warnings.append(f"{FOLIAGE_CORNER_SCENE}: no frame of the camera's {FOLIAGE_ORIGIN_MOVE_TICKS} steps "
                                  f"moved its render origin with its GPU rows reported; the origin move not printed")
             return
-        lines, void = printed
+        lines, problem = printed
         for line in lines:
             self.console.print(f"  {FOLIAGE_CORNER_SCENE}: {line}")
-        if void is not None:
-            self.warnings.append(f"{FOLIAGE_CORNER_SCENE}: the origin move's print is void: {void}")
+        if problem is not None:
+            self.warnings.append(f"{FOLIAGE_CORNER_SCENE}: the origin move did not keep the cached layers: {problem}")
 
     def terrain_samples(self, client: Any, eight: dict[str, Any], four: dict[str, Any]) -> tuple[
             list[perf.GpuSample], list[perf.GpuSample], list[perf.GpuSample], dict[str, Any]]:
@@ -3026,16 +3026,17 @@ def pass_draw_calls(view: dict[str, Any], name: str) -> int | None:
 def origin_move_lines(views: list[dict[str, Any]], passes: tuple[str, ...],
                       shown: int) -> tuple[list[str], str | None] | None:
     """The printed lines of an origin move (M68's corner set, module docstring) from the game views of stats.get reads
-    in order, and why the print is void (None when it is not): the first frame seen whose renderOrigin differs from the
-    frame seen before it, and the GPU rows of `passes` (each view's delayed GPU sample, by its gpuFrame) of the move's
-    frame and of up to `shown` frames on each side of it, each with their sum and the static shadow cache of its CPU
-    frame where a read reported that frame: the point lights whose maps it reused of those it shadowed
+    in order, and what breaks the measure (None when nothing does): the first frame seen whose renderOrigin differs from
+    the frame seen before it, and the GPU rows of `passes` (each view's delayed GPU sample, by its gpuFrame) of the
+    move's frame and of up to `shown` frames on each side of it, each with their sum and the static shadow cache of its
+    CPU frame where a read reported that frame: the point lights whose maps it reused of those it shadowed
     (cachedPointShadows of shadowedPointLights), the same for the spot lights, and whether its PrecipitationOcclusion
-    row drew. The print measures the redraw only when the move's frame reused no point or spot map and drew the
-    precipitation face, and each shown frame beside it that a read reported reused every one and drew no face (the W68.3
-    review's finding 2; a frame without shadowed point or spot lights, or without the face, has nothing to redraw);
-    otherwise the second item names the frame that breaks it. None when no frame moved the origin or the move's frame
-    has no GPU rows."""
+    row drew. Since the cache keys its maps on absolute data (decision 3F, as the W68.3 review's measure decided), the
+    move's frame and each shown frame beside it that a read reported reuse every point and spot map and draw no face;
+    the second item names the first frame that does not (the move's: a cached layer keyed on the origin again; one
+    beside it: something else changed), a session without shadowed point or spot lights or without the face (nothing for
+    the cache to keep), or a move without a frame beside it read. None when no frame moved the origin or the move's
+    frame has no GPU rows."""
     origins: dict[int, tuple[float, ...]] = {}
     rows: dict[int, list[float]] = {}
     caches: dict[int, tuple[int, int, int, int, int | None]] = {}
@@ -3062,11 +3063,6 @@ def origin_move_lines(views: list[dict[str, Any]], passes: tuple[str, ...],
         return (f"point maps reused {point_cached} of {point_shadowed}, spot maps {spot_cached} of {spot_shadowed}, "
                 f"{face}")
 
-    def redrew_all(frame: int) -> bool:
-        point_cached, point_shadowed, spot_cached, spot_shadowed, precipitation = caches[frame]
-        return (point_shadowed > 0 and spot_shadowed > 0 and point_cached == 0 and spot_cached == 0
-                and precipitation is not None and precipitation > 0)
-
     def reused_all(frame: int) -> bool:
         point_cached, point_shadowed, spot_cached, spot_shadowed, precipitation = caches[frame]
         return (point_shadowed > 0 and spot_shadowed > 0 and point_cached == point_shadowed
@@ -3084,16 +3080,16 @@ def origin_move_lines(views: list[dict[str, Any]], passes: tuple[str, ...],
             lines.append(f"  frame {frame}{marker}: {values}; {sum(rows[frame]):.3f}; {describe(frame)}")
             if frame != move and frame in caches:
                 beside.append(frame)
-    void = None
-    if not redrew_all(move):
-        void = f"the move's frame {move} did not redraw every cached layer ({describe(move)})"
+    problem = None
+    if not reused_all(move):
+        problem = f"the move's frame {move} did not reuse every cached layer ({describe(move)})"
     elif not beside:
-        void = f"no frame beside the move's frame {move} had its caches read"
+        problem = f"no frame beside the move's frame {move} had its caches read"
     else:
-        kept = next((frame for frame in beside if not reused_all(frame)), None)
-        if kept is not None:
-            void = f"frame {kept} beside the move did not reuse every cached layer ({describe(kept)})"
-    return lines, void
+        redrawn = next((frame for frame in beside if not reused_all(frame)), None)
+        if redrawn is not None:
+            problem = f"frame {redrawn} beside the move did not reuse every cached layer ({describe(redrawn)})"
+    return lines, problem
 
 
 def gpu_sample(view: dict[str, Any], passes: tuple[str, ...], required: tuple[str, ...] = ()) -> perf.GpuSample | None:

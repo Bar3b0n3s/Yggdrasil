@@ -69,6 +69,8 @@ namespace Engine {
 		// world matrix, mesh handle and GpuMesh::Version, submesh range, variants, a Mask caster's material handle and
 		// GpuMaterial::Generation, and a deformed caster's entity, joint palette and morph weights (PrepareCasters). M46: and its
 		// level, and for a wind caster its wind response and the render's wind (so a map holding one re-renders every frame).
+		// M68 (decision 3F): the world matrix with its translation in the world (the view's origin added back, rounded to the
+		// float at world magnitude), so it is the same at any origin.
 		uint64_t Signature = 0;
 		// M61 (Docs/Decisions/0082-m61-weather.md decision 3D): the same without the render's wind, which the precipitation
 		// occlusion face hashes: it draws every caster unswayed, so a swaying caster keeps its map.
@@ -297,7 +299,11 @@ namespace Engine {
 	// ShadowPass::Record reads and writes: the signature of what each point-shadow layer group of either tier and the spot atlas
 	// hold (0: nothing reusable). A point light's signature hashes its tier, layer group, face size, clip planes and each face's
 	// view-projection with the signatures of the caster draws that face records; the atlas's hashes every tile's slot,
-	// view-projection and clip planes with its draws. Record skips a point light whose layer group holds its own signature, and
+	// view-projection and clip planes with its draws. M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3F, as
+	// the W68.3 review's measure decided): every value a signature hashes is absolute (each face's view-projection as its
+	// position-free columns and its light's world position, each dynamic caster's world matrix with its translation in the
+	// world, the static casters' and the terrains' world data, the precipitation face's key), so a view whose origin moves
+	// reuses every map it holds. Record skips a point light whose layer group holds its own signature, and
 	// the whole atlas when it holds its own, counting them as cached, and stores a map's signature once it is drawn. The owner
 	// clears it (Clear) whenever the maps may no longer hold what the signatures say: a render that does not continue its
 	// view's temporal history, a new or re-acquired shadow target, a shader reload and a device loss. M61
@@ -378,6 +384,14 @@ namespace Engine {
 		// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3E): the view's origin cell (its snapshot's Origin
 		// over StaticCellSize), written into every caster slot's ShadowCasterConstants::OriginCell.
 		glm::ivec3 OriginCell = glm::ivec3(0);
+		// M68 (decision 3F, as the W68.3 review's measure decided): the absolute keys of the cached maps, so a view whose origin
+		// moves reuses them. Lights: the light list the spot atlas was planned from (the snapshot's, by SpotShadowTile::
+		// LightIndex), whose positions key the atlas's tiles in the world; PrecipitationKey: the precipitation occlusion face's
+		// (Renderer/Weather.h's MakeWeatherOcclusionKey), never 0. Without them (empty, or 0) the atlas or the face is keyed on
+		// its render-space view-projection at OriginCell, reused at that origin only. A point light's map is keyed in the world
+		// from its PointShadowLight::Position. Borrowed for Record only.
+		std::span<const LightData> Lights{};
+		uint64_t PrecipitationKey = 0;
 	};
 
 	struct ShadowRenderResult

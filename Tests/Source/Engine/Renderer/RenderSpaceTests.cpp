@@ -10,10 +10,12 @@
 #include "Engine/Graphics/Readback.h"
 #include "Engine/Graphics/RenderTargetPool.h"
 #include "Engine/Renderer/GpuResourceCache.h"
+#include "Engine/Renderer/PointShadowMaps.h"
 #include "Engine/Renderer/Private/SceneRendererIntegrationFixture.h"
 #include "Engine/Renderer/RenderStaticSet.h"
 #include "Engine/Renderer/RenderStats.h"
 #include "Engine/Renderer/SceneRenderer.h"
+#include "Engine/Renderer/SpotShadowAtlas.h"
 #include "Support/DeviceLossTest.h"
 #include "Support/HeadlessGpuFixture.h"
 
@@ -29,12 +31,14 @@
 #include <map>
 #include <optional>
 #include <span>
+#include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
 // The renderer core in render space (M68, Docs/Decisions/0092-m68-camera-relative-rendering.md decisions 3E and 3F): cell-anchored
 // static and foliage records rebased on the GPU by Common/RenderSpace.slang, static culling against boxes rebased per view, and
-// the static shadow cache keyed on the view's origin. Most cases render a scene at home (origin 0) and its far twins: the same
+// the static shadow cache keyed on absolute data, so an origin move reuses its maps (as the W68.3 review's measure decided). Most cases render a scene at home (origin 0) and its far twins: the same
 // scene translated by a multiple of RenderOriginGrid and rendered at an origin moved by it, its anchor kept at home's
 // (AnchorOrigin 0), so every render-space value, every record's rebased translation (the scene's coordinates lie on a 1/16 m
 // grid, exact at 100 km) and every world-anchored pattern is home's. The fixture's 96 x 64 view looks down -Z.
@@ -239,10 +243,43 @@ namespace Engine {
 			return snapshot;
 		}
 
+		// `snapshot` with its camera moved by `step` in render space, its view following.
+		RenderSnapshot WithCameraMoved(RenderSnapshot snapshot, const glm::vec3& step)
+		{
+			snapshot.Camera.Position += step;
+			snapshot.Camera.View = glm::mat4(glm::dmat4(snapshot.Camera.View) * glm::translate(glm::dmat4(1.0), -glm::dvec3(step)));
+			return snapshot;
+		}
+
 		// `snapshot` as a continuing view's frame (its history its own camera) or a restarted one's.
 		RenderSnapshot WithHistory(RenderSnapshot snapshot, bool continues)
 		{
 			snapshot.Camera.PreviousViewProjection = continues ? std::optional<glm::mat4>(snapshot.Camera.Projection * snapshot.Camera.View) : std::nullopt;
+			return snapshot;
+		}
+
+		// `snapshot` with its spot and point light replaced by MaxSpotShadowLights shadowed spot lights 3 m up looking down and
+		// MaxPointShadowLights shadowed point lights 1 m up, on a 1/16 m grid over the scenery in view, and rain, anchored at the
+		// view's origin as extraction anchors it (decision 3F's worst case for the static shadow cache, the W68.3 review's).
+		RenderSnapshot WithLampsAndRain(RenderSnapshot snapshot)
+		{
+			snapshot.Lights.resize(1); // the sun
+			for (uint32_t index = 0; index < MaxSpotShadowLights; ++index)
+			{
+				const glm::vec3 position(-3.0f + 2.0f * static_cast<float>(index % 4), 3.0f, -5.0f - 2.5f * static_cast<float>(index / 4));
+				LightData spot = MakeLight(RenderLightType::Spot, position, glm::vec3(0.0f, -1.0f, 0.0f), 30.0f, 200 + index);
+				spot.Range = 6.0f;
+				snapshot.Lights.push_back(spot);
+			}
+			for (uint32_t index = 0; index < MaxPointShadowLights; ++index)
+			{
+				const glm::vec3 position(-2.0f + 2.0f * static_cast<float>(index % 4), 1.0f, -5.75f - 2.5f * static_cast<float>(index / 4));
+				LightData point = MakeLight(RenderLightType::Point, position, glm::vec3(0.0f, -1.0f, 0.0f), 8.0f, 300 + index);
+				point.Range = 3.0f;
+				snapshot.Lights.push_back(point);
+			}
+			snapshot.Weather = RenderWeather{ .Enabled = true, .Area = 10.0f, .Time = 1.0, .Entity = UUID(400) };
+			snapshot.AnchorOrigin = snapshot.Origin;
 			return snapshot;
 		}
 
@@ -438,10 +475,13 @@ namespace Engine {
 			gpu.GetDevice().RunGarbageCollection();
 		}
 
-		// Decision 3F (rule 6): the spot atlas's and the point maps' static layers hash the view's origin cell, so they are
-		// reused while the origin stays and drawn once when it moves, then reused again; each image equals a render without
-		// the cache.
-		TEST_CASE("ShadowPass: the static shadow cache hits while the origin stays and redraws once when it moves" * doctest::test_suite(Test::GpuSuite))
+		// Decision 3F, as the W68.3 review's measure decided (rule 6): every cached map is keyed on absolute data (each face's
+		// light's world position, the casters' world matrices, the precipitation face's world place), so a view whose origin
+		// moves reuses them all: 16 shadowed point lights and 16 shadowed spot lights (the budgets, decision 3F's worst case)
+		// and rain, each view anchored at its origin as extraction anchors it. Reused while the origin stays, across a move and
+		// back, and across a camera step that reorders the spot lights, each image byte-identical to a render whose maps are
+		// drawn afresh.
+		TEST_CASE("ShadowPass: an origin move reuses every cached shadow map and draws the same shadows" * doctest::test_suite(Test::GpuSuite))
 		{
 			Test::HeadlessGpuFixture gpu;
 			ENGINE_REQUIRE_GPU(gpu);
@@ -450,42 +490,58 @@ namespace Engine {
 				PublishAssets(fixture);
 				uint64_t frame = 500;
 				const glm::dvec3 place = FarPlaces[1];
-				const RenderSnapshot atPlace = MakeScenery(fixture, place);
-				const RenderSnapshot moved = SeenFrom(atPlace, place + glm::dvec3(RenderOriginGrid, 0.0, 0.0));
+				const RenderSnapshot atPlace = WithLampsAndRain(MakeScenery(fixture, place));
+				RenderSnapshot moved = SeenFrom(atPlace, place + glm::dvec3(RenderOriginGrid, 0.0, 0.0));
+				moved.AnchorOrigin = moved.Origin;
 				const auto expectCached = [&fixture](bool cached)
 				{
 					const RenderStats stats = fixture.Renderer().GetRenderStats();
-					CHECK(stats.ShadowedSpotLights == 1);
-					CHECK(stats.ShadowedPointLights == 1);
-					CHECK(stats.CachedSpotShadows == (cached ? 1u : 0u));
-					CHECK(stats.CachedPointShadows == (cached ? 1u : 0u));
+					CHECK(stats.ShadowedSpotLights == MaxSpotShadowLights);
+					CHECK(stats.ShadowedPointLights == MaxPointShadowLights);
+					CHECK(stats.CachedSpotShadows == (cached ? MaxSpotShadowLights : 0u));
+					CHECK(stats.CachedPointShadows == (cached ? MaxPointShadowLights : 0u));
+					const auto row = std::ranges::find(stats.Passes, std::string_view("PrecipitationOcclusion"), &RenderPassStats::Name);
+					REQUIRE(row != stats.Passes.end());
+					CHECK((row->DrawCalls == 0) == cached);
 				};
 				const Image fresh = RenderNext(fixture, WithHistory(atPlace, false), frame);
 				expectCached(false);
 				CHECK(RenderNext(fixture, WithHistory(atPlace, true), frame).Pixels == fresh.Pixels);
 				expectCached(true);
 				const Image movedFresh = RenderNext(fixture, WithHistory(moved, false), frame);
-				// Back at the first origin, then across the move with a continuing history: drawn once, then reused.
+				expectCached(false);
+				// Back at the first origin, then across the move with a continuing history: every map reused, and again after it.
 				static_cast<void>(RenderNext(fixture, WithHistory(atPlace, false), frame));
 				static_cast<void>(RenderNext(fixture, WithHistory(atPlace, true), frame));
 				expectCached(true);
-				CHECK(RenderNext(fixture, WithHistory(moved, true), frame).Pixels == movedFresh.Pixels);
-				expectCached(false);
 				for (int again = 0; again < 2; ++again)
 				{
 					CAPTURE(again);
 					CHECK(RenderNext(fixture, WithHistory(moved, true), frame).Pixels == movedFresh.Pixels);
 					expectCached(true);
 				}
+				// And back across it: the maps drawn at the first origin still serve.
+				CHECK(RenderNext(fixture, WithHistory(atPlace, true), frame).Pixels == fresh.Pixels);
+				expectCached(true);
+				// A camera step that reorders the spot lights' importance among the same slots (two pairs of them tie at the
+				// camera's x, and a sixteenth of a metre east parts them the other way) keeps the atlas: its tiles are hashed in
+				// slot order.
+				const RenderSnapshot stepped = WithCameraMoved(moved, glm::vec3(0.0625f, 0.0f, 0.0f));
+				const Image steppedFresh = RenderNext(fixture, WithHistory(stepped, false), frame);
+				expectCached(false);
+				static_cast<void>(RenderNext(fixture, WithHistory(moved, false), frame));
+				static_cast<void>(RenderNext(fixture, WithHistory(moved, true), frame));
+				expectCached(true);
+				CHECK(RenderNext(fixture, WithHistory(stepped, true), frame).Pixels == steppedFresh.Pixels);
+				expectCached(true);
 			}
 			gpu.GetDevice().RunGarbageCollection();
 		}
 
-		// Decision 3F's measure of the move frame: the frame that moves the origin draws the static layers of the spot atlas and
-		// the point maps and the terrain's faces again, never more shadow work than a frame with the cache cleared (a restarted
-		// history), and the next frame hits the cache again.
-		TEST_CASE("ShadowPass: an origin move's frame draws no more shadow work than a frame with the cache cleared, and the next frame hits again"
-			* doctest::test_suite(Test::GpuSuite))
+		// Decision 3F's measure of the move frame, as the W68.3 review's measure decided: the frame that moves the origin draws the
+		// shadow work of a frame that keeps it (the cascades', and no static layer: the spot atlas, the point maps and their
+		// terrain faces are reused), less than a frame with the cache cleared (a restarted history), and the next frame the same.
+		TEST_CASE("ShadowPass: an origin move's frame draws the shadow work of a frame that keeps its origin" * doctest::test_suite(Test::GpuSuite))
 		{
 			Test::HeadlessGpuFixture gpu;
 			ENGINE_REQUIRE_GPU(gpu);
@@ -508,19 +564,18 @@ namespace Engine {
 					const RenderStats steady = fixture.Renderer().GetRenderStats();
 					CHECK(steady.CachedSpotShadows == 1);
 					CHECK(steady.CachedPointShadows == 1);
-					static_cast<void>(RenderNext(fixture, WithHistory(moved, true), frame));
-					const RenderStats move = fixture.Renderer().GetRenderStats();
-					CHECK(move.ShadowDraws <= cleared.ShadowDraws);
-					CHECK(move.TerrainShadowChunks <= cleared.TerrainShadowChunks);
-					CHECK(move.CachedSpotShadows == cleared.CachedSpotShadows);
-					CHECK(move.CachedPointShadows == cleared.CachedPointShadows);
-					CHECK(move.ShadowDraws > steady.ShadowDraws);
-					static_cast<void>(RenderNext(fixture, WithHistory(moved, true), frame));
-					const RenderStats next = fixture.Renderer().GetRenderStats();
-					CHECK(next.CachedSpotShadows == 1);
-					CHECK(next.CachedPointShadows == 1);
-					CHECK(next.ShadowDraws == steady.ShadowDraws);
-					CHECK(next.TerrainShadowChunks == steady.TerrainShadowChunks);
+					CHECK(steady.ShadowDraws < cleared.ShadowDraws);
+					CHECK(steady.TerrainShadowChunks < cleared.TerrainShadowChunks);
+					for (int again = 0; again < 2; ++again)
+					{
+						CAPTURE(again);
+						static_cast<void>(RenderNext(fixture, WithHistory(moved, true), frame));
+						const RenderStats move = fixture.Renderer().GetRenderStats();
+						CHECK(move.CachedSpotShadows == 1);
+						CHECK(move.CachedPointShadows == 1);
+						CHECK(move.ShadowDraws == steady.ShadowDraws);
+						CHECK(move.TerrainShadowChunks == steady.TerrainShadowChunks);
+					}
 				}
 			}
 			gpu.GetDevice().RunGarbageCollection();

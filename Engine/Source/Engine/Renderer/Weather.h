@@ -62,6 +62,12 @@ namespace Engine {
 	[[nodiscard]] WeatherFrame MakeWeatherFrame(const RenderWeather& weather, const RenderWind& wind, const glm::dvec3& camera,
 		const glm::dvec3& anchor = glm::dvec3(0.0));
 
+	// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3F, as the W68.3 review's measure decided): the
+	// precipitation occlusion face of `frame` as absolute data, the static shadow cache's key of it (ShadowRenderInputs::
+	// PrecipitationKey): XXH64 of the face's cell (OcclusionCell), the drops' box's world corner (BoxMin plus Anchor) and the
+	// fall direction, which place the face in the world whatever the anchor; never 0. Pure.
+	[[nodiscard]] uint64_t MakeWeatherOcclusionKey(const WeatherFrame& frame);
+
 	// The view's WeatherConstants for `weather` at its Time in `frame`: the counts, sizes, colour and phases of the file
 	// comment, PreviousFallDelta and PreviousSwayPhase from `previousTime` (the view's previous render's Time; none after a
 	// history reset: no motion), OceanHeight and WeatherFlagOcean from `oceanHeight`, WeatherFlagOcclusion when `occlusion`

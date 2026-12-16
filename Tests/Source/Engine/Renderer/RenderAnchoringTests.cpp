@@ -161,6 +161,25 @@ namespace Engine {
 				}
 			}
 		}
+
+		// Decision 3F, as the W68.3 review's measure decided: the precipitation occlusion face's cache key is its world place, so a
+		// view whose origin moves keeps it, and a camera that crosses into the next cell of the drops' box gets another.
+		TEST_CASE("RenderAnchoring: the precipitation face's cache key is one absolute key at two origins")
+		{
+			RenderWeather rain;
+			rain.Enabled = true;
+			const RenderWind wind{};
+			for (const glm::dvec3& point : Points)
+			{
+				const uint64_t world = MakeWeatherOcclusionKey(MakeWeatherFrame(rain, wind, point));
+				CHECK(world != 0);
+				for (const glm::dvec3& anchor : Anchors)
+					CHECK(MakeWeatherOcclusionKey(MakeWeatherFrame(rain, wind, glm::dvec3(ToRelative(point, anchor)), anchor)) == world);
+				// The next cell along X (the box's cells are Area / 2 wide): another face, another key.
+				const glm::dvec3 next = point + glm::dvec3(static_cast<double>(rain.Area) * 0.5, 0.0, 0.0);
+				CHECK(MakeWeatherOcclusionKey(MakeWeatherFrame(rain, wind, next)) != world);
+			}
+		}
 	}
 
 }
