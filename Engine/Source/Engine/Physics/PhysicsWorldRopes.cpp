@@ -964,11 +964,16 @@ namespace Engine {
 			// A body that holds an end of the cable inside it (an attachment at its centre, a load let go of): the links from that
 			// end that reach inside the body (a contact deeper than the radius: the crossing one included), and the next if it
 			// presses on the surface, never touch it, nor do their points. The others do (a skid's edge, a floor under a dropped
-			// end). The end's point itself lies inside such a body (Shape::CollidePoint): a body the end only lies beside holds
-			// nothing, however deep its edge cuts the end's link (read by depth alone, a box's edge 2.5 cm from a pinned end let
-			// the cable's last links fall through the box's top).
+			// end). The end's point itself lies inside such a body (Shape::CollidePoint), deeper than the radius and the body's
+			// reach: a body the end only lies beside or on holds nothing, however deep its edge cuts the end's link (read by depth
+			// alone, a box's edge 2.5 cm from a pinned end let the cable's last links fall through the box's top). An end a body
+			// holds (the start always, the connected end while it is attached to a body) is held inside that body alone: another
+			// body its attachment is pressed into (a load resting on a floor, its attachment on its face a centimetre into the
+			// floor) holds nothing. Without either rule the floor dropped the links beside the end, which sank deeper, so it
+			// dropped the next ones, and the cable fell through it.
 			const size_t firstContact = record.Contacts.size();
 			std::vector<float> depths(links, -std::numeric_limits<float>::max());
+			std::vector<float> pointDepths(links + 1, -std::numeric_limits<float>::max());
 
 			// A point (relative to the anchor) where the shape `shape` touches the body, in the body's centre-of-mass frame: its
 			// pose relative to the body computed in double from the anchor and the points, rounded once, so a cable far from the
@@ -1062,6 +1067,7 @@ namespace Engine {
 					if (hit.mPenetrationAxis.LengthSq() <= 1.0e-12f)
 						continue;
 					const bool last = point == links;
+					pointDepths[point] = std::max(pointDepths[point], hit.mPenetrationDepth);
 					add(hit, static_cast<uint32_t>(last ? point - 1 : point), last ? 1.0f : 0.0f, true, at);
 				}
 			}
@@ -1071,15 +1077,20 @@ namespace Engine {
 			// cable lying on it, so a link is inside it only deeper than that as well (a cable resting on a platform rising at
 			// 1 m/s is 1.7 cm inside its surface after Jolt's step).
 			const float inside = radius + bodyReach;
-			const auto holdsInside = [&body, &bodyFrame, &anchor, &center, &points](size_t point)
+			// The sphere's depth at a point is the radius plus the point's own depth inside the body.
+			const auto holdsInside = [&body, &bodyFrame, &anchor, &center, &points, &pointDepths, radius, inside](size_t point)
 			{
+				if (pointDepths[point] <= radius + inside)
+					return false;
 				const glm::vec3 relative = glm::vec3(anchor + glm::dvec3(points[point]) - center);
 				JPH::AnyHitCollisionCollector<JPH::CollidePointCollector> collector;
 				body.GetShape()->CollidePoint(bodyFrame.Multiply3x3Transposed(Detail::ToJolt(relative)), JPH::SubShapeIDCreator(), collector);
 				return collector.HadHit();
 			};
+			const bool startHeld = !record.Body.IsInvalid();
+			const bool endHeld = end != nullptr && !record.ConnectedBody.IsInvalid();
 			size_t keepFrom = 0;
-			if (links > 0 && depths[0] > inside && holdsInside(0))
+			if (links > 0 && (isStart || !startHeld) && depths[0] > inside && holdsInside(0))
 			{
 				while (keepFrom < links && depths[keepFrom] > inside)
 					++keepFrom;
@@ -1087,7 +1098,7 @@ namespace Engine {
 					++keepFrom;
 			}
 			size_t keepTo = links;
-			if (links > 0 && depths[links - 1] > inside && holdsInside(links))
+			if (links > 0 && (isEnd || !endHeld) && depths[links - 1] > inside && holdsInside(links))
 			{
 				while (keepTo > keepFrom && depths[keepTo - 1] > inside)
 					--keepTo;

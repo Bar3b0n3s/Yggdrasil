@@ -3608,6 +3608,114 @@ namespace Engine {
 					CHECK_FALSE(contact.Rope.IsValid());
 			}
 		}
+
+		TEST_CASE("PhysicsWorldRopes: a cable falling onto a floor beside loads pressed into it rests on the floor")
+		{
+			// Two 10 kg boxes (0.3 m, linear damping 1) resting on a floor 1.2 m apart, a cable between them attached at the
+			// middle of each box's lower inner edge, 0, 1 and 2 cm into the floor (as a load's attachment is pressed into a floor
+			// it rests on, the end of the FeatureTest capstan's cable fallen from its bar), laid up and over 0.3 m above the floor
+			// and falling onto it. Only the body that holds an end can hold it inside it, so the floor keeps its contacts with the
+			// links beside the ends: after the fall every inner point rests within a millimetre of its radius above the floor
+			// through 900 ticks. Without that rule the floor dropped the links beside an end, which sank deeper, so it dropped the
+			// next ones: the cable sank 0.16 to 0.5 m into the floor.
+			for (const float pressed : { 0.0f, 0.01f, 0.02f })
+			{
+				CAPTURE(pressed);
+				Scope<PhysicsWorld> world = CreateWorld();
+				CreateBody(*world, glm::vec3(0.0f, -0.5f, 0.0f), PhysicsMotionType::Static, 1.0f, BoxShapeGeometry{ .HalfExtents = glm::vec3(50.0f, 0.5f, 50.0f) });
+				const auto createLoad = [&world](float x)
+				{
+					BodyDescription description;
+					description.Shape = CreateShape(BoxShapeGeometry{ .HalfExtents = glm::vec3(0.15f) });
+					description.Pose.Position = glm::vec3(x, 0.15f, 0.0f);
+					description.Mass = 10.0f;
+					description.LinearDamping = 1.0f;
+					Result<BodyHandle> body = world->CreateBody(description);
+					REQUIRE_MESSAGE(body.has_value(), body.error().ToString());
+					return *body;
+				};
+				const BodyHandle left = createLoad(0.0f);
+				const BodyHandle right = createLoad(1.5f);
+				PhysicsRopeSettings settings = MakeSettings(1.8f);
+				settings.Radius = 0.01f;
+				settings.SegmentLength = 0.1f;
+				settings.Friction = 0.2f;
+				PhysicsRopeDescription description = MakeRope(left, right, settings);
+				description.Anchor = glm::vec3(0.15f, -0.15f - pressed, 0.0f);
+				description.End.ConnectedAnchor = glm::vec3(-0.15f, -0.15f - pressed, 0.0f);
+				description.Points = { glm::dvec3(0.15, -pressed, 0.0), glm::dvec3(0.15, 0.3, 0.0), glm::dvec3(1.35, 0.3, 0.0), glm::dvec3(1.35, -pressed, 0.0) };
+				const RopeHandle rope = CreateRope(*world, description);
+				float lowest = std::numeric_limits<float>::max();
+				for (uint32_t tick = 0; tick < 900; ++tick)
+				{
+					REQUIRE(world->Step(FixedDelta, 1).has_value());
+					const std::vector<glm::vec3> points = GetRopePointsFrom(*world, rope, glm::vec3(0.0f));
+					for (size_t index = 1; index + 1 < points.size(); ++index)
+						lowest = std::min(lowest, points[index].y);
+				}
+				CHECK(lowest > settings.Radius - 1.0e-3f);
+			}
+		}
+
+		TEST_CASE("PhysicsWorldRopes: a cable over a thin bar with its loads hanging at its edges stays on the bar")
+		{
+			// The FeatureTest capstan over a static bar 0.8 m wide, 0.4 m deep and 1 m long whose top is 5.2 m above a ground: two
+			// 10 kg boxes (0.3 m, linear damping 1) hanging from a 3 m cable laid straight 0.1 m above the bar, from the inner
+			// face of one to the other's, 1.1 m beyond each edge. They swing down and hang just below the bar's edges, the cable
+			// running down its side faces and below it. Over 900 ticks no cable point enters the bar or the ground (deeper than a
+			// millimetre), the cable keeps touching the bar, and its path stays over it (at least the bar's width and both
+			// sides' hanging lengths). The scenario of the report that found the floor fix (the scene's capstan in its wind slid off
+			// the bar's end and its cable sank through the floor): it passes with and without that fix, which "a cable falling onto
+			// a floor beside loads pressed into it rests on the floor" proves; it stays as the thin bar's coverage.
+			constexpr glm::vec3 BarCentre(0.0f, 5.0f, 0.0f);
+			constexpr glm::vec3 BarHalf(0.4f, 0.2f, 0.5f);
+			Scope<PhysicsWorld> world = CreateWorld();
+			CreateBody(*world, glm::vec3(0.0f, -0.5f, 0.0f), PhysicsMotionType::Static, 1.0f, BoxShapeGeometry{ .HalfExtents = glm::vec3(50.0f, 0.5f, 50.0f) });
+			const BodyHandle bar = CreateBody(*world, BarCentre, PhysicsMotionType::Static, 1.0f, BoxShapeGeometry{ .HalfExtents = BarHalf });
+			const auto createLoad = [&world](float x)
+			{
+				BodyDescription description;
+				description.Shape = CreateShape(BoxShapeGeometry{ .HalfExtents = glm::vec3(0.15f) });
+				description.Pose.Position = glm::vec3(x, 5.3f, 0.0f);
+				description.Mass = 10.0f;
+				description.LinearDamping = 1.0f;
+				Result<BodyHandle> body = world->CreateBody(description);
+				REQUIRE_MESSAGE(body.has_value(), body.error().ToString());
+				return *body;
+			};
+			const BodyHandle left = createLoad(-1.65f);
+			const BodyHandle right = createLoad(1.65f);
+			PhysicsRopeSettings settings = MakeSettings(3.0f);
+			settings.Radius = 0.01f;
+			settings.SegmentLength = 0.1f;
+			settings.Friction = 0.2f;
+			PhysicsRopeDescription description = MakeRope(left, right, settings);
+			description.Anchor = glm::vec3(0.15f, 0.0f, 0.0f);
+			description.End.ConnectedAnchor = glm::vec3(-0.15f, 0.0f, 0.0f);
+			const RopeHandle rope = CreateRope(*world, description);
+			uint32_t touching = 0;
+			for (uint32_t tick = 0; tick < 900; ++tick)
+			{
+				CAPTURE(tick);
+				REQUIRE(world->Step(FixedDelta, 1).has_value());
+				const std::vector<glm::vec3> points = GetRopePointsFrom(*world, rope, glm::vec3(0.0f));
+				for (const glm::vec3& point : points)
+				{
+					const glm::vec3 inside = BarHalf - glm::abs(point - BarCentre);
+					REQUIRE_FALSE(std::min({ inside.x, inside.y, inside.z }) > 1.0e-3f);
+					REQUIRE(point.y > -1.0e-3f);
+				}
+				const PhysicsRopeState state = world->GetRopeState(rope);
+				const bool onBar = std::any_of(state.Contacts.begin(), state.Contacts.end(), [bar](const PhysicsRopeContact& contact)
+				{
+					return contact.Body == bar;
+				});
+				touching += onBar ? 1u : 0u;
+				if (tick >= 200)
+					REQUIRE(state.PathLength > 2.0f * BarHalf.x + 1.0f);
+			}
+			CHECK(touching > 800);
+		}
 	}
 
 }

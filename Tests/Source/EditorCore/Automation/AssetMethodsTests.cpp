@@ -455,12 +455,13 @@ namespace Engine {
 			// type, recursive, limit and cursor work as for project assets.
 			CHECK(CallOrFail(setup, "asset.list", Json{ { "dir", "engine://" }, { "type", "mesh" }, { "recursive", false } })["total"] == Json(0));
 			const Json first = CallOrFail(setup, "asset.list", Json{ { "dir", "engine://" }, { "type", "Mesh" }, { "limit", 4 } });
-			CHECK(first["total"] == Json(7));
+			CHECK(first["total"] == Json(8));
 			CHECK(first["assets"].size() == 4);
 			CHECK(first["assets"][0]["path"] == Json("engine://Meshes/Capsule"));
 			const Json rest = CallOrFail(setup, "asset.list", Json{ { "dir", "engine://Meshes" }, { "limit", 4 }, { "cursor", first["nextCursor"] } });
-			CHECK(rest["assets"].size() == 3);
-			CHECK(rest["assets"][2]["path"] == Json("engine://Meshes/Sphere"));
+			CHECK(rest["assets"].size() == 4);
+			CHECK(rest["assets"][2]["path"] == Json("engine://Meshes/RopeTube"));
+			CHECK(rest["assets"][3]["path"] == Json("engine://Meshes/Sphere"));
 			CHECK(rest["nextCursor"] == Json(""));
 
 			// A folder no built-in lies below, a built-in asset, a malformed engine path and every other scheme are refused.
