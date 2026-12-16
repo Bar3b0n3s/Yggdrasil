@@ -23,7 +23,7 @@
 
 // OnRopeBreak (M70, Docs/Decisions/0094-m70-ropes.md decision 3I; Architecture §9.14, §11.3) in a real PlaySession: a rope's
 // break reaches every behaviour of the rope's entity after the step's joint breaks, with the rope already written Broken and the
-// tension that broke it.
+// tension that broke it, and an instance that has not started holds it until after its OnStart.
 
 namespace Engine {
 
@@ -161,6 +161,64 @@ return Script.Define("RopeTrace", T)
 				CAPTURE(static_cast<int>(mode));
 				RunRopeBreakSession(mode, nullptr);
 			}
+		}
+
+		// An instance that has not started yet (added by another behaviour in the tick its rope breaks, before the physics) holds
+		// OnRopeBreak, as it holds OnJointBreak: it arrives after its OnStart, at the next fixed step's start flush, once (the W70.3
+		// session review's finding 3).
+		TEST_CASE("ScriptEngine: an instance that has not started holds OnRopeBreak until after its OnStart")
+		{
+			Test::ScriptTestFixture fixture;
+			const AssetHandle held(0x2b4602);
+			REQUIRE(fixture.AddScript(held, "Assets/Scripts/HeldRopeBreak.luau", R"(
+local T = {}
+function T:OnStart() Scene.CreateEntity("Trace:start") end
+function T:OnRopeBreak(tension) Scene.CreateEntity("Trace:break") end
+return Script.Define("HeldRopeBreak", T)
+)"));
+			const AssetHandle spawner(0x2b4603);
+			REQUIRE(fixture.AddScript(spawner, "Assets/Scripts/RopeSpawner.luau", R"(
+local S = {}
+function S:OnFixedUpdate()
+	if Time.GetTick() == 0 then
+		Scene.FindByName("Hoist"):AddComponent("Script", {Scripts = {{Script = Assets.Load("Assets/Scripts/HeldRopeBreak.luau"), Fields = {}, ExecutionOrder = 0}}})
+	end
+end
+return Script.Define("RopeSpawner", S)
+)"));
+			// A load thrown down at 5 m/s on a hoist's rope that its first step breaks (above 100 N), at tick 0's PostStep.
+			Scene& editScene = fixture.GetScene();
+			Entity hoist = Test::AddBoxBody(editScene, "Hoist", glm::vec3(0.0f, 20.0f, 0.0f), glm::vec3(1.0f, 0.5f, 1.0f), BodyType::Kinematic);
+			Entity load = Test::AddBoxBody(editScene, "Load", glm::vec3(0.0f, 9.25f, 0.0f), glm::vec3(0.25f), BodyType::Dynamic);
+			hoist.AddComponent<RopeComponent>(RopeComponent{ .ConnectedBody = load.GetUUID(),
+				.Anchor = glm::vec3(0.0f, -0.5f, 0.0f),
+				.ConnectedAnchor = glm::vec3(0.0f, 0.25f, 0.0f),
+				.Length = 10.0f,
+				.BreakForce = 100.0f });
+			Test::PatchRigidBody(load, [](RigidBodyComponent& body)
+			{
+				body.Mass = 50.0f;
+				body.InitialLinearVelocity = glm::vec3(0.0f, -5.0f, 0.0f);
+			});
+			ScriptSlot slot{};
+			slot.Script.SetHandle(spawner);
+			editScene.CreateEntity("Spawner").AddComponent<ScriptComponent>(ScriptComponent{ { slot } });
+
+			PlaySessionSpecification specification{};
+			specification.Registry = &fixture.GetTypes();
+			specification.Assets = &fixture.GetAssetManager();
+			specification.Seed = 7;
+			specification.ScriptSchemas = fixture.GetSchemaSnapshot();
+			specification.ScriptRunMode = RunModes::Editor;
+			Result<Scope<PlaySession>> started = PlaySession::CreateFromScene(specification, editScene);
+			REQUIRE_MESSAGE(started.has_value(), (started ? "" : started.error().ToString()));
+			Scope<PlaySession> session = std::move(*started);
+			session->SetExtractionEnabled(false);
+			Test::RunTicks(*session, 3);
+			REQUIRE_MESSAGE(session->GetScriptErrors().GetErrors().empty(), DescribeRopeErrors(session->GetScriptErrors()));
+			CHECK(session->GetScene().FindEntityByPath("/Hoist").GetComponent<RopeComponent>().Broken);
+			// The break of tick 0 waited for the instance's OnStart, at tick 1's start flush, which then delivered it once.
+			CHECK(RopeTrace(session->GetScene()) == std::vector<std::string>{ "start", "break" });
 		}
 	}
 

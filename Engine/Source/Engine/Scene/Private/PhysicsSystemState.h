@@ -399,9 +399,11 @@ namespace Engine {
 	struct PhysicsRopeEntry
 	{
 		UUID Entity{};
-		// The plan the last rope composition gave it, and the ConnectedBody it read.
+		// The plan the last rope composition gave it, the ConnectedBody it read and whether its Length lay within [MinLength,
+		// MaxLength] (HasValidRopeLength, the composition's "length" reason).
 		PhysicsRopePlan Plan{};
 		UUID PlannedConnectedBody{};
+		bool PlannedLengthValid = false;
 		// The live rope (invalid while it is not in force), the start's body it holds (invalid once RemoveBody freed it, until the
 		// next synchronization re-targets it), the start's anchor in force, the end in force and the settings in force.
 		RopeHandle Handle{};
@@ -542,8 +544,9 @@ namespace Engine {
 		std::set<uint32_t> ReattributedBodies;
 		// Dormant contacts a body of which was awake when the coming step began (PreStep end).
 		std::set<PhysicsSubShapeKey> EligibleDormantContacts;
-		// Every diagnostic raised, by (code, severity, entity, subject), and those raised since the listener last heard them.
-		std::set<std::tuple<std::string, DiagnosticSeverity, UUID, std::string>> RaisedDiagnostics;
+		// Every diagnostic raised, by (code, severity, entity, component, subject), and those raised since the listener last heard
+		// them.
+		std::set<std::tuple<std::string, DiagnosticSeverity, UUID, std::string, std::string>> RaisedDiagnostics;
 		std::vector<PhysicsDiagnostic> PendingListenerDiagnostics;
 
 		// M65 (Docs/Decisions/0087-m65-island-streaming.md decisions 3A and 3B): what PreStep and SynchronizeBodies compose

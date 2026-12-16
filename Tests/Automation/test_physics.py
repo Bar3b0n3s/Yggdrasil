@@ -479,6 +479,9 @@ class PhysicsTests(AutomationTestCase):
         # The box's weight (196 N) and the cable's on the start, pulling it down; the end pulled up.
         self.assertGreater(info["tension"], 150.0)
         self.assertEqual(info["winchSpeed"], 0.0)
+        # A straight hanging cable has formed no wrap, so its path holds the cable's material.
+        self.assertIsInstance(info["materialExcess"], float)
+        self.assertLess(abs(info["materialExcess"]), 1.0e-3)
         self.assertAlmostEqual(info["start"]["position"][1], 19.5, delta=0.02)
         self.assertLess(info["start"]["force"][1], 0.0)
         self.assertGreater(info["end"]["force"][1], 0.0)

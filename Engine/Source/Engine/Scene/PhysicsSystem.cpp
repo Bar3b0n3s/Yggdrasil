@@ -692,8 +692,10 @@ namespace Engine {
 
 	void PhysicsSystem::State::RaiseDiagnostic(PhysicsDiagnostic diagnostic, bool alreadyLogged)
 	{
-		// Severity is part of the key: a limit's warning near it and its error at it are two diagnostics.
-		if (!RaisedDiagnostics.emplace(diagnostic.Code, diagnostic.Severity, diagnostic.Entity, diagnostic.Subject).second)
+		// Severity is part of the key: a limit's warning near it and its error at it are two diagnostics. So is the component (M70,
+		// the W70.3 session review's finding 8): a rope's unknown CollisionLayer and its RigidBody's unknown Layer on one entity
+		// are two.
+		if (!RaisedDiagnostics.emplace(diagnostic.Code, diagnostic.Severity, diagnostic.Entity, diagnostic.Component, diagnostic.Subject).second)
 			return;
 
 		if (!alreadyLogged)

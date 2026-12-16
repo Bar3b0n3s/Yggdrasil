@@ -15,6 +15,7 @@
 
 #include <format>
 #include <map>
+#include <set>
 #include <string>
 #include <string_view>
 
@@ -47,8 +48,9 @@ namespace Engine {
 	TEST_SUITE("EditorCore")
 	{
 		// A rope on an entity without a body (the subject "body", no field), one from a box to itself ("same", on ConnectedBody), one
-		// longer than its MaxLength ("length", on Length), one on an undeclared layer (PHYSICS_UNKNOWN_LAYER on its CollisionLayer),
-		// and a good one from a static beam to the box. The report's diagnostics carry the field the subject names.
+		// longer than its MaxLength ("length", on Length), one on an undeclared layer (PHYSICS_UNKNOWN_LAYER on its CollisionLayer,
+		// beside its RigidBody's on an undeclared Layer: the W70.3 session review's finding 8), and a good one from a static beam
+		// to the box. The report's diagnostics carry the field the subject names.
 		TEST_CASE("ProjectValidator: PHYSICS_ROPE_INVALID reports a rope without a body, with both ends on one body or with its Length outside its range")
 		{
 			Test::EditorTestFixture fixture("ValidatorRopes");
@@ -80,14 +82,14 @@ namespace Engine {
 			std::string layered;
 			{
 				SceneEdit edit(editor, "Layer");
-				layered = add(scene.CreateEntity("Layered"), R"({"BoxCollider":{},"Rope":{"CollisionLayer":"Nowhere"}})");
+				layered = add(scene.CreateEntity("Layered"), R"({"RigidBody":{"Type":"Dynamic","Layer":"Elsewhere"},"BoxCollider":{},"Rope":{"CollisionLayer":"Nowhere"}})");
 				REQUIRE(edit.Commit().has_value());
 			}
 			const Result<ValidationReport> report = ProjectValidator::Validate(editor, ValidationScope::Scene);
 			REQUIRE(report.has_value());
 			INFO(DescribeRopeDiagnostics(*report));
 			std::map<std::string, std::string> ropes;
-			bool unknownLayer = false;
+			std::set<std::string> unknownLayers;
 			for (const ProjectDiagnostic& diagnostic : report->Diagnostics)
 			{
 				if (diagnostic.Code == PhysicsRopeInvalidCode)
@@ -98,14 +100,10 @@ namespace Engine {
 					CHECK(ropes.emplace(diagnostic.Entity, diagnostic.Field).second);
 				}
 				if (diagnostic.Code == PhysicsUnknownLayerCode && diagnostic.Entity == layered)
-				{
-					CHECK(diagnostic.Component == "Rope");
-					CHECK(diagnostic.Field == "CollisionLayer");
-					unknownLayer = true;
-				}
+					CHECK(unknownLayers.insert(diagnostic.Component + "." + diagnostic.Field).second);
 			}
 			CHECK(ropes == expected);
-			CHECK(unknownLayer);
+			CHECK(unknownLayers == std::set<std::string>{ "RigidBody.Layer", "Rope.CollisionLayer" });
 		}
 	}
 

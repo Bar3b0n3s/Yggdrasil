@@ -227,9 +227,10 @@ namespace Engine {
 		bool Attached = false; // the end is held now
 		float Length = 0.0f;   // m, the component's unstretched length (the winch's)
 		// While Created, the reading after the last physics step; 0 otherwise.
-		float PathLength = 0.0f; // m, along the wraps
-		float Tension = 0.0f;    // N, at the start
-		float WinchSpeed = 0.0f; // m/s, positive paying out
+		float PathLength = 0.0f;     // m, along the wraps
+		float Tension = 0.0f;        // N, at the start
+		float WinchSpeed = 0.0f;     // m/s, positive paying out
+		float MaterialExcess = 0.0f; // m, the load path's material less the cable's
 		PhysicsRopeEndSummary Start{};
 		PhysicsRopeEndSummary End{};
 		std::vector<glm::vec3> Points{}; // the cable in world space, from the start to the end

@@ -23666,6 +23666,10 @@
 						"description": "The winch's speed after the last physics step, in metres per second, positive paying out.",
 						"type": "number"
 					},
+					"materialExcess": {
+						"description": "The load path's material less the cable's after the last physics step, in metres: the model's geometric error, which a wrap forming, sliding or going leaves (a few centimetres an event) and the rope returns while its cable moves along the span; it never passes 3 % of Length. 0 while the rope is not in force.",
+						"type": "number"
+					},
 					"start": {
 						"description": "The rope's start (on its body).",
 						"$ref": "#/$defs/PhysicsRopeEndSummary"

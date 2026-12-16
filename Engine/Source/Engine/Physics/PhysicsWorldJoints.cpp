@@ -348,24 +348,8 @@ namespace Engine {
 	bool Detail::IsHeldByJoints(const std::map<uint32_t, PhysicsJointRecord>& joints, const std::map<uint32_t, PhysicsRopeRecord>& ropes,
 		const JPH::BodyLockInterface& locks, const JPH::BodyID& body)
 	{
-		// The Dynamic bodies reached through joints (and M70's ropes) so far, `body` first; each is walked once, in the order
-		// reached. Whether `other`, joined to the body being walked, holds it (the world, a Static or Kinematic body) or is
-		// walked next.
+		// The Dynamic bodies reached through joints so far, `body` first; each is walked once, in the order reached.
 		std::vector<JPH::BodyID> reached{ body };
-		const auto visit = [&locks, &reached](const JPH::BodyID& other)
-		{
-			if (other.IsInvalid())
-				return true; // joined to the world
-			if (std::find(reached.begin(), reached.end(), other) != reached.end())
-				return false;
-			const JPH::BodyLockRead lock(locks, other);
-			if (!lock.SucceededAndIsInBroadPhase())
-				return false;
-			if (!lock.GetBody().IsDynamic())
-				return true; // joined to a Static or Kinematic body
-			reached.push_back(other);
-			return false;
-		};
 		for (size_t next = 0; next < reached.size(); ++next)
 		{
 			const JPH::BodyID current = reached[next];
@@ -373,14 +357,36 @@ namespace Engine {
 			{
 				if (record.Body != current && record.ConnectedBody != current)
 					continue;
-				if (visit(record.Body == current ? record.ConnectedBody : record.Body))
-					return true;
+				const JPH::BodyID other = record.Body == current ? record.ConnectedBody : record.Body;
+				if (other.IsInvalid())
+					return true; // joined to the world
+				if (std::find(reached.begin(), reached.end(), other) != reached.end())
+					continue;
+				const JPH::BodyLockRead lock(locks, other);
+				if (!lock.SucceededAndIsInBroadPhase())
+					continue;
+				if (!lock.GetBody().IsDynamic())
+					return true; // joined to a Static or Kinematic body
+				reached.push_back(other);
 			}
+			// M70 (Docs/Decisions/0094-m70-ropes.md decision 3F): then the attached ropes, each joining its start's body and its
+			// end's (GetRopeHoldingEdge; the world for a world point), walked as the joints are.
 			for (const auto& [handle, record] : ropes)
 			{
+				static_cast<void>(handle);
 				JPH::BodyID other;
-				if (GetRopeHoldingEdge(record, current, other) && visit(other))
-					return true;
+				if (!GetRopeHoldingEdge(record, current, other))
+					continue;
+				if (other.IsInvalid())
+					return true; // tied to the world
+				if (std::find(reached.begin(), reached.end(), other) != reached.end())
+					continue;
+				const JPH::BodyLockRead lock(locks, other);
+				if (!lock.SucceededAndIsInBroadPhase())
+					continue;
+				if (!lock.GetBody().IsDynamic())
+					return true; // tied to a Static or Kinematic body
+				reached.push_back(other);
 			}
 		}
 		return false;

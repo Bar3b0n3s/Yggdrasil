@@ -688,6 +688,9 @@ namespace Engine {
 			CHECK(JsonReader((*hoist)["pathLength"]).ReadFloat().value_or(0.0f) == doctest::Approx(10.0f).epsilon(0.01));
 			CHECK(JsonReader((*hoist)["tension"]).ReadFloat().value_or(0.0f) > 150.0f);
 			CHECK((*hoist)["winchSpeed"] == Json(0.0));
+			// A straight hanging cable has formed no wrap, so its path holds the cable's material.
+			REQUIRE(JsonReader((*hoist)["materialExcess"]).ReadFloat().has_value());
+			CHECK(std::abs(*JsonReader((*hoist)["materialExcess"]).ReadFloat()) < 1.0e-3f);
 			CHECK(JsonReader((*hoist)["start"]["position"][1]).ReadFloat().value_or(0.0f) == doctest::Approx(19.5f).epsilon(1.0e-3));
 			CHECK(JsonReader((*hoist)["start"]["force"][1]).ReadFloat().value_or(0.0f) < 0.0f);
 			CHECK(JsonReader((*hoist)["end"]["force"][1]).ReadFloat().value_or(0.0f) > 0.0f);

@@ -240,7 +240,8 @@ namespace Engine {
 		}
 
 		// Decision 3F: a body made again (a RigidBody change) keeps its ropes: the world frees the rope's end with the old body
-		// and the session re-targets it to the new one where it was, so the cable, its material and the winch's speed are kept.
+		// and the session re-targets it to the new one where it was, so the cable, its length and the winch's speed are kept; an
+		// Anchor written in play forms the start again where it names, under the attach rule.
 		TEST_CASE("PhysicsRopes: a rope keeps its cable when its body is created again")
 		{
 			Test::SceneTestFixture fixture;
@@ -281,6 +282,30 @@ namespace Engine {
 			const PhysicsRopeReport stepped = GetRope(*session, "/Hoist");
 			CHECK(stepped.Tension > 0.5f * 50.0f * RopeGravity);
 			CHECK(stepped.Length > before.Length);
+
+			// A kept anchor formed again in play (the W70.3 session review's finding 3): with the winch stopped, the Anchor written
+			// 1.5 m aside (beyond a link of the cable, so the start is elsewhere) moves the start there and forms the cable again
+			// under the attach rule, Length the larger of itself and the path it attaches.
+			PatchRope(*session, "/Hoist", [](RopeComponent& written)
+			{
+				written.WinchSpeed = 0.0f;
+			});
+			Test::RunTicks(*session, 60);
+			const PhysicsRopeReport stopped = GetRope(*session, "/Hoist");
+			REQUIRE(stopped.WinchSpeed == 0.0f);
+			PatchRope(*session, "/Hoist", [](RopeComponent& written)
+			{
+				written.Anchor = glm::vec3(1.5f, -0.5f, 0.0f);
+			});
+			session->Tick();
+			const PhysicsRopeReport moved = GetRope(*session, "/Hoist");
+			CHECK(moved.Created);
+			CHECK(moved.Attached);
+			CHECK(glm::length(moved.Start.Position - glm::vec3(1.5f, 19.5f, 0.0f)) < 1.0e-3f);
+			const float attached = std::max(stopped.Length, glm::length(stopped.End.Position - glm::vec3(1.5f, 19.5f, 0.0f)));
+			CHECK(moved.Length == doctest::Approx(attached).epsilon(1.0e-4));
+			CHECK(moved.Length > stopped.Length);
+			CHECK(FindRopeEntity(*session, "/Hoist").GetComponent<RopeComponent>().Length == moved.Length);
 		}
 
 		// Decision 3E: a connected entity leaving play (disabled, then destroyed) frees the end, with no diagnostic and no break;
@@ -412,6 +437,100 @@ namespace Engine {
 			CHECK(GetRope(*session, "/Hoist").WinchSpeed == 0.0f);
 		}
 
+		// The W70.3 session review's finding 1: a Length that leaves [MinLength, MaxLength] in play composes the plan again, so the
+		// rope goes out of force with PHYSICS_ROPE_INVALID's "length" (not the "refused" of a world that cannot take it), and a
+		// Length brought back within it composes it again, so the rope is in force again; a rope authored outside its range
+		// comes into force when its Length is brought within it.
+		TEST_CASE("PhysicsRopes: a Length written outside its range in play takes the rope out of force with PHYSICS_ROPE_INVALID's length, and brought back it is in force again")
+		{
+			Test::SceneTestFixture fixture;
+			Scene& scene = fixture.GetScene();
+			Entity hoist = AddHoist(scene);
+			Entity load = AddRopeLoad(scene, "Load", glm::vec3(0.0f, 9.25f, 0.0f), 50.0f);
+			RopeComponent rope = MakeHoistRope(load, 10.0f);
+			rope.MinLength = 5.0f;
+			rope.MaxLength = 20.0f;
+			hoist.AddComponent<RopeComponent>(rope);
+			Entity beam = Test::AddBoxBody(scene, "Beam", glm::vec3(5.0f, 20.0f, 0.0f), glm::vec3(1.0f, 0.1f, 0.1f), std::nullopt);
+			Entity other = AddRopeLoad(scene, "Other", glm::vec3(5.0f, 15.0f, 0.0f), 10.0f);
+			RopeComponent authored = MakeHoistRope(other, 30.0f);
+			authored.Anchor = glm::vec3(0.0f, -0.1f, 0.0f);
+			authored.MaxLength = 20.0f;
+			beam.AddComponent<RopeComponent>(authored);
+			const Test::ExpectLog invalid(LogLevel::Error, "PHYSICS_ROPE_INVALID");
+			Scope<PlaySession> session = StartRopeSession(fixture);
+			const auto subjects = [&session](std::string_view path)
+			{
+				const UUID entity = FindRopeEntity(*session, path).GetUUID();
+				std::vector<std::string> result;
+				for (const PhysicsDiagnostic& diagnostic : session->GetPhysics().GetDiagnostics())
+				{
+					if (diagnostic.Code == PhysicsRopeInvalidCode && diagnostic.Entity == entity)
+						result.push_back(diagnostic.Subject);
+				}
+				return result;
+			};
+			Test::RunTicks(*session, 10);
+			REQUIRE(GetRope(*session, "/Hoist").Created);
+			REQUIRE(subjects("/Hoist").empty());
+			CHECK_FALSE(GetRope(*session, "/Beam").Created);
+			CHECK(subjects("/Beam") == std::vector<std::string>{ "length" });
+
+			PatchRope(*session, "/Hoist", [](RopeComponent& written)
+			{
+				written.Length = 25.0f;
+			});
+			PatchRope(*session, "/Beam", [](RopeComponent& written)
+			{
+				written.Length = 6.0f;
+			});
+			session->Tick();
+			CHECK_FALSE(GetRope(*session, "/Hoist").Created);
+			CHECK(subjects("/Hoist") == std::vector<std::string>{ "length" });
+			CHECK(GetRope(*session, "/Beam").Created);
+			CHECK(GetRope(*session, "/Beam").Attached);
+
+			PatchRope(*session, "/Hoist", [](RopeComponent& written)
+			{
+				written.Length = 10.0f;
+			});
+			Test::RunTicks(*session, 30);
+			const PhysicsRopeReport back = GetRope(*session, "/Hoist");
+			CHECK(back.Created);
+			CHECK(back.Attached);
+			CHECK(back.Tension > 0.5f * 50.0f * RopeGravity);
+			CHECK(subjects("/Hoist") == std::vector<std::string>{ "length" });
+		}
+
+		// The W70.3 session review's finding 8: a hoist whose RigidBody names an undeclared Layer and whose Rope names an undeclared
+		// CollisionLayer raises PHYSICS_UNKNOWN_LAYER on each component, the rope's not taken for a duplicate of the body's.
+		TEST_CASE("PhysicsRopes: a rope's unknown CollisionLayer is raised beside its body's unknown Layer")
+		{
+			Test::SceneTestFixture fixture;
+			Scene& scene = fixture.GetScene();
+			Entity hoist = AddHoist(scene);
+			Test::PatchRigidBody(hoist, [](RigidBodyComponent& body)
+			{
+				body.Layer = "Elsewhere";
+			});
+			Entity load = AddRopeLoad(scene, "Load", glm::vec3(0.0f, 9.25f, 0.0f), 50.0f);
+			RopeComponent rope = MakeHoistRope(load, 10.0f);
+			rope.CollisionLayer = "Nowhere";
+			hoist.AddComponent<RopeComponent>(rope);
+			const Test::ExpectLog unknown(LogLevel::Error, PhysicsUnknownLayerCode);
+			Scope<PlaySession> session = StartRopeSession(fixture);
+			Test::RunTicks(*session, 2);
+			std::vector<std::string> components;
+			for (const PhysicsDiagnostic& diagnostic : session->GetPhysics().GetDiagnostics())
+			{
+				if (diagnostic.Code == PhysicsUnknownLayerCode && diagnostic.Entity == hoist.GetUUID())
+					components.push_back(diagnostic.Component + "." + diagnostic.Field);
+			}
+			std::sort(components.begin(), components.end());
+			CHECK(components == std::vector<std::string>{ "RigidBody.Layer", "Rope.CollisionLayer" });
+			CHECK(GetRope(*session, "/Hoist").Created);
+		}
+
 		// §9.3's teleports through the session: a load teleported away re-forms its cable at rest between where the ends are now,
 		// so the cable does not whip after it.
 		TEST_CASE("PhysicsRopes: an end teleported re-forms the cable at rest")
@@ -486,7 +605,7 @@ namespace Engine {
 
 		// Decision 3E: a rope above its BreakForce lets go of its end at the step that measured it; the session writes Broken and
 		// dispatches its break after that PostStep's joint breaks; Broken written false (BreakForce 0 with it) attaches it again
-		// under the attach rule.
+		// under the attach rule, and written true again lets go without a break.
 		TEST_CASE("PhysicsSystem: a broken rope writes Broken, its break reaches the listener after the joint breaks, and Broken written false mends it")
 		{
 			Test::SceneTestFixture fixture;
@@ -523,6 +642,8 @@ namespace Engine {
 			CHECK(report.Broken);
 			CHECK(report.Created);
 			CHECK_FALSE(report.Attached);
+			// The end hangs free by Broken, and Connected names the body it would hold (the W70.3 session review's finding 2).
+			CHECK(report.Connected == FindRopeEntity(*session, "/Load").GetUUID());
 
 			// The cable hangs from its start while the load falls away; written back, the rope reaches the load again.
 			Test::RunTicks(*session, 20);
@@ -538,6 +659,18 @@ namespace Engine {
 			CHECK_FALSE(report.Broken);
 			CHECK(report.Length > 10.0f);
 			CHECK(listener.Log.size() == 2);
+
+			// Broken written true lets go without a break: no event (the W70.3 session review's finding 3).
+			PatchRope(*session, "/Hoist", [](RopeComponent& written)
+			{
+				written.Broken = true;
+			});
+			session->Tick();
+			report = GetRope(*session, "/Hoist");
+			CHECK_FALSE(report.Attached);
+			CHECK(report.Broken);
+			CHECK(listener.Log.size() == 2);
+			CHECK(session->GetPhysics().GetLastRopeBreaks().empty());
 		}
 
 		// Decision 3H: the bucket filling in the lake. A Dynamic body whose RigidBody.Mass is written every tick keeps its body

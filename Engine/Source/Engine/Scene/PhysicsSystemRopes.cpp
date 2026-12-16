@@ -110,8 +110,10 @@ namespace Engine {
 		Scene& scene = *Specification.RuntimeScene;
 		const Scene& constScene = scene;
 
-		// The plan is composed again when the bodies or the set of ropes changed, or a changed rope's ConnectedBody moved; a
-		// change of anything else (the winch, the length, the material, Attached, Broken) uses the plan it has.
+		// The plan is composed again when the bodies or the set of ropes changed, or a changed rope's ConnectedBody moved or its
+		// Length entered or left [MinLength, MaxLength] (the composition's "length" reason; the winch keeps it within, so a
+		// per-tick Length write composes nothing); a change of anything else (the winch, the length within its range, the
+		// material, Attached, Broken) uses the plan it has.
 		bool replan = RopePlansStale;
 		for (const UUID changed : ChangedRopes)
 		{
@@ -120,7 +122,8 @@ namespace Engine {
 			const auto entry = Ropes.find(changed);
 			const ConstEntity entity = constScene.FindEntityByID(changed);
 			const RopeComponent* rope = entity.IsReadable() ? entity.TryGetComponent<RopeComponent>() : nullptr;
-			replan = entry == Ropes.end() || rope == nullptr || rope->ConnectedBody != entry->second.PlannedConnectedBody;
+			replan = entry == Ropes.end() || rope == nullptr || rope->ConnectedBody != entry->second.PlannedConnectedBody
+				|| HasValidRopeLength(*rope) != entry->second.PlannedLengthValid;
 		}
 		ChangedRopes.clear();
 		RopePlansStale = false;
@@ -168,7 +171,9 @@ namespace Engine {
 				PhysicsRopeEntry& entry = Ropes[plan.Entity];
 				entry.Entity = plan.Entity;
 				entry.Plan = plan;
-				entry.PlannedConnectedBody = constScene.FindEntityByID(plan.Entity).GetComponent<RopeComponent>().ConnectedBody;
+				const RopeComponent& composed = constScene.FindEntityByID(plan.Entity).GetComponent<RopeComponent>();
+				entry.PlannedConnectedBody = composed.ConnectedBody;
+				entry.PlannedLengthValid = HasValidRopeLength(composed);
 				planned.insert(plan.Entity);
 			}
 		}
@@ -667,6 +672,7 @@ namespace Engine {
 		report.PathLength = reading.PathLength;
 		report.Tension = reading.Tension;
 		report.WinchSpeed = reading.WinchSpeed;
+		report.MaterialExcess = reading.MaterialExcess;
 		report.Start = Utils::ToRopeEndReport(reading.Start);
 		report.End = Utils::ToRopeEndReport(reading.End);
 		report.Wraps = reading.Wraps;

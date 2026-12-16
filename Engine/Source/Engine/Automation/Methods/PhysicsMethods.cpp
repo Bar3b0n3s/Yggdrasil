@@ -18,10 +18,9 @@
 #include <utility>
 
 // physics.bodyInfo (Docs/Decisions/0014-m11-decisions.md decision 18), physics.jointInfo (M37,
-// Docs/Decisions/0054-m37-joints.md decision 10), physics.ropeInfo (M70, Docs/Decisions/0094-m70-ropes.md decision 3I) and
-// physics.vehicleInfo (M44, Docs/Decisions/0062-m44-wheeled-vehicles.md
-// decision 3): reads of the play session's PhysicsSystem, mapped to the reflected results. Shared by the Editor and the
-// Runtime.
+// Docs/Decisions/0054-m37-joints.md decision 10), physics.vehicleInfo (M44, Docs/Decisions/0062-m44-wheeled-vehicles.md
+// decision 3) and physics.ropeInfo (M70, Docs/Decisions/0094-m70-ropes.md decision 3I): reads of the play session's
+// PhysicsSystem, mapped to the reflected results. Shared by the Editor and the Runtime.
 
 namespace Engine {
 
@@ -289,6 +288,7 @@ namespace Engine {
 			result.PathLength = report->PathLength;
 			result.Tension = report->Tension;
 			result.WinchSpeed = report->WinchSpeed;
+			result.MaterialExcess = report->MaterialExcess;
 			result.Start = summarizeEnd(report->Start);
 			result.End = summarizeEnd(report->End);
 			result.Points = std::move(report->Points);
@@ -490,6 +490,10 @@ namespace Engine {
 			.Field("tension", &PhysicsRopeInfoResult::Tension,
 				"The tension at the start after the last physics step, in newtons (the load's pull and the cable's weight); 0 while slack or free.")
 			.Field("winchSpeed", &PhysicsRopeInfoResult::WinchSpeed, "The winch's speed after the last physics step, in metres per second, positive paying out.")
+			.Field("materialExcess", &PhysicsRopeInfoResult::MaterialExcess,
+				"The load path's material less the cable's after the last physics step, in metres: the model's geometric error, which a "
+				"wrap forming, sliding or going leaves (a few centimetres an event) and the rope returns while its cable moves along the "
+				"span; it never passes 3 % of Length. 0 while the rope is not in force.")
 			.Field("start", &PhysicsRopeInfoResult::Start, "The rope's start (on its body).")
 			.Field("end", &PhysicsRopeInfoResult::End, "The rope's end (on ConnectedBody, at the world point, or free).")
 			.Field("points", &PhysicsRopeInfoResult::Points, "The cable's points in world space, from the start to the end.")

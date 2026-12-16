@@ -263,14 +263,15 @@
 //     cable the catenary) or, when it lives, has its settings applied in place (SetRopeSettings: the length, the winch, the
 //     material) and its ends re-targeted (SetRopeStart, SetRopeEnd); any other is not in force (its rope destroyed). The Rope's
 //     signals mark the ropes, never the bodies, and the plan is composed again only when the bodies were rebuilt, a Rope was
-//     added or removed, or a changed rope's ConnectedBody differs from what the last plan read, so a per-tick WinchSpeed or
-//     Length write composes nothing. Its PHYSICS_ROPE_INVALID diagnostics are raised as the body composition's are, a
-//     description or change the world refuses raises one with Subject "refused", and an unknown CollisionLayer raises
-//     PHYSICS_UNKNOWN_LAYER (layer 0). The anchors are formed in their bodies' spaces (the Anchor through the rope entity's world
-//     matrix, the ConnectedAnchor through ConnectedBody's, scale baked in) when a rope is created or an end re-targeted, and
-//     kept while the Anchor, ConnectedAnchor, ConnectedBody, the resolved bodies and the entities between the rope and its body
-//     hold: a body created again (a RigidBody change, a refusal undone) keeps its ropes, the world re-targeting the freed end
-//     to the new body at the same place, so the cable, its material, wraps and winch speed are kept.
+//     added or removed, or a changed rope's ConnectedBody or Length rule (Length within [MinLength, MaxLength]) differs from what
+//     the last plan read, so a per-tick WinchSpeed or Length write within its range composes nothing. Its PHYSICS_ROPE_INVALID
+//     diagnostics are raised as the body composition's are, a description or change the world refuses raises one with Subject
+//     "refused", and an unknown CollisionLayer raises PHYSICS_UNKNOWN_LAYER (layer 0). The anchors are formed in their bodies'
+//     spaces (the Anchor through the rope entity's world matrix, the ConnectedAnchor through ConnectedBody's, scale baked in)
+//     when a rope is created or an end re-targeted, and kept while the Anchor, ConnectedAnchor, ConnectedBody, the resolved
+//     bodies and the entities between the rope and its body hold: a body created again (a RigidBody change, a refusal undone)
+//     keeps its ropes, the world re-targeting the freed end to the new body at the same place, so the cable, its length and its
+//     winch speed are kept (its wraps are found again at the next step).
 //   - Ends. The end is held while Attached is true, Broken false and its end resolves (a world point, or a present body); a
 //     connected entity leaving play (destroyed, disabled, its island unloaded) frees it at the flush that removes its body, with
 //     no diagnostic and no break, and its return attaches it again. Attaching never yanks: a path longer than Length writes
@@ -288,6 +289,11 @@
 //     attaches it again under the attach rule; written true lets go without a break. Then each rope entity's RopeStateComponent is
 //     written (its cable anchor, this step's and the last step's cable, its ends' bodies and anchors), and removed from one whose
 //     rope is not in force.
+//   - Hash (decision 3G). AppendStateHash's rope part follows its foliage part: for every rope in force in canonical order of its
+//     entity, the entity's UUID, the bits of its kept start and end anchors, and the world's rope state
+//     (PhysicsWorld::AppendRopeState: the winch's speed, the attachment, the sleep state, the cable's anchor, points, previous
+//     points, velocities and air, its material, the wraps' runs, spans and nodes, and the impulses pending on bodies); nothing
+//     without one, so a scene without ropes hashes as before.
 //   - Priorities. Every rope in force solves at its entity's rank in UUID order after the joints and the vehicles (decision 3F),
 //     refreshed whenever a set in force changes; the world solves cables and rope pairs in that order.
 //   - FlushDestroyed removes the ropes of entities that left play (their RopeStateComponent with them); a rope whose end's body
@@ -500,8 +506,9 @@ namespace Engine {
 	struct PhysicsRopeReport
 	{
 		UUID Entity{};
-		// The owners of the start's body and of the end's, as the rope composition resolved them (invalid when an end has none;
-		// Connected is also invalid for a world point and a free end).
+		// The owners of the start's body and of the end's, as the rope composition resolved them: invalid when an end has none,
+		// a world point, or a ConnectedBody that is away (disabled, destroyed, refused); while the end hangs free by Attached
+		// false or Broken, Connected names the body the end would hold.
 		UUID Body{};
 		UUID Connected{};
 		// Whether the rope is in force: false for a refused, disabled or not yet created rope.
@@ -516,6 +523,9 @@ namespace Engine {
 		float PathLength = 0.0f;
 		float Tension = 0.0f;
 		float WinchSpeed = 0.0f;
+		// While Created, the load path's material excess after the last step (m; PhysicsRopeState::MaterialExcess, the model's
+		// geometric error, decision 3C); 0 otherwise.
+		float MaterialExcess = 0.0f;
 		PhysicsRopeEndReport Start{};
 		PhysicsRopeEndReport End{};
 		// While Created: the cable's points in world space from the start to the end, where it touches colliders and ropes (by
@@ -997,11 +1007,7 @@ namespace Engine {
 		// its wheel (the wheel's UUID and the bits of its centre, up and forward), and while it is in force its engine's,
 		// transmission's and wheels' state (PhysicsWorld::AppendVehicleState); then each placed wheel's authored pose in UUID
 		// order of its wheel (its UUID and the bits of its local Translation and Rotation); nothing without either, so a scene
-		// without vehicles hashes as before. M70 (Docs/Decisions/0094-m70-ropes.md decision 3G): then, after the foliage part, the
-		// rope part, for every rope in force in canonical order of its entity: the entity's UUID, the bits of its kept start and
-		// end anchors, and the world's rope state (PhysicsWorld::AppendRopeState: the winch's speed, the attachment, the sleep
-		// state, the cable's anchor, points, previous points, velocities and air, its material, the wraps' runs, spans and nodes,
-		// and the impulses pending on bodies); nothing without one, so a scene without ropes hashes as before.
+		// without vehicles hashes as before.
 		void AppendStateHash(XXH64Hasher& hasher) const;
 
 		// --- Joints (M37, Docs/Decisions/0054-m37-joints.md; Scene/PhysicsSystemJoints.cpp) ---------------------------------

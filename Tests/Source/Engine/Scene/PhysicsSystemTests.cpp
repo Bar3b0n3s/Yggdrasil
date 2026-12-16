@@ -1090,6 +1090,40 @@ namespace Engine {
 			CHECK_FALSE(session->GetPhysics().GetBodyInfo(heavy.GetUUID()).has_value());
 		}
 
+		// M70 (Docs/Decisions/0094-m70-ropes.md decision 3H; the W70.3 session review's finding 3): a Mass and MassProperties
+		// written in play that the world refuses in place (PhysicsWorld::SetBodyMass) take §9.2's path: the body is made again, and
+		// that body is refused on the MassProperties, as at the session's start.
+		TEST_CASE("PhysicsSystem: a Mass or MassProperties write the world refuses in play makes the body again and refuses it on its component")
+		{
+			Test::SceneTestFixture fixture;
+			Entity heavy = Test::AddBoxBody(fixture.GetScene(), "Heavy", glm::vec3(0.0f), glm::vec3(0.5f), BodyType::Dynamic);
+			heavy.AddComponent<MassPropertiesComponent>(MassPropertiesComponent{});
+			Scope<PlaySession> session = StartSession(fixture);
+			PhysicsSystem& physics = session->GetPhysics();
+			const UUID id = heavy.GetUUID();
+			Test::RunTicks(*session, 2);
+			REQUIRE(physics.GetBodyInfo(id).has_value());
+			REQUIRE(physics.GetDiagnostics().empty());
+
+			const Test::ExpectLog refused(LogLevel::Error, "PHYSICS_INVALID_SHAPE");
+			Entity played = session->GetScene().FindEntityByID(id);
+			Test::PatchRigidBody(played, [](RigidBodyComponent& body)
+			{
+				body.Mass = MaxPhysicsMass;
+			});
+			played.Patch<MassPropertiesComponent>([](MassPropertiesComponent& mass)
+			{
+				mass.CenterOfMassOffset = glm::vec3(0.0f, PhysicsShape::MaxColliderSize, 0.0f);
+			});
+			session->Tick();
+			CHECK_FALSE(physics.GetBodyInfo(id).has_value());
+			const std::span<const PhysicsDiagnostic> diagnostics = physics.GetDiagnostics();
+			REQUIRE(diagnostics.size() == 1);
+			CHECK(diagnostics[0].Entity == id);
+			CHECK(diagnostics[0].Component == "MassProperties");
+			CHECK(diagnostics[0].Field == "CenterOfMassOffset");
+		}
+
 		TEST_CASE("PhysicsSystem: a Dynamic body that only its MassProperties' InertiaScale makes too large for Jolt is refused on the InertiaScale")
 		{
 			// The W44.2 review's nit 9, at run time: a body whose offset alone (none) passes, refused for its inertia scale.

@@ -1808,6 +1808,7 @@ Reports the rope (Rope) of an entity of the play scene: its bodies, whether it i
 | `pathLength` | `Float` | The length of the path the load hangs on after the last physics step, in metres, along its wraps; the cable's for a free end. |
 | `tension` | `Float` | The tension at the start after the last physics step, in newtons (the load's pull and the cable's weight); 0 while slack or free. |
 | `winchSpeed` | `Float` | The winch's speed after the last physics step, in metres per second, positive paying out. |
+| `materialExcess` | `Float` | The load path's material less the cable's after the last physics step, in metres: the model's geometric error, which a wrap forming, sliding or going leaves (a few centimetres an event) and the rope returns while its cable moves along the span; it never passes 3 % of Length. 0 while the rope is not in force. |
 | `start` | `PhysicsRopeEndSummary` | The rope's start (on its body). |
 | `end` | `PhysicsRopeEndSummary` | The rope's end (on ConnectedBody, at the world point, or free). |
 | `points` | `Array<Vec3>` | The cable's points in world space, from the start to the end. |
