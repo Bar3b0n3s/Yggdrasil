@@ -1964,12 +1964,12 @@ class PerfTests(unittest.TestCase):
     def test_the_foliage_part_measures_landfall_at_the_map_corner_against_the_home_budget(self) -> None:
         # M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3N): the corner set is Landfall26k with its
         # camera, walker and island translated to Updraft's map corner, a multiple of the render origin's 256 m grid
-        # 34.75 km out; its budget is the home set's, after the entry before it (phase 14's ledger: M68's after M71's,
-        # volumetric/StormUltra/gpuCostMs before it on its branch); and a home record is 224 bytes.
+        # 34.75 km out; its budget is the home set's, after the entry before it (phase 14's ledger: M68's after M71's
+        # replay/Town35MinExact/MiB); and a home record is 224 bytes.
         self.assertEqual(Perf.FOLIAGE_CORNER_METRIC, "foliage/Landfall26kCorner/gpuMs")
         self.assertEqual(perf.BUDGETS[Perf.FOLIAGE_CORNER_METRIC], perf.BUDGETS[Perf.FOLIAGE_GPU_METRIC])
         budgets = list(perf.BUDGETS)
-        self.assertEqual(budgets[budgets.index(Perf.VOLUMETRIC_ULTRA_METRIC) + 1], Perf.FOLIAGE_CORNER_METRIC)
+        self.assertEqual(budgets[budgets.index(Perf.TOWN_RECORDING_METRIC) + 1], Perf.FOLIAGE_CORNER_METRIC)
         self.assertEqual(Perf.FOLIAGE_RECORD_BYTES, 224)
         self.assertTrue(all(value % 256.0 == 0.0 for value in Perf.FOLIAGE_CORNER))
         self.assertAlmostEqual(math.hypot(*Perf.FOLIAGE_CORNER) / 1000.0, 34.75, delta=0.01)

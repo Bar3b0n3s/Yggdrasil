@@ -1,6 +1,7 @@
 # 0012 — M7 contract decisions
 
 - **Status:** proposed by the M7 contract task; the streams implemented against decisions 1 to 20, and the integration task (the contract owner) added decisions 21 to 26 for what changed after the freeze (Roadmap rule 3). The amendments listed at the end are for the docs owner.
+  - **Amended by** `Docs/Decisions/0092-m68-camera-relative-rendering.md` (M68, phase 14): decision 6's "no member changes meaning": every position and matrix of a `RenderSnapshot` is relative to its new `Origin` (a `glm::dvec3`), and an `Origin` of 0 is the earlier meaning (its decision 3C); `AnchorOrigin`, `TextureViewItem::Snapshot` and `FoliageItem::Cell` are reviewed additions.
 - **Date:** 2026-10-07
 - **Context:** The M7 contract task (Roadmap rule 3) froze the public interface of the walking skeleton: the play session (`Engine/Source/Engine/Session/`), render extraction and the render snapshot, the scene renderer subset, the Runtime and its manifest, the exporter v0, the play, input and export methods, the shared automation context of `Engine/Automation/Methods`, the M7 parts of `App/`, and the game and camera views of `viewport.screenshot` that ADR 0009 decision 33 deferred to M7. It wrote every Roadmap M7 acceptance test as a skipped skeleton (C++ and Python). Writing complete headers exposed places where the Architecture and Roadmap are silent or cannot be followed literally; `AGENTS.md` ("Deviations") requires a record of each.
 

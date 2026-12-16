@@ -806,6 +806,68 @@ namespace Engine {
 			REQUIRE(kept != nullptr);
 			CHECK(kept->Position == glm::vec3(40.5f, 2.0f, -3.75f));
 		}
+
+		// The landing of phase 14 (ADR 0091's ledger, "Contended files": M68's one rebase covers what M72 drew before it, with
+		// no hunk in M72's files): an AudioRoom's box and an AudioPortal's opening and arrow, 15 km out, draw in the snapshot's
+		// render space as the same outlines drawn at home less the origin, each once.
+		TEST_CASE("RenderAnnotations: an AudioRoom's and an AudioPortal's outlines far from the world origin enter render space once")
+		{
+			Test::SceneTestFixture fixture;
+			Test::InMemoryAssetManager assets;
+			Scene& scene = fixture.GetScene();
+			Entity parlour = scene.CreateEntity("Parlour");
+			parlour.Patch<TransformComponent>([](TransformComponent& transform)
+			{
+				transform.Translation = glm::vec3(15400.5f, 1.5f, 15100.25f);
+				transform.Rotation = glm::angleAxis(glm::radians(90.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+			});
+			parlour.AddComponent<AudioRoomComponent>(AudioRoomComponent{ .HalfExtents = glm::vec3(3.0f, 1.5f, 4.0f) });
+			Entity door = scene.CreateEntity("Door");
+			door.Patch<TransformComponent>([](TransformComponent& transform)
+			{
+				transform.Translation = glm::vec3(15400.5f, 1.0f, 15104.25f);
+			});
+			door.AddComponent<AudioPortalComponent>();
+			TransformSystem::Update(scene);
+			const glm::dvec3 origin(15360.0, 0.0, 15104.0);
+			const glm::vec3 camera(40.5f, 2.0f, 6.25f); // render space, 10 m behind the doorway along +Z
+			const auto makeView = [](const glm::dvec3& viewOrigin, const glm::vec3& eye)
+			{
+				RenderSnapshot view;
+				view.HasCamera = true;
+				view.Origin = viewOrigin;
+				view.Camera.View = glm::translate(glm::mat4(1.0f), -eye);
+				view.Flags = RenderViewFlags::EditorOverlays;
+				return view;
+			};
+			RenderSnapshot home = makeView(glm::dvec3(0.0), glm::vec3(glm::dvec3(camera) + origin));
+			REQUIRE(AppendRenderAnnotations(scene, assets, {}, nullptr, home));
+			RenderSnapshot far = makeView(origin, camera);
+			REQUIRE(AppendRenderAnnotations(scene, assets, {}, nullptr, far));
+
+			// The room's box, then the portal's box and its arrow.
+			REQUIRE(home.AnnotationDraw.GetSize() == 3);
+			REQUIRE(far.AnnotationDraw.GetSize() == home.AnnotationDraw.GetSize());
+			for (size_t index = 0; index < home.AnnotationDraw.GetSize(); ++index)
+			{
+				CAPTURE(index);
+				const DebugDrawCommand& world = home.AnnotationDraw.GetCommands()[index];
+				const DebugDrawCommand& relative = far.AnnotationDraw.GetCommands()[index];
+				CHECK(relative.Shape.index() == world.Shape.index());
+				CHECK(relative.Color == world.Color);
+				const std::vector<glm::vec3> worldPositions = GetCommandPositions(world);
+				const std::vector<glm::vec3> relativePositions = GetCommandPositions(relative);
+				REQUIRE(relativePositions.size() == worldPositions.size());
+				for (size_t point = 0; point < worldPositions.size(); ++point)
+				{
+					CHECK(relativePositions[point] == glm::vec3(glm::dvec3(worldPositions[point]) - origin));
+					CHECK(glm::length(relativePositions[point]) < 100.0f);
+				}
+			}
+			const auto* room = std::get_if<DebugBox>(&far.AnnotationDraw.GetCommands()[0].Shape);
+			REQUIRE(room != nullptr);
+			CHECK(room->Center == glm::vec3(40.5f, 1.5f, -3.75f));
+		}
 	}
 
 }

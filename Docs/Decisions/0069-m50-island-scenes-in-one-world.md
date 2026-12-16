@@ -3,6 +3,7 @@
 - **Status:** accepted. M50's plan and milestone record, in phase 9 of the Skerries program (`Docs/Decisions/0060-skerries-engine-program.md`).
   - **The record.** M50's builder amends this record on `milestone/m50` as each wave lands, in "The W50.1 record" to "The W50.3 record", making decision 3 exact where it leaves a choice to the milestone. The lead's reviews and the landing follow.
   - **Amends.** Architecture §5.6's "The runtime keeps one scene per session: additive runtime scenes are not built" (`Docs/Architecture.md:677`) and ADR 0031 decision 13's runtime half (`Docs/Decisions/0031-m20-contract.md:176`): a session still holds one scene, into which sub-scenes place their islands. Closes `Docs/Backlog.md` §6's one-scene row (`:263`) but for M65's part.
+  - **Amended by** `Docs/Decisions/0092-m68-camera-relative-rendering.md` (M68, phase 14): the rendering half of decision 1's limit "no origin rebasing: a world's content stays within about 8 km of the origin": the renderer draws relative to a render origin on a 256 m grid, from precise translations, so a world draws as at home far out (its decisions 3A to 3G); the simulation's half stands.
   - Lead-owned.
 - **Date:** 2026-11-26.
 - **Decided by:**

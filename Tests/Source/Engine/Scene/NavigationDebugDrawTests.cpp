@@ -666,6 +666,55 @@ namespace Engine {
 			}
 			CHECK(expectSwitched(withoutCart) == doorEdges + 12);
 		}
+
+		// The landing of phase 14 (ADR 0091's ledger, "Contended files": M68's one rebase covers M73's passage drawings where
+		// they enter the snapshot, with no hunk in NavigationDebugDraw.*): with the Navigation flag, a snapshot whose render
+		// origin is 15 km out holds the same passage boxes, polygons and links as at home, each once, less the origin.
+		TEST_CASE("RenderAnnotations: a navigation passage's drawings enter a far snapshot's render space once")
+		{
+			Test::AutomationFixture setup("NavigationDebugDrawPassagesFar");
+			Scene& scene = setup.GetEditor().GetScene();
+			static_cast<void>(Test::AddNavigationHall(scene, -6.0f, 6.0f));
+			Test::AddNavigationWall(scene, "Wall", 0.0f, -1.0f, 1.0f);
+			static_cast<void>(Test::AddNavPassage(scene, "Door", glm::vec3(0.0f), glm::vec3(0.6f, 1.25f, 1.0f)));
+			const Result<Json> baked = setup.Call("navigation.bake", Json::object());
+			REQUIRE_MESSAGE(baked.has_value(), baked.error().ToString());
+			TransformSystem::Update(scene);
+			const auto makeView = [](const glm::dvec3& origin)
+			{
+				RenderSnapshot view;
+				view.HasCamera = true;
+				view.Origin = origin;
+				view.Flags = RenderViewFlags::Navigation;
+				return view;
+			};
+			const glm::dvec3 origin(15360.0, 0.0, 15104.0);
+			RenderSnapshot home = makeView(glm::dvec3(0.0));
+			REQUIRE(AppendRenderAnnotations(scene, setup.GetEditor().GetAssets(), PhysicsLayerTable(), nullptr, home).has_value());
+			RenderSnapshot far = makeView(origin);
+			REQUIRE(AppendRenderAnnotations(scene, setup.GetEditor().GetAssets(), PhysicsLayerTable(), nullptr, far).has_value());
+
+			// The door's box (twelve edges) and the polygons, the door's in its open colour.
+			REQUIRE(home.AnnotationDraw.GetSize() > 12);
+			REQUIRE(far.AnnotationDraw.GetSize() == home.AnnotationDraw.GetSize());
+			size_t passageLines = 0;
+			for (size_t index = 0; index < home.AnnotationDraw.GetSize(); ++index)
+			{
+				CAPTURE(index);
+				const DebugDrawCommand& world = home.AnnotationDraw.GetCommands()[index];
+				const DebugDrawCommand& relative = far.AnnotationDraw.GetCommands()[index];
+				CHECK(relative.Color == world.Color);
+				const DebugLine* worldLine = std::get_if<DebugLine>(&world.Shape);
+				const DebugLine* relativeLine = std::get_if<DebugLine>(&relative.Shape);
+				REQUIRE(worldLine != nullptr);
+				REQUIRE(relativeLine != nullptr);
+				CHECK(relativeLine->From == glm::vec3(glm::dvec3(worldLine->From) - origin));
+				CHECK(relativeLine->To == glm::vec3(glm::dvec3(worldLine->To) - origin));
+				if (world.Color == NavigationDebugPassageOpenColor)
+					++passageLines;
+			}
+			CHECK(passageLines >= 12);
+		}
 	}
 
 }
