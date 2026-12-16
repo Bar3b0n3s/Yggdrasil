@@ -611,7 +611,7 @@ float4 PSMain(SkyVaryings input) : SV_Target0
 	if (View.ProjectionKind == ProjectionKindOrthographic)
 		ray = UnprojectSky(float2(0.0), 0.0) - UnprojectSky(float2(0.0), 1.0);
 	else
-		ray = UnprojectSky(input.Ndc, 0.5) - UnprojectSky(input.Ndc, 1.0);
+		ray = mul(View.InverseViewProjection, float4(input.Ndc, 0.0, 1.0)).xyz; // the pixel's point at infinity (Skybox.slang)
 	const float3 direction = normalize(ray);
 	const float r = Sky.BottomRadius + Sky.CameraAltitude;
 	float3 radiance = SampleSkyView(direction, r);

@@ -1,6 +1,7 @@
 #include "TestsPCH.h"
 #include "Engine/Renderer/SceneRenderer.h"
 
+#include "Engine/Asset/BuiltinAssets.h"
 #include "Engine/Asset/MaterialData.h"
 #include "Engine/Core/Log.h"
 #include "Engine/Graphics/Image.h"
@@ -12,7 +13,11 @@
 #include "Engine/Scene/Components/EnvironmentComponent.h"
 #include "Engine/Scene/Components/MeshRendererComponent.h"
 #include "Engine/Scene/Components/RuntimeComponents.h"
+#include "Engine/Scene/Components/SkyComponent.h"
 #include "Engine/Scene/Components/TransformComponent.h"
+#include "Engine/Scene/Components/WaterComponent.h"
+#include "Engine/Scene/Components/WeatherComponent.h"
+#include "Engine/Scene/Components/WindComponent.h"
 #include "Engine/Scene/Entity.h"
 #include "Engine/Scene/RenderExtraction.h"
 #include "Engine/Scene/Scene.h"
@@ -49,6 +54,7 @@ namespace Engine {
 		constexpr AssetHandle QuadMesh{ 8910 }; // the fixture's 2 x 2 quad facing +Z
 		constexpr AssetHandle PanelMaterial{ 0x6869000000000001ull };
 		constexpr AssetHandle RoofMaterial{ 0x6869000000000002ull };
+		constexpr AssetHandle PostMaterial{ 0x6869000000000003ull };
 		constexpr uint32_t WarmUpFrames = 2 * CaptureWarmupFrames; // TAA's jitter sequence twice, its history settled
 		constexpr uint32_t MeasuredFrames = 16;
 
@@ -67,6 +73,11 @@ namespace Engine {
 			roof.Roughness = 0.9f;
 			roof.DoubleSided = true;
 			fixture.Assets().Publish(RoofMaterial, CreateRef<MaterialData>(std::move(roof)));
+			MaterialData post;
+			post.BaseColor = glm::vec4(0.8f, 0.6f, 0.2f, 1.0f);
+			post.Roughness = 0.6f;
+			post.Wind = MaterialWind{ .Enabled = true, .Bend = 0.6f, .Branch = 0.2f, .Flutter = 0.05f, .Stiffness = 0.2f };
+			fixture.Assets().Publish(PostMaterial, CreateRef<MaterialData>(std::move(post)));
 		}
 
 		void SetLocal(Entity entity, const glm::vec3& translation, const glm::quat& rotation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f), const glm::vec3& scale = glm::vec3(1.0f))
@@ -116,6 +127,101 @@ namespace Engine {
 			SetLocal(sun, glm::vec3(0.0f), glm::angleAxis(glm::radians(-70.0f), glm::vec3(1.0f, 0.0f, 0.0f)));
 			sun.AddComponent<DirectionalLightComponent>(DirectionalLightComponent{ .Intensity = 3.0f, .ShadowDistance = 30.0f, .CascadeCount = 4 });
 			return rig;
+		}
+
+		// Decision 3H's world: a camera 200 m from the world origin looking out to sea a little above the horizon, three posts
+		// swaying in a gusting wind (their material's wind) and casting the sun's cascaded shadows, and a cloud layer under a Sky
+		// lit by its sun; with `watersAndRain`, an Ocean with two waves, its detail and foam, and rain.
+		void CreateAnchoredWorld(Scene& scene, bool watersAndRain)
+		{
+			Entity camera = scene.CreateEntity("Camera");
+			SetLocal(camera, glm::vec3(200.0f, 3.0f, 40.0f), glm::angleAxis(glm::radians(6.0f), glm::vec3(1.0f, 0.0f, 0.0f)));
+			camera.AddComponent<CameraComponent>(CameraComponent{ .VerticalFov = 60.0f, .NearClip = 0.1f, .FarClip = 3000.0f, .Primary = true });
+			for (int index = 0; index < 3; ++index)
+			{
+				Entity post = scene.CreateEntity("Post");
+				const float step = static_cast<float>(index);
+				SetLocal(post, glm::vec3(196.0f + 4.0f * step, 1.0f, 30.0f - 3.0f * step), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(0.25f, 3.0f, 0.25f));
+				MeshRendererComponent renderer;
+				renderer.Mesh = TypedAssetHandle<AssetType::Mesh>(BuiltinAssetHandles::CubeMesh);
+				renderer.Materials = { TypedAssetHandle<AssetType::Material>(PostMaterial) };
+				post.AddComponent<MeshRendererComponent>(renderer);
+			}
+			Entity sun = scene.CreateEntity("Sun");
+			SetLocal(sun, glm::vec3(0.0f), glm::angleAxis(glm::radians(35.0f), glm::vec3(0.0f, 1.0f, 0.0f)) * glm::angleAxis(glm::radians(-30.0f), glm::vec3(1.0f, 0.0f, 0.0f)));
+			sun.AddComponent<DirectionalLightComponent>(DirectionalLightComponent{ .Intensity = 3.0f, .ShadowDistance = 60.0f, .CascadeCount = 2 });
+			scene.CreateEntity("Sky").AddComponent<SkyComponent>().Clouds = 0.65f;
+			WindComponent& wind = scene.CreateEntity("Wind").AddComponent<WindComponent>();
+			wind.Direction = glm::vec3(0.6f, 0.0f, 0.8f);
+			wind.Strength = 6.0f;
+			wind.GustStrength = 4.0f;
+			wind.GustFrequency = 0.3f;
+			if (!watersAndRain)
+				return;
+			WaterComponent& water = scene.CreateEntity("Sea").AddComponent<WaterComponent>();
+			water.Waves = { WaterWave{ .Direction = 20.0f, .Wavelength = 12.0f, .Amplitude = 0.25f, .Steepness = 0.5f },
+				WaterWave{ .Direction = 110.0f, .Wavelength = 5.0f, .Amplitude = 0.08f, .Steepness = 0.3f } };
+			scene.CreateEntity("Rain").AddComponent<WeatherComponent>();
+		}
+
+		// `scene` extracted at `origin` (its AnchorOrigin with it, as in a running game) and rendered without TAA.
+		[[nodiscard]] Image RenderAtOrigin(Test::SceneRendererIntegrationFixture& fixture, Scene& scene, const glm::dvec3& origin, uint64_t frameIndex)
+		{
+			RenderExtractionRequest request{ .Width = Width, .Height = Height, .Alpha = 1.0f };
+			request.SimulationTime = 37.25;
+			request.Origin = origin;
+			Result<RenderSnapshot> extracted = ExtractRenderSnapshot(scene, request);
+			REQUIRE_MESSAGE(extracted.has_value(), extracted.error().ToString());
+			RenderSnapshot snapshot = std::move(*extracted);
+			REQUIRE(snapshot.Origin == origin);
+			REQUIRE(snapshot.AnchorOrigin == origin);
+			snapshot.Post = fixture.Snapshot().Post;
+			snapshot.Quality.ShadowMapSize = 1024;
+			snapshot.FrameIndex = frameIndex;
+			return fixture.Render(snapshot);
+		}
+
+		// How far two images of one size lie apart: the pixels with any channel apart, and the largest channel difference.
+		struct ImageDifference
+		{
+			size_t Apart = 0;
+			int Largest = 0;
+		};
+
+		[[nodiscard]] ImageDifference CompareImages(const Image& first, const Image& second)
+		{
+			ImageDifference difference;
+			for (size_t pixel = 0; pixel + 4 <= first.Pixels.size(); pixel += 4)
+			{
+				int largest = 0;
+				for (size_t channel = 0; channel < 4; ++channel)
+					largest = std::max(largest, std::abs(std::to_integer<int>(second.Pixels[pixel + channel]) - std::to_integer<int>(first.Pixels[pixel + channel])));
+				difference.Apart += largest > 0 ? 1 : 0;
+				difference.Largest = std::max(difference.Largest, largest);
+			}
+			return difference;
+		}
+
+		// Decision 3H's world (CreateAnchoredWorld) extracted and rendered at origins (256, 0, 0) and a grid step further on
+		// every axis, (512, 256, 256), each view's anchor its own origin, as a running game's two views either side of an
+		// origin move; `stats` are the first render's.
+		[[nodiscard]] ImageDifference RenderWorldAtTwoOrigins(Test::HeadlessGpuFixture& gpu, bool watersAndRain, RenderStats& stats)
+		{
+			Test::SceneRendererIntegrationFixture fixture(gpu, Width, Height);
+			PublishMaterials(fixture);
+			Test::SceneTestFixture sceneFixture(1, true);
+			Scene& scene = sceneFixture.GetScene();
+			CreateAnchoredWorld(scene, watersAndRain);
+			TransformSystem::Update(scene);
+			const glm::dvec3 first(256.0, 0.0, 0.0);
+			const Image atFirst = RenderAtOrigin(fixture, scene, first, 1);
+			stats = fixture.Renderer().GetRenderStats();
+			const Image atSecond = RenderAtOrigin(fixture, scene, first + glm::dvec3(RenderOriginGrid), 2);
+			REQUIRE(atSecond.Pixels.size() == atFirst.Pixels.size());
+			const ImageDifference difference = CompareImages(atFirst, atSecond);
+			ENGINE_CORE_INFO("Two origins a grid step apart ({}): {} pixels apart, the largest difference {}/255",
+				watersAndRain ? "with waters and rain" : "without waters and rain", difference.Apart, difference.Largest);
+			return difference;
 		}
 
 		// Every entity's current pose as its previous one, with its precise translation (the play session's interpolation
@@ -302,6 +408,53 @@ namespace Engine {
 					ENGINE_CORE_INFO("LargeWorld shadow at ({}, {}): largest difference from home {}/255", place.x, place.z, worst);
 					CHECK(worst <= 1);
 				}
+			}
+			gpu.GetDevice().RunGarbageCollection();
+		}
+
+		// Decision 3H (rule 4): the world-anchored patterns (the gusts that sway the posts, the cloud layer and the sky's altitude, the
+		// cascades' texel grid) are computed from the snapshot's AnchorOrigin, and the sky's view ray is the direction of the pixel's
+		// point at infinity, so the world without waters and rain, extracted at two origins a grid step apart on every axis, draws the
+		// same image byte for byte (unanchored, 29,735 pixels lie apart by up to 178/255; with the sky's earlier ray, the difference of
+		// two unprojected points, 2,353 by up to 2/255). The waters and the rain round their vertices in render space, so they have
+		// their own case below (the lead's split, ADR 0092's W68.3 record); their anchoring is proven exactly by "RenderAnchoring: the
+		// gusts, the clouds, ..." (bit for bit on the CPU) and by the Water, WaterWaterline and Weather far twins, each byte-identical
+		// to its same-run reference.
+		TEST_CASE("SceneRenderer: a world rendered at two origins a grid step apart draws the same image" * doctest::test_suite(Test::GpuSuite))
+		{
+			Test::HeadlessGpuFixture gpu;
+			ENGINE_REQUIRE_GPU(gpu);
+			{
+				RenderStats stats;
+				const ImageDifference difference = RenderWorldAtTwoOrigins(gpu, false, stats);
+				CHECK(stats.ShadowDraws > 0);
+				CHECK(difference.Apart == 0);
+				CHECK(difference.Largest == 0);
+			}
+			gpu.GetDevice().RunGarbageCollection();
+		}
+
+		// Rule 2 rounds every per-frame position once in render space, and the camera lies 69 m from the first origin and 456 m from
+		// the second (its largest coordinates 56 and 312 m, float steps of about 4 and 31 micrometres), so the many small far triangles
+		// of the Ocean's levels and the rain's thin quads snap to other sub-pixel positions at the two origins: the waters' sharp sun
+		// glints on their detail normals and the drops' coverage re-roll by sub-pixel amounts (measured: the waters alone 648 pixels
+		// apart by up to 11/255, the rain alone 182 by up to 8/255, everything 769 by up to 12/255; with their clip positions computed
+		// from camera-relative vectors, identical at both origins, 10 by 1/255). The bound is that rounding's: at most 2 % of the
+		// pixels apart, none by more than 16/255. Unanchored (before decision 3H's patterns), the same world lies 30,351 pixels apart
+		// by up to 221/255, and with the sky's earlier view ray 3,066 by up to 12/255. The exact proof of the waters' and the rain's
+		// anchoring is "RenderAnchoring: the gusts, the clouds, ..." (bit for bit on the CPU) and the Water, WaterWaterline and Weather
+		// far twins, each byte-identical to its same-run reference.
+		TEST_CASE("SceneRenderer: waters and rain at two origins a grid step apart differ only by their vertices' rounding" * doctest::test_suite(Test::GpuSuite))
+		{
+			Test::HeadlessGpuFixture gpu;
+			ENGINE_REQUIRE_GPU(gpu);
+			{
+				RenderStats stats;
+				const ImageDifference difference = RenderWorldAtTwoOrigins(gpu, true, stats);
+				CHECK(stats.WaterSurfaces > 0);
+				CHECK(stats.PrecipitationDrops > 0);
+				CHECK(difference.Apart * 50 <= static_cast<size_t>(Width) * Height);
+				CHECK(difference.Largest <= 16);
 			}
 			gpu.GetDevice().RunGarbageCollection();
 		}
