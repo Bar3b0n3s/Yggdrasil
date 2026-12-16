@@ -3905,10 +3905,15 @@ namespace Engine {
 			// The capstan's cable sticks over the bar, its two sides alike, and presses it with its tension, about 96 N, over its
 			// turning across the bar's two edges, about 3.2 radians: a press of about 300 N. Across the cable its contacts on the
 			// bar hold by Coulomb's rule up to mu times that, about 95 N at mu = sqrt(0.2 x 0.5), against the 8 m/s crosswind's drag
-			// on the 3 m cable, about 2.8 N (0.5 rho Cd 2r l v^2). Over 1,200 ticks no point on the bar's top moves 5 cm along it
-			// (1.6 cm measured). Held only by the cable's own weight on the bar, its contacts' friction let the drag slide the cable
+			// on the 3 m cable, about 2.8 N (0.5 rho Cd 2r l v^2). Over 1,200 ticks no point on the bar's top moves 7 cm along it
+			// (5.9 cm measured). The capstan slides along the cable in phases as its boxes swing, and a sliding run has no cone
+			// across it (its side friction its own contacts', decision 3D): of the 5.9 cm, 4.3 cm came while the run slid, most of
+			// it in one slide at windy ticks 906 to 923, and 1.6 cm while it stuck. The bound was 5 cm (1.6 cm measured) until a
+			// pressed contact whose point lies out of the surface restored nothing (the W70.4 physics review's finding 1), which
+			// changed the boxes' swing so that slide came (the lead's rule: a drift while sliding sets the bound from its
+			// measurement). Held only by the cable's own weight on the bar, its contacts' friction let the drag slide the cable
 			// 0.48 m along the bar, nearly to its end.
-			CHECK(BlowAcrossBar(8.0f, 0.5f) < 0.05f);
+			CHECK(BlowAcrossBar(8.0f, 0.5f) < 0.07f);
 		}
 
 		TEST_CASE("PhysicsWorldRopes: a taut cable over a bar slides before a crosswind above mu times its press")
@@ -4238,6 +4243,40 @@ namespace Engine {
 			// apart). Faster, the material paid out crosses the bar and its run slides: a sliding run has no cone across it, its
 			// side friction its own contacts' (decision 3D), and at 0.5 m/s the cable drifts 0.63 m along the bar (0.60 m before the fix).
 			CHECK(BlowAcrossBar(8.0f, 0.5f, 0.1f) < 0.05f);
+		}
+
+		TEST_CASE("PhysicsWorldRopes: a cable pressed over a bar that drops away is never thrown up from it")
+		{
+			// The W70.4 physics review's finding 1. The capstan's cable sticks over its bar, Kinematic here, settled for 300 ticks
+			// without wind; then the bar drops at 2 m/s for 15 ticks, faster than the cable can follow it at first. Its run's
+			// contacts are pressed (the load path's press holds the cable across while its points lie within a radius of the
+			// surface), and the surface leaves them: no cable point that lay on the bar's top rises more than a millimetre above
+			// where it lay, on any tick. Restored by its lift, into the surface, as a contact whose point is in it is, each
+			// lifted pressed point was thrown off at its lift over the substep.
+			BarCapstan capstan = MakeBarCapstan(0.5f, PhysicsMotionType::Kinematic);
+			PhysicsWorld& world = *capstan.World;
+			StepWorld(world, 300);
+			REQUIRE(world.GetRopeState(capstan.Rope).Wraps > 0);
+			const std::vector<glm::vec3> rested = GetRopePointsFrom(world, capstan.Rope, glm::vec3(0.0f));
+			std::vector<size_t> onTop;
+			for (size_t index = 0; index < rested.size(); ++index)
+			{
+				if (std::abs(rested[index].x) < 0.3f && rested[index].y > 5.1f)
+					onTop.push_back(index);
+			}
+			REQUIRE(onTop.size() >= 4);
+			float risen = -std::numeric_limits<float>::max();
+			for (uint32_t tick = 0; tick < 15; ++tick)
+			{
+				world.MoveKinematic(capstan.Bar, PhysicsPose{ .Position = glm::vec3(0.0f, 5.0f - 2.0f * static_cast<float>(tick + 1) * FixedDelta, 0.0f) }, FixedDelta);
+				REQUIRE(world.Step(FixedDelta, 1).has_value());
+				const std::vector<glm::vec3> points = GetRopePointsFrom(world, capstan.Rope, glm::vec3(0.0f));
+				REQUIRE(points.size() == rested.size());
+				for (const size_t index : onTop)
+					risen = std::max(risen, points[index].y - rested[index].y);
+			}
+			CAPTURE(risen);
+			CHECK(risen <= 1.0e-3f);
 		}
 	}
 

@@ -803,10 +803,12 @@ namespace Engine::Detail {
 			// friction times the push, else slowed by it.
 			glm::vec3 correction = depth < 0.0f ? -depth * contact.Normal : glm::vec3(0.0f);
 			// The depth the held point already had when the substep began (its surface then) is pushed out without velocity, so a
-			// contact only stops the point's motion into the surface and never throws it off.
+			// contact only stops the point's motion into the surface and never throws it off. Only while the point is in the surface
+			// now: a pressed contact whose point lies out of it (lifted, or its body dropping away) pushes nothing, so it restores
+			// nothing (the W70.4 physics review's finding 1: restored by its lift, into the surface, it threw the point off).
 			const glm::vec3 surfaceBefore = surface - contact.SurfaceVelocity * step;
 			const float depthBefore = glm::dot(m_Before[a] * (1.0f - t) + m_Before[b] * t - surfaceBefore, contact.Normal) - m_Radius;
-			const glm::vec3 restore = depthBefore < 0.0f ? std::min(-depthBefore, -depth) * contact.Normal : glm::vec3(0.0f);
+			const glm::vec3 restore = depth < 0.0f && depthBefore < 0.0f ? std::min(-depthBefore, -depth) * contact.Normal : glm::vec3(0.0f);
 			const glm::vec3 moved = (m_Points[a] - m_Before[a]) * (1.0f - t) + (m_Points[b] - m_Before[b]) * t + correction;
 			const glm::vec3 relative = moved - contact.SurfaceVelocity * step;
 			const glm::vec3 slide = relative - glm::dot(relative, contact.Normal) * contact.Normal;
