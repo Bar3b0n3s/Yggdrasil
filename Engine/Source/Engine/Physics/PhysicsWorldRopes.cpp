@@ -2717,8 +2717,12 @@ namespace Engine {
 		// runs slide, or it is a lone segment no sticking run bounds, or the winch moves the first. A sticking run holds its
 		// sides' material, and a capstan hold never creeps; a span the cable slides through returns its excess whatever another
 		// span's run holds (a cable tied off round a post while its free span wraps and unwraps another). The carry never leaves
-		// more than RopeExcessCap of Length: the backstop, which steps the stretch by what passes it (a short coarse cable swung
-		// over an edge, a frictional or loosely wound one).
+		// more than RopeExcessCap of Length: the backstop. Material over the cap comes off the slack segments first, in order, each
+		// down to its length, which changes no tension; only what no slack takes comes off the first segment, stepping its
+		// stretch (a short coarse cable swung over an edge, a frictional or loosely wound one). Taken off the first segment
+		// whole, a layout event's excess made a segment taut where the cable was not stretched: a cable landing on a floor beside
+		// a Dynamic load, its runs' slack side gaining the material its run's entry hopped, threw the load 0.4 m up at 2 kN (ADR
+		// 0094's W70.4 pinch record). Material under the cap goes to the first segment, which lowers no segment's slack.
 		const auto spanExcess = [&materials, &breaks](size_t first, size_t last)
 		{
 			double sum = -(static_cast<double>(breaks[first]) - static_cast<double>(breaks[last + 1]));
@@ -2726,14 +2730,25 @@ namespace Engine {
 				sum += materials[segment];
 			return sum;
 		};
+		std::vector<float> lengths;
+		Detail::RopeConstraint::ComputeSegmentLengths(start, end, runs, lengths);
 		const double cap = static_cast<double>(Detail::RopeExcessCap) * static_cast<double>(record.Settings.Length);
 		const double total = materials.empty() ? 0.0 : spanExcess(0, materials.size() - 1);
 		if (std::abs(total) > cap && !materials.empty())
-			materials.front() = std::max(static_cast<float>(static_cast<double>(materials.front()) - (total - std::copysign(cap, total))), 1.0e-4f);
+		{
+			double over = total - std::copysign(cap, total);
+			for (size_t segment = 0; over > 0.0 && segment < materials.size() && segment < lengths.size(); ++segment)
+			{
+				const double slack = std::max(static_cast<double>(materials[segment]) - static_cast<double>(lengths[segment]), 0.0);
+				const double taken = std::min(slack, over);
+				materials[segment] = std::max(static_cast<float>(static_cast<double>(materials[segment]) - taken), 1.0e-4f);
+				over -= taken;
+			}
+			if (over != 0.0)
+				materials.front() = std::max(static_cast<float>(static_cast<double>(materials.front()) - over), 1.0e-4f);
+		}
 		if (deltaTime > 0.0f && !materials.empty())
 		{
-			std::vector<float> lengths;
-			Detail::RopeConstraint::ComputeSegmentLengths(start, end, runs, lengths);
 			const double stiffness = record.Settings.Stiffness;
 			const double weight = static_cast<double>(record.Settings.MassPerMetre) * static_cast<double>(record.Settings.Length)
 				* static_cast<double>(glm::length(Detail::ToGlm(System->GetGravity())));

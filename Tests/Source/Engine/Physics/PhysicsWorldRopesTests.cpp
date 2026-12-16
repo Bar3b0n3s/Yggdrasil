@@ -4426,6 +4426,68 @@ namespace Engine {
 			CHECK(fastest < 1.0e-3f);
 			CHECK(asleep);
 		}
+
+		TEST_CASE("PhysicsWorldRopes: a cable landing on a floor beside Dynamic loads never throws them")
+		{
+			// The W70.4 pinch fixes' backstop (ADR 0094). The floor case's scene with its loads Dynamic (10 kg boxes, linear damping 1) and their
+			// attachments on their lower inner edges: the cable laid up and over 0.3 m above the floor falls onto it. As it lands,
+			// sticking runs form on the floor at its bends, and a run's entry hopping three points gave its slack side the
+			// material, past the 3 % cap. The backstop takes what passes the cap from the slack segments first, so it never makes
+			// a segment taut where the cable is not stretched: no box rises more than 2 cm off the floor, and the boxes' energy
+			// (kinetic and potential) never gains 0.5 J in a tick. Taken off the first segment whole, the excess made it taut at
+			// 2 kN for a tick, and the left box was thrown 0.4 m up.
+			Scope<PhysicsWorld> world = CreateWorld();
+			CreateBody(*world, glm::vec3(0.0f, -0.5f, 0.0f), PhysicsMotionType::Static, 1.0f, BoxShapeGeometry{ .HalfExtents = glm::vec3(50.0f, 0.5f, 50.0f) });
+			constexpr float LoadMass = 10.0f;
+			const auto createLoad = [&world](float x)
+			{
+				BodyDescription description;
+				description.Shape = CreateShape(BoxShapeGeometry{ .HalfExtents = glm::vec3(0.15f) });
+				description.Pose.Position = glm::vec3(x, 0.15f, 0.0f);
+				description.Mass = LoadMass;
+				description.LinearDamping = 1.0f;
+				Result<BodyHandle> body = world->CreateBody(description);
+				REQUIRE_MESSAGE(body.has_value(), body.error().ToString());
+				return *body;
+			};
+			const std::array<BodyHandle, 2> loads{ createLoad(0.0f), createLoad(1.5f) };
+			PhysicsRopeSettings settings = MakeSettings(1.8f);
+			settings.Radius = 0.01f;
+			settings.SegmentLength = 0.1f;
+			settings.Friction = 0.2f;
+			PhysicsRopeDescription description = MakeRope(loads[0], loads[1], settings);
+			description.Anchor = glm::vec3(0.15f, -0.15f, 0.0f);
+			description.End.ConnectedAnchor = glm::vec3(-0.15f, -0.15f, 0.0f);
+			description.Points = { glm::dvec3(0.15, 0.0, 0.0), glm::dvec3(0.15, 0.3, 0.0), glm::dvec3(1.35, 0.3, 0.0), glm::dvec3(1.35, 0.0, 0.0) };
+			static_cast<void>(CreateRope(*world, description));
+			const auto energy = [&world, &loads]()
+			{
+				double sum = 0.0;
+				for (const BodyHandle load : loads)
+				{
+					const glm::dvec3 velocity(world->GetLinearVelocity(load));
+					sum += static_cast<double>(LoadMass)
+						* (0.5 * glm::dot(velocity, velocity) + static_cast<double>(Gravity) * static_cast<double>(world->GetPose(load).Position.y));
+				}
+				return sum;
+			};
+			float highest = 0.0f;
+			double tickGain = -std::numeric_limits<double>::max();
+			double before = energy();
+			for (uint32_t tick = 0; tick < 300; ++tick)
+			{
+				REQUIRE(world->Step(FixedDelta, 1).has_value());
+				for (const BodyHandle load : loads)
+					highest = std::max(highest, world->GetPose(load).Position.y - 0.15f);
+				const double now = energy();
+				tickGain = std::max(tickGain, now - before);
+				before = now;
+			}
+			CAPTURE(highest);
+			CAPTURE(tickGain);
+			CHECK(highest < 0.02f);
+			CHECK(tickGain < 0.5);
+		}
 	}
 
 }
