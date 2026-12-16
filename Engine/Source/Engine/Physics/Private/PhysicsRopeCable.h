@@ -47,6 +47,22 @@ namespace Engine::Detail {
 		glm::dvec3 To = glm::dvec3(0.0);
 	};
 
+	// The load path's pull on one of its runs along the body it lies on (PhysicsWorld::State::PullRopeRuns, decision 3D): a force
+	// along Direction (unit, world space) on the cable between the nodes either side of the run, its points First and Last
+	// (Entry and Exit its own), in the shape of the run moved with its spans straight: the run's points by s, the spans' by s
+	// times their share of the arc from their node. Force (N) is the load path's mean pull over the way to the run's statics,
+	// which lie Reach (m) along Direction from where the step began.
+	struct RopeRunPull
+	{
+		uint32_t First = 0;
+		uint32_t Entry = 0;
+		uint32_t Exit = 0;
+		uint32_t Last = 0;
+		glm::vec3 Direction = glm::vec3(0.0f);
+		float Force = 0.0f;
+		float Reach = 0.0f;
+	};
+
 	// What a cable steps with.
 	struct RopeCableStepInput
 	{
@@ -61,6 +77,8 @@ namespace Engine::Detail {
 		// Whether the load path pulls (its row in force with a tension): the load path then carries the line's mean tension, and
 		// each pinned end takes half the cable's weight and drag instead of what the cable's corrections measured.
 		bool Taut = false;
+		// The load path's pulls on its runs (the caller's for the step's BeginStep).
+		std::span<const RopeRunPull> Pulls{};
 	};
 
 	// Which of a cable's ends the body a contact touches holds, if either.
@@ -144,8 +162,8 @@ namespace Engine::Detail {
 		void UpdateMaterial(const PhysicsRopeSettings& settings);
 
 		// A world step of `input.DeltaTime`: BeginStep (the previous points become this step's start; the rest lengths,
-		// masses and reaches), then Substep for each of RopeSubsteps (gravity, drag, the links, bending, the attachments, the
-		// body contacts), then EndStep (velocities, the end impulses). `contacts` stays the caller's for the step.
+		// masses and reaches, the load path's pulls' shapes), then Substep for each of RopeSubsteps (the pulls, gravity, drag,
+		// the links, bending, the attachments, the body contacts), then EndStep (velocities, the end impulses). `contacts` stays the caller's for the step.
 		void BeginStep(const RopeCableStepInput& input, const PhysicsRopeSettings& settings, std::span<RopeBodyContact> contacts);
 		void Substep(uint32_t substep);
 		// After the rope contacts of a substep: the velocities.
@@ -237,6 +255,17 @@ namespace Engine::Detail {
 		std::vector<glm::vec3> m_Before{};
 		// Each point's contact that held it in the step (its index in m_Contacts, -1 for none): the first in order that pressed it.
 		std::vector<int32_t> m_HeldBy{};
+		// The step's pulls (RopeCableStepInput::Pulls), each with its shape over its points from First to Last (m_PullShapes from
+		// Offset: 1 from Entry to Exit, each span's share of the arc from its node at the step's start) and its mass along that
+		// shape (sum m phi^2 over the free points).
+		struct ShapedPull
+		{
+			RopeRunPull Pull{};
+			size_t Offset = 0;
+			float Mass = 0.0f;
+		};
+		std::vector<ShapedPull> m_RunPulls{};
+		std::vector<float> m_PullShapes{};
 		float m_Substep = 0.0f;
 		float m_DragFactor = 0.0f;
 		float m_BendFactor = 0.0f;
@@ -314,6 +343,10 @@ namespace Engine::Detail {
 	// max(0, |p - Before| + |p - After| + Fixed - l)^2, by Newton steps in double from `from` (at most MaxRopeNodeSteps,
 	// stopping under a micrometre); a side closer than a micrometre to the node is left out. Double, IEEE-exact.
 	[[nodiscard]] glm::dvec3 PlaceRopeNode(const glm::dvec3& from, std::span<const RopeNodeSide> sides);
+
+	// A run pull's shape over the points from `first` to `last` (RopeRunPull), into `shape` (last - first + 1 values): 1 from
+	// `entry` to `exit`, each span's points their share of the arc from the node at its far end along `points`, 0 at the nodes.
+	void ComputeRopePullShape(std::span<const glm::vec3> points, uint32_t first, uint32_t entry, uint32_t exit, uint32_t last, std::span<float> shape);
 
 	// The grid point nearest `position` on RopeCableAnchorGrid, per axis.
 	[[nodiscard]] glm::dvec3 GetRopeCableAnchorFor(const glm::dvec3& position);

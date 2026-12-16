@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <limits>
 #include <numbers>
 
 namespace Engine::Detail {
@@ -130,6 +131,32 @@ namespace Engine::Detail {
 				break;
 		}
 		return node;
+	}
+
+	void ComputeRopePullShape(std::span<const glm::vec3> points, uint32_t first, uint32_t entry, uint32_t exit, uint32_t last, std::span<float> shape)
+	{
+		const bool ordered = first < entry && entry <= exit && exit < last && last < points.size() && shape.size() > last - first;
+		ENGINE_CORE_ASSERT(ordered, "ComputeRopePullShape: points {} {} {} {} of {}, {} values", first, entry, exit, last, points.size(), shape.size());
+		if (!ordered)
+			return;
+		const auto taper = [&points, &shape, first](int64_t node, int64_t run)
+		{
+			const int64_t step = node < run ? 1 : -1;
+			float total = 0.0f;
+			for (int64_t point = node; point != run; point += step)
+				total += glm::length(points[static_cast<size_t>(point + step)] - points[static_cast<size_t>(point)]);
+			shape[static_cast<size_t>(node - static_cast<int64_t>(first))] = 0.0f;
+			float arc = 0.0f;
+			for (int64_t point = node + step; point != run; point += step)
+			{
+				arc += glm::length(points[static_cast<size_t>(point)] - points[static_cast<size_t>(point - step)]);
+				shape[static_cast<size_t>(point - static_cast<int64_t>(first))] = total > 0.0f ? arc / total : 0.0f;
+			}
+		};
+		taper(first, entry);
+		taper(last, exit);
+		for (uint32_t point = entry; point <= exit; ++point)
+			shape[point - first] = 1.0f;
 	}
 
 	glm::dvec3 GetRopeCableAnchorFor(const glm::dvec3& position)
@@ -491,6 +518,31 @@ namespace Engine::Detail {
 			const bool pinned = (point == 0 && input.Start.Pinned) || (point == last && input.End.Pinned);
 			m_InverseMasses[point] = pinned || m_Masses[point] <= 0.0f ? 0.0f : 1.0f / m_Masses[point];
 		}
+		// The load path's pulls' shapes over their spans at the step's start: 1 along the run, each span's points their share of
+		// the arc from the node at its far end (0 there), so the run moved by s keeps its spans straight.
+		m_RunPulls.clear();
+		m_PullShapes.clear();
+		for (const RopeRunPull& pull : input.Pulls)
+		{
+			const bool ordered = pull.First < pull.Entry && pull.Entry <= pull.Exit && pull.Exit < pull.Last && pull.Last < count;
+			ENGINE_CORE_ASSERT(ordered, "RopeCable::BeginStep: a pull's points {} {} {} {} of {}", pull.First, pull.Entry, pull.Exit, pull.Last, count);
+			if (!ordered || !(pull.Force > 0.0f) || !(pull.Reach > 0.0f))
+				continue;
+			ShapedPull shaped;
+			shaped.Pull = pull;
+			shaped.Offset = m_PullShapes.size();
+			m_PullShapes.resize(shaped.Offset + (pull.Last - pull.First + 1), 0.0f);
+			ComputeRopePullShape(m_Points, pull.First, pull.Entry, pull.Exit, pull.Last, std::span<float>(m_PullShapes).subspan(shaped.Offset));
+			for (uint32_t point = pull.First; point <= pull.Last; ++point)
+			{
+				const float shape = m_PullShapes[shaped.Offset + (point - pull.First)];
+				if (m_InverseMasses[point] > 0.0f)
+					shaped.Mass += m_Masses[point] * shape * shape;
+			}
+			if (shaped.Mass > 0.0f)
+				m_RunPulls.push_back(shaped);
+		}
+
 		// The long-range attachments' reaches: each point's rest distance along the cable from the start.
 		m_FromStart.assign(count, 0.0f);
 		for (size_t point = 1; point < count; ++point)
@@ -548,6 +600,40 @@ namespace Engine::Detail {
 			m_Points[0] = ToLocal(m_Input.Start.From + (m_Input.Start.To - m_Input.Start.From) * along);
 		if (m_Input.End.Pinned)
 			m_Points[last] = ToLocal(m_Input.End.From + (m_Input.End.To - m_Input.End.From) * along);
+
+		// The load path's pulls (decision 3D), each a force on its shape: the shape's motion along the pull, u = sum m phi v . d / M
+		// (M = sum m phi^2), takes the pull's impulse over the substep, Force h / M, while its place along the pull since the step
+		// began, sum m phi (x - x0) . d / M, is short of the run's statics (Reach), and never more than reaches them this substep;
+		// the shape's motion toward the statics that would pass them this substep stops there, and past them it takes no pull
+		// (the lead's rule at W70.4: the run never passes its statics in the step, so a light run comes to them through its own
+		// motion instead of ringing through them). The change goes to each free point by its shape.
+		for (const ShapedPull& shaped : m_RunPulls)
+		{
+			const RopeRunPull& pull = shaped.Pull;
+			float moving = 0.0f;
+			float moved = 0.0f;
+			for (uint32_t point = pull.First; point <= pull.Last; ++point)
+			{
+				if (m_InverseMasses[point] == 0.0f)
+					continue;
+				const float weight = m_Masses[point] * m_PullShapes[shaped.Offset + (point - pull.First)];
+				moving += weight * glm::dot(m_Velocities[point], pull.Direction);
+				moved += weight * glm::dot(m_Points[point] - m_Previous[point], pull.Direction);
+			}
+			moving /= shaped.Mass;
+			moved /= shaped.Mass;
+			const float left = pull.Reach - moved;
+			const float room = std::max(left, 0.0f) * inverseStep;
+			float change = left > 0.0f ? std::clamp(room - moving, 0.0f, pull.Force * step / shaped.Mass) : 0.0f;
+			change -= std::max(moving + change - room, 0.0f);
+			if (change == 0.0f)
+				continue;
+			for (uint32_t point = pull.First; point <= pull.Last; ++point)
+			{
+				if (m_InverseMasses[point] > 0.0f)
+					m_Velocities[point] += (change * m_PullShapes[shaped.Offset + (point - pull.First)]) * pull.Direction;
+			}
+		}
 
 		// Gravity, the air's drag across the cable, and the predicted positions.
 		for (size_t point = 0; point < count; ++point)

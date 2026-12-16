@@ -125,6 +125,9 @@ namespace Engine {
 			// Whether it continues a run of the step before (the same body or node, its points overlapping), so the load path's
 			// materials carry over.
 			bool Continues = false;
+			// Whether it continues the run of the step before over the same material (its entry and exit at the same points of
+			// it): a run whose extent hopped has its load path moved by the hop this step, so its pull waits (PullRopeRuns).
+			bool Steady = false;
 		};
 
 		// One place another rope's link (or this rope's own) touched a rope's link in the last step (its last substep that did).
@@ -276,6 +279,11 @@ namespace Engine {
 			// Each run's press on its body after the last step (N): its sides' mean tension times its turning, 0 for a rope wrap's
 			// node; empty without a load path. Read from the load path each step, never hashed (RopeBodyContact::Press).
 			std::vector<float> RunPresses{};
+			// Each run's sides' tensions after the last step (N; x before it, y after it), beside RunPresses: what pulls it along its
+			// body (PullRopeRuns). Never hashed.
+			std::vector<glm::vec2> RunPulls{};
+			// The load path's pulls on its runs this step (PullRopeRuns, the cable's RopeCableStepInput::Pulls). Never hashed.
+			std::vector<RopeRunPull> Pulls{};
 			// What the cable gives its bodies at the next step's start (PrepareRopes), in the order the step found them.
 			std::vector<PhysicsRopeImpulse> Pending{};
 		};
@@ -404,6 +412,10 @@ namespace Engine {
 		// link's capsule and each point's sphere against each candidate body in that body's frame, in canonical order
 		// (DetectRopeWraps reads them).
 		void GatherRopeContacts(Detail::PhysicsRopeRecord& record, float deltaTime, const glm::dvec3& start, const glm::dvec3* end);
+		// Before the cable's step: each steady body run's pull, its sides' tensions across the cable in the body's surface, as a
+		// force on the cable between the nodes either side with the reach to its statics under that pull, its cone and the
+		// cable's weight (decision 3D).
+		void PullRopeRuns(Detail::PhysicsRopeRecord& record, const glm::vec3& gravity);
 		// The link pairs of the stepping ropes `ropes` (in solve order) that may touch this step, in canonical order.
 		[[nodiscard]] std::vector<Detail::RopeLinkPair> GatherRopePairs(std::span<Detail::PhysicsRopeRecord* const> ropes, float deltaTime) const;
 		// After Jolt's step: the capstan's stick and slip and the sliding spans' material.

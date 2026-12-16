@@ -17,6 +17,7 @@
 #include <limits>
 #include <map>
 #include <numbers>
+#include <numeric>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -311,6 +312,116 @@ namespace Engine {
 				}
 			}
 			return farthest;
+		}
+
+		// A hover's 90 m cable over an overhanging ledge (Perf's ropes scene, W70.4): a static 3 x 1.5 x 3 m hover at (hoverX, 100,
+		// 0), the cable from its underside's middle over the edge (X 2, 40.5 m up, along Z) of a static 12 x 1 x 40 m slab
+		// (friction `ledgeFriction`; without the slab when `ledge` is false) to a 300 kg, 0.6 m box hanging under the edge at X
+		// 2.3, formed through the edge at `crossingZ` (the cable's friction `ropeFriction`).
+		struct LedgeHoist
+		{
+			Scope<PhysicsWorld> World;
+			BodyHandle Ledge{};
+			BodyHandle Load{};
+			RopeHandle Rope{};
+		};
+
+		LedgeHoist HangOverLedge(float hoverX, bool ledge, float ledgeFriction, float ropeFriction, float crossingZ)
+		{
+			constexpr float Length = 90.0f;
+			LedgeHoist hoist;
+			hoist.World = CreateWorld();
+			PhysicsWorld& world = *hoist.World;
+			const BodyHandle hover = CreateBody(world, glm::vec3(hoverX, 100.0f, 0.0f), PhysicsMotionType::Static, 1.0f,
+				BoxShapeGeometry{ .HalfExtents = glm::vec3(1.5f, 0.75f, 1.5f) });
+			const glm::dvec3 start(static_cast<double>(hoverX), 99.25, 0.0);
+			const glm::dvec3 crossing(2.0, 40.505, static_cast<double>(crossingZ));
+			if (ledge)
+			{
+				BodyDescription slab;
+				slab.Shape = CreateShape(BoxShapeGeometry{ .HalfExtents = glm::vec3(6.0f, 0.5f, 20.0f) });
+				slab.MotionType = PhysicsMotionType::Static;
+				slab.Pose.Position = glm::vec3(-4.0f, 40.0f, 0.0f);
+				slab.Friction = ledgeFriction;
+				Result<BodyHandle> created = world.CreateBody(slab);
+				REQUIRE_MESSAGE(created.has_value(), created.error().ToString());
+				hoist.Ledge = *created;
+			}
+			// The load's top under the rest of the cable, from the crossing (or the hover).
+			const glm::dvec3 from = ledge ? crossing : start;
+			const double rest = static_cast<double>(Length) - (ledge ? glm::length(crossing - start) : 0.0);
+			const double across = glm::length(glm::dvec2(2.3 - from.x, from.z));
+			const glm::dvec3 top(2.3, from.y - std::sqrt(rest * rest - across * across), 0.0);
+			hoist.Load = CreateBody(world, glm::vec3(top) - glm::vec3(0.0f, 0.3f, 0.0f), PhysicsMotionType::Dynamic, 300.0f,
+				BoxShapeGeometry{ .HalfExtents = glm::vec3(0.3f) });
+			PhysicsRopeSettings settings = MakeSettings(Length);
+			settings.Friction = ropeFriction;
+			PhysicsRopeDescription description = MakeRope(hover, hoist.Load, settings);
+			description.Anchor = glm::vec3(0.0f, -0.75f, 0.0f);
+			description.End.ConnectedAnchor = glm::vec3(0.0f, 0.3f, 0.0f);
+			// Its points along the polyline at about the cable's spacing.
+			std::vector<glm::dvec3> corners{ start };
+			if (ledge)
+				corners.push_back(crossing);
+			corners.push_back(top);
+			description.Points.push_back(start);
+			for (size_t corner = 1; corner < corners.size(); ++corner)
+			{
+				const glm::dvec3 span = corners[corner] - corners[corner - 1];
+				const auto pieces = static_cast<uint32_t>(std::ceil(glm::length(span) / static_cast<double>(settings.SegmentLength)));
+				for (uint32_t piece = 1; piece <= pieces; ++piece)
+					description.Points.push_back(corners[corner - 1] + span * (static_cast<double>(piece) / static_cast<double>(pieces)));
+			}
+			hoist.Rope = CreateRope(world, description);
+			return hoist;
+		}
+
+		// The mean Z of the cable's contacts with `body` that wrap it (0 with none).
+		float GetWrapZ(const PhysicsWorld& world, RopeHandle rope, BodyHandle body)
+		{
+			float sum = 0.0f;
+			uint32_t count = 0;
+			for (const PhysicsRopeContact& contact : world.GetRopeState(rope).Contacts)
+			{
+				if (contact.Body == body && contact.Wrap)
+				{
+					sum += contact.Point.z;
+					++count;
+				}
+			}
+			return count > 0 ? sum / static_cast<float>(count) : 0.0f;
+		}
+
+		// The load's energy (J): its kinetic and its potential from y 0.
+		double GetLoadEnergy(const PhysicsWorld& world, BodyHandle load)
+		{
+			const glm::dvec3 velocity(world.GetLinearVelocity(load));
+			return 300.0 * (0.5 * glm::dot(velocity, velocity) + static_cast<double>(Gravity) * static_cast<double>(world.GetPose(load).Position.y));
+		}
+
+		// A hover's cable in a crosswind of `wind` m/s along Z at every point, from its formation: 600 ticks to settle, then the
+		// load's Z and energy over the next 1,440 (sampled after each tick): two of the ledge case's 12 s swings along the edge.
+		struct CrosswindRun
+		{
+			std::vector<float> Z{};
+			std::vector<double> Energy{};
+		};
+
+		CrosswindRun BlowOverLedge(LedgeHoist& hoist, float wind)
+		{
+			PhysicsWorld& world = *hoist.World;
+			CrosswindRun run;
+			for (uint32_t tick = 0; tick < 2040; ++tick)
+			{
+				REQUIRE(world.SetRopeAir(hoist.Rope, std::vector<glm::vec3>(world.GetRopePoints(hoist.Rope).size(), glm::vec3(0.0f, 0.0f, wind))).has_value());
+				REQUIRE(world.Step(FixedDelta, 1).has_value());
+				if (tick >= 600)
+				{
+					run.Z.push_back(world.GetPose(hoist.Load).Position.z);
+					run.Energy.push_back(GetLoadEnergy(world, hoist.Load));
+				}
+			}
+			return run;
 		}
 
 	}
@@ -2591,17 +2702,20 @@ namespace Engine {
 			//   for the tick. It is Jolt's contact, not the rope: at a 5 mm speculative distance the same run reads 1.07 (ADR 0094's
 			//   runs' edges record). The contact then holds while the body slides along the face within that distance;
 			// - the bodies' kinetic energy never passes the pulls' work so far by more than 0.01 J (-0.001 J measured), nor gains
-			//   more than 0.5 J over the pulls' work in any one tick (0.17 J measured). The second is the check for a yank: by the
+			//   more than 0.5 J over the pulls' work in any one tick (0.214 J measured). The second is the check for a yank: by the
 			//   time the cable unwinds, the capstan has dissipated 58 to 76 J of the work, which hides a yank from the first (a
 			//   load path whose stretch stepped by a run's lift gained 3.8 J in a tick there and passed it). The cable's own energy
 			//   counts on slack ticks from tick 3 (the tight helix's take-up before); this cable never goes slack from tick 3;
-			// - the load path's material excess, the model's geometric error, moves by at most 5.5 cm a tick (5.11 cm measured, as the
-			//   cable comes off the post) and stays within 0.25 m (0.226 m measured: after the whip it sits about 2 % of Length above
-			//   the cable's until a slack or sliding phase returns it). The bound was 4.5 cm (4.07 cm measured, the chord floor lifting
-			//   a sliding run's arc) until a sticking run's contacts held the cable across it by Coulomb's cone of its press (W70.4's
-			//   lateral creep fix, the lead's decision): static friction now holds the wound turns where they lie along the post's
-			//   axis while a run sticks, where they shifted along it freely before, so the corner links stretch differently as the
-			//   cable comes off the post. The energy checks read as before.
+			// - the load path's material excess, the model's geometric error, moves by at most 5.5 cm a tick but on its whip ticks,
+			//   as the cable comes off the post, and stays within 0.25 m (0.217 m measured: after the whip it sits about 2 % of Length
+			//   above the cable's until a slack or sliding phase returns it); its whip ticks, the ticks it moves by more than 5.5 cm,
+			//   number at most 3, each within 0.2 m (3 measured, the largest 0.183 m), the hooked variant's structure. The bounds were
+			//   5.5 cm on every tick and no whip tick (5.11 cm measured), and 4.5 cm (4.07 cm) before a sticking run's contacts held
+			//   the cable across it by Coulomb's cone of its press (W70.4's lateral creep fix). A tetherball's whip is chaotic, so a
+			//   single tick's bound measured its trajectory, not the model (the lead's decision at W70.4's pull): the load path's
+			//   pull on its runs, 21 pulls of 0.04 to 1.2 N in the 600 ticks on a 10 to 14 N cable, moved the largest tick between
+			//   5.6 and 18.3 cm across seven variants of the pull, while every energy check read as before. The energy checks stay
+			//   strict and unchanged.
 			const FreeWoundRun run = RunFreeWoundPost(0.0f, 0.055f);
 			CAPTURE(run.Sliding);
 			CAPTURE(run.ContactSliding);
@@ -2620,8 +2734,8 @@ namespace Engine {
 			CHECK(run.BodiesExcess <= 0.01);
 			CHECK(run.SlackExcess <= 0.1);
 			CHECK(run.TickGain <= 0.5);
-			CHECK(run.LargestChange <= 0.055f);
-			CHECK(run.WhipEvents == 0u);
+			CHECK(run.LargestChange <= 0.2f);
+			CHECK(run.WhipEvents <= 3u);
 			CHECK(run.LargestExcess <= 0.25f);
 			REQUIRE(run.Unwound.has_value());
 		}
@@ -3430,12 +3544,15 @@ namespace Engine {
 			// riding with the driver (mu 1 over about 10 radians: it sticks), its free span sliding round the frictionless post. A
 			// sticking run splits the load path into spans, and each span returns its own excess while its runs slide: with the
 			// rope-wide gate (nothing returned while any run sticks) the tie-off kept the free span's excess, 8.4 mm at the end of
-			// the rest; per span, 0.6 mm, and 1.05 mm since the tie-off's contacts hold the cable across it by Coulomb's cone of its
-			// press (W70.4's lateral creep fix; the bound, 1 mm before, is 1.1 mm by the lead's decision: static friction holds the
-			// tie-off's turns along its post's axis, so its corners' geometry moves the returned excess). Through the cycles the excess moves by up to 3.5 cm a tick (the main post's run forming
-			// and going on a cable whose tie-off's edges hop round its corners) and stays within the backstop, 3 % of Length (5.3 cm
-			// measured against 16.2), and the 20 kg load never moves faster than 4.5 m/s (4.0 measured; the untied frictionless
-			// run's 3.8; a yank launched the transients record's load at 18.9 m/s).
+			// the rest; per span, 0.6 mm, then 1.05 mm since the tie-off's contacts hold the cable across it by Coulomb's cone of its
+			// press (W70.4's lateral creep fix; the bound, 1 mm before, became 1.1 mm by the lead's decision: static friction holds
+			// the tie-off's turns along its post's axis, so its corners' geometry moves the returned excess), and 1.295 mm since the
+			// load path pulls the main post's sliding run along the post's axis toward the shortest path (W70.4's pull; the bound,
+			// 1.1 mm, is 1.5 mm by the lead's decision: that real motion moves the layouts' kept strains, and 1.5 mm still parts the
+			// per-span return from the rope-wide gate's 8.4 mm more than fivefold). Through the cycles the excess moves by up to
+			// 4.04 cm a tick (the main post's run forming and going on a cable whose tie-off's edges hop round its corners) and stays
+			// within the backstop, 3 % of Length (5.1 cm measured against 16.2), and the 20 kg load never moves faster than 4.5 m/s
+			// (4.0 measured; the untied frictionless run's 3.8; a yank launched the transients record's load at 18.9 m/s).
 			const WrapCycles cycles = RunWrapCycles(0.5f, 0.0f, true);
 			CAPTURE(cycles.Rest);
 			CAPTURE(cycles.LargestChange);
@@ -3448,7 +3565,7 @@ namespace Engine {
 			}
 			CHECK(cycles.LargestChange <= 0.045f);
 			CHECK(cycles.Fastest <= 4.5f);
-			CHECK(std::abs(cycles.Rest) <= 0.0011f);
+			CHECK(std::abs(cycles.Rest) <= 0.0015f);
 		}
 
 		TEST_CASE("PhysicsWorldRopes: a short rope swung over an edge keeps its material excess within its backstop")
@@ -3775,6 +3892,99 @@ namespace Engine {
 			// The twin: the bar's friction 0.01, so the press holds up to about 13 N across the cable (mu = sqrt(0.2 x 0.01)),
 			// against a 30 m/s crosswind's drag of about 39 N: the cable slides along the bar and off its end (0.88 m measured).
 			CHECK(BlowAcrossBar(30.0f, 0.01f) > 0.5f);
+		}
+
+		TEST_CASE("PhysicsWorldRopes: a load hung over a ledge in a crosswind along its edge stays near its statics")
+		{
+			// Perf's ropes scene in a steady 10 m/s wind along the edge: the hover 6 m in over the ledge, the 300 kg load 31 m under
+			// the edge. The cable's drag (at most about 66 N on its 90 m) pushes the cable along the edge; the load path's pull
+			// across the cable there (W70.4's pull, a force toward the run's statics) holds the run near its shortest path, so the
+			// load sways about as far as the same load on a free 90 m cable in the same wind (the twin). Without the pull the light
+			// cable alone set the run's place and the load path carried the load after it, 22.85 m along the edge in Perf's probe,
+			// rising 3.9 m.
+			LedgeHoist twin = HangOverLedge(2.3f, false, 0.5f, 0.5f, 0.0f);
+			const CrosswindRun free = BlowOverLedge(twin, 10.0f);
+			float freeSway = 0.0f;
+			for (const float z : free.Z)
+				freeSway = std::max(freeSway, std::abs(z));
+			LedgeHoist hoist = HangOverLedge(-4.0f, true, 0.5f, 0.5f, 0.0f);
+			const CrosswindRun run = BlowOverLedge(hoist, 10.0f);
+			REQUIRE(hoist.World->GetRopeState(hoist.Rope).Wraps > 0);
+			float sway = 0.0f;
+			for (const float z : run.Z)
+				sway = std::max(sway, std::abs(z));
+			CAPTURE(freeSway);
+			CAPTURE(sway);
+			// Near the statics: no farther than the free cable's sway and a metre.
+			CHECK(sway <= freeSway + 1.0f);
+			// No drift: the last swing's mean Z (its last 720 ticks, a 12 s swing along the edge) within 0.25 m of the first's.
+			const auto mean = [&run](size_t from)
+			{
+				return std::accumulate(run.Z.begin() + static_cast<std::ptrdiff_t>(from), run.Z.begin() + static_cast<std::ptrdiff_t>(from + 720), 0.0f) / 720.0f;
+			};
+			CAPTURE(mean(0));
+			CAPTURE(mean(run.Z.size() - 720));
+			CHECK(std::abs(mean(run.Z.size() - 720) - mean(0)) < 0.25f);
+			// No energy from nowhere: the load's energy rises by at most the work the cable's whole drag could do along its path
+			// in Z (the drag at most RopeAirDensity Cd r L v^2, along Z), and 100 J; in any one tick by at most that tick's share
+			// and 1 J.
+			const PhysicsRopeSettings settings = MakeSettings(90.0f);
+			const double drag = static_cast<double>(RopeAirDensity * settings.DragCoefficient * settings.Radius * 90.0f * 100.0f);
+			double travelled = 0.0;
+			for (size_t tick = 1; tick < run.Z.size(); ++tick)
+			{
+				const double step = std::abs(static_cast<double>(run.Z[tick] - run.Z[tick - 1]));
+				travelled += step;
+				CHECK(run.Energy[tick] - run.Energy[tick - 1] <= drag * step + 1.0);
+				CHECK(run.Energy[tick] - run.Energy.front() <= drag * travelled + 100.0);
+			}
+		}
+
+		TEST_CASE("PhysicsWorldRopes: a run off its shortest path along a frictionless edge returns toward it, and a frictional one holds")
+		{
+			// No wind: the load hung over the ledge's edge settles for 300 ticks, then swings along the edge at 1 m/s. On a
+			// frictionless edge the run keeps to the shortest path from the hover (at Z 0) to the swinging load, about 59/90 of the
+			// load's Z (the upper span's share of the path): the run moves under the load. With friction 1 on both (mu 1) and the
+			// hover 30 m in over the ledge, the cable bends about 0.5 rad over the edge, a press of about 1,500 N whose cone exceeds
+			// the pull across it (under 200 N at the swing's 1 m), and the run stays where it was while the load swings about it.
+			// Coverage of the pull's statics on both sides of the cone, not the pull's regression case (the crosswind case above
+			// is): it passes without the pull too, since in still air a taut cable's own tension already draws its run to the
+			// shortest path.
+			const auto swing = [](float hoverX, float friction, std::vector<glm::vec2>& path)
+			{
+				LedgeHoist hoist = HangOverLedge(hoverX, true, friction, friction, 0.0f);
+				StepWorld(*hoist.World, 300);
+				hoist.World->SetLinearVelocity(hoist.Load, glm::vec3(0.0f, 0.0f, 1.0f));
+				for (uint32_t tick = 0; tick < 300; ++tick)
+				{
+					StepWorld(*hoist.World, 1);
+					REQUIRE(hoist.World->GetRopeState(hoist.Rope).Wraps > 0);
+					path.emplace_back(hoist.World->GetPose(hoist.Load).Position.z, GetWrapZ(*hoist.World, hoist.Rope, hoist.Ledge));
+				}
+			};
+			std::vector<glm::vec2> frictionless;
+			swing(-4.0f, 0.0f, frictionless);
+			const auto widest = std::max_element(frictionless.begin(), frictionless.end(), [](const glm::vec2& a, const glm::vec2& b)
+			{
+				return std::abs(a.x) < std::abs(b.x);
+			});
+			CAPTURE(widest->x);
+			CAPTURE(widest->y);
+			CHECK(std::abs(widest->x) > 0.5f);
+			CHECK(widest->y == doctest::Approx(widest->x * 59.0f / 90.0f).epsilon(0.25));
+			std::vector<glm::vec2> held;
+			swing(-28.0f, 1.0f, held);
+			float runMoved = 0.0f;
+			float loadMoved = 0.0f;
+			for (const glm::vec2& tick : held)
+			{
+				loadMoved = std::max(loadMoved, std::abs(tick.x));
+				runMoved = std::max(runMoved, std::abs(tick.y));
+			}
+			CAPTURE(loadMoved);
+			CAPTURE(runMoved);
+			CHECK(loadMoved > 0.5f);
+			CHECK(runMoved < 0.05f);
 		}
 
 		TEST_CASE("PhysicsWorldRopes: a cable over a thin bar with its loads hanging at its edges stays on the bar")

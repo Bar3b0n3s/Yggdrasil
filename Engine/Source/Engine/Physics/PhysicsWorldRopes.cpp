@@ -262,6 +262,23 @@ namespace Engine {
 		// whose cable lifts a hair holds.
 		constexpr float RopeWrapEnterGap = 0.5f;
 		constexpr float RopeWrapStayGap = 2.0f;
+		// The halvings of the search for a run's statics along its body (PullRopeRuns): its bracket over 2^24.
+		constexpr int RopeRunStaticsHalvings = 24;
+		// The shortest mean of a run's contacts' normals (unit) that takes the load path's pull (PullRopeRuns, the lead's rule at
+		// W70.4): a wrap under about 130 degrees.
+		constexpr float RopeRunPullCone = 0.75f;
+
+		// Whether `contact` lies along `run`: on its links from its entry to its exit point, or at an edge (its entry its exit)
+		// on the two links that meet there.
+		[[nodiscard]] bool IsRopeContactOnRun(const Detail::PhysicsRopeRecord& record, const Detail::PhysicsRopeRun& run,
+			const Detail::RopeBodyContact& contact)
+		{
+			if (record.ContactBodies[contact.Target] != run.Body)
+				return false;
+			if (run.Entry == run.Exit)
+				return contact.Link + 1 == run.Entry || contact.Link == run.Entry;
+			return contact.Link >= run.Entry && contact.Link < run.Exit;
+		}
 
 	}
 
@@ -735,12 +752,15 @@ namespace Engine {
 				record.EndTension = tensions.back();
 				record.MaxTension = *std::max_element(tensions.begin(), tensions.end());
 				record.RunPresses.assign(record.Runs.size(), 0.0f);
+				record.RunPulls.assign(record.Runs.size(), glm::vec2(0.0f));
 				if (tensions.size() == record.Runs.size() + 1)
 				{
 					for (size_t run = 0; run < record.Runs.size(); ++run)
 					{
-						if (record.Runs[run].Node < 0)
-							record.RunPresses[run] = 0.5f * (tensions[run] + tensions[run + 1]) * record.Runs[run].Theta;
+						if (record.Runs[run].Node >= 0)
+							continue;
+						record.RunPresses[run] = 0.5f * (tensions[run] + tensions[run + 1]) * record.Runs[run].Theta;
+						record.RunPulls[run] = glm::vec2(tensions[run], tensions[run + 1]);
 					}
 				}
 				record.PathLength = record.Constraint->ComputePathLength();
@@ -754,6 +774,7 @@ namespace Engine {
 				record.EndTension = 0.0f;
 				record.MaxTension = 0.0f;
 				record.RunPresses.clear();
+				record.RunPulls.clear();
 			}
 
 			// The break (decision 3E): above BreakForce the connected end lets go; the cable hangs from its start.
@@ -871,11 +892,7 @@ namespace Engine {
 					continue;
 				const auto onRun = [&record, &held](const Detail::RopeBodyContact& contact)
 				{
-					if (record.ContactBodies[contact.Target] != held.Body)
-						return false;
-					if (held.Entry == held.Exit)
-						return contact.Link + 1 == held.Entry || contact.Link == held.Entry;
-					return contact.Link >= held.Entry && contact.Link < held.Exit;
+					return IsRopeContactOnRun(record, held, contact);
 				};
 				const auto count = std::count_if(record.Contacts.begin(), record.Contacts.end(), onRun);
 				if (count == 0)
@@ -887,6 +904,7 @@ namespace Engine {
 						contact.Press += share;
 				}
 			}
+			PullRopeRuns(record, gravity);
 			Detail::RopeCableStepInput input;
 			input.DeltaTime = deltaTime;
 			input.Gravity = gravity;
@@ -895,6 +913,7 @@ namespace Engine {
 			input.PathLength = record.Constraint != nullptr ? record.PathLength : 0.0f;
 			input.Tension = record.PathTension;
 			input.Taut = record.Constraint != nullptr && record.PathTension > 0.0f;
+			input.Pulls = record.Pulls;
 			record.Cable.BeginStep(input, record.Settings, record.Contacts);
 		}
 
@@ -1001,6 +1020,157 @@ namespace Engine {
 		BuildRopeNodes(ordered);
 		for (Detail::PhysicsRopeRecord* record : ordered)
 			ApplyRopePath(*record, deltaTime);
+	}
+
+	void PhysicsWorld::State::PullRopeRuns(Detail::PhysicsRopeRecord& record, const glm::vec3& gravity)
+	{
+		// A run's place along its body answers to the load path (decision 3D, the lead's rule at W70.4). The path pulls the run
+		// with its sides' tensions along their directions; their part across the cable in the body's surface (along an edge, a
+		// bar) vanishes only where the path is shortest, and the light cable alone never felt it: a crosswind slid the cable
+		// along a ledge's edge and the load path carried its load 22 m after it, lifting it 3.9 m. So the pull acts on the cable
+		// as a force: along a = n x c, f(s) = (u_in + u_out) . a with the run moved by s a (unit directions to the nodes either
+		// side, at the sides' mean tension T: weighted by each side's own tension the bar case pumped), on the cable between the
+		// nodes in the shape of the run moved with its spans straight (RopeRunPull: on the run's points alone it kinked the cable,
+		// which rang through the statics on a frictionless post). Its statics are where the pull and the cable's weight along a,
+		// G, fall to the run's cone: T f(s*) + G = +-T hold, hold mu theta for a sticking run (Coulomb's cone of its press, which
+		// its contacts' friction holds) and 0 for a sliding one. The pull moves the cable no farther than s* in a step, and its
+		// size is its mean over the way there, T (W(0) - W(s*)) / s*, W(s) the path's length through the run moved by s a. W is
+		// convex (W' = -f, f falling), so over any part of the way the pull's work is at most what the path's shortening
+		// releases: it adds no energy, and the run comes to its statics through its own motion. A run whose extent hopped this
+		// step (not Steady: the hop moves its load path this step), a rope wrap's node, a run without both sides pulling, one
+		// whose contacts' mean normal is shorter than RopeRunPullCone (a deeper wrap, round a post, whose direction along its
+		// edge is ill-defined and whose capstan governs the cable) and one without statics within its spans take none.
+		record.Pulls.clear();
+		if (record.Constraint == nullptr || record.RunPulls.size() != record.Runs.size() || record.Runs.empty())
+			return;
+		const Detail::RopeCable& cable = record.Cable;
+		const std::vector<glm::vec3>& points = cable.GetPoints();
+		const size_t count = points.size();
+		const auto pointAt = [&cable, count](float fromEnd)
+		{
+			const auto steps = static_cast<int64_t>(std::floor(fromEnd / cable.GetSpacing() + 0.5f));
+			return static_cast<int64_t>(count) - 1 - steps;
+		};
+		std::vector<float> shape;
+		for (size_t run = 0; run < record.Runs.size(); ++run)
+		{
+			const Detail::PhysicsRopeRun& held = record.Runs[run];
+			const glm::vec2 pulls = record.RunPulls[run];
+			if (held.Node >= 0 || !held.Steady || !(pulls.x > 0.0f) || !(pulls.y > 0.0f) || held.Entry > held.Exit)
+				continue;
+			// Its points now, from the material it was found at (a winch's new point moves them along the cable).
+			Detail::PhysicsRopeRun mapped = held;
+			const int64_t entry = pointAt(held.EntryFromEnd);
+			const int64_t exit = entry + (static_cast<int64_t>(held.Exit) - static_cast<int64_t>(held.Entry));
+			if (entry < 1 || exit > static_cast<int64_t>(count) - 2)
+				continue;
+			mapped.Entry = static_cast<uint32_t>(entry);
+			mapped.Exit = static_cast<uint32_t>(exit);
+			// The nodes either side: the runs before and after it (a rope wrap's node included), else the cable's ends.
+			int64_t first = 0;
+			int64_t last = static_cast<int64_t>(count) - 1;
+			if (run > 0)
+				first = pointAt(record.Runs[run - 1].ExitFromEnd);
+			if (run + 1 < record.Runs.size())
+				last = pointAt(record.Runs[run + 1].EntryFromEnd);
+			if (first < 0 || first >= entry || last <= exit || last >= static_cast<int64_t>(count))
+				continue;
+			// The direction across the cable in the body's surface: n x c, n the mean of the run's contacts' normals (the bisector
+			// of an edge's faces, a bar's top) and c the cable's direction through the run in the plane across n (its exit point
+			// less its entry, or at an edge the turn's in less out direction). A wrap whose normals spread wider than the cone has
+			// no such direction.
+			glm::vec3 normals(0.0f);
+			uint32_t contacts = 0;
+			for (const Detail::RopeBodyContact& contact : record.Contacts)
+			{
+				if (IsRopeContactOnRun(record, mapped, contact))
+				{
+					normals += contact.Normal;
+					++contacts;
+				}
+			}
+			const float normalsLength = glm::length(normals);
+			if (contacts == 0 || !(normalsLength > RopeRunPullCone * static_cast<float>(contacts)))
+				continue;
+			const glm::vec3 n = normals / normalsLength;
+			const glm::vec3 p = points[static_cast<size_t>(first)];
+			const glm::vec3 q = points[static_cast<size_t>(last)];
+			const glm::vec3 xIn = points[static_cast<size_t>(entry)];
+			const glm::vec3 xOut = points[static_cast<size_t>(exit)];
+			glm::vec3 through = xOut - xIn;
+			if (exit == entry)
+			{
+				const float lengthIn = glm::length(xIn - p);
+				const float lengthOut = glm::length(q - xOut);
+				if (!(lengthIn > 0.0f) || !(lengthOut > 0.0f))
+					continue;
+				through = (xIn - p) / lengthIn + (q - xOut) / lengthOut;
+			}
+			through -= glm::dot(through, n) * n;
+			const float throughLength = glm::length(through);
+			if (!(throughLength > 1.0e-6f))
+				continue;
+			const glm::vec3 a = glm::cross(n, through / throughLength);
+			const auto pathLength = [&a, &p, &q, &xIn, &xOut](float s)
+			{
+				return glm::length(p - (xIn + s * a)) + glm::length(q - (xOut + s * a));
+			};
+			const auto part = [&a, &p, &q, &xIn, &xOut](float s)
+			{
+				const glm::vec3 toIn = p - (xIn + s * a);
+				const glm::vec3 toOut = q - (xOut + s * a);
+				const float lengthIn = glm::length(toIn);
+				const float lengthOut = glm::length(toOut);
+				float sum = 0.0f;
+				if (lengthIn > 0.0f)
+					sum += glm::dot(toIn, a) / lengthIn;
+				if (lengthOut > 0.0f)
+					sum += glm::dot(toOut, a) / lengthOut;
+				return sum;
+			};
+			// The cable's weight along a on the shape the pull moves (RopeRunPull): sum m phi g . a over the points between the nodes.
+			shape.assign(static_cast<size_t>(last - first + 1), 0.0f);
+			Detail::ComputeRopePullShape(points, static_cast<uint32_t>(first), static_cast<uint32_t>(entry), static_cast<uint32_t>(exit),
+				static_cast<uint32_t>(last), shape);
+			const float lean = glm::dot(gravity, a);
+			float weight = 0.0f;
+			for (int64_t point = first + 1; point < last; ++point)
+			{
+				const float before = point == 1 ? cable.GetFirstMaterial() : cable.GetSpacing();
+				weight += 0.5f * (before + cable.GetSpacing()) * record.Settings.MassPerMetre * shape[static_cast<size_t>(point - first)] * lean;
+			}
+			const float tension = 0.5f * (pulls.x + pulls.y);
+			const float hold = held.Slips ? 0.0f : held.Mu * held.Theta;
+			const float now = part(0.0f) + weight / tension;
+			if (!(std::abs(now) > hold))
+				continue;
+			// The statics, where the load path's part and the weight's fall to the cone along the sign of their sum now: the root
+			// of f(s) = sign hold - weight / T, bracketed by doubling within the spans' reach (none there: no statics, no pull), then
+			// halved.
+			const float sign = now > 0.0f ? 1.0f : -1.0f;
+			const float target = sign * hold - weight / tension;
+			const float reach = glm::length(p - xIn) + glm::length(q - xOut);
+			float low = 0.0f;
+			float high = 0.01f;
+			while (high < reach && sign * (part(sign * high) - target) > 0.0f)
+				high *= 2.0f;
+			if (sign * (part(sign * high) - target) > 0.0f)
+				continue;
+			for (int halving = 0; halving < RopeRunStaticsHalvings; ++halving)
+			{
+				const float middle = 0.5f * (low + high);
+				if (sign * (part(sign * middle) - target) > 0.0f)
+					low = middle;
+				else
+					high = middle;
+			}
+			const float shortening = pathLength(0.0f) - pathLength(sign * low);
+			if (!(low > 0.0f) || !(shortening > 0.0f))
+				continue;
+			// The mean pull over the way to the statics, on the cable between the nodes, and the way.
+			const float force = tension * shortening / low;
+			record.Pulls.push_back(Detail::RopeRunPull{ .First = static_cast<uint32_t>(first), .Entry = static_cast<uint32_t>(entry), .Exit = static_cast<uint32_t>(exit), .Last = static_cast<uint32_t>(last), .Direction = sign * a, .Force = force, .Reach = low });
+		}
 	}
 
 	void PhysicsWorld::State::GatherRopeContacts(Detail::PhysicsRopeRecord& record, float deltaTime, const glm::dvec3& start, const glm::dvec3* end)
@@ -1837,6 +2007,7 @@ namespace Engine {
 						// A sliding run's material crosses it, so its ends follow the cable's bends wherever they lie now, and its
 						// arc carries on (ApplyRopePath keeps its span's length through it).
 						run.Arc = old.Arc;
+						run.Steady = run.EntryFromEnd == old.EntryFromEnd && run.ExitFromEnd == old.ExitFromEnd;
 						break;
 					}
 					const float keep = 1.01f * spacing;
@@ -1859,6 +2030,7 @@ namespace Engine {
 					// Its arc grows and shrinks with the material its ends moved by (a run that has always stuck: the material
 					// between them), so one that slid and sticks now keeps its length.
 					run.Arc = old.Arc + (run.EntryFromEnd - old.EntryFromEnd) - (run.ExitFromEnd - old.ExitFromEnd);
+					run.Steady = run.EntryFromEnd == old.EntryFromEnd && run.ExitFromEnd == old.ExitFromEnd;
 					break;
 				}
 			}
