@@ -3657,6 +3657,49 @@ namespace Engine {
 			}
 		}
 
+		TEST_CASE("PhysicsWorldRopes: a slack line between two loads on the ground forms on the floor, rests there and never drags them through")
+		{
+			// Two 10 kg boxes (0.3 m) on a floor 1 m thick, 1.7 m apart, joined at their facing sides' middles by a 3.4 m line: the
+			// catenary it forms with dips about 1 m into the floor, beyond the floor's middle. Each point formed inside a body
+			// other than its ends' own moves out of it the way the link from the point before it leaves it, so the line forms on
+			// the floor: from its first step every inner point lies above the floor's top by its radius, less a millimetre, and
+			// the boxes stay on the floor through 600 ticks. Formed inside, its contacts pushed the deep points out through the
+			// floor's underside, and its load path dragged the boxes through the floor after them.
+			Scope<PhysicsWorld> world = CreateWorld();
+			CreateBody(*world, glm::vec3(0.0f, -0.5f, 0.0f), PhysicsMotionType::Static, 1.0f, BoxShapeGeometry{ .HalfExtents = glm::vec3(50.0f, 0.5f, 50.0f) });
+			const auto createLoad = [&world](float x)
+			{
+				BodyDescription description;
+				description.Shape = CreateShape(BoxShapeGeometry{ .HalfExtents = glm::vec3(0.15f) });
+				description.Pose.Position = glm::vec3(x, 0.15f, 0.0f);
+				description.Mass = 10.0f;
+				Result<BodyHandle> body = world->CreateBody(description);
+				REQUIRE_MESSAGE(body.has_value(), body.error().ToString());
+				return *body;
+			};
+			const BodyHandle left = createLoad(0.0f);
+			const BodyHandle right = createLoad(2.0f);
+			PhysicsRopeSettings settings = MakeSettings(3.4f);
+			settings.Radius = 0.01f;
+			settings.SegmentLength = 0.1f;
+			PhysicsRopeDescription description = MakeRope(left, right, settings);
+			description.Anchor = glm::vec3(0.15f, 0.0f, 0.0f);
+			description.End.ConnectedAnchor = glm::vec3(-0.15f, 0.0f, 0.0f);
+			const RopeHandle rope = CreateRope(*world, description);
+			float lowest = std::numeric_limits<float>::max();
+			float lowestLoad = std::numeric_limits<float>::max();
+			for (uint32_t tick = 0; tick < 600; ++tick)
+			{
+				const std::vector<glm::vec3> points = GetRopePointsFrom(*world, rope, glm::vec3(0.0f));
+				for (size_t index = 1; index + 1 < points.size(); ++index)
+					lowest = std::min(lowest, points[index].y);
+				REQUIRE(world->Step(FixedDelta, 1).has_value());
+				lowestLoad = std::min({ lowestLoad, world->GetPose(left).Position.y, world->GetPose(right).Position.y });
+			}
+			CHECK(lowest > settings.Radius - 1.0e-3f);
+			CHECK(lowestLoad > 0.14f);
+		}
+
 		TEST_CASE("PhysicsWorldRopes: a cable over a thin bar with its loads hanging at its edges stays on the bar")
 		{
 			// The FeatureTest capstan over a static bar 0.8 m wide, 0.4 m deep and 1 m long whose top is 5.2 m above a ground: two

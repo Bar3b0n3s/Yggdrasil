@@ -389,6 +389,9 @@ namespace Engine {
 		[[nodiscard]] bool GetRopeEnds(const Detail::PhysicsRopeRecord& record, glm::dvec3& start, glm::dvec3& end) const;
 		// Forms `record`'s cable again at rest between its ends now.
 		void FormRopeCable(Detail::PhysicsRopeRecord& record) const;
+		// After every formation of `record`'s cable (RopeCable::Form): each point but a pinned end's that lies inside a body other
+		// than its ends' own moves out of it (PhysicsWorldRopes.cpp).
+		void ClearRopeFormation(Detail::PhysicsRopeRecord& record) const;
 		// Wakes `record`'s cable and its bodies.
 		void WakeRope(Detail::PhysicsRopeRecord& record);
 		// The attach rule (decision 3E): a path longer than Length sets Length to it, at most MaxLength.

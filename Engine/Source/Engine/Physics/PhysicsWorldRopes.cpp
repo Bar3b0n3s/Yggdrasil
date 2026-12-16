@@ -17,10 +17,12 @@
 #include <Jolt/Physics/Body/BodyLockInterface.h>
 #include <Jolt/Physics/Body/MotionProperties.h>
 #include <Jolt/Physics/Collision/BroadPhase/BroadPhaseQuery.h>
+#include <Jolt/Physics/Collision/CastResult.h>
 #include <Jolt/Physics/Collision/CollidePointResult.h>
 #include <Jolt/Physics/Collision/CollideShape.h>
 #include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
 #include <Jolt/Physics/Collision/CollisionDispatch.h>
+#include <Jolt/Physics/Collision/RayCast.h>
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
 #include <Jolt/Physics/Collision/Shape/SubShapeIDPair.h>
@@ -370,8 +372,99 @@ namespace Engine {
 		glm::dvec3 end(0.0);
 		const bool attached = GetRopeEnds(record, start, end);
 		record.Cable.Form(start, attached ? &end : nullptr, record.Settings, Detail::ToGlm(System->GetGravity()));
+		ClearRopeFormation(record);
 		record.StillTicks = 0;
 		record.Sleeping = false;
+	}
+
+	// A cable formed through a body (the rest catenary of a slack line between two loads on a floor dips into the floor, or
+	// through it) would be pushed out of it by its contacts the shortest way, which for a point deeper than half a floor's
+	// thickness, or beneath it, is out of its underside, and the load path then dragged the loads through the floor after it.
+	// So each point but a pinned end's whose link from the point before it runs through a body other than its ends' own for
+	// more than four radii (to the point inside it, or through it to the point beyond) moves onto the face that link enters by: along that face's normal to its plane plus the radius and a hair, at rest. The point before
+	// it is out already, so the cable lies on the side it came from, keeping its layout along the face (a line formed into a
+	// floor lies on it). Three passes over the cable, for a point a first move put into another body; the cable's constraints
+	// settle the rest (its links shorter than their material are slack). The bodies are the rope's layer's, sensors skipped,
+	// in canonical order (RopeCandidate); the ray is cast in each body's frame from the point before, its pose relative to the
+	// body formed in double. Main thread.
+	void PhysicsWorld::State::ClearRopeFormation(Detail::PhysicsRopeRecord& record) const
+	{
+		if (!record.Settings.Collide)
+			return;
+		const float radius = record.Settings.Radius;
+		const glm::dvec3 anchor = record.Cable.GetAnchor();
+		glm::dvec3 start(0.0);
+		glm::dvec3 end(0.0);
+		const bool pinned = GetRopeEnds(record, start, end);
+		const size_t count = record.Cable.GetPoints().size();
+		const size_t last = pinned ? count - 1 : count;
+		const JPH::BodyLockInterfaceNoLock& locks = System->GetBodyLockInterfaceNoLock();
+		const Utils::RopeBroadPhaseLayerFilter broadPhaseFilter;
+		const Utils::RopeObjectLayerFilter objectFilter(Specification.Layers, record.Settings.Layer);
+		for (uint32_t pass = 0; pass < 3; ++pass)
+		{
+			bool moved = false;
+			for (size_t index = 1; index < last; ++index)
+			{
+				const glm::dvec3 point = anchor + glm::dvec3(record.Cable.GetPoints()[index]);
+				const glm::dvec3 before = anchor + glm::dvec3(record.Cable.GetPoints()[index - 1]);
+				const glm::dvec3 low = glm::min(point, before) - glm::dvec3(radius);
+				const glm::dvec3 high = glm::max(point, before) + glm::dvec3(radius);
+				const JPH::AABox box(JPH::Vec3(static_cast<float>(low.x), static_cast<float>(low.y), static_cast<float>(low.z)),
+					JPH::Vec3(static_cast<float>(high.x), static_cast<float>(high.y), static_cast<float>(high.z)));
+				JPH::AllHitCollisionCollector<JPH::CollideShapeBodyCollector> found;
+				System->GetBroadPhaseQuery().CollideAABox(box, found, broadPhaseFilter, objectFilter);
+				std::vector<Utils::RopeCandidate> candidates;
+				for (const JPH::BodyID& id : found.mHits)
+				{
+					const JPH::Body* body = locks.TryGetBody(id);
+					if (body == nullptr || body->IsSensor() || id == record.Body || (pinned && id == record.ConnectedBody))
+						continue;
+					candidates.push_back(Utils::RopeCandidate{ .Owner = body->GetUserData(),
+						.Origin = Utils::GetRopeVectorBits(body->GetPosition()),
+						.Centre = Utils::GetRopeVectorBits(body->GetCenterOfMassPosition()),
+						.Low = Utils::GetRopeVectorBits(body->GetWorldSpaceBounds().mMin),
+						.Body = id });
+				}
+				std::sort(candidates.begin(), candidates.end());
+				glm::dvec3 placed = point;
+				for (const Utils::RopeCandidate& candidate : candidates)
+				{
+					const JPH::Body& body = *locks.TryGetBody(candidate.Body);
+					const JPH::RVec3 centreOfMass = body.GetCenterOfMassPosition();
+					const glm::dvec3 center(centreOfMass.GetX(), centreOfMass.GetY(), centreOfMass.GetZ());
+					const JPH::Quat inverse = body.GetRotation().Conjugated();
+					const JPH::Vec3 origin = inverse * Detail::ToJolt(glm::vec3(before - center));
+					const JPH::Vec3 direction = inverse * Detail::ToJolt(glm::vec3(placed - before));
+					JPH::RayCastResult hit;
+					if (!body.GetShape()->CastRay(JPH::RayCast{ origin, direction }, JPH::SubShapeIDCreator(), hit))
+						continue;
+					// The link's chord through the body: from where it enters to the point, or to where it leaves when the point lies
+					// beyond it. A chord of a few radii is a link cutting an edge or corner the cable bends round, which the contacts
+					// keep it off.
+					JPH::RayCastResult back;
+					const float leaves = body.GetShape()->CastRay(JPH::RayCast{ origin + direction, -direction }, JPH::SubShapeIDCreator(), back) ? back.mFraction : 0.0f;
+					if (static_cast<double>(1.0f - hit.mFraction - leaves) * glm::length(placed - before) <= 4.0 * static_cast<double>(radius))
+						continue;
+					const JPH::Vec3 entry = origin + direction * hit.mFraction;
+					const JPH::Vec3 normal = body.GetRotation() * body.GetShape()->GetSurfaceNormal(hit.mSubShapeID2, entry);
+					if (normal.LengthSq() <= 1.0e-12f)
+						continue;
+					const glm::dvec3 face(Detail::ToGlm(normal.Normalized()));
+					const glm::dvec3 surface = center + glm::dvec3(Detail::ToGlm(body.GetRotation() * entry));
+					const double lift = glm::dot(surface - placed, face) + static_cast<double>(radius) + 1.0e-4;
+					if (lift > 0.0)
+						placed += face * lift;
+				}
+				if (placed != point)
+				{
+					record.Cable.PlacePoint(index, glm::vec3(placed - anchor));
+					moved = true;
+				}
+			}
+			if (!moved)
+				break;
+		}
 	}
 
 	bool PhysicsWorld::State::IsRopePointNear(const glm::dvec3& a, const glm::dvec3& b, double distance)
@@ -680,6 +773,7 @@ namespace Engine {
 			{
 				record.Reform = false;
 				record.Cable.Form(entry.Start, entry.EndPinned ? &entry.End : nullptr, record.Settings, gravity);
+				ClearRopeFormation(record);
 				record.Sleeping = false;
 				record.StillTicks = 0;
 				record.StartFrom = entry.Start;
@@ -2414,6 +2508,7 @@ namespace Engine {
 		if (attached)
 			State::ApplyRopeAttachRule(startPoint, endPoint, record.Settings);
 		record.Cable.Form(startPoint, attached ? &endPoint : nullptr, record.Settings, Detail::ToGlm(state.System->GetGravity()), description.Points);
+		state.ClearRopeFormation(record);
 		state.AddRopeConstraint(record);
 		Utils::WakeRopeBody(*state.System, record.Body);
 		// A cable laid over bodies wraps them from its first step: its wraps found where it lies now.

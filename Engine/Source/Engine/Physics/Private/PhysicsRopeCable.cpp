@@ -277,6 +277,16 @@ namespace Engine::Detail {
 		FitFirstLink();
 	}
 
+	void RopeCable::PlacePoint(size_t index, const glm::vec3& point)
+	{
+		ENGINE_CORE_ASSERT(index < m_Points.size(), "RopeCable::PlacePoint: point {} of {}", index, m_Points.size());
+		if (index >= m_Points.size())
+			return;
+		m_Points[index] = point;
+		m_Previous[index] = point;
+		m_Velocities[index] = glm::vec3(0.0f);
+	}
+
 	void RopeCable::Reanchor(const glm::dvec3& start)
 	{
 		const glm::dvec3 offset = start - m_Anchor;

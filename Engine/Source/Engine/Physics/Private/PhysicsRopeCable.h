@@ -131,6 +131,9 @@ namespace Engine::Detail {
 		// Moves the anchor by whole grid steps when `start` (world space) is farther than RopeCableAnchorGrid from it on an
 		// axis, re-expressing every point.
 		void Reanchor(const glm::dvec3& start);
+		// Moves a point of a freshly formed cable to `point` (relative to the anchor), at rest: its previous position with it and
+		// no velocity (the world's ClearRopeFormation, which moves the points formed inside a body out of it).
+		void PlacePoint(size_t index, const glm::vec3& point);
 		// Sets the material to `settings` (its Length and spacing), splitting or merging the first link as the winch moved it.
 		// A new SegmentLength first re-spaces the cable along its material (Respace), so no point moves.
 		void UpdateMaterial(const PhysicsRopeSettings& settings);
