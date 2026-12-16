@@ -918,6 +918,22 @@ namespace Engine::Detail {
 		a.m_Points[a1] += s * a.m_InverseMasses[a1] * lambda;
 		b.m_Points[b0] -= (1.0f - u) * b.m_InverseMasses[b0] * lambda;
 		b.m_Points[b1] -= u * b.m_InverseMasses[b1] * lambda;
+		// Between two cables, the overlap the pair already had when the substep began (the same points of the two links, along
+		// the same normal) is pushed out without velocity, as a body contact's is (the W70.4 physics review's finding 9): two
+		// cables formed through each other part, never thrown. A cable's contacts with itself keep the push whole (the lead's
+		// decision): restored there, a cable wound round a post or piled on a floor gained energy and sank (ADR 0094's record of
+		// the review's physics fixes, part 2), while a coiled pile at rest keeps its settled energy under the push.
+		const glm::vec3 pBefore = a.m_Before[a0] * (1.0f - s) + a.m_Before[a1] * s;
+		const glm::vec3 qBefore = b.m_Before[b0] * (1.0f - u) + b.m_Before[b1] * u + offset;
+		const float overlapBefore = reach - glm::dot(pBefore - qBefore, normal);
+		if (&a != &b && overlapBefore > 0.0f)
+		{
+			const glm::vec3 restore = std::min(overlapBefore, reach - separation) * normal / weight;
+			a.m_Before[a0] += (1.0f - s) * a.m_InverseMasses[a0] * restore;
+			a.m_Before[a1] += s * a.m_InverseMasses[a1] * restore;
+			b.m_Before[b0] -= (1.0f - u) * b.m_InverseMasses[b0] * restore;
+			b.m_Before[b1] -= u * b.m_InverseMasses[b1] * restore;
+		}
 		return RopeLinkTouch{ .AlongA = s, .AlongB = u, .Normal = normal };
 	}
 

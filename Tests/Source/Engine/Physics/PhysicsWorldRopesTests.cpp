@@ -2996,6 +2996,28 @@ namespace Engine {
 			}
 			MESSAGE("the coil's nearest centrelines: ", coilNearest, " (two radii ", 2.0f * coilSettings.Radius, ")");
 			CHECK(coilNearest >= coilSettings.Radius);
+			// The pile at rest gains no energy from its own contacts, which push its links apart whole, never restoring an overlap
+			// they began a substep with as two cables' do (the lead's decision at the W70.4 physics review's finding 9): the
+			// cable's kinetic energy, settled by tick 600 under 0.05 mJ (its most over ticks 500 to 599, 0.020 mJ measured), never
+			// passes that level over the next 1,200 ticks (0.014 mJ at most, falling to a stir of 0.003 mJ).
+			std::vector<glm::vec3> previous = floorWorld->GetRopePoints(coiled);
+			double settled = 0.0;
+			double rested = 0.0;
+			for (uint32_t tick = 180; tick < 1800; ++tick)
+			{
+				REQUIRE(floorWorld->Step(FixedDelta, 1).has_value());
+				const std::vector<glm::vec3> points = floorWorld->GetRopePoints(coiled);
+				const double energy = GetCableKineticEnergy(previous, points, coilSettings.MassPerMetre);
+				previous = points;
+				if (tick >= 500 && tick < 600)
+					settled = std::max(settled, energy);
+				else if (tick >= 600)
+					rested = std::max(rested, energy);
+			}
+			CAPTURE(settled);
+			CAPTURE(rested);
+			CHECK(settled < 5.0e-5);
+			CHECK(rested <= settled);
 		}
 
 		TEST_CASE("PhysicsWorld: SetBodyMass changes a Dynamic body's mass in place, keeping its handle, contacts, joints and ropes")
@@ -4277,6 +4299,52 @@ namespace Engine {
 			}
 			CAPTURE(risen);
 			CHECK(risen <= 1.0e-3f);
+		}
+
+		TEST_CASE("PhysicsWorldRopes: two cables formed through each other part without being thrown")
+		{
+			// The W70.4 physics review's finding 9. Without gravity, two cables (radius 2 cm, 4.02 m between static posts 4 m apart)
+			// formed straight across each other, 5 mm apart where they cross: 3.5 cm of overlap. Their rope contact pushes the
+			// overlap they began the step with out without velocity, as a body contact does: after the first tick no cable point
+			// moves faster than 0.25 m/s (0.125 m/s measured). Pushed out as velocity, the overlap threw the crossing points at
+			// 2.84 m/s.
+			Scope<PhysicsWorld> world = CreateWorld();
+			REQUIRE(world->SetGravity(glm::vec3(0.0f)).has_value());
+			const auto post = [&world](const glm::vec3& at)
+			{
+				return CreateBody(*world, at, PhysicsMotionType::Static, 1.0f, BoxShapeGeometry{ .HalfExtents = glm::vec3(0.05f) });
+			};
+			PhysicsRopeSettings settings = MakeSettings(4.02f);
+			settings.Radius = 0.02f;
+			settings.SegmentLength = 0.1f;
+			const auto straight = [&settings](const BodyHandle from, const BodyHandle to, const glm::dvec3& a, const glm::dvec3& b)
+			{
+				PhysicsRopeDescription description = MakeRope(from, to, settings);
+				description.Points = { a, b };
+				return description;
+			};
+			const BodyHandle west = post(glm::vec3(-2.0f, 0.0f, 0.0f));
+			const BodyHandle east = post(glm::vec3(2.0f, 0.0f, 0.0f));
+			const BodyHandle south = post(glm::vec3(0.0f, 0.005f, -2.0f));
+			const BodyHandle north = post(glm::vec3(0.0f, 0.005f, 2.0f));
+			const RopeHandle first = CreateRope(*world, straight(west, east, glm::dvec3(-2.0, 0.0, 0.0), glm::dvec3(2.0, 0.0, 0.0)));
+			const RopeHandle second = CreateRope(*world, straight(south, north, glm::dvec3(0.0, 0.005, -2.0), glm::dvec3(0.0, 0.005, 2.0)));
+			StepWorld(*world, 1);
+			float fastest = 0.0f;
+			for (uint32_t tick = 0; tick < 60; ++tick)
+			{
+				REQUIRE(world->Step(FixedDelta, 1).has_value());
+				for (const RopeHandle rope : { first, second })
+				{
+					const std::vector<glm::vec3> points = world->GetRopePoints(rope);
+					const std::vector<glm::vec3> previous = world->GetRopePreviousPoints(rope);
+					REQUIRE(points.size() == previous.size());
+					for (size_t index = 0; index < points.size(); ++index)
+						fastest = std::max(fastest, GetDistance(points[index], previous[index]) / FixedDelta);
+				}
+			}
+			CAPTURE(fastest);
+			CHECK(fastest < 0.25f);
 		}
 	}
 
