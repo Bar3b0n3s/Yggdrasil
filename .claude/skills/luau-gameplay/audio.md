@@ -80,7 +80,8 @@ path never drops below the project's `Diffraction`.
 
 - **A door is a portal on its frame.** Keep the `AudioPortal` on the doorway's frame (its Z through the wall, its
   depth about half the wall's) and write its `Openness` from the door's script as the leaf swings; the leaf itself is a
-  collider with its own `AudioOccluder`.
+  collider with its own `AudioOccluder`. A door that also changes paths holds a `NavPassage` on the same frame, its
+  `Open` written by the same script (`skills/luau-gameplay/navigation`, "Doors").
 - **Subtitles read the model in `OnFixedUpdate`.** `Audio.GetAudibility(speaker)` is the path's gain times the
   speaker's distance law, 0 to 1; it reads the simulation's transforms and the physics world, so it is the same in
   every configuration provided the listener is simulation state too: an `AudioListener` on an entity moved only in the

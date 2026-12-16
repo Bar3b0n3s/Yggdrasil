@@ -1648,7 +1648,8 @@ class PerfTests(unittest.TestCase):
         # M72 (Docs/Decisions/0096-m72-sound-through-walls-and-group-pitch.md decision 3M): the town at Ninth Bell's
         # scale, 45 buildings in a 300 m core, about 120 rooms and 135 portals, 40 looping voices and a walking listener
         # whose Queries ask Audio.GetAudibility; audio/Occlusion40/updateMs (0.5 ms) and audio/Audibility25/tickMs
-        # (0.25 ms) follow the entry before them (phase 14's ledger: after M73's at the landing), in the audio part.
+        # (0.25 ms) follow the entry before them (phase 14's ledger: after M73's navigation/Town45/switchTickMs), in the
+        # audio part.
         self.assertEqual(Perf.CAPTURE_PARTS[9], "audio")
         self.assertEqual(len(Perf.CAPTURE_PARTS), 16)
         self.assertEqual((Perf.AUDIO_OCCLUSION_METRIC, Perf.AUDIO_AUDIBILITY_METRIC),
@@ -1656,7 +1657,7 @@ class PerfTests(unittest.TestCase):
         self.assertEqual(perf.BUDGETS[Perf.AUDIO_OCCLUSION_METRIC], 0.5)
         self.assertEqual(perf.BUDGETS[Perf.AUDIO_AUDIBILITY_METRIC], 0.25)
         budgets = list(perf.BUDGETS)
-        self.assertEqual(budgets[budgets.index(Perf.VOLUMETRIC_ULTRA_METRIC) + 1], Perf.AUDIO_OCCLUSION_METRIC)
+        self.assertEqual(budgets[budgets.index(Perf.NAVIGATION_TOWN_METRIC) + 1], Perf.AUDIO_OCCLUSION_METRIC)
         self.assertEqual(budgets[budgets.index(Perf.AUDIO_OCCLUSION_METRIC) + 1], Perf.AUDIO_AUDIBILITY_METRIC)
         ops = Perf.audio_town_ops()
         components = {op["params"]["name"]: op["params"]["components"] for op in ops}
