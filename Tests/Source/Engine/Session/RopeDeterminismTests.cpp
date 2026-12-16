@@ -26,10 +26,11 @@ namespace Engine {
 
 		// The ropes' state hash after RopeTicks ticks, recorded at M70's W70.3, re-recorded by its transients commit (a layout
 		// change keeps each span's strain, and the material excess that leaves is hashed), its projections commit and its
-		// folds-and-runs commit (the folds' cable is hashed) and its material-excess commit (each span returns its excess, a slack
-		// segment keeps its slack, the backstop), each verified equal in Debug and Release. A change of physics or of the scene
+		// folds-and-runs commit (the folds' cable is hashed), its material-excess commit (each span returns its excess, a slack
+		// segment keeps its slack, the backstop) and its runs'-edges commit (a body's contact on a link's pinned half, and the
+		// end-inside rule read by the end's point), each verified equal in Debug and Release. A change of physics or of the scene
 		// that legitimately changes the simulation updates it with the reason in the change's review (§13.6 "Re-recording").
-		constexpr uint64_t CommittedRopesHash = 0x43c19bbce0bf9d99;
+		constexpr uint64_t CommittedRopesHash = 0xbbfe1c69c78b8eef;
 
 		constexpr uint32_t RopeTicks = 600;
 

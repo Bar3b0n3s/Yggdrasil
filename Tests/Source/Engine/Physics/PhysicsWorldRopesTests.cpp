@@ -1813,10 +1813,11 @@ namespace Engine {
 			CHECK(stiff < 0.1f * limp);
 		}
 
-		// A contact a hair from a pinned end acts on nothing (the end holds the cable there): a load sliding sideways under a hoist,
-		// its cable's end on its top face, meets the cable's last link where the end was at the step's start. Carried through the
-		// link's lever to its free point, that contact's push over the free point's tiny share flung the point metres and the
-		// cable then launched the load over the hoist (the session's teleport case found it, W70.3).
+		// The body holding a pinned end touches nothing on the half of a link nearer it (decision 3D's body contacts): a load
+		// sliding sideways under a hoist, its cable's end on its top face, meets the cable's last link where the end was at the
+		// step's start. Carried through the link's lever to its free point, that contact's push over the free point's tiny share
+		// flung the point metres and the cable then launched the load over the hoist (the session's teleport case found it,
+		// W70.3).
 		TEST_CASE("PhysicsWorldRopes: a contact beside a pinned end never flings the cable")
 		{
 			Scope<PhysicsWorld> world = CreateWorld();
@@ -1851,6 +1852,51 @@ namespace Engine {
 			// The cable swings with its load (about 5 cm a tick at its end), never jumping.
 			CAPTURE(largest);
 			CHECK(largest < 0.2);
+		}
+
+		// The W70.3 self-review's finding 2, tested again: a cable that lies over an edge a few centimetres from its pinned end
+		// keeps clear of it. A 10 kg load hangs from a cable up a static box's left side, across its top and over its right edge
+		// to an end pinned 2.5 cm past and 2 cm below that edge, on a small static body beside the box: the edge lies on the last
+		// link, two thirds of it from the free point. Over 300 ticks, from the first, the cable's centreline never comes within
+		// three quarters of its radius of the edge (1.85 cm of its 2 cm measured). Two rules dropped the edge: the contact on a
+		// link's pinned half acted on nothing (alone, the cable lay 7 mm from the edge), and the box, its edge cutting the last
+		// link deeper than a radius, read as a body holding the cable's end inside it, so its contacts with the last links were
+		// dropped and they fell through its top (alone, 7.4 mm, the last two points 3 to 4 cm inside the box).
+		TEST_CASE("PhysicsWorldRopes: a cable over an edge beside its pinned end keeps clear of the edge")
+		{
+			Scope<PhysicsWorld> world = CreateWorld();
+			CreateBody(*world, glm::vec3(-0.5f, -0.5f, 0.0f), PhysicsMotionType::Static, 1.0f, BoxShapeGeometry{ .HalfExtents = glm::vec3(0.5f) });
+			const BodyHandle holder = CreateBody(*world, glm::vec3(0.025f, -0.02f, 0.0f), PhysicsMotionType::Static, 1.0f, SphereShapeGeometry{ .Radius = 0.002f });
+			const BodyHandle load = CreateBody(*world, glm::vec3(-1.05f, -3.0f, 0.0f), PhysicsMotionType::Dynamic, 10.0f, SphereShapeGeometry{ .Radius = 0.02f });
+			const std::vector<glm::dvec3> laid = { glm::dvec3(-1.05, -3.0, 0.0), glm::dvec3(-1.02, 0.02, 0.0), glm::dvec3(0.0, 0.02, 0.0), glm::dvec3(0.025, -0.02, 0.0) };
+			double length = 0.0;
+			for (size_t point = 1; point < laid.size(); ++point)
+				length += glm::length(laid[point] - laid[point - 1]);
+			PhysicsRopeSettings settings = MakeSettings(static_cast<float>(length));
+			settings.Radius = 0.02f;
+			settings.SegmentLength = 0.1f;
+			PhysicsRopeDescription description = MakeRope(load, holder, settings);
+			description.Points = laid;
+			const RopeHandle rope = CreateRope(*world, description);
+			// The edge runs along z through (0, 0): a link's distance from it in the xy plane.
+			const auto distanceFromEdge = [](const glm::vec3& a, const glm::vec3& b)
+			{
+				const glm::vec2 p(a.x, a.y);
+				const glm::vec2 q(b.x, b.y);
+				const glm::vec2 d = q - p;
+				const float t = glm::dot(d, d) > 0.0f ? std::clamp(-glm::dot(p, d) / glm::dot(d, d), 0.0f, 1.0f) : 0.0f;
+				return glm::length(p + d * t);
+			};
+			float nearest = std::numeric_limits<float>::max();
+			for (uint32_t tick = 0; tick < 300; ++tick)
+			{
+				REQUIRE(world->Step(FixedDelta, 1).has_value());
+				const std::vector<glm::vec3> points = GetRopePointsFrom(*world, rope, glm::vec3(0.0f));
+				for (size_t point = 1; point < points.size(); ++point)
+					nearest = std::min(nearest, distanceFromEdge(points[point - 1], points[point]));
+			}
+			CAPTURE(nearest);
+			CHECK(nearest >= 0.75f * settings.Radius);
 		}
 
 		TEST_CASE("PhysicsWorldRopes: a taut hoist's start holds its load and the cable's weight, its end the load's")
@@ -2245,9 +2291,13 @@ namespace Engine {
 		{
 			bool Reached = false;
 			std::optional<uint32_t> Unwound{};
-			// The end's force over the heavy pull, largest, and over the light pull, smallest, while the body slides to the corner.
+			// The end's force over the heavy pull, largest, and over the light pull, smallest, while the body slides to the corner:
+			// over the heavy pull on the ticks Jolt adds a contact between the pulled body and the post (their count), and on the
+			// others.
 			float Sliding = 0.0f;
 			float Slackest = std::numeric_limits<float>::max();
+			float ContactSliding = 0.0f;
+			uint32_t ContactTicks = 0;
 			// The bodies' kinetic energy less the pulls' work so far, largest; with the cable's on slack ticks from tick 3; and the
 			// bodies' gain in one tick less the pulls' work in it, largest.
 			double BodiesExcess = -std::numeric_limits<double>::max();
@@ -2274,6 +2324,13 @@ namespace Engine {
 			for (uint32_t tick = 0; tick < 600; ++tick)
 			{
 				StepWoundPost(post);
+				// Whether Jolt added a contact between the pulled body and the post in the step.
+				const std::vector<ContactEvent> events = world.DrainContactEvents();
+				const bool contactAdded = std::any_of(events.begin(), events.end(), [&post](const ContactEvent& event)
+				{
+					return event.Kind == ContactEventKind::Added
+						&& ((event.BodyA == post.Pulled && event.BodyB == post.Post) || (event.BodyA == post.Post && event.BodyB == post.Pulled));
+				});
 				const glm::vec3 pulledAt = world.GetPose(post.Pulled).Position;
 				const glm::vec3 heldAt = world.GetPose(post.Held).Position;
 				const double tickWork = static_cast<double>(-WoundPull * (pulledAt.x - pulledFrom.x)) + static_cast<double>(post.Hold * (heldAt.x - heldFrom.x));
@@ -2308,8 +2365,14 @@ namespace Engine {
 				run.Reached = run.Reached || pulledAt.x >= WoundPostHalfWidth;
 				if (tick >= 60 && !run.Reached)
 				{
-					run.Sliding = std::max(run.Sliding, force / post.Hold);
 					run.Slackest = std::min(run.Slackest, force / WoundPull);
+					if (contactAdded)
+					{
+						run.ContactSliding = std::max(run.ContactSliding, force / post.Hold);
+						++run.ContactTicks;
+					}
+					else
+						run.Sliding = std::max(run.Sliding, force / post.Hold);
 				}
 			}
 			return run;
@@ -2321,8 +2384,13 @@ namespace Engine {
 			// strain carry the held body was pulled at 2 times its 19.3 N, the cable then went slack, and once round the corner the
 			// end's 1,789 N threw the free body at 32 m/s (the transients commit). Read through tick 600, the cable leaving the post
 			// first at tick 433:
-			// - while the pulled body slides toward the corner, the end's force stays within 1.35 times the heavy pull (1.313
-			//   measured: a run's edges flicker, the runs' edges commit's) and above half the light one;
+			// - while the pulled body slides toward the corner, the end's force stays within 1.2 times the heavy pull (1.087
+			//   measured) and above half the light one, but on the one tick Jolt adds a contact between the pulled body and the
+			//   post (259), where it stays within 1.35 times (1.313): the body passes the post's near corner edge 1.4 cm off the
+			//   face, inside Jolt's speculative contact distance (mSpeculativeContactDistance, 2 cm), and a contact whose normal
+			//   points off that edge takes 0.11 m/s off it (the rail variant's at 1 cm), so the cable pulls the held body harder
+			//   for the tick. It is Jolt's contact, not the rope: at a 5 mm speculative distance the same run reads 1.07 (ADR 0094's
+			//   runs' edges record). The contact then holds while the body slides along the face within that distance;
 			// - the bodies' kinetic energy never passes the pulls' work so far by more than 0.01 J (-0.001 J measured), nor gains
 			//   more than 0.5 J over the pulls' work in any one tick (0.17 J measured). The second is the check for a yank: by the
 			//   time the cable unwinds, the capstan has dissipated 58 to 76 J of the work, which hides a yank from the first (a
@@ -2333,6 +2401,8 @@ namespace Engine {
 			//   2 % of Length above the cable's until a slack or sliding phase returns it).
 			const FreeWoundRun run = RunFreeWoundPost(0.0f);
 			CAPTURE(run.Sliding);
+			CAPTURE(run.ContactSliding);
+			CAPTURE(run.ContactTicks);
 			CAPTURE(run.BodiesExcess);
 			CAPTURE(run.SlackExcess);
 			CAPTURE(run.TickGain);
@@ -2340,7 +2410,9 @@ namespace Engine {
 			CAPTURE(run.LargestChange);
 			CAPTURE(run.WhipEvents);
 			CHECK(run.Reached);
-			CHECK(run.Sliding <= 1.35f);
+			CHECK(run.Sliding <= 1.2f);
+			CHECK(run.ContactTicks <= 1u);
+			CHECK(run.ContactSliding <= 1.35f);
 			CHECK(run.Slackest >= 0.5f);
 			CHECK(run.BodiesExcess <= 0.01);
 			CHECK(run.SlackExcess <= 0.1);
@@ -2362,9 +2434,12 @@ namespace Engine {
 			// round the post's corners are stretched far past its material (a link at a corner by 20 to 80 % through the free
 			// variant's slide), its geometry and its material part by more than a run's arc can carry, and the excess moves by up
 			// to 0.16 m on at most 2 ticks (0.104 m on 2 measured; no link strain separates those ticks from the slide's). It
-			// stays within 0.25 m (0.228 m measured); the bodies gain at most 0.33 J in a tick.
+			// stays within 0.25 m (0.228 m measured); the bodies gain at most 0.33 J in a tick. Its slide reads 1.049 times the
+			// heavy pull, and 0.990 on the tick its pulled body's contact with the post forms.
 			const FreeWoundRun run = RunFreeWoundPost(0.03f);
 			CAPTURE(run.Sliding);
+			CAPTURE(run.ContactSliding);
+			CAPTURE(run.ContactTicks);
 			CAPTURE(run.BodiesExcess);
 			CAPTURE(run.SlackExcess);
 			CAPTURE(run.TickGain);
@@ -2372,7 +2447,9 @@ namespace Engine {
 			CAPTURE(run.LargestChange);
 			CAPTURE(run.WhipEvents);
 			CHECK(run.Reached);
-			CHECK(run.Sliding <= 1.35f);
+			CHECK(run.Sliding <= 1.2f);
+			CHECK(run.ContactTicks <= 1u);
+			CHECK(run.ContactSliding <= 1.35f);
 			CHECK(run.Slackest >= 0.5f);
 			CHECK(run.BodiesExcess <= 0.01);
 			CHECK(run.SlackExcess <= 0.1);

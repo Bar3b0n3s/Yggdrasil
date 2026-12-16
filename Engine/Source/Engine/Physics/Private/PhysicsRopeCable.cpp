@@ -675,13 +675,21 @@ namespace Engine::Detail {
 			if (!contact.AtPoint)
 				contact.Along = FindNearestAlong(m_Points[a], m_Points[b], surface);
 			const float t = contact.Along;
-			// A contact whose nearest point of the link is a pinned end acts on nothing: the end holds the cable there. Carried
-			// through the link's lever instead, it would move the free point by the push over its share 1 - t (a contact a hair
-			// from the pinned point flung its neighbour metres).
-			const size_t held = t < 0.5f ? a : b;
-			if (m_InverseMasses[held] == 0.0f)
+			// The point the contact holds: the link's end nearer it, or its free end when that one is pinned. The body holding a
+			// pinned end touches nothing on the half of the link nearer it: the end holds the cable there, and the body's surface
+			// moves with the attachment (carried through the link's lever, a load's contact a hair from its attachment flung the
+			// free point metres). Any other body's contact there turns the link about the end, moving the free point by at most
+			// twice the push (the lever of the link's middle), so a contact a hair from the pinned point never flings it either.
+			// Skipped, as every such contact once was, an edge on a link's pinned half held nothing: a cable over an edge 2.5 cm
+			// beside its pinned end lay 7 mm from it, its radius 2 cm.
+			const bool pinnedA = m_InverseMasses[a] == 0.0f;
+			const bool pinnedB = m_InverseMasses[b] == 0.0f;
+			const size_t nearer = t < 0.5f ? a : b;
+			if ((pinnedA && pinnedB) || (m_InverseMasses[nearer] == 0.0f && contact.HoldsEnd == (nearer == 0 ? RopeContactEnd::Start : RopeContactEnd::End)))
 				continue;
-			const float weight = (1.0f - t) * (1.0f - t) * m_InverseMasses[a] + t * t * m_InverseMasses[b];
+			const size_t held = pinnedB || (!pinnedA && t < 0.5f) ? a : b;
+			const float lever = pinnedB ? std::min(t, 0.5f) : (pinnedA ? std::max(t, 0.5f) : t);
+			const float weight = (1.0f - lever) * (1.0f - lever) * m_InverseMasses[a] + lever * lever * m_InverseMasses[b];
 			const glm::vec3 point = m_Points[a] * (1.0f - t) + m_Points[b] * t;
 			const float depth = glm::dot(point - surface, contact.Normal) - m_Radius;
 			if (depth >= 0.0f)
@@ -704,12 +712,12 @@ namespace Engine::Detail {
 			const float hold = contact.Friction * -depth;
 			if (slideLength > 0.0f)
 				correction -= slideLength <= hold ? slide : slide * (hold / slideLength);
-			const glm::vec3 moveA = (1.0f - t) * m_InverseMasses[a] / weight * correction;
-			const glm::vec3 moveB = t * m_InverseMasses[b] / weight * correction;
+			const glm::vec3 moveA = (1.0f - lever) * m_InverseMasses[a] / weight * correction;
+			const glm::vec3 moveB = lever * m_InverseMasses[b] / weight * correction;
 			m_Points[a] += moveA;
 			m_Points[b] += moveB;
-			const glm::vec3 restoreA = (1.0f - t) * m_InverseMasses[a] / weight * restore;
-			const glm::vec3 restoreB = t * m_InverseMasses[b] / weight * restore;
+			const glm::vec3 restoreA = (1.0f - lever) * m_InverseMasses[a] / weight * restore;
+			const glm::vec3 restoreB = lever * m_InverseMasses[b] / weight * restore;
 			m_Before[a] += restoreA;
 			m_Before[b] += restoreB;
 			// The surface holds the point, so a pinned neighbour takes none of it (the W70.2 review's finding 7).

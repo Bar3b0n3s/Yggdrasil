@@ -63,6 +63,14 @@ namespace Engine::Detail {
 		bool Taut = false;
 	};
 
+	// Which of a cable's ends the body a contact touches holds, if either.
+	enum class RopeContactEnd : uint8_t
+	{
+		None,
+		Start,
+		End
+	};
+
 	// One contact of a cable with a body over a step, found before the substeps (Physics/PhysicsWorldRopes.cpp): a plane a
 	// point of the cable keeps at least Radius above, moving with the surface. A point's own contact (a sphere at it) holds that
 	// point; a link's (a capsule) holds the link's point nearest the contact point, found again each substep as the cable slides
@@ -80,8 +88,10 @@ namespace Engine::Detail {
 		glm::vec3 SurfaceVelocity = glm::vec3(0.0f);
 		// The combined friction sqrt(f_rope f_surface).
 		float Friction = 0.0f;
-		// The caller's index of what it touches (its own table of bodies).
+		// The caller's index of what it touches (its own table of bodies), and the end its body holds: that body touches
+		// nothing on the half of a link nearer that end's pinned point.
 		uint32_t Target = 0;
+		RopeContactEnd HoldsEnd = RopeContactEnd::None;
 		// Results: the impulse (N s, world space) the cable gave the surface over the step, whether the cable pressed on it in any
 		// substep, the held point's distance from the plane (moved with the surface) less the radius after the step, and the
 		// cable's mass (kg) whose weight it held: the free points it pressed (a link's nearer one), each point counted once, for
