@@ -10,6 +10,7 @@
 #include "Engine/Renderer/ShadowCascades.h"
 #include "Support/AutomationTestClient.h"
 #include "Support/ExpectLog.h"
+#include "Support/GoldenFarTwin.h"
 #include "Support/GoldenImage.h"
 #include "Support/GoldenScene.h"
 #include "Support/HeadlessGpuFixture.h"
@@ -56,14 +57,7 @@ namespace Engine {
 
 			[[nodiscard]] Image Capture(Test::GoldenSceneOptions options = {})
 			{
-				options.EditSnapshot = [edit = options.EditSnapshot](RenderSnapshot& snapshot)
-				{
-					CHECK(snapshot.Post.AntiAliasing == RenderAntiAliasing::Fxaa);
-					snapshot.Quality.ShadowMapSize = 1024;
-					if (edit)
-						edit(snapshot);
-				};
-				const auto image = Test::RenderGoldenScene(m_Gpu, m_Name, options);
+				const auto image = Test::RenderGoldenScene(m_Gpu, m_Name, Pinned(std::move(options)));
 				REQUIRE_MESSAGE(image.has_value(), image.error().ToString());
 				REQUIRE(image->IsValid());
 				CHECK(image->Width == RendererIIGoldenWidth);
@@ -80,6 +74,13 @@ namespace Engine {
 				ENGINE_CHECK_GOLDEN(m_Name, image, m_Gpu.GetDevice().GetInfo().DeviceClass);
 			}
 
+			// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3M): the scene's far twin at the map's corner,
+			// rendered as Capture renders it, byte-identical to its same-run reference.
+			void CornerTwin()
+			{
+				Test::CheckCornerTwin(m_Gpu, m_Name, Pinned({}));
+			}
+
 			// With --update-golden, the variation images a golden is compared against (not goldens themselves) are written beside
 			// the run's output for the reviewer.
 			void ReviewControl(std::string_view variation, const Image& image)
@@ -91,6 +92,20 @@ namespace Engine {
 				REQUIRE(WritePng(directory / Test::PathFromUtf8(std::format("{}-{}.png", m_Name, variation)), image));
 			}
 		private:
+			// `options` with the shadow map size pinned (the golden-images skill: a shadow-casting light changes with
+			// Rendering.ShadowMapSize, so the project's setting never changes the golden) before its own EditSnapshot.
+			[[nodiscard]] static Test::GoldenSceneOptions Pinned(Test::GoldenSceneOptions options)
+			{
+				options.EditSnapshot = [edit = std::move(options.EditSnapshot)](RenderSnapshot& snapshot)
+				{
+					CHECK(snapshot.Post.AntiAliasing == RenderAntiAliasing::Fxaa);
+					snapshot.Quality.ShadowMapSize = 1024;
+					if (edit)
+						edit(snapshot);
+				};
+				return options;
+			}
+
 			Test::HeadlessGpuFixture& m_Gpu; // The calling test's GPU fixture outlives this adapter.
 			std::string m_Name{};
 		};
@@ -131,7 +146,8 @@ namespace Engine {
 			CHECK(largest > 12);
 		}
 
-		void RendererIIShadowGolden(std::string_view name, bool far, bool orthographic, bool spots)
+		// M68: with `farTwin`, the scene's far twin at the map's corner too (decision 3M).
+		void RendererIIShadowGolden(std::string_view name, bool far, bool orthographic, bool spots, bool farTwin)
 		{
 			Test::HeadlessGpuFixture gpu;
 			ENGINE_REQUIRE_GPU(gpu);
@@ -176,6 +192,8 @@ namespace Engine {
 			} }).Pixels
 				== unshadowed.Pixels);
 			fixture.Golden(shadowed, options);
+			if (farTwin)
+				fixture.CornerTwin();
 		}
 
 		void RendererIIAoGolden(std::string_view name, bool enabled, bool orthographic)
@@ -337,19 +355,19 @@ namespace Engine {
 	{
 		TEST_CASE("Golden: ShadowsNear")
 		{
-			RendererIIShadowGolden("ShadowsNear", false, false, false);
+			RendererIIShadowGolden("ShadowsNear", false, false, false, true);
 		}
 		TEST_CASE("Golden: ShadowsFar")
 		{
-			RendererIIShadowGolden("ShadowsFar", true, false, false);
+			RendererIIShadowGolden("ShadowsFar", true, false, false, true);
 		}
 		TEST_CASE("Golden: ShadowsOrtho")
 		{
-			RendererIIShadowGolden("ShadowsOrtho", false, true, false);
+			RendererIIShadowGolden("ShadowsOrtho", false, true, false, false);
 		}
 		TEST_CASE("Golden: SpotShadows")
 		{
-			RendererIIShadowGolden("SpotShadows", false, false, true);
+			RendererIIShadowGolden("SpotShadows", false, false, true, true);
 		}
 		TEST_CASE("Golden: GtaoOn")
 		{

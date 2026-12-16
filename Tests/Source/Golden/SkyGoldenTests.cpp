@@ -2,6 +2,7 @@
 #include "Engine/Graphics/GraphicsDevice.h"
 #include "Engine/Graphics/Image.h"
 #include "Engine/Renderer/RenderSnapshot.h"
+#include "Support/GoldenFarTwin.h"
 #include "Support/GoldenImage.h"
 #include "Support/GoldenScene.h"
 #include "Support/HeadlessGpuFixture.h"
@@ -50,6 +51,22 @@ namespace Engine {
 			std::function<void(RenderSky&)> Edit{};
 		};
 
+		// The options of `tile` (its lights turned and driven again), rendered at 320 x 180.
+		[[nodiscard]] Test::GoldenSceneOptions MakeSkyTileOptions(const SkyTile& tile, std::function<void(const RenderSnapshot&)> inspect = {})
+		{
+			const auto edit = [tile](RenderSnapshot& snapshot)
+			{
+				REQUIRE(snapshot.Sky.SunLight.has_value());
+				REQUIRE(snapshot.Sky.MoonLight.has_value());
+				snapshot.Lights[*snapshot.Sky.SunLight].Direction = -tile.Sun;
+				snapshot.Lights[*snapshot.Sky.MoonLight].Direction = -tile.Moon;
+				if (tile.Edit)
+					tile.Edit(snapshot.Sky);
+				ApplySkyLightDriving(snapshot);
+			};
+			return { .Width = 320, .Height = 180, .EditSnapshot = edit, .InspectSnapshot = std::move(inspect) };
+		}
+
 		// The tiles of the golden scene `scene` rendered at 320 x 180 and laid out in `columns` columns.
 		[[nodiscard]] Image RenderSkyTiles(Test::HeadlessGpuFixture& gpu, std::string_view scene, std::span<const SkyTile> tiles, uint32_t columns)
 		{
@@ -69,18 +86,7 @@ namespace Engine {
 			};
 			for (const SkyTile& tile : tiles)
 			{
-				const auto edit = [&tile](RenderSnapshot& snapshot)
-				{
-					REQUIRE(snapshot.Sky.SunLight.has_value());
-					REQUIRE(snapshot.Sky.MoonLight.has_value());
-					snapshot.Lights[*snapshot.Sky.SunLight].Direction = -tile.Sun;
-					snapshot.Lights[*snapshot.Sky.MoonLight].Direction = -tile.Moon;
-					if (tile.Edit)
-						tile.Edit(snapshot.Sky);
-					ApplySkyLightDriving(snapshot);
-				};
-				const Test::GoldenSceneOptions options{ .Width = 320, .Height = 180, .EditSnapshot = edit, .InspectSnapshot = inspect };
-				Result<Image> image = Test::RenderGoldenScene(gpu, scene, options);
+				Result<Image> image = Test::RenderGoldenScene(gpu, scene, MakeSkyTileOptions(tile, inspect));
 				REQUIRE_MESSAGE(image.has_value(), image.error().ToString());
 				REQUIRE(image->IsValid());
 				images.push_back(std::move(*image));
@@ -113,6 +119,9 @@ namespace Engine {
 			CHECK(day.Height == 360);
 			CHECK(RenderSkyTiles(gpu, "SkyDay", tiles, 3).Pixels == day.Pixels);
 			ENGINE_CHECK_GOLDEN("SkyDay", day, gpu.GetDevice().GetInfo().DeviceClass);
+			// Each tile's far twin at the map's corner (M68, Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3M).
+			for (const SkyTile& tile : tiles)
+				Test::CheckCornerTwin(gpu, "SkyDay", MakeSkyTileOptions(tile));
 			gpu.GetDevice().RunGarbageCollection();
 		}
 

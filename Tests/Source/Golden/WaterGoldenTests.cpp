@@ -3,6 +3,7 @@
 #include "Engine/Graphics/GraphicsDevice.h"
 #include "Engine/Graphics/Image.h"
 #include "Engine/Renderer/RenderSnapshot.h"
+#include "Support/GoldenFarTwin.h"
 #include "Support/GoldenImage.h"
 #include "Support/GoldenScene.h"
 #include "Support/HeadlessGpuFixture.h"
@@ -106,6 +107,7 @@ namespace Engine {
 			{
 				CHECK(snapshot.Camera.Position.y > 2.0f); // above the beach
 			});
+			Test::CheckCornerTwin(gpu, WaterGoldenScene);
 		}
 
 		TEST_CASE("Golden: WaterUnderwater")
@@ -126,6 +128,7 @@ namespace Engine {
 			{
 				CHECK(snapshot.Camera.Position.y == doctest::Approx(-0.2f)); // at the swell's height there
 			});
+			Test::CheckCornerTwin(gpu, WaterGoldenScene, { .Camera = "/WaterlineCamera" });
 		}
 	}
 

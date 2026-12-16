@@ -3,6 +3,7 @@
 #include "Engine/Graphics/GraphicsDevice.h"
 #include "Engine/Graphics/Image.h"
 #include "Engine/Renderer/RenderSnapshot.h"
+#include "Support/GoldenFarTwin.h"
 #include "Support/GoldenImage.h"
 #include "Support/GoldenScene.h"
 #include "Support/HeadlessGpuFixture.h"
@@ -104,6 +105,7 @@ namespace Engine {
 				CHECK(snapshot.Fog.Density == 0.0f);
 				CHECK(snapshot.Fog.HeightDensity > 0.0f);
 			});
+			Test::CheckCornerTwin(gpu, "FogHollow");
 		}
 
 		TEST_CASE("Golden: FogSunGlow")

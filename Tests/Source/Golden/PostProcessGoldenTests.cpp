@@ -5,6 +5,7 @@
 #include "Engine/Graphics/Image.h"
 #include "Engine/Renderer/RenderSnapshot.h"
 #include "Engine/Renderer/TemporalHistory.h"
+#include "Support/GoldenFarTwin.h"
 #include "Support/GoldenImage.h"
 #include "Support/GoldenScene.h"
 #include "Support/HeadlessGpuFixture.h"
@@ -190,6 +191,7 @@ namespace Engine {
 			}
 			CHECK(CapturePostProcessScene(gpu, TaaGoldenScene).Pixels == resolved.Pixels);
 			ENGINE_CHECK_GOLDEN(TaaGoldenScene, resolved, gpu.GetDevice().GetInfo().DeviceClass);
+			Test::CheckCornerTwin(gpu, TaaGoldenScene);
 		}
 
 		// SSR replaces the floor's environment reflection by the blocks and the ball it traces, and a second capture repeats
