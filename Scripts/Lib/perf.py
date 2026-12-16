@@ -110,7 +110,8 @@ PERF_REPORT_NAME = "Perf.json"
 # a tick, well under a millisecond as Ninth Bell's brief N01 asks, Docs/Decisions/0095-m71-entity-fingerprints-and-
 # game-version.md decision 3J; M68's Landfall-like scatter at Updraft's map corner, 34.75 km out, M49's home
 # budget, since the same work far out costs the same, Updraft's brief U09, Docs/Decisions/0092-m68-camera-
-# relative-rendering.md decision 3N). Exceeding one is a warning.
+# relative-rendering.md decision 3N; M69's 20-gear clock train beside FeatureTest's mechanisms, Ninth Bell's brief N02,
+# Docs/Decisions/0093-m69-joints-ii.md decision 3K). Exceeding one is a warning.
 BUDGETS = {"playCopy/1000Entities": 30.0, "fog/Fog/gpuCostMs": 0.5, "navigation/150Agents/tickMs": 8.0,
            "reflections/Mirrors3/gpuMs": 2.0, "staticScenery/20000Entities/cpuMs": 2.0, "sky/Static/gpuMs": 0.3,
            "sky/Turning/gpuMs": 0.6, "lod/Forest/gpuMs": 3.0, "water/Ocean/gpuMs": 1.0, "water/Underwater/gpuMs": 0.3,

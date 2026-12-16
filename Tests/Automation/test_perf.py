@@ -765,7 +765,8 @@ class PerfTests(unittest.TestCase):
         # Phase 14's first budget: right after phase 13's last (M66's volumetric/StormUltra/gpuCostMs).
         budgets = list(perf.BUDGETS)
         self.assertEqual(budgets[budgets.index(Perf.VOLUMETRIC_ULTRA_METRIC) + 1], Perf.NAVIGATION_TOWN_METRIC)
-        self.assertEqual(len(Perf.CAPTURE_PARTS), 16)
+        # No part of its own: phase 13's 16 and M69's joints, the first new part of phase 14 (its merge).
+        self.assertEqual(len(Perf.CAPTURE_PARTS), 17)
         ops = Perf.navigation_town_ops()
         self.assertEqual(len(Perf.batches(ops)), 1)
         created = {op["params"]["name"]: op["params"]["components"] for op in ops}
@@ -1797,7 +1798,8 @@ class PerfTests(unittest.TestCase):
         # (0.25 ms) follow the entry before them (phase 14's ledger: after M73's navigation/Town45/switchTickMs), in the
         # audio part.
         self.assertEqual(Perf.CAPTURE_PARTS[9], "audio")
-        self.assertEqual(len(Perf.CAPTURE_PARTS), 16)
+        # No part of its own: phase 13's 16 and M69's joints, the first new part of phase 14 (its merge).
+        self.assertEqual(len(Perf.CAPTURE_PARTS), 17)
         self.assertEqual((Perf.AUDIO_OCCLUSION_METRIC, Perf.AUDIO_AUDIBILITY_METRIC),
                          ("audio/Occlusion40/updateMs", "audio/Audibility25/tickMs"))
         self.assertEqual(perf.BUDGETS[Perf.AUDIO_OCCLUSION_METRIC], 0.5)
@@ -2794,10 +2796,10 @@ class PerfTests(unittest.TestCase):
         # M69 (Docs/Decisions/0093-m69-joints-ii.md decision 3K): joints/Mechanisms/tickMs, the median tick of 600
         # lockstep ticks of FeatureTest's Mechanisms scene with a 20-gear clock train (VelocitySteps 30) driven at
         # 20 rad/s beside its machines (budget 1.0 ms). The part follows the volumetric part, and its budget the entry
-        # before it (phase 14's ledger: M68's entries come between at the landing).
+        # before it (phase 14's ledger: M68's foliage/Landfall26kCorner/gpuMs).
         self.assertEqual(Perf.CAPTURE_PARTS[Perf.CAPTURE_PARTS.index("volumetric") + 1], "joints")
         budgets = list(perf.BUDGETS)
-        self.assertEqual(budgets[budgets.index(Perf.VOLUMETRIC_ULTRA_METRIC) + 1], Perf.JOINTS_METRIC)
+        self.assertEqual(budgets[budgets.index(Perf.FOLIAGE_CORNER_METRIC) + 1], Perf.JOINTS_METRIC)
         self.assertEqual(perf.BUDGETS[Perf.JOINTS_METRIC], 1.0)
         self.assertEqual(Perf.JOINTS_SCENE, "Assets/Scenes/Mechanisms.scene")
         self.assertEqual(Perf.JOINTS_CHUNKS * Perf.SCENE_CHUNK_TICKS, 600)

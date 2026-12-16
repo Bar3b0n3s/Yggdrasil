@@ -11539,6 +11539,22 @@
 			"TranscriptLine": null
 		},
 		{
+			"Path": "Assets/Tests/Record/Mechanisms.test.luau",
+			"XXH64": "46f776a61d01497b",
+			"Method": "script.write",
+			"RequestId": 1,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Tests/Record/Mechanisms.test.luau.meta",
+			"XXH64": "4e0562e211068ce5",
+			"Method": "script.write",
+			"RequestId": 1,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
 			"Path": "Assets/Tests/Record/NavigationCrowd.test.luau",
 			"XXH64": "59f1dbc0bc6c189e",
 			"Method": "script.write",
@@ -11796,7 +11812,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/CharacterMoves.replay",
-			"XXH64": "c4fc2f57990c8233",
+			"XXH64": "5b7136d7e4c342ef",
 			"Method": "test.run",
 			"RequestId": 4,
 			"Client": "batch",
@@ -12004,7 +12020,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/Joints.replay",
-			"XXH64": "5737c2c3f5487751",
+			"XXH64": "8d2daccc15774514",
 			"Method": "input.record",
 			"RequestId": 3,
 			"Client": "batch",
@@ -12052,7 +12068,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/Mechanisms.replay",
-			"XXH64": "8ac0c64458d0fb6c",
+			"XXH64": "96219b3b52f32dd5",
 			"Method": "test.run",
 			"RequestId": 4,
 			"Client": "batch",
@@ -12060,7 +12076,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/Mechanisms.replay.meta",
-			"XXH64": "adb595223250b8f1",
+			"XXH64": "12bdb7059a21b511",
 			"Method": "test.run",
 			"RequestId": 4,
 			"Client": "batch",
@@ -13556,7 +13572,7 @@
 		},
 		{
 			"Path": "FeatureTest.eproj",
-			"XXH64": "d3833644813543bd",
+			"XXH64": "ea6d8c56c3e59d4f",
 			"Method": "project.setSettings",
 			"RequestId": 1,
 			"Client": "batch",

@@ -585,6 +585,55 @@ namespace Engine {
 				}
 			}
 		}
+
+		// The landing of phase 14 (ADR 0091's ledger, "Contended files": M69's new joint shapes stay absolute floats in
+		// JointDebugDraw.*, rebased once by M68 where they enter the snapshot): a PointJoint and a PathJoint 15 km out draw, in a
+		// snapshot whose render origin is there, the lines they draw at home less the origin, each once, after the colliders.
+		TEST_CASE("RenderAnnotations: M69's joints far from the world origin draw their lines in render space once")
+		{
+			Test::SceneTestFixture fixture;
+			Scene& scene = fixture.GetScene();
+			Entity bob = Test::AddBoxBody(scene, "Bob", glm::vec3(15400.5f, 2.0f, 15100.25f), glm::vec3(0.25f), BodyType::Dynamic);
+			bob.AddComponent<PointJointComponent>(PointJointComponent{ .Anchor = glm::vec3(0.0f, 0.5f, 0.0f) });
+			Entity cart = Test::AddBoxBody(scene, "Cart", glm::vec3(15404.5f, 1.0f, 15098.25f), glm::vec3(0.5f), BodyType::Dynamic);
+			cart.AddComponent<PathJointComponent>();
+			TransformSystem::Update(scene);
+			Test::InMemoryAssetManager assets;
+			DebugDrawList collidersOnly;
+			AppendColliderDebugDraw(BuildColliderDebugDraw(scene, PhysicsLayerTable(), nullptr, &assets), collidersOnly);
+			REQUIRE(collidersOnly.GetSize() > 0);
+			const auto makeView = [](const glm::dvec3& origin)
+			{
+				RenderSnapshot view;
+				view.HasCamera = true;
+				view.Origin = origin;
+				view.Flags = RenderViewFlags::Colliders;
+				return view;
+			};
+			const glm::dvec3 origin(15360.0, 0.0, 15104.0);
+			RenderSnapshot home = makeView(glm::dvec3(0.0));
+			REQUIRE(AppendRenderAnnotations(scene, assets, PhysicsLayerTable(), nullptr, home).has_value());
+			RenderSnapshot far = makeView(origin);
+			REQUIRE(AppendRenderAnnotations(scene, assets, PhysicsLayerTable(), nullptr, far).has_value());
+
+			// The point joint's cross, then the path joint's marks and its path's segments, after the colliders.
+			REQUIRE(home.AnnotationDraw.GetSize() > collidersOnly.GetSize() + 3);
+			REQUIRE(far.AnnotationDraw.GetSize() == home.AnnotationDraw.GetSize());
+			for (size_t index = collidersOnly.GetSize(); index < home.AnnotationDraw.GetSize(); ++index)
+			{
+				CAPTURE(index);
+				const DebugDrawCommand& world = home.AnnotationDraw.GetCommands()[index];
+				const DebugDrawCommand& relative = far.AnnotationDraw.GetCommands()[index];
+				CHECK(relative.Color == world.Color);
+				const DebugLine* worldLine = std::get_if<DebugLine>(&world.Shape);
+				const DebugLine* relativeLine = std::get_if<DebugLine>(&relative.Shape);
+				REQUIRE(worldLine != nullptr);
+				REQUIRE(relativeLine != nullptr);
+				CHECK(relativeLine->From == glm::vec3(glm::dvec3(worldLine->From) - origin));
+				CHECK(relativeLine->To == glm::vec3(glm::dvec3(worldLine->To) - origin));
+				CHECK(glm::length(relativeLine->From) < 100.0f);
+			}
+		}
 	}
 
 }
