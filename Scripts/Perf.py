@@ -278,6 +278,14 @@ island 40 m high, its camera 2 m over the ground at the centre looking level amo
 behind it with four cascades out to 200 m, and measures terrain/Shadows400m/gpuMs (budget 0.5 ms): the game view's
 TerrainShadows row (Skerries' brief S05), printing the view's chunks, shadow chunks and shadow draws beside it; captured
 only when the game view drew the island's chunks and shadow chunks.
+The "ropes" part (M70, Docs/Decisions/0094-m70-ropes.md decision 3L), in the --renderer none editor, generates
+Assets/Perf/RopesHoist90m.scene: a 2,250 kg body hovered by Assets/Scripts/Perf/PerfHover.luau 100 m up beside an
+overhanging ledge 40 m up, a ROPES_LENGTH m Rope (SegmentLength ROPES_SEGMENT: 180 links) to a 300 kg load, a gusting
+scene Wind across them, the hover drifting over the ledge so the cable lies across its edge and the load swings below
+it; and Assets/Perf/RopesHoist90mJoint.scene, the same with the load on a DistanceJoint in the rope's place. Their
+lockstep sessions alternate, ROPES_PAIRS of each, each warmed up ROPES_WARM_UP_TICKS ticks (the drift) and then stepped
+SCENE_CHUNKS calls of SCENE_CHUNK_TICKS ticks with render "None"; each rope call's time per tick less the joint calls'
+median is ropes/Hoist90m/tickMs (budget 0.3 ms), with the joint scene's median printed beside it.
 
 A GPU sample (Docs/Decisions/0073-phase-10-setup-follow-ups.md decision 1 item 3 and its p10s-perf record) is the game
 view's GPU rows after a play.step of a run of rendered ticks under sustained load, LOOK_SAMPLE_TICKS of them in the look
@@ -378,7 +386,74 @@ NAVIGATION_CROWD_GAP = 4.0  # metres between the two groups' fronts along X
 NAVIGATION_CROWD_SPEED = 2.0  # metres per second, each group toward the other
 NAVIGATION_CROWD_CARTOGRAPHER = [0.0, 0.05, -10.0]  # its start: MoveY walks it along +Z through the crossing
 CAPTURE_PARTS = ("playCopy", "scenes", "navigation", "replay", "look", "staticScenery", "water", "subScenes", "foliage",
-                 "audio", "animation", "terrain", "photo", "decals", "weather", "volumetric")
+                 "audio", "animation", "terrain", "photo", "decals", "weather", "volumetric", "ropes")
+# M70 (Docs/Decisions/0094-m70-ropes.md decision 3L; phase 14's ledger: the part ropes, after M69's joints): a 90 m
+# cable from a hovering 2,250 kg body over a ledge to a 300 kg load in a gusting Wind, less the same scene with the load
+# on a DistanceJoint in the rope's place, in a --renderer none editor's lockstep ticks, the two sessions alternating.
+ROPES_METRIC = "ropes/Hoist90m/tickMs"
+ROPES_SCENE = "Assets/Perf/RopesHoist90m.scene"
+ROPES_JOINT_SCENE = "Assets/Perf/RopesHoist90mJoint.scene"
+ROPES_HOVER = "Assets/Scripts/Perf/PerfHover.luau"
+ROPES_LENGTH = 90.0  # metres: the rope's Length and the joint's MaxDistance
+ROPES_SEGMENT = 0.5  # metres: the rope's SegmentLength, 180 links over its length
+ROPES_HOIST_MASS = 2250.0  # kilograms
+ROPES_LOAD_MASS = 300.0  # kilograms
+ROPES_HOIST_START = [4.0, 100.0, 0.0]  # over the load, 2 m beyond the ledge's edge
+ROPES_HOIST_AIM = -4.0  # metres along X: 6 m in over the ledge, so the cable lies across its edge
+ROPES_PAIRS = 5  # alternating sessions of each scene
+ROPES_WARM_UP_TICKS = 600  # the hover's drift over the ledge, at 2 m/s, and the swing it starts
+ROPES_HOVER_SOURCE = """--!strict
+-- Perf.py's ropes part (M70): a deterministic PD hover of its body at the height it starts at, holding its own and
+-- its load's weight (LoadMass), its horizontal target moving toward AimX at 2 m/s. It reads no rope, so the rope's
+-- scene and the joint's run the same script.
+export type PerfHover = ScriptInstance & {
+	LoadMass: number,
+	AimX: number,
+	TargetHeight: number,
+	TargetX: number,
+	TargetZ: number,
+}
+
+local PerfHover = {}
+
+PerfHover.Fields = {
+	LoadMass = Field.Number(0, { Tooltip = "The load's mass the hover holds besides its own, in kilograms" }),
+	AimX = Field.Number(0, { Tooltip = "Where along X the hover moves to, in metres" }),
+}
+
+-- FeatureTest.eproj's gravity, (0, -10, 0); the hover's gains per kilogram (2 rad/s, critically damped); its drift
+-- speed.
+local Gravity = 10
+local Spring = 4
+local Damper = 4
+local Speed = 2
+
+function PerfHover.OnCreate(self: PerfHover)
+	local position = self.Entity.Transform.WorldPosition
+	self.TargetHeight = position.y
+	self.TargetX = position.x
+	self.TargetZ = position.z
+end
+
+function PerfHover.OnFixedUpdate(self: PerfHover, dt: number)
+	local body = self.Entity.RigidBody
+	if body == nil then
+		return
+	end
+	local step = Speed * dt
+	self.TargetX += math.clamp(self.AimX - self.TargetX, -step, step)
+	local mass = body.Mass
+	local position = self.Entity.Transform.WorldPosition
+	local velocity = body:GetLinearVelocity()
+	local stiffness = Spring * mass
+	local damping = Damper * mass
+	body:AddForce(vector.create(stiffness * (self.TargetX - position.x) - damping * velocity.x,
+		(mass + self.LoadMass) * Gravity + stiffness * (self.TargetHeight - position.y) - damping * velocity.y,
+		stiffness * (self.TargetZ - position.z) - damping * velocity.z))
+end
+
+return Script.Define("PerfHover", PerfHover)
+"""
 # M57 (Docs/Decisions/0077-m57-ik-and-additive-layers.md decision 3L; phase 10's ledger: the part animation, after the
 # parts before it): 100 walking IkRig instances on a slope, with and without their AnimatorIks, in a --renderer none
 # editor's lockstep ticks.
@@ -2462,6 +2537,40 @@ class Capture:
         self.metrics.append(metric)
         self.console.print(f"  {WATER_BUOYANCY_METRIC}: median {metric.median:.3f} ms per tick")
 
+    def ropes(self, client: Any) -> None:
+        """ropes/Hoist90m/tickMs, with the joint scene's median printed (module docstring); an engine error makes it a
+        warning."""
+        rope: list[float] = []
+        joint: list[float] = []
+        try:
+            self.call(client, "script.write", {"path": ROPES_HOVER, "source": ROPES_HOVER_SOURCE})
+            self.call(client, "project.refreshAssets", {}, timeout=STEP_TIMEOUT_SECONDS)
+            for path, roped in ((ROPES_SCENE, True), (ROPES_JOINT_SCENE, False)):
+                self.call(client, "scene.new", {"path": path, "template": "Empty", "discardChanges": True},
+                          timeout=STEP_TIMEOUT_SECONDS)
+                self.call(client, "edit.batch", {"label": "Perf: a 90 m hoist", "ops": ropes_ops(roped)},
+                          timeout=STEP_TIMEOUT_SECONDS)
+                self.call(client, "scene.save", {}, timeout=STEP_TIMEOUT_SECONDS)
+            for _ in range(ROPES_PAIRS):
+                for path, samples in ((ROPES_SCENE, rope), (ROPES_JOINT_SCENE, joint)):
+                    self.call(client, "scene.open", {"path": path, "discardChanges": True},
+                              timeout=STEP_TIMEOUT_SECONDS)
+                    self.call(client, "play.start", {"lockstep": True}, timeout=STEP_TIMEOUT_SECONDS)
+                    try:
+                        self.call(client, "play.step", {"ticks": ROPES_WARM_UP_TICKS, "render": "None"},
+                                  timeout=STEP_TIMEOUT_SECONDS)
+                        samples.extend(self.step_chunks(client, "None"))
+                    finally:
+                        self.call(client, "play.stop", {})
+        except (self.engine_client.EngineError, ValueError) as error:
+            engine_error = isinstance(error, self.engine_client.EngineError)
+            detail = f"{error.method}: {error.detail}" if engine_error else str(error)
+            self.warnings.append(f"{ROPES_METRIC}: {detail}; not captured")
+            return
+        baseline = perf.summarize("baseline", "ms", joint).median
+        self.cpu_metric(ROPES_METRIC, cost_samples(rope, joint),
+                        f"per tick over the joint scene's {baseline:.3f} ms ({ROPES_PAIRS} sessions of each)")
+
     def audio_zones(self, client: Any, code: str | None) -> list[float]:
         """The durations, in ms, of the AUDIO_PULL_ZONE zones of an AUDIO_PROFILE_FRAMES-frame profiler capture of the
         active scene's session played in real time, `code` evaluated in it first (ValueError for a trace without
@@ -3427,6 +3536,44 @@ def water_buoyancy_ops() -> list[dict[str, Any]]:
     return ops
 
 
+def ropes_ops(roped: bool) -> list[dict[str, Any]]:
+    """The edit.batch ops of the ropes part's scenes: a ground, an overhanging 12 m x 1 m x 40 m static ledge 40 m up
+    (its edge at X 2), a gusting Wind along Z, a 2,250 kg box (rotation locked, never asleep) hovered by PerfHover at
+    ROPES_HOIST_START and drifting to ROPES_HOIST_AIM over the ledge, and a 300 kg load hanging ROPES_LENGTH m below it;
+    with `roped` the hover holds the load by a Rope of that Length (SegmentLength ROPES_SEGMENT), else by a
+    DistanceJoint of that MaxDistance, from the middle of its underside to the top of the load."""
+    start = ROPES_HOIST_START
+    hover: dict[str, Any] = {
+        "Transform": {"Translation": start, "Scale": [3, 1.5, 3]},
+        "RigidBody": {"Type": "Dynamic", "Mass": ROPES_HOIST_MASS, "LockRotation": [True, True, True],
+                      "AllowSleeping": False},
+        "BoxCollider": {"HalfExtents": [0.5, 0.5, 0.5]},
+        "Script": {"Scripts": [{"Script": ROPES_HOVER,
+                                "Fields": {"LoadMass": ROPES_LOAD_MASS, "AimX": ROPES_HOIST_AIM}}]}}
+    ends = {"ConnectedBody": "/Load", "Anchor": [0, -0.5, 0], "ConnectedAnchor": [0, 0.5, 0]}
+    if roped:
+        hover["Rope"] = {**ends, "Length": ROPES_LENGTH, "SegmentLength": ROPES_SEGMENT}
+    else:
+        hover["DistanceJoint"] = {**ends, "MaxDistance": ROPES_LENGTH}
+    # The load's top hangs ROPES_LENGTH below the hover's underside (0.75 m below its centre).
+    load_y = start[1] - 0.75 - ROPES_LENGTH - 0.3
+    return [
+        {"method": "entity.create", "params": {"name": "Ground", "components": {
+            "Transform": {"Translation": [0, -0.5, 0], "Scale": [60, 1, 60]}, "RigidBody": {"Type": "Static"},
+            "BoxCollider": {"HalfExtents": [0.5, 0.5, 0.5]}}}},
+        {"method": "entity.create", "params": {"name": "Ledge", "components": {
+            "Transform": {"Translation": [-4, 40, 0], "Scale": [12, 1, 40]}, "RigidBody": {"Type": "Static"},
+            "BoxCollider": {"HalfExtents": [0.5, 0.5, 0.5]}}}},
+        {"method": "entity.create", "params": {"name": "Gale", "components": {
+            "Wind": {"Direction": [0, 0, 1], "Strength": 8, "GustStrength": 4, "GustFrequency": 0.2}}}},
+        {"method": "entity.create", "params": {"name": "Load", "components": {
+            "Transform": {"Translation": [start[0], load_y, start[2]], "Scale": [0.6, 0.6, 0.6]},
+            "RigidBody": {"Type": "Dynamic", "Mass": ROPES_LOAD_MASS},
+            "BoxCollider": {"HalfExtents": [0.5, 0.5, 0.5]}}}},
+        {"method": "entity.create", "params": {"name": "Hoist", "components": hover}},
+    ]
+
+
 def audio_ops(effects: bool) -> list[dict[str, Any]]:
     """The edit.batch ops of the audio part's scenes: a primary listener at the origin and AUDIO_VOICES looping
     spatial voices of AUDIO_CLIP on a square grid AUDIO_SPACING apart around it, alternately in Sfx and Ambience; with
@@ -4154,10 +4301,13 @@ def capture_perf(config: str, output: Path, gpu_optional: bool, console: Console
                     capture.animation(client)
                 if "weather" in parts:
                     capture.weather_world(client, project_file.parent)
+                if "ropes" in parts:
+                    capture.ropes(client)
 
             if "playCopy" in parts or "scenes" in parts:
                 run_editor(capture, editor, project_file, renderer, root / "UserData", measure)
-            if any(part in parts for part in ("navigation", "replay", "water", "audio", "animation", "weather")):
+            cpu_parts = ("navigation", "replay", "water", "audio", "animation", "weather", "ropes")
+            if any(part in parts for part in cpu_parts):
                 run_editor(capture, editor, project_file, "none", root / "ReplayUserData", measure_cpu)
             if "look" in parts and renderer == "vulkan":
                 def look(client: Any, _pid: int) -> None:

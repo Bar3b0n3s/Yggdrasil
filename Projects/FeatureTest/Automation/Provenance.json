@@ -6819,6 +6819,22 @@
 			"TranscriptLine": null
 		},
 		{
+			"Path": "Assets/Scenes/Ropes.scene",
+			"XXH64": "e2e8f21b485450d8",
+			"Method": "scene.save",
+			"RequestId": 7,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Scenes/Ropes.scene.meta",
+			"XXH64": "bc8e8b33573182f0",
+			"Method": "edit.batch",
+			"RequestId": 6,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
 			"Path": "Assets/Scenes/RumbleRebinding.scene",
 			"XXH64": "1588eb826bba3445",
 			"Method": "scene.save",
@@ -8415,6 +8431,38 @@
 			"XXH64": "a808e9939a6d5e9c",
 			"Method": "script.write",
 			"RequestId": 4,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Scripts/Ropes/HoistController.luau",
+			"XXH64": "b669c50c32975b26",
+			"Method": "script.write",
+			"RequestId": 1,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Scripts/Ropes/HoistController.luau.meta",
+			"XXH64": "ee806544a8f569d1",
+			"Method": "script.write",
+			"RequestId": 1,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Scripts/Ropes/RopeWatcher.luau",
+			"XXH64": "f4e620f56e510f75",
+			"Method": "script.write",
+			"RequestId": 2,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Scripts/Ropes/RopeWatcher.luau.meta",
+			"XXH64": "285079900021e679",
+			"Method": "script.write",
+			"RequestId": 2,
 			"Client": "batch",
 			"TranscriptLine": null
 		},
@@ -11443,6 +11491,22 @@
 			"TranscriptLine": null
 		},
 		{
+			"Path": "Assets/Tests/Replays/Ropes.replay",
+			"XXH64": "324fc213e67a147c",
+			"Method": "input.record",
+			"RequestId": 3,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Tests/Replays/Ropes.replay.meta",
+			"XXH64": "bf0774a8b203c15d",
+			"Method": "input.record",
+			"RequestId": 3,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
 			"Path": "Assets/Tests/Replays/RumbleRebinding.replay",
 			"XXH64": "5f6c1c29098b1e67",
 			"Method": "test.run",
@@ -11759,6 +11823,22 @@
 			"XXH64": "df441699eeb293ae",
 			"Method": "script.write",
 			"RequestId": 8,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Tests/Ropes/Ropes.test.luau",
+			"XXH64": "42c0aba1375ff06b",
+			"Method": "script.write",
+			"RequestId": 3,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Tests/Ropes/Ropes.test.luau.meta",
+			"XXH64": "2331e38591c0e531",
+			"Method": "script.write",
+			"RequestId": 3,
 			"Client": "batch",
 			"TranscriptLine": null
 		},
@@ -12772,7 +12852,7 @@
 		},
 		{
 			"Path": "FeatureTest.eproj",
-			"XXH64": "c9ac3b7daa15d6e4",
+			"XXH64": "878340edd770ff3d",
 			"Method": "project.setSettings",
 			"RequestId": 1,
 			"Client": "batch",

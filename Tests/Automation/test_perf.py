@@ -2187,6 +2187,46 @@ class PerfTests(unittest.TestCase):
         self.assertNotIn("EulerAngles", camera["Transform"])
         self.assertTrue(components["Rendering"]["PostProcess"]["BloomEnabled"])
 
+    def test_the_ropes_part_alternates_a_90_m_hoist_with_its_joint_twin_against_its_budget(self) -> None:
+        # M70 (Docs/Decisions/0094-m70-ropes.md decision 3L): ropes/Hoist90m/tickMs, a 90 m rope's time per tick from a
+        # hovering 2,250 kg body over a ledge to a 300 kg load in a gusting Wind, less the same scene with the load on a
+        # DistanceJoint, the two sessions alternating (budget 0.3 ms). The part follows the volumetric part, and its
+        # budget the entry before it (phase 14's ledger: M69's joints come between at the landing).
+        self.assertEqual(Perf.CAPTURE_PARTS[Perf.CAPTURE_PARTS.index("volumetric") + 1], "ropes")
+        budgets = list(perf.BUDGETS)
+        self.assertEqual(budgets[budgets.index(Perf.VOLUMETRIC_ULTRA_METRIC) + 1], Perf.ROPES_METRIC)
+        self.assertEqual(perf.BUDGETS[Perf.ROPES_METRIC], 0.3)
+        self.assertEqual(Perf.ROPES_LENGTH / Perf.ROPES_SEGMENT, 180)
+        self.assertGreater(Perf.ROPES_PAIRS, 1)
+        roped = {op["params"]["name"]: op["params"]["components"] for op in Perf.ropes_ops(True)}
+        jointed = {op["params"]["name"]: op["params"]["components"] for op in Perf.ropes_ops(False)}
+        hoist = roped["Hoist"]
+        self.assertEqual(hoist["RigidBody"]["Mass"], 2250)
+        self.assertEqual(roped["Load"]["RigidBody"]["Mass"], 300)
+        rope = hoist["Rope"]
+        self.assertEqual((rope["ConnectedBody"], rope["Length"], rope["SegmentLength"]), ("/Load", 90, 0.5))
+        self.assertNotIn("DistanceJoint", hoist)
+        joint = jointed["Hoist"]["DistanceJoint"]
+        self.assertEqual((joint["ConnectedBody"], joint["MaxDistance"]), ("/Load", 90))
+        self.assertEqual((joint["Anchor"], joint["ConnectedAnchor"]), (rope["Anchor"], rope["ConnectedAnchor"]))
+        self.assertNotIn("Rope", jointed["Hoist"])
+        # The twins differ only in the hoist's rope or joint.
+        self.assertEqual({name: value for name, value in roped.items() if name != "Hoist"},
+                         {name: value for name, value in jointed.items() if name != "Hoist"})
+        self.assertEqual({key: value for key, value in hoist.items() if key != "Rope"},
+                         {key: value for key, value in jointed["Hoist"].items() if key != "DistanceJoint"})
+        # A gusting wind, and the hover drifting from over the load to over the ledge (its edge at X 2, 40.5 m up), the
+        # load hanging the rope's length below the hover's underside.
+        self.assertGreater(roped["Gale"]["Wind"]["GustStrength"], 0)
+        start = hoist["Transform"]["Translation"]
+        self.assertGreater(start[0], 2)
+        self.assertLess(Perf.ROPES_HOIST_AIM, 2)
+        ledge = roped["Ledge"]["Transform"]
+        self.assertAlmostEqual(ledge["Translation"][0] + ledge["Scale"][0] / 2, 2)
+        load = roped["Load"]["Transform"]
+        self.assertAlmostEqual((start[1] - 0.75) - (load["Translation"][1] + 0.3), 90)
+        self.assertEqual(hoist["Script"]["Scripts"][0]["Script"], Perf.ROPES_HOVER)
+
     def test_the_volumetric_costs_alternate_five_sets_in_one_session_and_need_the_volume_and_the_rain(self) -> None:
         # The Layers8 fix's form: the Medium, Low, High, Ultra and baseline sets alternate run by run in one session,
         # Mist's VolumetricFog set Medium, Low, High and Ultra and removed in the play scene before each run (M66,
