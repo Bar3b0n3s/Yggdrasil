@@ -2187,10 +2187,11 @@ class PerfTests(unittest.TestCase):
         self.assertNotIn("EulerAngles", camera["Transform"])
         self.assertTrue(components["Rendering"]["PostProcess"]["BloomEnabled"])
 
-    def test_the_ropes_part_alternates_a_90_m_hoist_with_its_joint_twin_against_its_budget(self) -> None:
+    def test_the_ropes_part_sums_a_90_m_hoists_rope_zones_per_tick_against_its_budget(self) -> None:
         # M70 (Docs/Decisions/0094-m70-ropes.md decision 3L): ropes/Hoist90m/tickMs (budget 0.3 ms), the ropes' own
-        # zones per tick of a 90 m rope from a hovering 2,250 kg body over a ledge to a 300 kg load in a gusting Wind;
-        # lockstep sessions of it and of the same scene with the load on a DistanceJoint alternate as a cross-check.
+        # zones per tick of a 90 m rope from a hovering 2,250 kg body over a ledge to a 300 kg load in a gusting Wind,
+        # captured only when the cable wraps the ledge on every measured tick; lockstep sessions of it and of the same
+        # scene with the load on a DistanceJoint alternate as a printed cross-check, never the metric.
         # The part follows the volumetric part, and its budget the entry before it (phase 14's ledger: M69's joints
         # come between at the landing).
         self.assertEqual(Perf.CAPTURE_PARTS[Perf.CAPTURE_PARTS.index("volumetric") + 1], "ropes")
@@ -2243,6 +2244,16 @@ class PerfTests(unittest.TestCase):
                   zone(Perf.ROPES_STEP_ZONE, 200, 300, thread=2),
                   zone(Perf.SUB_SCENES_STEP_ZONE, 2000, 500), zone("PhysicsSystem::WriteRopeStates", 2100, 40)]
         self.assertEqual(Perf.rope_tick_sums(events), [0.5])
+        # Every measured tick has the cable wrapping the ledge, from the hover's counts over them: one tick off it, no
+        # tick, or counts that do not read refuse the metric.
+        self.assertIn("Unwrapped", Perf.ROPES_HOVER_SOURCE)
+        self.assertIn('contact.Entity.Name == "Ledge"', Perf.ROPES_HOVER_SOURCE)
+        self.assertIn("hover.Unwrapped = 0", Perf.ROPES_WRAP_RESET_CODE)
+        self.assertIsNone(Perf.rope_wrap_failure([240, 0]))
+        self.assertIsNotNone(Perf.rope_wrap_failure([240, 1]))
+        self.assertIsNotNone(Perf.rope_wrap_failure([0, 0]))
+        self.assertIsNotNone(Perf.rope_wrap_failure(None))
+        self.assertIsNotNone(Perf.rope_wrap_failure([240]))
 
     def test_the_volumetric_costs_alternate_five_sets_in_one_session_and_need_the_volume_and_the_rain(self) -> None:
         # The Layers8 fix's form: the Medium, Low, High, Ultra and baseline sets alternate run by run in one session,

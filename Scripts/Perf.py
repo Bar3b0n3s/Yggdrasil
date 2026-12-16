@@ -287,7 +287,11 @@ ropes/Hoist90m/tickMs (budget 0.3 ms) is the ropes' own work in a tick, read fro
 metric is (Docs/Decisions/0097-m73-doors-that-change-paths.md): in ROPES_PAIRS real-time sessions of the rope's scene,
 once ROPES_WARM_UP_TICKS ticks have run (the drift), profiler captures of ROPES_PROFILE_FRAMES frames until
 ROPES_PROFILE_TICKS ticks are sampled, each tick's ROPES_ZONES summed inside its fixed step (PlaySession::FixedStep):
-the session's rope phases and the world's rope step before and after Jolt's update. As a cross-check, lockstep
+the session's rope phases and the world's rope step before and after Jolt's update (Jolt's own solve of the load path's
+row, the rope constraint's rows inside its update, is not among them: small for one wrap). The metric is captured only
+when the cable wraps the ledge on every tick its captures measure: PerfHover counts, in the rope's scene, the ticks and
+those on which no contact of its rope wraps the ledge (rope_wrap_failure reads the counts, reset by a script.eval before
+the captures and read after them); otherwise the part warns and captures nothing. As a cross-check, lockstep
 sessions of both scenes alternate, ROPES_PAIRS of each, warmed up alike and then stepped SCENE_CHUNKS calls of
 SCENE_CHUNK_TICKS ticks with render "None": each rope call's time per tick less the joint calls' median is printed
 beside the metric with the joint scene's median.
@@ -417,16 +421,26 @@ ROPES_PROFILE_FRAMES = 240  # each capture's frames
 ROPES_PROFILE_TICKS = 240  # the ticks a real-time session samples
 ROPES_PROFILE_CAPTURES = 4  # the most captures a session takes to sample them
 ROPES_WARM_UP_SECONDS = 60.0  # the most a real-time session's warm-up may take
+# Resets, then reads, PerfHover's tick and unwrapped-tick counts in the rope's session (rope_wrap_failure).
+ROPES_WRAP_RESET_CODE = """local hover = Scene.FindByName("Hoist"):GetScript("PerfHover")
+hover.Ticks = 0
+hover.Unwrapped = 0
+return 0"""
+ROPES_WRAP_READ_CODE = """local hover = Scene.FindByName("Hoist"):GetScript("PerfHover")
+return { hover.Ticks, hover.Unwrapped }"""
 ROPES_HOVER_SOURCE = """--!strict
 -- Perf.py's ropes part (M70): a deterministic PD hover of its body at the height it starts at, holding its own and
--- its load's weight (LoadMass), its horizontal target moving toward AimX at 2 m/s. It reads no rope, so the rope's
--- scene and the joint's run the same script.
+-- its load's weight (LoadMass), its horizontal target moving toward AimX at 2 m/s. With a rope on its entity (the
+-- rope's scene; the joint's has none) it also counts its ticks and those on which no contact of the rope wraps the
+-- ledge, which Perf checks over the ticks it measures.
 export type PerfHover = ScriptInstance & {
 	LoadMass: number,
 	AimX: number,
 	TargetHeight: number,
 	TargetX: number,
 	TargetZ: number,
+	Ticks: number,
+	Unwrapped: number,
 }
 
 local PerfHover = {}
@@ -448,6 +462,8 @@ function PerfHover.OnCreate(self: PerfHover)
 	self.TargetHeight = position.y
 	self.TargetX = position.x
 	self.TargetZ = position.z
+	self.Ticks = 0
+	self.Unwrapped = 0
 end
 
 function PerfHover.OnFixedUpdate(self: PerfHover, dt: number)
@@ -465,6 +481,17 @@ function PerfHover.OnFixedUpdate(self: PerfHover, dt: number)
 	body:AddForce(vector.create(stiffness * (self.TargetX - position.x) - damping * velocity.x,
 		(mass + self.LoadMass) * Gravity + stiffness * (self.TargetHeight - position.y) - damping * velocity.y,
 		stiffness * (self.TargetZ - position.z) - damping * velocity.z))
+	local rope = self.Entity.Rope
+	if rope == nil then
+		return
+	end
+	self.Ticks += 1
+	for _, contact in rope:GetContacts() do
+		if contact.Wrap and contact.Entity ~= nil and contact.Entity.Name == "Ledge" then
+			return
+		end
+	end
+	self.Unwrapped += 1
 end
 
 return Script.Define("PerfHover", PerfHover)
@@ -2555,8 +2582,9 @@ class Capture:
     def rope_ticks(self, client: Any) -> list[float]:
         """In the active rope scene played in real time, once ROPES_WARM_UP_TICKS ticks have run: profiler captures of
         ROPES_PROFILE_FRAMES frames until ROPES_PROFILE_TICKS ticks are sampled (at most ROPES_PROFILE_CAPTURES), each
-        tick's ROPES_ZONES summed (rope_tick_sums), in ms. ValueError when the warm-up outlasts ROPES_WARM_UP_SECONDS
-        or no tick holds the rope's step."""
+        tick's ROPES_ZONES summed (rope_tick_sums), in ms. ValueError when the warm-up outlasts ROPES_WARM_UP_SECONDS,
+        when the cable does not wrap the ledge on every tick from before the first capture to after the last
+        (rope_wrap_failure), or when no tick holds the rope's step."""
         self.call(client, "play.start", {"lockstep": False}, timeout=STEP_TIMEOUT_SECONDS)
         sums: list[float] = []
         try:
@@ -2565,12 +2593,17 @@ class Capture:
                 if time.monotonic() > deadline:
                     raise ValueError(f"the session ran no {ROPES_WARM_UP_TICKS} ticks in {ROPES_WARM_UP_SECONDS:.0f} s")
                 time.sleep(0.25)
+            self.call(client, "script.eval", {"context": "play", "code": ROPES_WRAP_RESET_CODE})
             for _ in range(ROPES_PROFILE_CAPTURES):
                 trace = self.call(client, "profiler.capture", {"frames": ROPES_PROFILE_FRAMES},
                                   timeout=STEP_TIMEOUT_SECONDS)
                 sums.extend(rope_tick_sums(read_trace_events(Path(trace["path"]))))
                 if len(sums) >= ROPES_PROFILE_TICKS:
                     break
+            counted = self.call(client, "script.eval", {"context": "play", "code": ROPES_WRAP_READ_CODE}).get("value")
+            failure = rope_wrap_failure(counted)
+            if failure is not None:
+                raise ValueError(failure)
         finally:
             self.call(client, "play.stop", {})
         if not sums:
@@ -3063,6 +3096,20 @@ def read_trace_events(trace: Path) -> list[dict[str, Any]]:
     events = document.get("traceEvents", []) if isinstance(document, dict) else document
     return [event for event in events if isinstance(event, dict) and event.get("ph") == "X"
             and isinstance(event.get("ts"), (int, float)) and isinstance(event.get("dur"), (int, float))]
+
+
+def rope_wrap_failure(counted: Any) -> str | None:
+    """Why the ropes part's measured ticks are not all ticks of the cable wrapping the ledge, from PerfHover's
+    [Ticks, Unwrapped] counts over them (ROPES_WRAP_READ_CODE's value), or None when every one of them was."""
+    readable = isinstance(counted, list) and len(counted) == 2
+    if not readable or not all(isinstance(value, (int, float)) for value in counted):
+        return f"the hover's wrap counts read {counted!r}"
+    ticks, unwrapped = int(counted[0]), int(counted[1])
+    if ticks <= 0:
+        return "no tick ran while the ropes' ticks were measured"
+    if unwrapped > 0:
+        return f"the cable does not wrap the ledge on {unwrapped} of the {ticks} ticks measured"
+    return None
 
 
 def rope_tick_sums(events: list[dict[str, Any]]) -> list[float]:

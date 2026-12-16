@@ -49,14 +49,12 @@ world space), `GetStartPosition`, `GetEndPosition`, `GetStartVelocity`, `GetEndV
 path the load hangs on, along its wraps), `GetPoints` (the cable) and `GetContacts`. A rope not in force (disabled, its
 start's body gone) has no reading: its methods raise.
 
-## Lines, buckets and slings
+## Lines and buckets
 
 - **A long line.** A 60 m line under a free aircraft swings as a two-body pendulum; give the aircraft its own hover and
   feed the rope's pull forward, as above, or it sinks with its load.
 - **A filling bucket.** Write the bucket's `RigidBody.Mass` each tick as it fills (a body's mass changes in place,
   keeping its handle, contacts, joints and ropes); the rope reads the new weight at the next step.
-- **A sling.** A rope holds one point of its load; a four-point sling is four ropes from one hook to the load's corners,
-  each with its own `ConnectedAnchor`.
 - **Power lines.** A slack `Rope` between two posts (`MassPerMetre`, `Damping` for the swing's decay) sags as a
   catenary and comes to rest; it wakes when a body moves into it.
 
@@ -70,12 +68,18 @@ hung over a ledge sways in the wind not much farther than on a free cable, and n
 (`RopeContact`: `Point`, `Normal`, `Entity`, `Distance`, `Wrap` for a contact the load path bends round);
 `IsTouching` says whether it touched anything. `CollideRopes` lets ropes rest on and wrap each other.
 
-## Breaking and the air hook
+## Breaking and picking up
 
 Above `BreakForce` (N) the rope lets go of its end: `Broken` turns true and every `Behaviour` on the rope's entity gets
 `OnRopeBreak(self, tension)`. Writing `Broken` false attaches it again, lengthened to the path when shorter (at most
-`MaxLength`), so a mend never yanks. An air hook is the same rule: a free rope (`Attached` false) whose script sets
-`ConnectedBody` to the load in reach and then `Attached` true picks it up without a jerk.
+`MaxLength`), so a mend never yanks. Picking up a load is the same rule: a free rope (`Attached` false) whose script
+sets `ConnectedBody` to the load in reach and then `Attached` true picks it up without a jerk.
+
+## Wind
+
+The cable's drag (`DragCoefficient` on `Radius`) blows in the scene's `Wind`, sampled at each point at the tick's time
+(the field `Wind:Sample` reads). Phase 15's local wind will reach it through the session's air hook (Architecture
+§9.14), with the same result where no zone blows; scripts set neither.
 
 ## Things to know
 

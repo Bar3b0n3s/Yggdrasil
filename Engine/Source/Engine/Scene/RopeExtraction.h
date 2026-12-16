@@ -28,7 +28,11 @@
 //     scene, or a rope not in force), the catenary MakePhysicsRopeRestCable gives between its ends at their rendered poses
 //     (Scene/PhysicsRopes.h), resampled alike;
 //   - frames: parallel transport along the centres (each ring's tangent its neighbours' difference, the normal carried over by
-//     removing its part along the new tangent; sqrt only, no transcendental);
+//     removing its part along the new tangent; sqrt only, no transcendental) from ring 0's normal: with a RopeStateComponent,
+//     its two steps' FrameNormal blended at `alpha` and carried onto ring 0's tangent, the frame carried from step to step
+//     (the W70.4 render review's finding 1: taken afresh each frame from the world axis least aligned with ring 0's tangent,
+//     the whole tube turned a quarter turn in one frame whenever two of that tangent's components passed each other, as a
+//     swinging load's do); without one, the world axis least aligned with ring 0's tangent;
 //   - radius: max(Radius, MinScreenWidth d / (|P[1][1]| ViewportHeight)), d the ring centre's distance from the snapshot
 //     camera's Position (orthographic: MinScreenWidth OrthographicSize / ViewportHeight), so a rope is never drawn narrower
 //     than MinScreenWidth pixels on that view; Radius alone without a camera. Presentation only.
@@ -50,6 +54,15 @@ namespace Engine {
 	// The radius a ring centred at `centre` is drawn at on `camera`'s view (`camera` null: none): `radius`, or the radius that
 	// spans `minScreenWidth` pixels there where that is wider (see the file comment). Pure.
 	[[nodiscard]] float ComputeRopeDrawnRadius(float radius, float minScreenWidth, const CameraData* camera, const glm::dvec3& centre);
+
+	// `normal` carried onto `tangent` (unit): less its part along it, unit; where that leaves nothing (a zero normal, or one
+	// along the tangent), the world axis least aligned with `tangent` less its part along it. The tube frame's parallel
+	// transport, along a cable's rings and from step to step (RopeStateComponent::FrameNormal). Pure.
+	[[nodiscard]] glm::dvec3 CarryRopeFrameNormal(const glm::dvec3& normal, const glm::dvec3& tangent);
+
+	// A cable's tangent at its start (unit): the direction of its first link of some length, `points` relative to any origin;
+	// +Y when no link has one. Pure.
+	[[nodiscard]] glm::dvec3 GetRopeStartTangent(std::span<const glm::vec3> points);
 
 	// Appends `entity`'s rope tube to `snapshot.Meshes` when it holds a Rope and a RopeRenderer (see the file comment), at
 	// interpolation alpha `alpha` in [0, 1] (asserted), the snapshot's camera (when HasCamera) sizing its rings, with

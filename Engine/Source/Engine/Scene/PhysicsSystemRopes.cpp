@@ -8,6 +8,7 @@
 #include "Engine/Scene/Components/RuntimeComponents.h"
 #include "Engine/Scene/Entity.h"
 #include "Engine/Scene/Private/PhysicsSystemState.h"
+#include "Engine/Scene/RopeExtraction.h"
 #include "Engine/Scene/Scene.h"
 #include "Engine/Scene/TransformSystem.h"
 #include "Engine/Scene/Wind.h"
@@ -562,6 +563,11 @@ namespace Engine {
 			state.EndAttached = entry.End.Attached;
 			state.EndBody = entry.End.Attached && entry.End.ConnectedBody.IsValid() ? entry.Plan.Connected : UUID();
 			state.EndAnchor = entry.End.Attached ? entry.End.ConnectedAnchor : glm::vec3(0.0f);
+			// The tube's frame carried from the last step onto the new start tangent (RopeExtraction.h); a new state starts it from
+			// its step before's cable.
+			const glm::dvec3 previousNormal = found != nullptr ? glm::dvec3(state.FrameNormal) : CarryRopeFrameNormal(glm::dvec3(0.0), GetRopeStartTangent(state.PreviousPoints));
+			state.PreviousFrameNormal = glm::vec3(previousNormal);
+			state.FrameNormal = glm::vec3(CarryRopeFrameNormal(previousNormal, GetRopeStartTangent(state.Points)));
 		}
 	}
 

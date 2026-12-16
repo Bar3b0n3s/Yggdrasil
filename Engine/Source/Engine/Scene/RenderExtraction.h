@@ -228,9 +228,7 @@ namespace Engine {
 	//     MaterialParametersComponent resolved into Parameters (ResolveMaterialParameters at request.SimulationTime), neutral
 	//     without one; M46 (Docs/Decisions/0064-m46-mesh-lods-draw-distance-and-wind.md decision 3C): with its
 	//     RenderDistanceComponent copied into Distance, the defaults without one. M43: except the MeshRenderers the scene's
-	//     static set holds (StaticSet below). M70 (Docs/Decisions/0094-m70-ropes.md decision 3J): each effectively enabled
-	//     Rope with a RopeRenderer adds its tube right after its entity's own item (AppendRopeDrawItem,
-	//     Scene/RopeExtraction.h), a static entity's included.
+	//     static set holds (StaticSet below).
 	//   - StaticSet (M43, Docs/Decisions/0061-m43-static-scenery.md decision 3): the scene's static set refreshed
 	//     (Scene::RefreshStaticSet with request.RenderLayers; Scene/RenderStaticCache.h), the same Ref for every view until the
 	//     scene changes it; null

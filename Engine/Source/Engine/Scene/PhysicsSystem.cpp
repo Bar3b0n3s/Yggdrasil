@@ -708,7 +708,7 @@ namespace Engine {
 
 		const auto position = std::upper_bound(Diagnostics.begin(), Diagnostics.end(), diagnostic, [](const PhysicsDiagnostic& a, const PhysicsDiagnostic& b)
 		{
-			return std::tie(a.Entity, a.Code, a.Subject, a.Severity) < std::tie(b.Entity, b.Code, b.Subject, b.Severity);
+			return std::tie(a.Entity, a.Code, a.Component, a.Subject, a.Severity) < std::tie(b.Entity, b.Code, b.Component, b.Subject, b.Severity);
 		});
 		Diagnostics.insert(position, diagnostic);
 		PendingListenerDiagnostics.push_back(std::move(diagnostic));

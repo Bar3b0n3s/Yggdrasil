@@ -5,6 +5,7 @@
 #include "Engine/Asset/BuiltinMeshes.h"
 #include "Engine/Asset/MaterialData.h"
 #include "Engine/Asset/MeshDeform.h"
+#include "Engine/Core/DetMath.h"
 #include "Engine/Graphics/GraphicsDevice.h"
 #include "Engine/Graphics/Image.h"
 #include "Engine/Renderer/GpuResourceCache.h"
@@ -38,6 +39,8 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
+#include <numbers>
 #include <cstring>
 #include <functional>
 #include <limits>
@@ -401,6 +404,59 @@ namespace Engine {
 			}
 			CHECK(insertions >= 3);
 			CHECK(session.GetScene().FindEntityByID(hoistId).GetComponent<RopeComponent>().Length > 6.5f);
+		}
+
+		TEST_CASE("RopeExtraction: a cable swinging through its frame's old flip angle turns its tube less than 30 degrees a tick")
+		{
+			// The W70.4 render review's finding 1. Ring 0's normal was the world axis least aligned with ring 0's tangent, taken
+			// afresh each frame, so the whole tube turned a quarter turn about the cable whenever two of that tangent's components
+			// passed each other. A kinematic hoist circling 1.5 m round once in 3 s swings its 10 m load round under it, its cable's
+			// start tangent passing abs(x) = abs(z) again and again: from one tick's frame (alpha 1) to the next, ring 0's normal
+			// turns less than 30 degrees, carried from step to step in the RopeStateComponent.
+			Test::SceneTestFixture play;
+			Scene& playScene = play.GetScene();
+			Entity hoist = Test::AddBoxBody(playScene, "Hoist", glm::vec3(1.5f, 20.0f, 0.0f), glm::vec3(1.0f, 0.5f, 1.0f), BodyType::Kinematic);
+			Entity hung = Test::AddBoxBody(playScene, "Hung", glm::vec3(1.5f, 9.25f, 0.0f), glm::vec3(0.25f), BodyType::Dynamic);
+			hoist.AddComponent<RopeComponent>(RopeComponent{ .ConnectedBody = hung.GetUUID(),
+				.Anchor = glm::vec3(0.0f, -0.5f, 0.0f),
+				.ConnectedAnchor = glm::vec3(0.0f, 0.25f, 0.0f),
+				.Length = 10.0f });
+			hoist.AddComponent<RopeRendererComponent>();
+			Result<Scope<PlaySession>> started = Test::StartPhysicsSession(play, Test::MakePhysicsSessionSpecification(play));
+			REQUIRE_MESSAGE(started.has_value(), started.error().ToString());
+			PlaySession& session = **started;
+			const UUID hoistId = session.GetScene().FindEntityByPath("/Hoist").GetUUID();
+			double leastDot = 1.0;
+			uint32_t ties = 0;
+			std::optional<glm::dvec3> last;
+			std::optional<bool> xWider;
+			for (uint32_t tick = 0; tick < 360; ++tick)
+			{
+				CAPTURE(tick);
+				const double turn = 2.0 * std::numbers::pi * static_cast<double>(tick + 1) / 180.0;
+				session.GetScene().FindEntityByID(hoistId).Patch<TransformComponent>([turn](TransformComponent& transform)
+				{
+					transform.Translation = glm::vec3(static_cast<float>(1.5 * DetMath::Cos(turn)), 20.0f, static_cast<float>(1.5 * DetMath::Sin(turn)));
+				});
+				Test::RunTicks(session, 1);
+				const Result<RenderSnapshot> snapshot = ExtractRenderSnapshot(session.GetScene(), { .Alpha = 1.0f });
+				REQUIRE_MESSAGE(snapshot.has_value(), snapshot.error().ToString());
+				const MeshDrawItem* item = FindRopeItem(*snapshot, hoistId);
+				REQUIRE(item != nullptr);
+				const glm::dvec3 normal = glm::normalize(glm::dvec3(glm::vec3(item->JointPalette[0][0])));
+				const glm::dvec3 tangent = glm::normalize(glm::dvec3(glm::vec3(item->JointPalette[0][1])));
+				const bool wider = std::abs(tangent.x) > std::abs(tangent.z);
+				if (xWider.has_value() && *xWider != wider)
+					++ties;
+				xWider = wider;
+				if (last.has_value())
+					leastDot = std::min(leastDot, glm::dot(*last, normal));
+				last = normal;
+			}
+			CAPTURE(ties);
+			CAPTURE(leastDot);
+			CHECK(ties >= 4);
+			CHECK(leastDot > 0.8660254); // cos 30 degrees
 		}
 
 		TEST_CASE("RopeExtraction: an edit scene draws a rope as its catenary")

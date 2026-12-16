@@ -985,8 +985,8 @@ namespace Engine {
 		// owns both), else the body its colliders were gathered into; nullopt when neither exists, or when the entity or that
 		// body's owner is pending destruction or disabled.
 		[[nodiscard]] std::optional<PhysicsBodyReport> GetBodyInfo(UUID entity) const;
-		// Every diagnostic the session has raised, each (code, severity, entity, subject) once (a limit's Warning near it and
-		// its Error at it are two), sorted by (entity, code, subject, severity). Each
+		// Every diagnostic the session has raised, each (code, severity, entity, component, subject) once (a limit's Warning near
+		// it and its Error at it are two), sorted by (entity, code, component, subject, severity). Each
 		// is logged once when raised, at Error or Warn by its severity, as "<CODE>: <message>" with the entity's name and id,
 		// so "_meta" counts it (§13.4) and tests can expect it (Test::ExpectLog), and then passed to the listener
 		// (IPhysicsEventListener::OnPhysicsDiagnostic).

@@ -30,6 +30,11 @@ namespace Engine {
 		bool EndAttached = false;
 		UUID EndBody{};
 		glm::vec3 EndAnchor = glm::vec3(0.0f);
+		// The tube's frame at the cable's start after the last step and after the step before (unit, world space, across the
+		// start's tangent): each step's carried from the step before's onto the new start tangent (CarryRopeFrameNormal), so
+		// the drawn tube turns about the cable only as the cable does; a new state takes its first from its cables' own.
+		glm::vec3 FrameNormal = glm::vec3(0.0f);
+		glm::vec3 PreviousFrameNormal = glm::vec3(0.0f);
 	};
 
 }

@@ -102,7 +102,9 @@ PERF_REPORT_NAME = "Perf.json"
 # Skerries' brief S06's 74 ms placement tick, Docs/Decisions/0087-m65-island-streaming.md decision 3J; M67's island
 # swap and unload windows' largest frame within S06's 33 ms frame goal, Docs/Decisions/0090-m67-island-frames-and-
 # release.md decision 3I; M66's smooth volumetric fog in M64's storm at High, Skerries' quality, and at Ultra, the
-# brief S22, Docs/Decisions/0089-m66-smooth-volumetric-light.md decision 3H). Exceeding one is a warning.
+# brief S22, Docs/Decisions/0089-m66-smooth-volumetric-light.md decision 3H; M70's 90 m hoist cable's own work in a tick
+# over a ledge in a gusting wind, Updraft's brief U01's "the cost of one 90 m cable measured",
+# Docs/Decisions/0094-m70-ropes.md decision 3L). Exceeding one is a warning.
 BUDGETS = {"playCopy/1000Entities": 30.0, "fog/Fog/gpuCostMs": 0.5, "navigation/150Agents/tickMs": 8.0,
            "reflections/Mirrors3/gpuMs": 2.0, "staticScenery/20000Entities/cpuMs": 2.0, "sky/Static/gpuMs": 0.3,
            "sky/Turning/gpuMs": 0.6, "lod/Forest/gpuMs": 3.0, "water/Ocean/gpuMs": 1.0, "water/Underwater/gpuMs": 0.3,

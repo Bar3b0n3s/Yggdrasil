@@ -193,6 +193,25 @@ namespace Engine {
 		return std::max(radius, static_cast<float>(least));
 	}
 
+	glm::dvec3 CarryRopeFrameNormal(const glm::dvec3& normal, const glm::dvec3& tangent)
+	{
+		const glm::dvec3 carried = normal - tangent * glm::dot(tangent, normal);
+		const double length = glm::length(carried);
+		return length > 1.0e-6 ? carried / length : Utils::MakeRopeNormal(tangent);
+	}
+
+	glm::dvec3 GetRopeStartTangent(std::span<const glm::vec3> points)
+	{
+		for (size_t index = 1; index < points.size(); ++index)
+		{
+			const glm::dvec3 link = glm::dvec3(points[index]) - glm::dvec3(points[index - 1]);
+			const double length = glm::length(link);
+			if (length > 1.0e-9)
+				return link / length;
+		}
+		return glm::dvec3(0.0, 1.0, 0.0);
+	}
+
 	void AppendRopeDrawItem(ConstEntity entity, float alpha, uint32_t layerMask, bool receiveDecals, RenderSnapshot& snapshot)
 	{
 		ENGINE_CORE_ASSERT(alpha >= 0.0f && alpha <= 1.0f, "AppendRopeDrawItem needs an alpha in [0, 1], got {}", alpha);
@@ -225,7 +244,14 @@ namespace Engine {
 		item.LayerMask = layerMask;
 		item.ReceiveDecals = receiveDecals;
 		item.JointPalette.reserve(RopeTubeRings);
+		// Ring 0's normal: a rope in force carries its state's frame (its two steps' blended at the alpha) onto ring 0's tangent.
 		glm::dvec3 normal = Utils::MakeRopeNormal(tangents.front());
+		if (state != nullptr && glm::dot(state->FrameNormal, state->FrameNormal) > 0.0f)
+		{
+			const glm::dvec3 to(state->FrameNormal);
+			const glm::dvec3 from = glm::dot(state->PreviousFrameNormal, state->PreviousFrameNormal) > 0.0f ? glm::dvec3(state->PreviousFrameNormal) : to;
+			normal = CarryRopeFrameNormal(from + (to - from) * static_cast<double>(alpha), tangents.front());
+		}
 		constexpr double Last = static_cast<double>(RopeTubeRings - 1);
 		for (uint32_t ring = 0; ring < RopeTubeRings; ++ring)
 		{
@@ -233,9 +259,7 @@ namespace Engine {
 			if (ring > 0)
 			{
 				// Parallel transport: the last normal less its part along the new tangent.
-				const glm::dvec3 carried = normal - tangent * glm::dot(tangent, normal);
-				const double length = glm::length(carried);
-				normal = length > 1.0e-6 ? carried / length : Utils::MakeRopeNormal(tangent);
+				normal = CarryRopeFrameNormal(normal, tangent);
 			}
 			const glm::dvec3 binormal = glm::cross(normal, tangent);
 			// The mesh's ring lies at y = ring / Last - 0.5 with radius 0.5: x and z scale by twice the drawn radius, and the ring
