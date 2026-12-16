@@ -702,14 +702,20 @@ namespace Engine::Detail {
 			const float weight = (1.0f - lever) * (1.0f - lever) * m_InverseMasses[a] + lever * lever * m_InverseMasses[b];
 			const glm::vec3 point = m_Points[a] * (1.0f - t) + m_Points[b] * t;
 			const float depth = glm::dot(point - surface, contact.Normal) - m_Radius;
-			if (depth >= 0.0f)
+			// A contact a sticking run presses holds across the cable while its point lies within a radius of the surface: the load
+			// path presses the body there even where the cable's own shape lifts a hair off it.
+			const bool pressed = contact.Press > 0.0f && depth < m_Radius;
+			if (depth >= 0.0f && !pressed)
 				continue;
-			contact.Touching = true;
-			if (m_HeldBy[held] < 0)
-				m_HeldBy[held] = static_cast<int32_t>(index);
+			if (depth < 0.0f)
+			{
+				contact.Touching = true;
+				if (m_HeldBy[held] < 0)
+					m_HeldBy[held] = static_cast<int32_t>(index);
+			}
 			// The push out, then the slide: the tangential motion over the substep against the surface's, held while it is under
 			// friction times the push, else slowed by it.
-			glm::vec3 correction = -depth * contact.Normal;
+			glm::vec3 correction = depth < 0.0f ? -depth * contact.Normal : glm::vec3(0.0f);
 			// The depth the held point already had when the substep began (its surface then) is pushed out without velocity, so a
 			// contact only stops the point's motion into the surface and never throws it off.
 			const glm::vec3 surfaceBefore = surface - contact.SurfaceVelocity * step;
@@ -719,8 +725,28 @@ namespace Engine::Detail {
 			const glm::vec3 relative = moved - contact.SurfaceVelocity * step;
 			const glm::vec3 slide = relative - glm::dot(relative, contact.Normal) * contact.Normal;
 			const float slideLength = glm::length(slide);
-			const float hold = contact.Friction * -depth;
-			if (slideLength > 0.0f)
+			const float hold = contact.Friction * std::max(-depth, 0.0f);
+			const glm::vec3 link = m_Points[b] - m_Points[a];
+			const glm::vec3 tangent = link - glm::dot(link, contact.Normal) * contact.Normal;
+			const float tangentLength = glm::length(tangent);
+			if (slideLength > 0.0f && contact.Press > 0.0f && tangentLength > MinDirectionLength)
+			{
+				// On a sticking run, Coulomb's cone of the load path's press: the contact's share of it, Press, holds the slide across
+				// the cable by at most the impulse Friction Press over the substep, which moves the held point by that impulse times
+				// its inverse mass (weight) and the substep. Along the cable the run's capstan decides, and the contact holds by the
+				// cable's own push alone.
+				const glm::vec3 lengthwise = tangent / tangentLength;
+				const glm::vec3 slideAlong = glm::dot(slide, lengthwise) * lengthwise;
+				const glm::vec3 slideAcross = slide - slideAlong;
+				const float alongLength = glm::length(slideAlong);
+				const float acrossLength = glm::length(slideAcross);
+				const float acrossHold = hold + contact.Friction * contact.Press * weight * step * step;
+				if (alongLength > 0.0f)
+					correction -= alongLength <= hold ? slideAlong : slideAlong * (hold / alongLength);
+				if (acrossLength > 0.0f)
+					correction -= acrossLength <= acrossHold ? slideAcross : slideAcross * (acrossHold / acrossLength);
+			}
+			else if (slideLength > 0.0f)
 				correction -= slideLength <= hold ? slide : slide * (hold / slideLength);
 			const glm::vec3 moveA = (1.0f - lever) * m_InverseMasses[a] / weight * correction;
 			const glm::vec3 moveB = lever * m_InverseMasses[b] / weight * correction;

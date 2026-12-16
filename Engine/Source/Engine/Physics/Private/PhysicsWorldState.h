@@ -273,6 +273,9 @@ namespace Engine {
 			float EndFoldArc = 0.0f;
 			// The last segment's tension (the end's), beside Tension (the start's).
 			float EndTension = 0.0f;
+			// Each run's press on its body after the last step (N): its sides' mean tension times its turning, 0 for a rope wrap's
+			// node; empty without a load path. Read from the load path each step, never hashed (RopeBodyContact::Press).
+			std::vector<float> RunPresses{};
 			// What the cable gives its bodies at the next step's start (PrepareRopes), in the order the step found them.
 			std::vector<PhysicsRopeImpulse> Pending{};
 		};

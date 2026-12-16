@@ -263,6 +263,56 @@ namespace Engine {
 			REQUIRE(post.World->Step(FixedDelta, 1).has_value());
 		}
 
+		// The FeatureTest capstan in a crosswind: a static bar 0.8 m wide, 0.4 m deep and 1 m long (its friction `barFriction`), two
+		// 10 kg boxes (0.3 m, linear damping 1) hanging from a 3 m cable over it, settled for 300 ticks, then the air blowing at
+		// `wind` m/s along the bar (+Z) at every point. The largest distance from the bar's middle along Z of a cable point on
+		// the bar's top (within 0.3 m of its middle across it) over the 1,200 windy ticks.
+		float BlowAcrossBar(float wind, float barFriction)
+		{
+			Scope<PhysicsWorld> world = CreateWorld();
+			CreateBody(*world, glm::vec3(0.0f, -0.5f, 0.0f), PhysicsMotionType::Static, 1.0f, BoxShapeGeometry{ .HalfExtents = glm::vec3(50.0f, 0.5f, 50.0f) });
+			BodyDescription bar;
+			bar.Shape = CreateShape(BoxShapeGeometry{ .HalfExtents = glm::vec3(0.4f, 0.2f, 0.5f) });
+			bar.MotionType = PhysicsMotionType::Static;
+			bar.Pose.Position = glm::vec3(0.0f, 5.0f, 0.0f);
+			bar.Friction = barFriction;
+			REQUIRE(world->CreateBody(bar).has_value());
+			const auto createLoad = [&world](float x)
+			{
+				BodyDescription description;
+				description.Shape = CreateShape(BoxShapeGeometry{ .HalfExtents = glm::vec3(0.15f) });
+				description.Pose.Position = glm::vec3(x, 5.3f, 0.0f);
+				description.Mass = 10.0f;
+				description.LinearDamping = 1.0f;
+				Result<BodyHandle> body = world->CreateBody(description);
+				REQUIRE_MESSAGE(body.has_value(), body.error().ToString());
+				return *body;
+			};
+			const BodyHandle left = createLoad(-1.65f);
+			const BodyHandle right = createLoad(1.65f);
+			PhysicsRopeSettings settings = MakeSettings(3.0f);
+			settings.Radius = 0.01f;
+			settings.SegmentLength = 0.1f;
+			settings.Friction = 0.2f;
+			PhysicsRopeDescription description = MakeRope(left, right, settings);
+			description.Anchor = glm::vec3(0.15f, 0.0f, 0.0f);
+			description.End.ConnectedAnchor = glm::vec3(-0.15f, 0.0f, 0.0f);
+			const RopeHandle rope = CreateRope(*world, description);
+			StepWorld(*world, 300);
+			float farthest = 0.0f;
+			for (uint32_t tick = 0; tick < 1200; ++tick)
+			{
+				REQUIRE(world->SetRopeAir(rope, std::vector<glm::vec3>(world->GetRopePoints(rope).size(), glm::vec3(0.0f, 0.0f, wind))).has_value());
+				REQUIRE(world->Step(FixedDelta, 1).has_value());
+				for (const glm::vec3& point : GetRopePointsFrom(*world, rope, glm::vec3(0.0f)))
+				{
+					if (std::abs(point.x) < 0.3f && point.y > 5.1f)
+						farthest = std::max(farthest, std::abs(point.z));
+				}
+			}
+			return farthest;
+		}
+
 	}
 
 	TEST_SUITE("Physics")
@@ -2453,13 +2503,13 @@ namespace Engine {
 			double SlackExcess = -std::numeric_limits<double>::max();
 			double TickGain = -std::numeric_limits<double>::max();
 			// The load path's material excess: its largest size, its largest move in a tick, and the ticks it moved by more than
-			// 4.5 cm (the whip's).
+			// the run's whip distance.
 			float LargestExcess = 0.0f;
 			float LargestChange = 0.0f;
 			uint32_t WhipEvents = 0;
 		};
 
-		FreeWoundRun RunFreeWoundPost(float anchorX)
+		FreeWoundRun RunFreeWoundPost(float anchorX, float whip)
 		{
 			FreeWoundRun run;
 			WoundPost post = MakeWoundPost(1.1f, PhysicsDofs::All, 0.28f, WoundTightCorner, anchorX);
@@ -2501,7 +2551,7 @@ namespace Engine {
 					run.SlackExcess = std::max(run.SlackExcess, bodies + cable - work);
 				const float change = std::abs(state.MaterialExcess - materialExcess);
 				run.LargestChange = std::max(run.LargestChange, change);
-				run.WhipEvents += change > 0.045f ? 1u : 0u;
+				run.WhipEvents += change > whip ? 1u : 0u;
 				materialExcess = state.MaterialExcess;
 				run.LargestExcess = std::max(run.LargestExcess, std::abs(state.MaterialExcess));
 				const float force = glm::length(state.End.Force);
@@ -2545,10 +2595,14 @@ namespace Engine {
 			//   time the cable unwinds, the capstan has dissipated 58 to 76 J of the work, which hides a yank from the first (a
 			//   load path whose stretch stepped by a run's lift gained 3.8 J in a tick there and passed it). The cable's own energy
 			//   counts on slack ticks from tick 3 (the tight helix's take-up before); this cable never goes slack from tick 3;
-			// - the load path's material excess, the model's geometric error, moves by at most 4.5 cm a tick (4.07 cm measured, the
-			//   chord floor lifting a sliding run's arc) and stays within 0.25 m (0.2176 m measured: after the whip it sits about
-			//   2 % of Length above the cable's until a slack or sliding phase returns it).
-			const FreeWoundRun run = RunFreeWoundPost(0.0f);
+			// - the load path's material excess, the model's geometric error, moves by at most 5.5 cm a tick (5.11 cm measured, as the
+			//   cable comes off the post) and stays within 0.25 m (0.226 m measured: after the whip it sits about 2 % of Length above
+			//   the cable's until a slack or sliding phase returns it). The bound was 4.5 cm (4.07 cm measured, the chord floor lifting
+			//   a sliding run's arc) until a sticking run's contacts held the cable across it by Coulomb's cone of its press (W70.4's
+			//   lateral creep fix, the lead's decision): static friction now holds the wound turns where they lie along the post's
+			//   axis while a run sticks, where they shifted along it freely before, so the corner links stretch differently as the
+			//   cable comes off the post. The energy checks read as before.
+			const FreeWoundRun run = RunFreeWoundPost(0.0f, 0.055f);
 			CAPTURE(run.Sliding);
 			CAPTURE(run.ContactSliding);
 			CAPTURE(run.ContactTicks);
@@ -2566,7 +2620,7 @@ namespace Engine {
 			CHECK(run.BodiesExcess <= 0.01);
 			CHECK(run.SlackExcess <= 0.1);
 			CHECK(run.TickGain <= 0.5);
-			CHECK(run.LargestChange <= 0.045f);
+			CHECK(run.LargestChange <= 0.055f);
 			CHECK(run.WhipEvents == 0u);
 			CHECK(run.LargestExcess <= 0.25f);
 			REQUIRE(run.Unwound.has_value());
@@ -2581,11 +2635,14 @@ namespace Engine {
 			// in one tick, the excess moved by more than 4.5 cm on 6 ticks and reached 0.302 m). The bounds are the free variant's,
 			// but the excess's moves: in the whip, as the body swings round the post and the cable comes off it, the cable's links
 			// round the post's corners are stretched far past its material (a link at a corner by 20 to 80 % through the free
-			// variant's slide), its geometry and its material part by more than a run's arc can carry, and the excess moves by up
-			// to 0.16 m on at most 2 ticks (0.104 m on 2 measured; no link strain separates those ticks from the slide's). It
-			// stays within 0.25 m (0.228 m measured); the bodies gain at most 0.33 J in a tick. Its slide reads 1.049 times the
-			// heavy pull, and 0.990 on the tick its pulled body's contact with the post forms.
-			const FreeWoundRun run = RunFreeWoundPost(0.03f);
+			// variant's slide), its geometry and its material part by more than a run's arc can carry, and the excess moves by more
+			// than 4.5 cm, up to 0.16 m, on at most 3 ticks (0.091 m the largest, on 3 measured; no link strain separates those
+			// ticks from the slide's). The bound was 2 ticks (0.104 m on 2 measured) until a sticking run's contacts held the cable
+			// across it by Coulomb's cone of its press (W70.4's lateral creep fix, the lead's decision): static friction holds the
+			// wound turns along the post's axis while a run sticks, so the whip stretches the corner links differently. It stays
+			// within 0.25 m (0.198 m measured); the bodies gain at most 0.33 J in a tick (0.193 J measured). Its slide reads 1.049
+			// times the heavy pull, and 0.990 on the tick its pulled body's contact with the post forms.
+			const FreeWoundRun run = RunFreeWoundPost(0.03f, 0.045f);
 			CAPTURE(run.Sliding);
 			CAPTURE(run.ContactSliding);
 			CAPTURE(run.ContactTicks);
@@ -2604,7 +2661,7 @@ namespace Engine {
 			CHECK(run.SlackExcess <= 0.1);
 			CHECK(run.TickGain <= 0.5);
 			CHECK(run.LargestChange <= 0.16f);
-			CHECK(run.WhipEvents <= 2u);
+			CHECK(run.WhipEvents <= 3u);
 			CHECK(run.LargestExcess <= 0.25f);
 			REQUIRE(run.Unwound.has_value());
 		}
@@ -3373,7 +3430,9 @@ namespace Engine {
 			// riding with the driver (mu 1 over about 10 radians: it sticks), its free span sliding round the frictionless post. A
 			// sticking run splits the load path into spans, and each span returns its own excess while its runs slide: with the
 			// rope-wide gate (nothing returned while any run sticks) the tie-off kept the free span's excess, 8.4 mm at the end of
-			// the rest; per span, 0.6 mm. Through the cycles the excess moves by up to 3.5 cm a tick (the main post's run forming
+			// the rest; per span, 0.6 mm, and 1.05 mm since the tie-off's contacts hold the cable across it by Coulomb's cone of its
+			// press (W70.4's lateral creep fix; the bound, 1 mm before, is 1.1 mm by the lead's decision: static friction holds the
+			// tie-off's turns along its post's axis, so its corners' geometry moves the returned excess). Through the cycles the excess moves by up to 3.5 cm a tick (the main post's run forming
 			// and going on a cable whose tie-off's edges hop round its corners) and stays within the backstop, 3 % of Length (5.3 cm
 			// measured against 16.2), and the 20 kg load never moves faster than 4.5 m/s (4.0 measured; the untied frictionless
 			// run's 3.8; a yank launched the transients record's load at 18.9 m/s).
@@ -3389,7 +3448,7 @@ namespace Engine {
 			}
 			CHECK(cycles.LargestChange <= 0.045f);
 			CHECK(cycles.Fastest <= 4.5f);
-			CHECK(std::abs(cycles.Rest) <= 0.001f);
+			CHECK(std::abs(cycles.Rest) <= 0.0011f);
 		}
 
 		TEST_CASE("PhysicsWorldRopes: a short rope swung over an edge keeps its material excess within its backstop")
@@ -3698,6 +3757,24 @@ namespace Engine {
 			}
 			CHECK(lowest > settings.Radius - 1.0e-3f);
 			CHECK(lowestLoad > 0.14f);
+		}
+
+		TEST_CASE("PhysicsWorldRopes: a taut cable over a bar holds against a crosswind below mu times its press")
+		{
+			// The capstan's cable sticks over the bar, its two sides alike, and presses it with its tension, about 96 N, over its
+			// turning across the bar's two edges, about 3.2 radians: a press of about 300 N. Across the cable its contacts on the
+			// bar hold by Coulomb's rule up to mu times that, about 95 N at mu = sqrt(0.2 x 0.5), against the 8 m/s crosswind's drag
+			// on the 3 m cable, about 2.8 N (0.5 rho Cd 2r l v^2). Over 1,200 ticks no point on the bar's top moves 5 cm along it
+			// (1.6 cm measured). Held only by the cable's own weight on the bar, its contacts' friction let the drag slide the cable
+			// 0.48 m along the bar, nearly to its end.
+			CHECK(BlowAcrossBar(8.0f, 0.5f) < 0.05f);
+		}
+
+		TEST_CASE("PhysicsWorldRopes: a taut cable over a bar slides before a crosswind above mu times its press")
+		{
+			// The twin: the bar's friction 0.01, so the press holds up to about 13 N across the cable (mu = sqrt(0.2 x 0.01)),
+			// against a 30 m/s crosswind's drag of about 39 N: the cable slides along the bar and off its end (0.88 m measured).
+			CHECK(BlowAcrossBar(30.0f, 0.01f) > 0.5f);
 		}
 
 		TEST_CASE("PhysicsWorldRopes: a cable over a thin bar with its loads hanging at its edges stays on the bar")

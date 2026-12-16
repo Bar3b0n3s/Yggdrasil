@@ -734,6 +734,15 @@ namespace Engine {
 				record.PathTension = tensions.front();
 				record.EndTension = tensions.back();
 				record.MaxTension = *std::max_element(tensions.begin(), tensions.end());
+				record.RunPresses.assign(record.Runs.size(), 0.0f);
+				if (tensions.size() == record.Runs.size() + 1)
+				{
+					for (size_t run = 0; run < record.Runs.size(); ++run)
+					{
+						if (record.Runs[run].Node < 0)
+							record.RunPresses[run] = 0.5f * (tensions[run] + tensions[run + 1]) * record.Runs[run].Theta;
+					}
+				}
 				record.PathLength = record.Constraint->ComputePathLength();
 				record.Constraint->RefreshDirections();
 				record.StartDirection = Detail::ToGlm(record.Constraint->GetStartDirection());
@@ -744,6 +753,7 @@ namespace Engine {
 				record.PathTension = 0.0f;
 				record.EndTension = 0.0f;
 				record.MaxTension = 0.0f;
+				record.RunPresses.clear();
 			}
 
 			// The break (decision 3E): above BreakForce the connected end lets go; the cable hangs from its start.
@@ -851,6 +861,32 @@ namespace Engine {
 			record.AirChanged = false;
 			record.RopeTouches.clear();
 			GatherRopeContacts(record, deltaTime, entry.Start, entry.EndPinned ? &entry.End : nullptr);
+			// Each sticking run's press, shared evenly over the cable's contacts on its body that lie along it: on its links from its
+			// entry to its exit point, or at an edge (its entry its exit) on the two links that meet there. A sliding run's press
+			// holds nothing across the cable (decision 3D): its cable's points do not carry the material's flow through it.
+			for (size_t run = 0; run < record.Runs.size() && run < record.RunPresses.size(); ++run)
+			{
+				const Detail::PhysicsRopeRun& held = record.Runs[run];
+				if (held.Slips || !(record.RunPresses[run] > 0.0f))
+					continue;
+				const auto onRun = [&record, &held](const Detail::RopeBodyContact& contact)
+				{
+					if (record.ContactBodies[contact.Target] != held.Body)
+						return false;
+					if (held.Entry == held.Exit)
+						return contact.Link + 1 == held.Entry || contact.Link == held.Entry;
+					return contact.Link >= held.Entry && contact.Link < held.Exit;
+				};
+				const auto count = std::count_if(record.Contacts.begin(), record.Contacts.end(), onRun);
+				if (count == 0)
+					continue;
+				const float share = record.RunPresses[run] / static_cast<float>(count);
+				for (Detail::RopeBodyContact& contact : record.Contacts)
+				{
+					if (onRun(contact))
+						contact.Press += share;
+				}
+			}
 			Detail::RopeCableStepInput input;
 			input.DeltaTime = deltaTime;
 			input.Gravity = gravity;

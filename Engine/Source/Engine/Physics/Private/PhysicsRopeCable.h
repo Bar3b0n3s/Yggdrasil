@@ -92,6 +92,11 @@ namespace Engine::Detail {
 		// nothing on the half of a link nearer that end's pinned point.
 		uint32_t Target = 0;
 		RopeContactEnd HoldsEnd = RopeContactEnd::None;
+		// The load path's press on the body here (N): its share of the press of the sticking run its load path holds on the body
+		// (PhysicsRopeRun), the run's mean tension times its turning (Theta); 0 off one. The run's contacts share one friction
+		// cone, Friction times the run's press (Coulomb's rule, decision 3D): the run's capstan holds the cable along it, so
+		// the cone holds the cable's slide across it, at a contact whose point lies within a radius of the surface.
+		float Press = 0.0f;
 		// Results: the impulse (N s, world space) the cable gave the surface over the step, whether the cable pressed on it in any
 		// substep, the held point's distance from the plane (moved with the surface) less the radius after the step, and the
 		// cable's mass (kg) whose weight it held: the free points it pressed (a link's nearer one), each point counted once, for
