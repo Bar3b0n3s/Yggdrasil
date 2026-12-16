@@ -1578,6 +1578,132 @@ class PerfTests(unittest.TestCase):
         self.assertEqual(len(hidden.warnings), 1)
         self.assertIn("foliage instances", hidden.warnings[0])
 
+    def test_the_foliage_part_measures_landfall_at_the_map_corner_against_the_home_budget(self) -> None:
+        # M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3N): the corner set is Landfall26k with its
+        # camera, walker and island translated to Updraft's map corner, a multiple of the render origin's 256 m grid
+        # 34.75 km out; its budget is the home set's, after the entry before it (phase 14's ledger: M68's after M71's,
+        # volumetric/StormUltra/gpuCostMs before it on its branch); and a home record is 224 bytes.
+        self.assertEqual(Perf.FOLIAGE_CORNER_METRIC, "foliage/Landfall26kCorner/gpuMs")
+        self.assertEqual(perf.BUDGETS[Perf.FOLIAGE_CORNER_METRIC], perf.BUDGETS[Perf.FOLIAGE_GPU_METRIC])
+        budgets = list(perf.BUDGETS)
+        self.assertEqual(budgets[budgets.index(Perf.VOLUMETRIC_ULTRA_METRIC) + 1], Perf.FOLIAGE_CORNER_METRIC)
+        self.assertEqual(Perf.FOLIAGE_RECORD_BYTES, 224)
+        self.assertTrue(all(value % 256.0 == 0.0 for value in Perf.FOLIAGE_CORNER))
+        self.assertAlmostEqual(math.hypot(*Perf.FOLIAGE_CORNER) / 1000.0, 34.75, delta=0.01)
+        home = Perf.landfall_ops()
+        corner = Perf.landfall_ops(Perf.FOLIAGE_CORNER)
+        self.assertEqual(len(home), len(corner))
+        moved = []
+        for at_home, at_corner in zip(home, corner):
+            translation = at_home["params"]["components"].get("Transform", {}).get("Translation")
+            if translation is None:
+                self.assertEqual(at_home, at_corner)
+                continue
+            moved.append(at_home["params"]["name"])
+            self.assertEqual(at_corner["params"]["components"]["Transform"]["Translation"],
+                             [value + offset for value, offset in zip(translation, Perf.FOLIAGE_CORNER)])
+        self.assertEqual(moved, ["Camera", "Walker", Perf.FOLIAGE_ENTITY.removeprefix("/")])
+        # The camera's steps leave its render origin's 256 m reach within the session's ticks.
+        self.assertLess(Perf.FOLIAGE_ORIGIN_MOVE_START, 256.0)
+        steps = math.floor((256.0 - Perf.FOLIAGE_ORIGIN_MOVE_START) / Perf.FOLIAGE_ORIGIN_MOVE_STEP) + 1
+        self.assertLess(steps + Perf.FOLIAGE_ORIGIN_MOVE_SHOWN + 3, Perf.FOLIAGE_ORIGIN_MOVE_TICKS)
+
+    def test_the_origin_moves_frame_prints_its_gpu_rows_beside_its_neighbours(self) -> None:
+        # M68 (decision 3N, 3F's measure): each view a read returns names its CPU frame and render origin, and its GPU
+        # rows belong to an earlier frame (gpuFrame); the lines name the first frame seen whose origin differs from the
+        # frame seen before it, and print its rows and up to two frames' on each side, with their sum.
+        def view(frame: int, origin: float, rows: dict[str, float]) -> dict[str, Any]:
+            stats = game_stats(rows)["views"][0]
+            stats.update({"frame": str(frame), "gpuFrame": str(frame - 2), "renderOrigin": [origin, 0.0, 25088.0]})
+            return stats
+
+        passes = ("DepthNormal", "DirectionalShadows")
+        # The move's frame redraws its shadows; its rows arrive with the view read two frames later.
+        views = [view(frame, 24576.0 if frame < 12 else 24832.0,
+                      {"DepthNormal": 0.25, "DirectionalShadows": 2.0 if frame - 2 == 12 else 0.5})
+                 for frame in range(5, 20)]
+        lines = Perf.origin_move_lines(views, passes, 2)
+        self.assertIsNotNone(lines)
+        assert lines is not None
+        self.assertIn("[24576.0, 0.0, 25088.0] (frame 11, the last seen there) to [24832.0, 0.0, 25088.0] at frame 12",
+                      lines[0])
+        self.assertEqual(lines[1:], ["  frame 10: 0.250, 0.500; 0.750", "  frame 11: 0.250, 0.500; 0.750",
+                                     "  frame 12 (the move): 0.250, 2.000; 2.250", "  frame 13: 0.250, 0.500; 0.750",
+                                     "  frame 14: 0.250, 0.500; 0.750"])
+        # No move, or a move whose GPU rows never arrived: nothing to print.
+        still = [view(frame, 24576.0, {"DepthNormal": 0.25}) for frame in range(5, 20)]
+        self.assertIsNone(Perf.origin_move_lines(still, passes, 2))
+        # Frames no read answered (a step's own) leave gaps: the move is the first frame seen at the new origin, and the
+        # rows of the frames between still arrive by their gpuFrame.
+        gapped = [view(frame, 24576.0 if frame < 12 else 24832.0, {"DepthNormal": 0.25, "DirectionalShadows": 0.5})
+                  for frame in (5, 6, 7, 10, 12, 13, 14, 15, 16)]
+        lines = Perf.origin_move_lines(gapped, passes, 2)
+        assert lines is not None
+        self.assertIn("(frame 10, the last seen there) to [24832.0, 0.0, 25088.0] at frame 12", lines[0])
+        self.assertEqual([line.split(":")[0] for line in lines[1:]],
+                         ["  frame 10", "  frame 11", "  frame 12 (the move)", "  frame 13", "  frame 14"])
+        self.assertIsNone(Perf.origin_move_lines(views[:8], passes, 2))
+
+    def test_the_corner_metric_is_captured_only_when_the_game_view_drew_part_of_the_corners_scatter(self) -> None:
+        class FakeEditor:
+            def __init__(self) -> None:
+                self.calls: list[str] = []
+
+            def call(self, method: str, params: dict[str, Any], timeout: float) -> dict[str, Any]:
+                self.calls.append(method)
+                return {}
+
+        class FixedRuns(Perf.Capture):
+            drawn = 4200
+            moved = True
+
+            def foliage_run(self, client: Any, scene: str) -> tuple[list[perf.GpuSample], dict[str, Any]]:
+                self.runs.append(scene)
+                value = 2.0 if scene == Perf.FOLIAGE_CORNER_SCENE else 1.5
+                return (samples((value, 0.06), (value, 0.06)),
+                        {"foliageInstances": 25875, "foliageInstancesVisible": self.drawn,
+                         "renderOrigin": [24576.0, 0.0, 25088.0]})
+
+            def origin_move_views(self, client: Any) -> list[dict[str, Any]]:
+                if not self.moved:
+                    return []
+                frames = []
+                for frame in range(8, 16):
+                    stats = game_stats({name: 0.5 for name in Perf.FOLIAGE_PASSES})["views"][0]
+                    stats.update({"frame": str(frame), "gpuFrame": str(frame - 2),
+                                  "renderOrigin": [24576.0 if frame < 10 else 24832.0, 0.0, 25088.0]})
+                    frames.append(stats)
+                return frames
+
+        capture = FixedRuns(Console(json_mode=True), engine_client, "vulkan")
+        capture.runs = []
+        editor = FakeEditor()
+        capture.foliage_corner(editor)
+        capture.finish_gpu_metrics()
+        self.assertEqual(capture.warnings, [])
+        self.assertEqual([(metric.name, metric.median) for metric in capture.metrics],
+                         [(Perf.FOLIAGE_CORNER_METRIC, 2.0)])
+        # The corner's scene is made once and the empty scene opened (scene.open refuses the active scene), then its
+        # runs alternate with the home scene's, the corner's first.
+        self.assertEqual(editor.calls.count("foliage.edit"), 3)
+        self.assertEqual(editor.calls[-2:], ["scene.save", "scene.open"])
+        self.assertEqual(capture.runs, [Perf.FOLIAGE_CORNER_SCENE, Perf.FOLIAGE_SCENE] * Perf.FOLIAGE_CORNER_RUNS)
+        hidden = FixedRuns(Console(json_mode=True), engine_client, "vulkan")
+        hidden.runs = []
+        hidden.drawn = 0
+        hidden.foliage_corner(FakeEditor())
+        self.assertIsNone(hidden.finish_gpu_metrics())
+        self.assertEqual(len(hidden.warnings), 1)
+        self.assertIn("foliage instances", hidden.warnings[0])
+        still = FixedRuns(Console(json_mode=True), engine_client, "vulkan")
+        still.runs = []
+        still.moved = False
+        still.foliage_corner(FakeEditor())
+        still.finish_gpu_metrics()
+        self.assertEqual([metric.name for metric in still.metrics], [Perf.FOLIAGE_CORNER_METRIC])
+        self.assertEqual(len(still.warnings), 1)
+        self.assertIn("origin move not printed", still.warnings[0])
+
     def test_the_terrain_part_shades_a_1km_ridged_island_of_eight_layers_against_its_budgets(self) -> None:
         # M54 (Docs/Decisions/0074-m54-terrain-for-islands.md decision 3L): terrain/Shadows/gpuMs reads the
         # TerrainShadows row of a 1 km island of a generated 1,025 x 1,025 ridged heightmap under a low sun with four

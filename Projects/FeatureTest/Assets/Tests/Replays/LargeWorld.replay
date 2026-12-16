@@ -1,0 +1,292 @@
+{
+	"Format": "Replay",
+	"Version": 5,
+	"Scene": {
+		"Handle": "cb24cabc8720d7b4",
+		"Path": "Assets/Scenes/LargeWorld.scene"
+	},
+	"Parameters": {},
+	"Seed": 1414,
+	"FixedHz": 64,
+	"EngineVersion": "0.14.0",
+	"Config": "Editor",
+	"SaveData": {},
+	"Locale": "fr-CA",
+	"Fingerprint": {
+		"Entities": [
+			{
+				"Id": "23c5b2154192c250",
+				"Path": "/Aircraft/Floor",
+				"Hash": "e5f6753f1ec8ec59",
+				"Components": {
+					"Transform": "606dad75adcace22",
+					"MeshRenderer": "14706288ba72f9f9"
+				}
+			},
+			{
+				"Id": "2a63fea61a0a305c",
+				"Path": "/Hangar",
+				"Hash": "cd16a7c2ce4d2790",
+				"Components": {
+					"Transform": "15da2db1b2e71e2a",
+					"Static": "7a2083cfe4edccd9",
+					"MeshRenderer": "85b227cc8b6ec470"
+				}
+			},
+			{
+				"Id": "3c103194790d6ac2",
+				"Path": "/Aircraft/Panel",
+				"Hash": "4030472810041d70",
+				"Components": {
+					"Transform": "1cc45ab8ad44162c",
+					"MeshRenderer": "b6d37174327221d5"
+				}
+			},
+			{
+				"Id": "4f45a97c0c6a5f8b",
+				"Path": "/Lamp",
+				"Hash": "0e06aa80234e6976",
+				"Components": {
+					"Transform": "d0964400e6a8dd06",
+					"SpotLight": "d0bc9432adfe09c7"
+				}
+			},
+			{
+				"Id": "666546e240403bfd",
+				"Path": "/Crew/Armature",
+				"Hash": "fe848e8af34f69c4",
+				"Components": {
+					"Transform": "82125f902860db21",
+					"PrefabLink": "2e9fda5e3e130a3d",
+					"Animator": "cc5ecfb44698ef5f"
+				}
+			},
+			{
+				"Id": "69710d386e5550d0",
+				"Path": "/Crew",
+				"Hash": "493e9b35fef5941c",
+				"Components": {
+					"Transform": "d7c25751f86e324a",
+					"Prefab": "77e31c585ccf00cb",
+					"PrefabLink": "ca77c9aefde1f147"
+				}
+			},
+			{
+				"Id": "6c46e4707447428b",
+				"Path": "/Sun",
+				"Hash": "eb96678f318908f7",
+				"Components": {
+					"Transform": "51c0ab2f8ea76608",
+					"DirectionalLight": "581f4b9300f8ef48"
+				}
+			},
+			{
+				"Id": "70273b002f2eb0e9",
+				"Path": "/Crew/Armature/Body",
+				"Hash": "c6402405744c8c1c",
+				"Components": {
+					"Transform": "82125f902860db21",
+					"PrefabLink": "0be966dea16590da",
+					"MeshRenderer": "3ff9f077ad8e70b2",
+					"SkinnedMesh": "64a263dfbb2c1662"
+				}
+			},
+			{
+				"Id": "779a4655d8c6492f",
+				"Path": "/Aircraft",
+				"Hash": "4c57b6a769c97c77",
+				"Components": {
+					"Transform": "f706c6d252e06edb",
+					"Script": "7656b70d7d717516"
+				}
+			},
+			{
+				"Id": "7adcc2dee6f1ef34",
+				"Path": "/Aircraft/Side",
+				"Hash": "b51aed52a06c7167",
+				"Components": {
+					"Transform": "cb12ae666e386bc3",
+					"MeshRenderer": "14706288ba72f9f9"
+				}
+			},
+			{
+				"Id": "89deb6371da8c524",
+				"Path": "/Aircraft/Eye",
+				"Hash": "a8ac8513f478c591",
+				"Components": {
+					"Transform": "ea3a4d4952d5957f",
+					"Camera": "a7173e4aa5218418"
+				}
+			},
+			{
+				"Id": "b5721e456248344e",
+				"Path": "/Mark",
+				"Hash": "ab260d11b17e2873",
+				"Components": {
+					"Transform": "0d0618fef4cefc32",
+					"Decal": "e159c524ee7c2258"
+				}
+			},
+			{
+				"Id": "c9b21a2779a005b4",
+				"Path": "/Rendering",
+				"Hash": "6c32337efd7b29d9",
+				"Components": {
+					"Transform": "82125f902860db21",
+					"Environment": "73d1856ca1ec7ed5",
+					"PostProcess": "00628d9d64c1011b"
+				}
+			},
+			{
+				"Id": "f07f852ccec81482",
+				"Path": "/Beacon",
+				"Hash": "540dac40d109a46e",
+				"Components": {
+					"Transform": "3735f87ca5b51997",
+					"ParticleEmitter": "9fbaecf3d3aa5464"
+				}
+			},
+			{
+				"Id": "f1a8b79e9f6fca89",
+				"Path": "/Ground",
+				"Hash": "8634f1215b8b1946",
+				"Components": {
+					"Transform": "fffe87519b0a8abe",
+					"Static": "7a2083cfe4edccd9",
+					"MeshRenderer": "24595f3ffb2453ce"
+				}
+			},
+			{
+				"Id": "faf29231729ab527",
+				"Path": "/Aircraft/Roof",
+				"Hash": "d6ec95f268b2f349",
+				"Components": {
+					"Transform": "d586e0cd0dbe7007",
+					"MeshRenderer": "14706288ba72f9f9"
+				}
+			},
+			{
+				"Id": "fedd05ebd89453c1",
+				"Path": "/Crate",
+				"Hash": "4341c3818c46894a",
+				"Components": {
+					"Transform": "1dbb807793083c36",
+					"Static": "7a2083cfe4edccd9",
+					"MeshRenderer": "4aee8d5d104b67c0"
+				}
+			}
+		],
+		"Assets": [
+			{
+				"Handle": "212bbc3a647e3225",
+				"Path": "Assets/Materials/LargeWorld/Ground.material",
+				"Type": "Material",
+				"Hash": "1814daac804bef7f"
+			},
+			{
+				"Handle": "2471d4ca14fa3f09",
+				"Path": "Assets/Materials/LargeWorld/Panel.material",
+				"Type": "Material",
+				"Hash": "81b1a6b35ff0e920"
+			},
+			{
+				"Handle": "25ce06c982807770",
+				"Path": "Assets/Scripts/LargeWorld/LargeWorldPilot.luau",
+				"Type": "Script",
+				"Hash": "9616fe4937fdf4e2"
+			},
+			{
+				"Handle": "26352076a5bf4bbd",
+				"Path": "Assets/Materials/LargeWorld/Wall.material",
+				"Type": "Material",
+				"Hash": "e2a9b7b0dc945532"
+			},
+			{
+				"Handle": "270b3da1f4f09571",
+				"Path": "Assets/Materials/LargeWorld/Crate.material",
+				"Type": "Material",
+				"Hash": "308f26ae032cf290"
+			},
+			{
+				"Handle": "3f5ffc585d1a1a6c",
+				"Path": "Assets/Models/GoldenSkinnedPose/Skinned.gltf",
+				"Type": "Prefab",
+				"Hash": "1ab67a8c9472b4b4"
+			},
+			{
+				"Handle": "61d5bdb675a33576",
+				"Path": "Assets/Materials/LargeWorld/Cabin.material",
+				"Type": "Material",
+				"Hash": "51913be5a261a36b"
+			},
+			{
+				"Handle": "853ad2812b2c36df",
+				"Path": "Assets/Models/GoldenSkinnedPose/Skinned.gltf#mesh:0:Strip",
+				"Type": "Mesh",
+				"Hash": "5cb51e6f4e340295"
+			},
+			{
+				"Handle": "ae683eb935371775",
+				"Path": "Assets/Materials/LargeWorld/Mark.material",
+				"Type": "Material",
+				"Hash": "cce60633e797cec3"
+			},
+			{
+				"Handle": "b917ce323c922df2",
+				"Path": "Assets/Models/GoldenSkinnedPose/Skinned.gltf#skin:0",
+				"Type": "Skeleton",
+				"Hash": "823ce31ee7a83f0a"
+			},
+			{
+				"Handle": "fe25c2c743885b9f",
+				"Path": "Assets/Models/GoldenSkinnedPose/Skinned.gltf#animation:0:Wave",
+				"Type": "AnimationClip",
+				"Hash": "1efb9f646146ecc8"
+			}
+		]
+	},
+	"Events": [
+		{
+			"Tick": 9,
+			"Type": "Key",
+			"State": "Down",
+			"Key": "D"
+		},
+		{
+			"Tick": 41,
+			"Type": "Key",
+			"State": "Up",
+			"Key": "D"
+		},
+		{
+			"Tick": 49,
+			"Type": "Key",
+			"State": "Down",
+			"Key": "A"
+		},
+		{
+			"Tick": 65,
+			"Type": "Key",
+			"State": "Up",
+			"Key": "A"
+		}
+	],
+	"Expect": [
+		{
+			"Tick": 40,
+			"Luau": "return Scene.FindByName(\"Aircraft\").Transform.Translation.x > 15003.5"
+		},
+		{
+			"Tick": 72,
+			"Luau": "local t = Scene.FindByName(\"Aircraft\").Transform.Translation\nreturn t.x > 15002.25 and t.x < 15002.75 and t.z < 14970"
+		}
+	],
+	"Checkpoints": [
+		{
+			"Tick": 60,
+			"StateHash": "f4d8572ad16144a3"
+		}
+	],
+	"FinalTick": 81,
+	"FinalStateHash": "332a388a6a2f5002"
+}

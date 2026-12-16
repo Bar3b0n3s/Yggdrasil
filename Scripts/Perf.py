@@ -176,17 +176,27 @@ camera, and measures:
 captured only when the game view drew part of the scatter's instances; and it prints, without a metric, the measures
 decisions 3L and 3G and the plan's Risks leave to it: the play tick without a render while a character script walks a
 CharacterController through the rocks and trees, the static records the scene and game views share (derived: one per
-static item and foliage instance, the game view's staticItems and foliageInstances, at 208 bytes each; the gpu case
+static item and foliage instance, the game view's staticItems and foliageInstances, at 224 bytes each; the gpu case
 "Foliage: a new version of the instances draws the new instances" pins that a second view adds none), the process
 heap's committed bytes (stats.get's processHeapCommittedBytes) before the scene opens and once both views have drawn
 it, the two views' first Stage:Prepare zones of a profiler.capture that a second client starts before the scene opens,
 against the zones' median, the medians of FOLIAGE_PLAY_STARTS warm pairs of lockstep play.start round trips of the scene
 and an empty scene, after one discarded, and the seconds and polygons of one navigation.bake of the scene (cells of
-0.5 m). And (M56, Docs/Decisions/0076-m56-audio-effects-and-ambience.md decision 3L; the "audio" part, in the
---renderer none editor, whose engine mixes on the main thread without a device) a generated 48 kHz clip
-(Assets/Perf/Audio64.sfx) looped by 64 spatial voices, half in Sfx and half in Ambience, on an 8 x 8 grid around a
-listener, played in real time under a profiler.capture of AUDIO_PROFILE_FRAMES frames, the durations of its
-AudioEngine::Pull zones (one per tick's pull):
+0.5 m). Then (M68, Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3N) the same editor generates
+Assets/Perf/Landfall26kCorner.scene, the same world with its camera, walker and island translated to Updraft's map
+corner (FOLIAGE_CORNER, 24,576 m on X and Z, 34.75 km out), and measures, in FOLIAGE_CORNER_RUNS lockstep sessions of
+each scene alternating run by run, each FOLIAGE_CORNER_RUN_CHUNKS calls of 30 rendered ticks after a rendered warm-up
+(a GPU sample after each):
+  - foliage/Landfall26kCorner/gpuMs (budget 3.0 ms, foliage/Landfall26k/gpuMs's: the same work far out costs the
+    same): the corner runs' samples of foliage/Landfall26k/gpuMs's rows, captured only when the game view drew part of
+    the corner's scatter, the home runs' median printed beside it;
+then, in a session of the corner scene whose camera steps FOLIAGE_ORIGIN_MOVE_STEP m east a tick across its render
+origin's reach (stats.get's renderOrigin), it prints the GPU rows of the frame whose origin moved beside its
+neighbours' (decision 3F's measure: the static shadow cache redraws once on an origin move; no metric). And (M56,
+Docs/Decisions/0076-m56-audio-effects-and-ambience.md decision 3L; the "audio" part, in the --renderer none editor,
+whose engine mixes on the main thread without a device) a generated 48 kHz clip (Assets/Perf/Audio64.sfx) looped by 64
+spatial voices, half in Sfx and half in Ambience, on an 8 x 8 grid around a listener, played in real time under a
+profiler.capture of AUDIO_PROFILE_FRAMES frames, the durations of its AudioEngine::Pull zones (one per tick's pull):
   - audio/Voices64/pullMs (no budget): Assets/Perf/Audio64.scene, without an AudioSourceEffects, a zone or a group
     filter (the baseline; the reverb still processes the Sfx and Ambience sends at wet 0, decision 3D);
   - audio/Effects64/pullCostMs (budget 0.5 ms): the effects' cost, each pull of Assets/Perf/AudioEffects64.scene (the
@@ -711,7 +721,7 @@ FOLIAGE_EXTENT = 1000.0  # metres: the terrain's side
 FOLIAGE_GRID = (141, 45, 63)  # each layer's cells a side, one instance each: 19,881 grass, 2,025 trees, 3,969 rocks
 FOLIAGE_GRASS_CULL_DISTANCE = 140.0
 FOLIAGE_NAVIGATION_CELL = 0.5  # metres: 2,000 cells a side, within the bake's 4,096
-FOLIAGE_RECORD_BYTES = 208  # an InstanceRecord: each static item's and foliage instance's in the static record buffer
+FOLIAGE_RECORD_BYTES = 224  # an InstanceRecord: each static item's and foliage instance's in the static record buffer
 FOLIAGE_PREPARE_ZONE = "Stage:Prepare"
 FOLIAGE_FIRST_RENDER_FRAMES = 30
 FOLIAGE_SETTLE_FRAMES = 4
@@ -719,6 +729,19 @@ FOLIAGE_VIEW_WAIT_SECONDS = 120.0
 FOLIAGE_VIEWS = ("scene", "game")
 FOLIAGE_PLAY_STARTS = 5  # warm (Landfall26k, empty scene) pairs of lockstep play.start round trips, after one discarded
 FOLIAGE_WALKER = "Assets/Perf/LandfallWalker.luau"
+# M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3N; the "foliage" part): the corner set.
+FOLIAGE_CORNER_SCENE = "Assets/Perf/Landfall26kCorner.scene"
+FOLIAGE_CORNER_METRIC = "foliage/Landfall26kCorner/gpuMs"
+FOLIAGE_CORNER = (24576.0, 0.0, 24576.0)  # metres: Updraft's map corner, a multiple of the render origin's 256 m grid
+FOLIAGE_CORNER_RUNS = 4  # lockstep sessions of each scene, alternating, the corner's first
+FOLIAGE_CORNER_RUN_CHUNKS = 2  # calls of SCENE_CHUNK_TICKS rendered ticks a session: 8 samples a set, as SCENE_CHUNKS
+FOLIAGE_CAMERA = "/Camera"
+FOLIAGE_ORIGIN_MOVE_START = 240.0  # metres east of the render origin, within its 256 m reach, where the steps start
+FOLIAGE_ORIGIN_MOVE_STEP = 2.0  # metres east a rendered tick: the ninth leaves the reach and moves the origin
+FOLIAGE_ORIGIN_MOVE_TICKS = 20  # rendered ticks of steps: the move's frame and its GPU sample, a few frames later
+FOLIAGE_ORIGIN_MOVE_READS = 6  # stats.get reads after each step, each answered in a frame of its own: they see the GPU
+# rows of the frames from two before the step's to three after it
+FOLIAGE_ORIGIN_MOVE_SHOWN = 2  # frames printed on each side of the move's
 FOLIAGE_WALKER_SOURCE = """--!strict
 -- Walks Landfall26k's Walker across the island at 6 m/s, through its rocks and trees (Scripts/Perf.py's foliage part:
 -- the play tick with a character's contacts among the foliage bodies).
@@ -1921,6 +1944,108 @@ class Capture:
         self.console.print(f"  {FOLIAGE_SCENE}: navigation.bake {seconds:.1f} s ({agents}; "
                            f"{len(baked.get('skippedBodies', []))} skipped bodies)")
 
+    def foliage_run(self, client: Any, scene: str) -> tuple[list[perf.GpuSample], dict[str, Any]]:
+        """One run of the corner set's alternation (module docstring): opens `scene` and, in a lockstep session after
+        LOOK_WARM_UP_TICKS rendered ticks, takes the game view's GPU sample of FOLIAGE_PASSES after each of
+        FOLIAGE_CORNER_RUN_CHUNKS calls of SCENE_CHUNK_TICKS rendered ticks (a sample only where the view has it).
+        Returns the samples and the last stats' game view; the session is stopped again."""
+        self.call(client, "scene.open", {"path": scene, "discardChanges": True}, timeout=STEP_TIMEOUT_SECONDS)
+        self.call(client, "play.start", {"lockstep": True}, timeout=STEP_TIMEOUT_SECONDS)
+        samples: list[perf.GpuSample] = []
+        view: dict[str, Any] = {}
+        try:
+            self.call(client, "play.step", {"ticks": LOOK_WARM_UP_TICKS, "render": "Every"},
+                      timeout=STEP_TIMEOUT_SECONDS)
+            for _ in range(FOLIAGE_CORNER_RUN_CHUNKS):
+                self.call(client, "play.step", {"ticks": SCENE_CHUNK_TICKS, "render": "Every"},
+                          timeout=STEP_TIMEOUT_SECONDS)
+                view = game_view(self.call(client, "stats.get", {}))
+                sample = gpu_sample(view, FOLIAGE_PASSES)
+                if sample is not None:
+                    samples.append(sample)
+        finally:
+            self.call(client, "play.stop", {})
+        return samples, view
+
+    def origin_move_views(self, client: Any) -> list[dict[str, Any]]:
+        """The game views of the corner scene's origin move (module docstring): in a lockstep session, after
+        LOOK_WARM_UP_TICKS rendered ticks, the camera is placed FOLIAGE_ORIGIN_MOVE_START m east of its render origin
+        (within its reach) and settles for as many ticks, then steps FOLIAGE_ORIGIN_MOVE_STEP m east before each of
+        FOLIAGE_ORIGIN_MOVE_TICKS rendered ticks, the stats' game view read FOLIAGE_ORIGIN_MOVE_READS times after each
+        (the editor renders its views every frame, so the reads see the frames that follow the step's and, a few frames
+        later, their GPU samples); the session is stopped again."""
+        self.call(client, "scene.open", {"path": FOLIAGE_CORNER_SCENE, "discardChanges": True},
+                  timeout=STEP_TIMEOUT_SECONDS)
+        self.call(client, "play.start", {"lockstep": True}, timeout=STEP_TIMEOUT_SECONDS)
+        camera = f'Scene.FindByPath("{FOLIAGE_CAMERA}").Transform'
+        views: list[dict[str, Any]] = []
+        try:
+            self.call(client, "play.step", {"ticks": LOOK_WARM_UP_TICKS, "render": "Every"},
+                      timeout=STEP_TIMEOUT_SECONDS)
+            start = FOLIAGE_CORNER[0] + FOLIAGE_ORIGIN_MOVE_START
+            self.call(client, "script.eval", {"context": "play", "code": (
+                f"local transform = {camera}\ntransform.Translation = vector.create({start}, "
+                f"transform.Translation.y, transform.Translation.z)")})
+            self.call(client, "play.step", {"ticks": LOOK_WARM_UP_TICKS, "render": "Every"},
+                      timeout=STEP_TIMEOUT_SECONDS)
+            step = (f"local transform = {camera}\ntransform.Translation = transform.Translation + "
+                    f"vector.create({FOLIAGE_ORIGIN_MOVE_STEP}, 0, 0)")
+            for _ in range(FOLIAGE_ORIGIN_MOVE_TICKS):
+                self.call(client, "script.eval", {"context": "play", "code": step})
+                self.call(client, "play.step", {"ticks": 1, "render": "Every"}, timeout=STEP_TIMEOUT_SECONDS)
+                for _ in range(FOLIAGE_ORIGIN_MOVE_READS):
+                    views.append(game_view(self.call(client, "stats.get", {})))
+        finally:
+            self.call(client, "play.stop", {})
+        return views
+
+    def foliage_corner(self, client: Any) -> None:
+        """foliage/Landfall26kCorner/gpuMs and the origin move's printed rows (module docstring), after foliage_cost
+        made FOLIAGE_SCENE; an engine error, or a game view that drew none of the corner's scatter, makes the metric a
+        warning, and an origin move that was not observed a warning of its own."""
+        try:
+            self.call(client, "scene.new", {"path": FOLIAGE_CORNER_SCENE, "template": "Empty",
+                                            "discardChanges": True})
+            self.call(client, "edit.batch", {"label": "Perf: landfall at the corner",
+                                             "ops": landfall_ops(FOLIAGE_CORNER)}, timeout=STEP_TIMEOUT_SECONDS)
+            for layer in range(len(FOLIAGE_GRID)):
+                self.call(client, "foliage.edit", {"entity": FOLIAGE_ENTITY, "tool": "Fill", "layer": layer},
+                          timeout=STEP_TIMEOUT_SECONDS)
+            self.call(client, "scene.save", {}, timeout=STEP_TIMEOUT_SECONDS)
+            # Each run opens its scene, and scene.open refuses the active one: the empty scene leaves both to open.
+            self.call(client, "scene.open", {"path": FOLIAGE_EMPTY_SCENE, "discardChanges": True},
+                      timeout=STEP_TIMEOUT_SECONDS)
+            corner: list[perf.GpuSample] = []
+            home: list[perf.GpuSample] = []
+            view: dict[str, Any] = {}
+            for _ in range(FOLIAGE_CORNER_RUNS):
+                samples, view = self.foliage_run(client, FOLIAGE_CORNER_SCENE)
+                corner += samples
+                samples, _ = self.foliage_run(client, FOLIAGE_SCENE)
+                home += samples
+            moving = self.origin_move_views(client)
+        except (self.engine_client.EngineError, ValueError) as error:
+            detail = (f"{error.method}: {error.detail}" if isinstance(error, self.engine_client.EngineError)
+                      else str(error))
+            self.warnings.append(f"{FOLIAGE_CORNER_METRIC}: {detail}; not captured")
+            return
+        if not view.get("foliageInstancesVisible"):
+            self.warnings.append(f"{FOLIAGE_CORNER_METRIC}: the game view drew none of the corner's "
+                                 f"{view.get('foliageInstances', 0)} foliage instances; not captured")
+            return
+        origin = view.get("renderOrigin")
+        detail = (f", at the render origin {origin}; the home runs alternating with it: median "
+                  f"{perf.summarize('home', 'ms', [sample.value for sample in home]).median:.3f} ms over "
+                  f"{len(home)} samples" if home else f", at the render origin {origin}")
+        self.gpu_metric(FOLIAGE_CORNER_METRIC, corner, detail)
+        lines = origin_move_lines(moving, FOLIAGE_PASSES, FOLIAGE_ORIGIN_MOVE_SHOWN)
+        if lines is None:
+            self.warnings.append(f"{FOLIAGE_CORNER_SCENE}: no frame of the camera's {FOLIAGE_ORIGIN_MOVE_TICKS} steps "
+                                 f"moved its render origin with its GPU rows reported; the origin move not printed")
+            return
+        for line in lines:
+            self.console.print(f"  {FOLIAGE_CORNER_SCENE}: {line}")
+
     def terrain_samples(self, client: Any, eight: dict[str, Any], four: dict[str, Any]) -> tuple[
             list[perf.GpuSample], list[perf.GpuSample], list[perf.GpuSample], dict[str, Any]]:
         """The terrain part's GPU samples of one lockstep session of the open scene (module docstring): after
@@ -2864,6 +2989,35 @@ def pass_gpu_time(view: dict[str, Any], name: str) -> float | None:
                  if isinstance(entry, dict) and entry.get("name") == name and entry.get("gpuAvailable")), None)
 
 
+def origin_move_lines(views: list[dict[str, Any]], passes: tuple[str, ...], shown: int) -> list[str] | None:
+    """The printed lines of an origin move (M68's corner set, module docstring) from the game views of stats.get reads
+    in order: the first frame seen whose renderOrigin differs from the frame seen before it (the step's own frame, which
+    renders the moved camera first, answers no read, but the read after it reports that frame as the view's last), and
+    the GPU rows of `passes` (each view's delayed GPU sample, by its gpuFrame) of the move's frame and of up to `shown`
+    frames on each side of it, each with their sum. None when no frame moved the origin or the move's frame has no GPU
+    rows."""
+    origins: dict[int, tuple[float, ...]] = {}
+    rows: dict[int, list[float]] = {}
+    for view in views:
+        if str(view.get("frame") or "").isdigit() and isinstance(view.get("renderOrigin"), list):
+            origins[int(view["frame"])] = tuple(float(value) for value in view["renderOrigin"])
+        if view.get("gpuAvailable") and str(view.get("gpuFrame") or "").isdigit():
+            rows[int(view["gpuFrame"])] = [pass_gpu_time(view, name) or 0.0 for name in passes]
+    seen = sorted(origins)
+    move = next((frame for before, frame in zip(seen, seen[1:]) if origins[frame] != origins[before]), None)
+    if move is None or move not in rows:
+        return None
+    before = seen[seen.index(move) - 1]
+    lines = [f"the render origin moved from {list(origins[before])} (frame {before}, the last seen there) to "
+             f"{list(origins[move])} at frame {move}; the GPU rows of {', '.join(passes)} and their sum, in ms:"]
+    for frame in range(move - shown, move + shown + 1):
+        if frame in rows:
+            values = ", ".join(f"{value:.3f}" for value in rows[frame])
+            marker = " (the move)" if frame == move else ""
+            lines.append(f"  frame {frame}{marker}: {values}; {sum(rows[frame]):.3f}")
+    return lines
+
+
 def gpu_sample(view: dict[str, Any], passes: tuple[str, ...], required: tuple[str, ...] = ()) -> perf.GpuSample | None:
     """`view`'s GPU sample (module docstring): the summed GPU time of `passes` and the reference row's, or None without
     a completed GPU frame or when that frame did not time each pass of `required`."""
@@ -3623,14 +3777,18 @@ def forest_ops() -> list[dict[str, Any]]:
     return ops
 
 
-def landfall_ops() -> list[dict[str, Any]]:
+def landfall_ops(offset: tuple[float, float, float] = (0.0, 0.0, 0.0)) -> list[dict[str, Any]]:
     """edit.batch ops of Landfall26k: the forest's camera, sun with cascades, gale and Sky environment, a Navigation
     of FOLIAGE_NAVIGATION_CELL cells, and the Landfall terrain, FOLIAGE_EXTENT a side at (-500, 0, -500) over the flat
     FOLIAGE_HEIGHTFIELD, with a TerrainCollider and a Foliage of three layers whose Spacing gives FOLIAGE_GRID cells a
     side at density 1, one instance in each: grass cones without shadows that fade out before
     FOLIAGE_GRASS_CULL_DISTANCE, the forest's trees with capsule trunks, and its rocks with mesh colliders scaled 0.4
-    to 0.8, the meshes named by path."""
+    to 0.8, the meshes named by path. `offset` translates the camera, the walker and the island (M68's corner set,
+    FOLIAGE_CORNER); the sun, the gale and the environment have no position."""
     half = FOLIAGE_EXTENT / 2
+
+    def at(x: float, y: float, z: float) -> list[float]:
+        return [x + offset[0], y + offset[1], z + offset[2]]
     grass, trees, rocks = (FOLIAGE_EXTENT / cells for cells in FOLIAGE_GRID)
     layers = [
         {"Mesh": "engine://Meshes/Cone", "CastShadows": False, "CullDistance": FOLIAGE_GRASS_CULL_DISTANCE,
@@ -3643,19 +3801,19 @@ def landfall_ops() -> list[dict[str, Any]]:
         {"method": "entity.create", "params": {"name": "Rendering", "components": {
             "Environment": {"Environment": "engine://Environments/Sky", "Intensity": 0.8}}}},
         {"method": "entity.create", "params": {"name": "Camera", "components": {
-            "Transform": {"Translation": [0, 14, half + 20], "EulerAngles": [-6, 0, 0]},
+            "Transform": {"Translation": at(0, 14, half + 20), "EulerAngles": [-6, 0, 0]},
             "Camera": {"Primary": True, "Projection": "Perspective", "VerticalFov": 50, "FarClip": 3000}}}},
         {"method": "entity.create", "params": {"name": "Sun", "components": {
             "Transform": {"EulerAngles": [-40, 30, 0]}, "DirectionalLight": {"Intensity": 2.5, "CastShadows": True}}}},
         {"method": "entity.create", "params": {"name": "Gale", "components": {
             "Wind": {"Direction": [1, 0, 0.3], "Strength": 20, "GustStrength": 6}}}},
         {"method": "entity.create", "params": {"name": "Walker", "components": {
-            "Transform": {"Translation": [0, 0.02, half - 80]}, "CharacterController": {},
+            "Transform": {"Translation": at(0, 0.02, half - 80)}, "CharacterController": {},
             "Script": {"Scripts": [{"Script": FOLIAGE_WALKER}]}}}},
         {"method": "entity.create", "params": {"name": "Navigation", "components": {
             "Navigation": {"CellSize": FOLIAGE_NAVIGATION_CELL, "CellHeight": FOLIAGE_NAVIGATION_CELL / 2}}}},
         {"method": "entity.create", "params": {"name": "Landfall", "components": {
-            "Transform": {"Translation": [-half, 0, -half]},
+            "Transform": {"Translation": at(-half, 0, -half)},
             "Terrain": {"Heightfield": FOLIAGE_HEIGHTFIELD, "Size": [FOLIAGE_EXTENT, FOLIAGE_EXTENT],
                         "HeightScale": 50},
             "TerrainCollider": {}, "Foliage": {"Layers": layers}}}},
@@ -4197,6 +4355,7 @@ def capture_perf(config: str, output: Path, gpu_optional: bool, console: Console
                     capture.call(client, "project.setSettings",
                                  {"patch": {"Window": {"Width": LOOK_WIDTH, "Height": LOOK_HEIGHT}}})
                     capture.foliage_cost(client)
+                    capture.foliage_corner(client)
 
                 run_editor(capture, editor, project_file, renderer, root / "FoliageUserData", foliage,
                            ("--headless-game-view",))

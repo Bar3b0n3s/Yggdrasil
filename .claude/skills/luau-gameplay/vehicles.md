@@ -198,10 +198,10 @@ state, never hashed: a replay shows the same tracks, and `GetCount()` reads the 
   local pose it was first placed with.
 - A parked vehicle's wheels keep turning by their last spin, slowed by their `AngularDamping`, while its body sleeps: the
   wheel meshes creep briefly. Brake to stop them, or raise `AngularDamping`.
-- **The cockpit camera.** A cockpit or first-person camera is a child entity of the body it rides (M68,
-  `Docs/Decisions/0092-m68-camera-relative-rendering.md` decision 4.3): rendering is camera-relative to at least 100 km
-  from the origin, and a child's rendered pose is composed in double from its parent's, so the cockpit holds still
-  around the eye far out. A script that places the camera each frame writes a float world position, which rounds at the
-  float step (1 mm at 8 to 16 km, 2 mm at 16 to 33 km), a pixel within a metre of the eye 8 km out.
+- **The cockpit camera.** A cockpit or first-person camera is a child entity of the body it rides (M68, ADR 0092
+  decision 4.3): rendering is camera-relative to at least 100 km from the origin, and a child's rendered pose is
+  composed in double from its parent's, so the cockpit holds still around the eye far out. A script that places the
+  camera each frame writes a float world position, which rounds at the float step (1 mm at 8 to 16 km, 2 mm at 16 to
+  33 km), a pixel within a metre of the eye 8 km out.
 - A wheel turning more than half a turn per tick (about 188 rad/s at 60 Hz) aliases on screen: the physics is exact.
 - Wheels never meet characters (their casts use the chassis's layer); a character pushes the chassis.
