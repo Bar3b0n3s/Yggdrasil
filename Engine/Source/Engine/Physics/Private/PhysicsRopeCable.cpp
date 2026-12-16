@@ -787,7 +787,21 @@ namespace Engine::Detail {
 			const float lever = pinnedB ? std::min(t, 0.5f) : (pinnedA ? std::max(t, 0.5f) : t);
 			const float weight = (1.0f - lever) * (1.0f - lever) * m_InverseMasses[a] + lever * lever * m_InverseMasses[b];
 			const glm::vec3 point = m_Points[a] * (1.0f - t) + m_Points[b] * t;
-			const float depth = glm::dot(point - surface, contact.Normal) - m_Radius;
+			// The free point never undoes a pinned end's own depth (the W70.4 physics review's finding 2): moving it changes nothing
+			// of that depth, so a contact at the pinned point (a ground anchor's floor, an aircraft's belly beside its hook) pushed
+			// the free neighbour every substep. The link's depth at `t` less the pinned point's share of its own (that point's depth
+			// at the substep's start and now, for the restore and the push alike), so a contact at the pinned point holds nothing.
+			// Only a body whose surface touches the pinned point's own sphere holds that depth: a plane through an edge beside a
+			// pinned end says nothing of where the end lies.
+			const auto pinnedShare = [this, &contact, pinnedA, pinnedB, a, b, t](const std::vector<glm::vec3>& points, const glm::vec3& at)
+			{
+				if (pinnedA == pinnedB || !(pinnedA ? contact.TouchesA : contact.TouchesB))
+					return 0.0f;
+				const size_t pinned = pinnedA ? a : b;
+				const float pinnedDepth = glm::dot(points[pinned] - at, contact.Normal) - m_Radius;
+				return (pinnedA ? 1.0f - t : t) * std::min(pinnedDepth, 0.0f);
+			};
+			const float depth = glm::dot(point - surface, contact.Normal) - m_Radius - pinnedShare(m_Points, surface);
 			// A contact a sticking run presses holds across the cable while its point lies within a radius of the surface: the load
 			// path presses the body there even where the cable's own shape lifts a hair off it.
 			const bool pressed = contact.Press > 0.0f && depth < m_Radius;
@@ -807,7 +821,8 @@ namespace Engine::Detail {
 			// now: a pressed contact whose point lies out of it (lifted, or its body dropping away) pushes nothing, so it restores
 			// nothing (the W70.4 physics review's finding 1: restored by its lift, into the surface, it threw the point off).
 			const glm::vec3 surfaceBefore = surface - contact.SurfaceVelocity * step;
-			const float depthBefore = glm::dot(m_Before[a] * (1.0f - t) + m_Before[b] * t - surfaceBefore, contact.Normal) - m_Radius;
+			const float depthBefore = glm::dot(m_Before[a] * (1.0f - t) + m_Before[b] * t - surfaceBefore, contact.Normal) - m_Radius
+				- pinnedShare(m_Before, surfaceBefore);
 			const glm::vec3 restore = depth < 0.0f && depthBefore < 0.0f ? std::min(-depthBefore, -depth) * contact.Normal : glm::vec3(0.0f);
 			const glm::vec3 moved = (m_Points[a] - m_Before[a]) * (1.0f - t) + (m_Points[b] - m_Before[b]) * t + correction;
 			const glm::vec3 relative = moved - contact.SurfaceVelocity * step;

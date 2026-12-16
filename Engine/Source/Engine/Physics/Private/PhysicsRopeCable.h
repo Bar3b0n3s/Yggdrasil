@@ -115,6 +115,11 @@ namespace Engine::Detail {
 		// cone, Friction times the run's press (Coulomb's rule, decision 3D): the run's capstan holds the cable along it, so
 		// the cone holds the cable's slide across it, at a contact whose point lies within a radius of the surface.
 		float Press = 0.0f;
+		// Whether the link's first and second points' own spheres touch this body (GatherRopeContacts): only a contact whose body
+		// touches the link's pinned point holds that point's own depth, which the free point never undoes (the W70.4 physics
+		// review's finding 2).
+		bool TouchesA = false;
+		bool TouchesB = false;
 		// Results: the impulse (N s, world space) the cable gave the surface over the step, whether the cable pressed on it in any
 		// substep, the held point's distance from the plane (moved with the surface) less the radius after the step, and the
 		// cable's mass (kg) whose weight it held: the free points it pressed (a link's nearer one), each point counted once, for

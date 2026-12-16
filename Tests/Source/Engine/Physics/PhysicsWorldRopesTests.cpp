@@ -2339,6 +2339,34 @@ namespace Engine {
 			CHECK(glm::length(load - edge) == doctest::Approx(state.Length - 1.0f).epsilon(0.02));
 		}
 
+		TEST_CASE("PhysicsWorldRopes: a wrap on an end body folds into an attachment on its face")
+		{
+			// The W70.4 physics review's finding 8: the skid's twin with its anchor on the skid's top face (y 0.25) instead of 2 cm
+			// above it. An attachment lies inside its body only when its own point lies deeper than 0.1 mm, so one on the face folds
+			// as one above it does: one wrap, and the path holds the fold's 1 m. Counted inside (Shape::CollidePoint holds a point on
+			// a box's face), the anchor made no fold, and the path ran from it through the skid.
+			constexpr float Load = 40.0f;
+			Scope<PhysicsWorld> world = CreateWorld();
+			const BodyHandle skid = CreateBody(*world, glm::vec3(0.0f, 10.0f, 0.0f), PhysicsMotionType::Kinematic, 1.0f, BoxShapeGeometry{ .HalfExtents = glm::vec3(1.0f, 0.25f, 0.5f) });
+			const BodyHandle hung = CreateBody(*world, glm::vec3(1.1f, 4.0f, 0.0f), PhysicsMotionType::Dynamic, Load);
+			PhysicsRopeSettings settings = MakeSettings(7.0f);
+			settings.Friction = 0.0f;
+			settings.Radius = 0.02f;
+			settings.SegmentLength = 0.1f;
+			PhysicsRopeDescription description = MakeRope(skid, hung, settings);
+			description.Anchor = glm::vec3(0.0f, 0.25f, 0.0f);
+			description.Points = { glm::dvec3(0.0, 10.25, 0.0), glm::dvec3(1.02, 10.27, 0.0), glm::dvec3(1.1, 4.0, 0.0) };
+			const RopeHandle rope = CreateRope(*world, description);
+			StepWorld(*world, 300);
+
+			const PhysicsRopeState state = world->GetRopeState(rope);
+			CHECK(state.Wraps == 1u);
+			const glm::vec3 load = world->GetPose(hung).Position;
+			const glm::vec3 edge(1.0f, 10.25f, 0.0f);
+			CHECK(state.PathLength == doctest::Approx(glm::length(load - edge) + 1.0f).epsilon(0.02));
+			CHECK(glm::length(load - edge) == doctest::Approx(state.Length - 1.0f).epsilon(0.02));
+		}
+
 		TEST_CASE("PhysicsWorldRopes: a cable bent over a Dynamic body presses it with T (u_in - u_out)")
 		{
 			// A frictionless cable from a static anchor over a Dynamic box's top edge to a hanging load: the box, held by a fixed
@@ -3833,31 +3861,24 @@ namespace Engine {
 
 		TEST_CASE("PhysicsWorldRopes: a cable falling onto a floor beside loads pressed into it rests on the floor")
 		{
-			// Two 10 kg boxes (0.3 m, linear damping 1) resting on a floor 1.2 m apart, a cable between them attached at the
-			// middle of each box's lower inner edge, 0, 1 and 2 cm into the floor (as a load's attachment is pressed into a floor
-			// it rests on, the end of the FeatureTest capstan's cable fallen from its bar), laid up and over 0.3 m above the floor
-			// and falling onto it. Only the body that holds an end can hold it inside it, so the floor keeps its contacts with the
-			// links beside the ends: after the fall every inner point rests within a millimetre of its radius above the floor
-			// through 900 ticks. Without that rule the floor dropped the links beside an end, which sank deeper, so it dropped the
-			// next ones: the cable sank 0.35 to 0.51 m into the floor.
+			// Two static boxes (0.3 m) on a floor 1.2 m apart, a cable between them attached at the middle of each box's lower
+			// inner edge, 0, 1 and 2 cm into the floor (as a load's attachment is pressed into a floor it rests on, the end of the
+			// FeatureTest capstan's cable fallen from its bar), laid up and over 0.3 m above the floor and falling onto it. Only
+			// the body that holds an end can hold it inside it, so the floor keeps its contacts with the links beside the ends.
+			// The attachments lie on their boxes' surfaces or below them, outside (an end lies inside only deeper than 0.1 mm),
+			// so the cable folds over each box's top edge while it hangs there and leaves the fold as it falls. The floor's
+			// contacts at an end's own pressed point push nothing (that depth is the pinned end's, which its free neighbour never
+			// undoes). So no inner point ever lies a millimetre below its radius above the floor; from tick 300 every inner point
+			// lies within a millimetre of it, and the rope sleeps by tick 900. Without the end rule the floor dropped the links
+			// beside an end, which sank deeper, so it dropped the next ones: the cable sank 0.35 to 0.51 m into the floor. The
+			// boxes are static, so the case tests that rule alone.
 			for (const float pressed : { 0.0f, 0.01f, 0.02f })
 			{
 				CAPTURE(pressed);
 				Scope<PhysicsWorld> world = CreateWorld();
 				CreateBody(*world, glm::vec3(0.0f, -0.5f, 0.0f), PhysicsMotionType::Static, 1.0f, BoxShapeGeometry{ .HalfExtents = glm::vec3(50.0f, 0.5f, 50.0f) });
-				const auto createLoad = [&world](float x)
-				{
-					BodyDescription description;
-					description.Shape = CreateShape(BoxShapeGeometry{ .HalfExtents = glm::vec3(0.15f) });
-					description.Pose.Position = glm::vec3(x, 0.15f, 0.0f);
-					description.Mass = 10.0f;
-					description.LinearDamping = 1.0f;
-					Result<BodyHandle> body = world->CreateBody(description);
-					REQUIRE_MESSAGE(body.has_value(), body.error().ToString());
-					return *body;
-				};
-				const BodyHandle left = createLoad(0.0f);
-				const BodyHandle right = createLoad(1.5f);
+				const BodyHandle left = CreateBody(*world, glm::vec3(0.0f, 0.15f, 0.0f), PhysicsMotionType::Static, 1.0f, BoxShapeGeometry{ .HalfExtents = glm::vec3(0.15f) });
+				const BodyHandle right = CreateBody(*world, glm::vec3(1.5f, 0.15f, 0.0f), PhysicsMotionType::Static, 1.0f, BoxShapeGeometry{ .HalfExtents = glm::vec3(0.15f) });
 				PhysicsRopeSettings settings = MakeSettings(1.8f);
 				settings.Radius = 0.01f;
 				settings.SegmentLength = 0.1f;
@@ -3868,14 +3889,25 @@ namespace Engine {
 				description.Points = { glm::dvec3(0.15, -pressed, 0.0), glm::dvec3(0.15, 0.3, 0.0), glm::dvec3(1.35, 0.3, 0.0), glm::dvec3(1.35, -pressed, 0.0) };
 				const RopeHandle rope = CreateRope(*world, description);
 				float lowest = std::numeric_limits<float>::max();
+				float worstRest = 0.0f;
+				bool asleep = false;
 				for (uint32_t tick = 0; tick < 900; ++tick)
 				{
 					REQUIRE(world->Step(FixedDelta, 1).has_value());
 					const std::vector<glm::vec3> points = GetRopePointsFrom(*world, rope, glm::vec3(0.0f));
 					for (size_t index = 1; index + 1 < points.size(); ++index)
+					{
 						lowest = std::min(lowest, points[index].y);
+						if (tick >= 300)
+							worstRest = std::max(worstRest, std::abs(points[index].y - settings.Radius));
+					}
+					asleep = world->GetRopeState(rope).Sleeping;
 				}
+				CAPTURE(lowest);
+				CAPTURE(worstRest);
 				CHECK(lowest > settings.Radius - 1.0e-3f);
+				CHECK(worstRest <= 1.0e-3f);
+				CHECK(asleep);
 			}
 		}
 
@@ -3930,7 +3962,8 @@ namespace Engine {
 			// on the 3 m cable, about 2.8 N (0.5 rho Cd 2r l v^2). Over 1,200 ticks no point on the bar's top moves 7 cm along it
 			// (5.9 cm measured). The capstan slides along the cable in phases as its boxes swing, and a sliding run has no cone
 			// across it (its side friction its own contacts', decision 3D): of the 5.9 cm, 4.3 cm came while the run slid, most of
-			// it in one slide at windy ticks 906 to 923, and 1.6 cm while it stuck. The bound was 5 cm (1.6 cm measured) until a
+			// it in one slide at windy ticks 906 to 923, and 1.6 cm while it stuck, at ticks 439 and 440, as points crossed into the
+			// measured top (the measurement's own geometry, the pre-fix total; no creep). The bound was 5 cm (1.6 cm measured) until a
 			// pressed contact whose point lies out of the surface restored nothing (the W70.4 physics review's finding 1), which
 			// changed the boxes' swing so that slide came (the lead's rule: a drift while sliding sets the bound from its
 			// measurement). Held only by the cable's own weight on the bar, its contacts' friction let the drag slide the cable
@@ -4345,6 +4378,53 @@ namespace Engine {
 			}
 			CAPTURE(fastest);
 			CHECK(fastest < 0.25f);
+		}
+
+		TEST_CASE("PhysicsWorldRopes: a cable whose end is pinned on a floor lies on it and sleeps")
+		{
+			// The W70.4 physics review's finding 2. A 3 m cable (radius 1 cm, spacing 0.1 m) from 2 cm under a static post's
+			// underside, 0.88 m above a static floor, to a world point on the floor's top 2 m away: it lies on the floor from its
+			// end. The floor's contacts at the pinned end's own point (its depth is the end's, which moving the free neighbour never
+			// changes) push nothing: from tick 300, each inner point within 0.5 m of the end lies within a millimetre of its radius
+			// above the floor, the end's free neighbour moves under a millimetre in a tick, and the rope sleeps by tick 900. Pushed
+			// every substep by twice the end's depth, the neighbour fluttered over the floor and the cable never slept.
+			Scope<PhysicsWorld> world = CreateWorld();
+			CreateBody(*world, glm::vec3(0.0f, -0.5f, 0.0f), PhysicsMotionType::Static, 1.0f, BoxShapeGeometry{ .HalfExtents = glm::vec3(50.0f, 0.5f, 50.0f) });
+			const BodyHandle post = CreateBody(*world, glm::vec3(0.0f, 1.0f, 0.0f), PhysicsMotionType::Static, 1.0f, BoxShapeGeometry{ .HalfExtents = glm::vec3(0.1f) });
+			constexpr glm::vec3 End(2.0f, 0.0f, 0.0f);
+			PhysicsRopeSettings settings = MakeSettings(3.0f);
+			settings.Radius = 0.01f;
+			settings.SegmentLength = 0.1f;
+			settings.Friction = 0.5f;
+			PhysicsRopeDescription description = MakeRope(post, BodyHandle(), settings, End);
+			description.Anchor = glm::vec3(0.0f, -0.12f, 0.0f);
+			const RopeHandle rope = CreateRope(*world, description);
+			float worstHeight = 0.0f;
+			float fastest = 0.0f;
+			bool asleep = false;
+			std::vector<glm::vec3> before = GetRopePointsFrom(*world, rope, glm::vec3(0.0f));
+			for (uint32_t tick = 0; tick < 900; ++tick)
+			{
+				REQUIRE(world->Step(FixedDelta, 1).has_value());
+				const std::vector<glm::vec3> points = GetRopePointsFrom(*world, rope, glm::vec3(0.0f));
+				REQUIRE(points.size() == before.size());
+				if (tick >= 300)
+				{
+					for (size_t index = 1; index + 1 < points.size(); ++index)
+					{
+						if (GetDistance(points[index], End) < 0.5f)
+							worstHeight = std::max(worstHeight, std::abs(points[index].y - settings.Radius));
+					}
+					fastest = std::max(fastest, GetDistance(points[points.size() - 2], before[before.size() - 2]));
+				}
+				before = points;
+				asleep = world->GetRopeState(rope).Sleeping;
+			}
+			CAPTURE(worstHeight);
+			CAPTURE(fastest);
+			CHECK(worstHeight <= 1.0e-3f);
+			CHECK(fastest < 1.0e-3f);
+			CHECK(asleep);
 		}
 	}
 

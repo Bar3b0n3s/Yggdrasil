@@ -270,29 +270,41 @@ namespace Engine {
 		// W70.4): a wrap under about 130 degrees.
 		constexpr float RopeRunPullCone = 0.75f;
 
-		// Whether `relative` (a point less `body`'s centre of mass, in world axes) lies inside `body` at least `depth` (> 0) deep:
-		// the body's shape holds it (Shape::CollidePoint) and a sphere of radius `depth` there lies within the body (it sinks in
-		// by twice its radius, to Jolt's collision tolerance). A point on the surface, or less than `depth` inside it, lies
-		// outside: CollidePoint alone counts a point on a box's face, or within Jolt's tolerance of a convex shape's, as inside.
-		// A height field holds no point: it has no inside. Whether a free end still lies inside the body it was let go from
-		// (GatherRopeContacts).
-		[[nodiscard]] bool IsRopePointInside(const JPH::Body& body, const glm::vec3& relative, float depth)
+		// The depth below which an end's attachment lies on its body's surface, not inside it (the fold rule's attachedInside, the
+		// lead's rule for the W70.4 physics review's finding 8): 0.1 mm, Jolt's collision tolerance.
+		constexpr float RopeAttachedInsideDepth = 1.0e-4f;
+
+		// How deep `relative` (a point less `body`'s centre of mass, in world axes) lies inside `body`: the body's shape holds it
+		// (Shape::CollidePoint), and its depth is how far a sphere of radius `probe` (> 0) there sinks into the body less the
+		// probe (Jolt's sphere contact is only the means of measuring the point's own depth). A point the shape does not hold reads
+		// the lowest float, as does every point of a height field, which has no inside. A point on the surface reads 0 (to
+		// Jolt's collision tolerance): CollidePoint alone counts a point on a box's face, or within Jolt's tolerance of a convex
+		// shape's, as inside.
+		[[nodiscard]] float GetRopePointDepth(const JPH::Body& body, const glm::vec3& relative, float probe)
 		{
 			const JPH::Mat44 frame = JPH::Mat44::sRotation(body.GetRotation());
 			JPH::AnyHitCollisionCollector<JPH::CollidePointCollector> holds;
 			body.GetShape()->CollidePoint(frame.Multiply3x3Transposed(Detail::ToJolt(relative)), JPH::SubShapeIDCreator(), holds);
+			float deepest = -std::numeric_limits<float>::max();
 			if (!holds.HadHit())
-				return false;
-			JPH::SphereShape sphere(depth);
+				return deepest;
+			JPH::SphereShape sphere(probe);
 			sphere.SetEmbedded();
 			const JPH::CollideShapeSettings settings;
 			JPH::AllHitCollisionCollector<JPH::CollideShapeCollector> hits;
 			JPH::CollisionDispatch::sCollideShapeVsShape(&sphere, body.GetShape(), JPH::Vec3::sOne(), JPH::Vec3::sOne(), JPH::Mat44::sTranslation(Detail::ToJolt(relative)),
 				frame, JPH::SubShapeIDCreator(), JPH::SubShapeIDCreator(), settings, hits);
-			return std::any_of(hits.mHits.begin(), hits.mHits.end(), [depth](const JPH::CollideShapeResult& hit)
-			{
-				return hit.mPenetrationDepth > 2.0f * depth - JPH::cDefaultCollisionTolerance;
-			});
+			for (const JPH::CollideShapeResult& hit : hits.mHits)
+				deepest = std::max(deepest, hit.mPenetrationDepth - probe);
+			return deepest;
+		}
+
+		// Whether `relative` (as GetRopePointDepth's) lies inside `body` at least `depth` (> 0) deep, to Jolt's collision
+		// tolerance: a point on the surface, or less than `depth` inside it, lies outside. Whether a free end still lies inside
+		// the body it was let go from (GatherRopeContacts).
+		[[nodiscard]] bool IsRopePointInside(const JPH::Body& body, const glm::vec3& relative, float depth)
+		{
+			return GetRopePointDepth(body, relative, depth) > depth - JPH::cDefaultCollisionTolerance;
 		}
 
 		// The cable point `fromEnd` of `cable`'s material from its end lies at (the nearest spacing; signed: material beyond the
@@ -1498,11 +1510,28 @@ namespace Engine {
 				if (keepTo > keepFrom && depths[keepTo - 1] > 0.0f)
 					--keepTo;
 			}
+			// Whether a point's own sphere touches the body: its contact's depth, or the body's shape holding the point. A sphere
+			// centred on a face reads its depth from either side at Jolt's whim (a world-point end on a floor's top read 1 cm in on
+			// most steps and 1.2 cm clear on others, its contact point on the sphere's far side), so a point on or in the body
+			// touches it whatever its sphere reads. Read for the cable's ends, the points a contact's pinned share needs.
+			const auto touches = [&body, &bodyFrame, &anchor, &center, &points, &pointDepths, links](size_t point)
+			{
+				if (pointDepths[point] > 0.0f)
+					return true;
+				if (point != 0 && point != links)
+					return false;
+				const glm::vec3 relative = glm::vec3(anchor + glm::dvec3(points[point]) - center);
+				JPH::AnyHitCollisionCollector<JPH::CollidePointCollector> holds;
+				body.GetShape()->CollidePoint(bodyFrame.Multiply3x3Transposed(Detail::ToJolt(relative)), JPH::SubShapeIDCreator(), holds);
+				return holds.HadHit();
+			};
 			std::vector<Detail::RopeBodyContact> kept;
 			std::vector<uint32_t> keptColliders;
 			for (size_t index = firstContact; index < record.Contacts.size(); ++index)
 			{
-				const Detail::RopeBodyContact& contact = record.Contacts[index];
+				Detail::RopeBodyContact& contact = record.Contacts[index];
+				contact.TouchesA = touches(contact.Link);
+				contact.TouchesB = touches(contact.Link + 1);
 				const bool keep = contact.AtPoint ? (contact.Link + (contact.Along > 0.5f ? 1u : 0u) >= keepFrom && contact.Link + (contact.Along > 0.5f ? 1u : 0u) <= keepTo)
 												  : (contact.Link >= keepFrom && contact.Link < keepTo);
 				if (!keep)
@@ -1852,14 +1881,16 @@ namespace Engine {
 
 		// Whether an end's attachment lies inside its body: a fold is the cable leaving its attachment along the body's surface,
 		// and one that leaves it from inside (an attachment at its centre) is no fold, however the cable whips round the body.
-		const auto attachedInside = [this](const JPH::BodyID& id, const glm::vec3& anchor)
+		// Inside is the attachment's own point deeper than 0.1 mm (RopeAttachedInsideDepth): one on the body's face, a hook at a
+		// load's top-face centre or the edge of its underside, is on the surface and folds (the W70.4 physics review's finding
+		// 8: counted inside by Shape::CollidePoint alone, it never folded, and the path ran from it through the body).
+		const auto attachedInside = [this, radius](const JPH::BodyID& id, const glm::vec3& anchor)
 		{
 			const JPH::Body* body = id.IsInvalid() ? nullptr : Utils::FindRopeBody(*System, id);
 			if (body == nullptr)
 				return false;
-			JPH::AnyHitCollisionCollector<JPH::CollidePointCollector> collector;
-			body->GetShape()->CollidePoint(Detail::ToJolt(anchor) - body->GetShape()->GetCenterOfMass(), JPH::SubShapeIDCreator(), collector);
-			return collector.HadHit();
+			const glm::vec3 relative = Detail::ToGlm(body->GetRotation() * (Detail::ToJolt(anchor) - body->GetShape()->GetCenterOfMass()));
+			return GetRopePointDepth(*body, relative, radius) > RopeAttachedInsideDepth;
 		};
 		const bool startInside = attachedInside(record.Body, record.Anchor);
 		const bool endInside = attachedInside(record.ConnectedBody, record.ConnectedAnchor);
