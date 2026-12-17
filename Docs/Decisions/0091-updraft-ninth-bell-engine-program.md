@@ -720,10 +720,43 @@ The lead's three questions (AskUserQuestion), each answered:
 - **Costs at the games' scale.** Rope contact on terrain, 25 Powered ragdolls, per-vertex local wind over dense foliage (0.2 to 0.5 ms), the analytic fog loop in every fogged pass, a season's partly burned cells and carving's rebuilds are unmeasured. Every budget is warning-only, and the games measure their Release exports.
 - **Briefs read at 0.12.0.** Phases 12 and 13 changed what some of them meet (M64 to M67). The corrections carry it, and each game's adoption may raise findings that join a later phase.
 
+## The phase 14 gate
+
+Phase 14 (M73, M72, M71, M68, M69, M70) landed in one batch on `landing/phase14` and passed its gate on 2026-12-17.
+
+- **The landing:** the merges in train order (`11cc92ef` M73; `7fc85f00` M72 with its adaptations `656b07c3`; `d40ee62c` M71 with `1faf0972`; `293b7d87` M68 with `23125e64`; `f148e8ec` M69 with `7267a968`; `86679209` main's ledger amendments; `255cbc79` M70 with `32032449`), then the last lander's duties `00314e26`. They set 0.15.0 and regenerated FeatureTest, its 52 replays at format 6 with only `Joints`, `CharacterMoves` and `GameVersion` moved, as ADRs 0093 and 0095 name, and `RopeSling` new. They also made the demos' recorded upgrades with their audits and the references; the six editor-UI goldens are unchanged.
+- **The reviews:** the merge review in two parts.
+  - **Part 1,** the first five merges (`bin/Reviews/P14/LAND14-review-1.md`): 1 minor, 2 nits. The minor was M69's 40 bytes of the game-debugging skill, which the ledger now records (`90d6a6da`); M70's merge tightened the line and applied the two nits.
+  - **Part 2,** M70's merge, the duties and M70's commits after its W70.4 review (`LAND14-review-2.md`): 1 minor, 4 nits, all documents, fixed in `2a30edce`. The minor is the squashed cable's missing friction, now a design limit in ADR 0094's 3D and §9.14.
+  - **The measurement's find.** The Release automation run found one stale exact pin: `test_script_tests` lacked the recording block's `divergence` (ADR 0095 decision 3E), which no filtered run had reached. It is fixed in `eff88639`.
+- **Measured** on the quiet merged tree (`00314e26`), the game sessions idle (`bin/Reviews/P14/scratch/LAND14/measure/`):
+  - the Debug gpu suite at Vulkan 1.4: 859 cases in 3,712 s, under five sixths of its 5,400 s bound (projected 4,110 s); 3,033 s of it is the scene renderer's 109 pipelines, created 615 times;
+  - the Release automation run: 1,161 tests in 1,462 s, against 3,000 s (projected 1,620 s); `Scaffold.py --check` alone 955.5 s;
+  - Perf, filtered and idle, within every phase 14 budget: `joints/Mechanisms/tickMs` 0.530 ms (budget 1.0; M69's readings over it were load), `audio/Effects64/pullCostMs` 0.440 ms and alone 0.421 ms (0.5), `fingerprint/Town275/tickMs` 0.246 ms (0.5), `fingerprint/Lens12/tickMs` 0.055 ms (0.1), `replay/Town35MinExact/MiB` 2.538 (8.0), `navigation/Town45/switchTickMs` 0.927 ms (1.5), `navigation/Crowd200/tickMs` 1.618 ms (3.0), `audio/Occlusion40/updateMs` 0.089 ms (0.5), `audio/Audibility25/tickMs` 0.074 ms (0.25), `ropes/Hoist90m/tickMs` 0.176 ms (0.3), `foliage/Landfall26kCorner/gpuMs` 0.280 ms (3.0);
+  - `foliage/Landfall26k/cpuMs` read 1.691 ms against 1.0, the warning-only reading it has given before (1.47 ms at phase 12's gate).
+- **The gate:** `CI.py --require-clang-cl` from the landing worktree.
+  - **The first run,** on `eff88639`, 05:07 to 05:33 UTC, failed in the lint stage. The comment `eff88639` added to `test_script_tests.py` ran to 125 columns, past Python's 120. `8ee5cfef` rewrapped it, a comment only; the Python lint step then found nothing in 189 files.
+  - **The rerun.** Nothing had run after the lint stage, so the rerun of the failed and unrun stages (ADR 0023) was the whole gate, on `8ee5cfef`, 05:34 to 10:42 UTC (18,508 s). Every step passed, with no warning:
+    - setup, generate and the static checks (lint 492 s); the three builds with 0 warnings and their references checks; the bake;
+    - unit Debug (6,552 cases in 42 shards, 546 s) and unit Release (6,764 cases, 342 s);
+    - gpu Debug: 859 cases at Vulkan 1.4 in 3,644 s and at 1.3 in 3,788 s; gpu Release at both caps (999 s each);
+    - golden: 80 of 80 matched on `nvidia-62x` (1,026 s, against 3,000 s);
+    - feature Debug and Release, with the six editor-mode gates green and `Projects/FeatureTest` unchanged;
+    - automation: 1,161 tests and method coverage 130/130 (1,490 s);
+    - export Release and Dist: each testing export ran 166 suites and 52 replays, and the merged coverage passed;
+    - determinism: the 52 replays agree in the Debug and Release editors and the exported Release and Dist runs (1,933 s);
+    - games (RollingBall, Tetris, Breakout, NativeTest; 560 s);
+    - portability, with the clang-cl Release and Dist builds (562 s).
+
+    `hardening` was not run (the owner's answer 2).
+- **Logs:** `bin/Reviews/P14/scratch/LEAD/gate/ci-1.log` and `ci-2.log`.
+- **For the next projection.** The gate's Debug gpu suite took 3,644 s at Vulkan 1.4 and 3,788 s at 1.3, under this phase's projection of 4,110 s, and the whole gate 18,508 s against the projected 20,070 s. Phase 15's ledger projects from these figures.
+- **Main** fast-forwarded to the landing with this record and was pushed.
+
 ## Before program completion
 
-- [ ] Decision 3's setup item `setup/p14s-bounds` on main before the fork, reviewed, its targeted checks green: the Release automation and golden runs bounded by 3,600 s, `CI.py`'s `golden` and `automation` stages by 3,900 s, ADR 0039 decision 5 amended (2026-12-14).
-- [ ] Decision 3's documents on main in one documentation-only commit, reviewed: this ADR with the phase 14 ledger and the plan review's findings applied, ADRs 0092 to 0097 (ADR 0097 with the two-level reachability graph), the Roadmap's program text and M68 to M73 sections, Architecture §18's rows, `Docs/Backlog.md`'s rows, AGENTS.md's gate line.
+- [x] Decision 3's setup item `setup/p14s-bounds` on main before the fork, reviewed, its targeted checks green: the Release automation and golden runs bounded by 3,600 s, `CI.py`'s `golden` and `automation` stages by 3,900 s, ADR 0039 decision 5 amended (2026-12-14; `3d82e4e1`).
+- [x] Decision 3's documents on main in one documentation-only commit, reviewed (`8438fb5b`): this ADR with the phase 14 ledger and the plan review's findings applied, ADRs 0092 to 0097 (ADR 0097 with the two-level reachability graph), the Roadmap's program text and M68 to M73 sections, Architecture §18's rows, `Docs/Backlog.md`'s rows, AGENTS.md's gate line.
 - [ ] Phase 14 (M73, M72, M71, M68, M69, M70) landed in one batch, `CI.py --require-clang-cl` green from the landing worktree, engine 0.15.0, main pushed, the outcomes and corrections relayed to both games through the owner, the phase cleaned up, the pause.
 - [ ] Phase 15's documents on main before it forks (both briefs folders re-listed; its ledger with M76's record space, the physics owner, the run-time edits' block with M78 after M77, the two world phases and the replay format), landed in one batch, `CI.py --require-clang-cl` green, engine 0.16.0, pushed, relayed, cleaned up, the pause.
 - [ ] Phase 16's documents on main before it forks (both folders re-listed; its ledger with the train orders M83 after M81 and M87 after M82; M81's ADR deciding its drift (hashed, or out of `SampleFog`'s fixed-step read); the `0001-approvals.md` row for DetourTileCache's builder and the Recast row's amendment at M86; the Debug gpu bound and the fuzz step's sizing decided), landed with M87 last, the program's one hardened gate `CI.py --milestone` green, engine 0.17.0, pushed, relayed, cleaned up, the pause.
