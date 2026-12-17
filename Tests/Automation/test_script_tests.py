@@ -153,8 +153,8 @@ class ScriptTestRunnerTests(AutomationTestCase):
         self.assertEqual(playback["stateHash"], result["suites"][0]["finalStateHash"])
         # M16 friction S3-03: the recording block describes the replay written; with no input there is nothing to check,
         # and without expect it carries no expectations (Docs/Decisions/0030-m19-contract.md decision 6) and no warning.
-        # M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decision 3E): it names the divergence form the
-        # replay records, a sketch by default.
+        # M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decision 3E): it names the divergence
+        # form the replay records, a sketch by default.
         recorded = json.loads((root / path).read_text(encoding="utf-8"))
         self.assertEqual(result["recording"], {
             "path": path, "formatVersion": recorded["Version"], "ticks": recorded["FinalTick"], "events": 0,
