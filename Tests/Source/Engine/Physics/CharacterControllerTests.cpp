@@ -1939,6 +1939,58 @@ namespace Engine {
 			}
 		}
 
+		// The held walk over M69's types at the landing (Docs/Decisions/0094-m70-ropes.md decision 3F; Docs/Decisions/
+		// 0093-m69-joints-ii.md decision 3B): the platform case above with its beam a 5 kg Dynamic body held up by two of
+		// M69's PointJoints at its ends, which join it to the world. The walk reaches the beam through a rope's edge, then the
+		// world through a PointJoint's, so the hung platform is held; with the ropes' ends let go it is a loose light body.
+		TEST_CASE("CharacterController: a light platform hung by ropes from a beam on point joints is held")
+		{
+			for (const bool attached : { true, false })
+			{
+				CAPTURE(attached);
+				Scope<PhysicsWorld> world = CreateCharacterWorld();
+				static_cast<void>(CreateBlock(*world, glm::vec3(0.0f), glm::vec3(20.0f, 0.5f, 20.0f)));
+				static_cast<void>(CreateBlock(*world, glm::vec3(3.25f, 0.4f, 0.0f), glm::vec3(0.25f, 0.2f, 0.6f)));
+				const BodyHandle beam = CreateCrate(*world, glm::vec3(2.0f, 3.0f, 0.0f), glm::vec3(1.5f, 0.1f, 0.6f), 5.0f);
+				for (const float end : { -1.5f, 1.5f })
+				{
+					PhysicsJointDescription point{ .Type = PhysicsJointType::Point, .Body = beam };
+					point.Frame.Point = glm::vec3(end, 0.0f, 0.0f);
+					point.ConnectedFrame.Point = glm::vec3(2.0f + end, 3.1f, 0.0f);
+					Result<JointHandle> joint = world->CreateJoint(point);
+					REQUIRE_MESSAGE(joint.has_value(), joint.error().ToString());
+				}
+				const BodyHandle platform = CreateCrate(*world, glm::vec3(2.0f, 0.0f, 0.0f), glm::vec3(1.0f, 0.1f, 0.6f), 25.0f);
+				for (const float side : { -0.5f, 0.5f })
+				{
+					PhysicsRopeDescription rope;
+					rope.Body = beam;
+					rope.Anchor = glm::vec3(0.0f, -0.1f, side);
+					rope.End = PhysicsRopeEndDescription{ .ConnectedBody = platform, .ConnectedAnchor = glm::vec3(0.0f, 0.1f, side), .Attached = attached };
+					rope.Settings.Length = 2.8f;
+					rope.Settings.MaxLength = 10.0f;
+					Result<RopeHandle> created = world->CreateRope(rope);
+					REQUIRE_MESSAGE(created.has_value(), created.error().ToString());
+				}
+				Scope<CharacterController> character = CreateCharacter(*world, glm::vec3(0.0f));
+				Walk(*world, *character, glm::vec3(0.0f), 20);
+				Walk(*world, *character, glm::vec3(2.0f, 0.0f, 0.0f), 60);
+				CAPTURE(character->GetPose().Position.x);
+				CHECK_FALSE(character->GetSqueeze().IsSqueezed);
+				if (attached)
+				{
+					CHECK(character->GetPose().Position.y > 0.19f);
+					CHECK(character->GetGroundState().GroundBody == platform);
+					CHECK(character->GetPose().Position.x > 1.5f);
+				}
+				else
+				{
+					CHECK(character->GetPose().Position.y < 0.05f);
+					CHECK(character->GetGroundState().GroundBody != platform);
+				}
+			}
+		}
+
 		// The p9s-s19 review's finding 1: each way a joint holds a light body makes it a stair. The beam case's 25 kg beam,
 		// 0.2 m tall on the static floor, hinged about Z along its far bottom edge (x 3) to a 0.4 m block just beyond it:
 		// a Static block, a Kinematic one, and a loose 25 kg crate that is itself hinged to the world. The character steps

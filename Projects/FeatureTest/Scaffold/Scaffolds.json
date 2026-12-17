@@ -1043,6 +1043,16 @@
 			]
 		},
 		{
+			"File": "RopeSling.jsonl",
+			"IdSeed": 6704,
+			"Renderer": "none"
+		},
+		{
+			"File": "RopeSlingReplay.jsonl",
+			"IdSeed": 6705,
+			"Renderer": "none"
+		},
+		{
 			"File": "Suites.jsonl",
 			"IdSeed": 1515,
 			"Renderer": "none"

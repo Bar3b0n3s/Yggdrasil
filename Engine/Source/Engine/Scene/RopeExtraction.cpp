@@ -28,32 +28,35 @@ namespace Engine {
 		}
 
 		// `anchor` (in the space of the body whose owner is `owner`: its origin's translation and rotation, no scale) at the
-		// owner's rendered pose; nullopt when the owner is gone or its rendered matrix does not decompose.
-		static std::optional<glm::dvec3> GetRenderedBodyPoint(const Scene& scene, UUID owner, const glm::vec3& anchor, float alpha)
+		// owner's rendered pose in the render space of `origin` (M68: its ComputeRenderedRelativeMatrix); nullopt when the owner
+		// is gone or its rendered matrix does not decompose.
+		static std::optional<glm::dvec3> GetRenderedBodyPoint(const Scene& scene, UUID owner, const glm::vec3& anchor, float alpha, const glm::dvec3& origin)
 		{
 			const ConstEntity body = scene.FindEntityByID(owner);
 			if (!body.IsValid())
 				return std::nullopt;
-			const glm::mat4 rendered = ComputeRenderedWorldMatrix(body, alpha);
+			const glm::mat4 rendered = ComputeRenderedRelativeMatrix(body, alpha, origin);
 			const Result<TransformDecomposition> pose = TransformSystem::DecomposeMatrix(rendered);
 			if (!pose.has_value())
 				return std::nullopt;
 			return glm::dvec3(pose->Translation) + glm::dvec3(pose->Rotation * anchor);
 		}
 
-		// The centres of a rope in force (the RopeStateComponent's two cables, see the file comment) and its rendered start.
-		static std::vector<glm::dvec3> MakeStateCentres(const Scene& scene, const RopeStateComponent& state, float alpha, glm::dvec3& start)
+		// The centres of a rope in force (the RopeStateComponent's two cables, see the file comment) and its rendered start, in
+		// the render space of `origin`: each point relative to the cable's anchor less `origin`, in double.
+		static std::vector<glm::dvec3> MakeStateCentres(const Scene& scene, const RopeStateComponent& state, float alpha, const glm::dvec3& origin, glm::dvec3& start)
 		{
-			const auto toWorld = [&state](std::span<const glm::vec3> points)
+			const glm::dvec3 anchor = state.CableAnchor - origin;
+			const auto toRender = [&anchor](std::span<const glm::vec3> points)
 			{
-				std::vector<glm::dvec3> world;
-				world.reserve(points.size());
+				std::vector<glm::dvec3> relative;
+				relative.reserve(points.size());
 				for (const glm::vec3& point : points)
-					world.push_back(state.CableAnchor + glm::dvec3(point));
-				return world;
+					relative.push_back(anchor + glm::dvec3(point));
+				return relative;
 			};
-			const std::vector<glm::dvec3> current = toWorld(state.Points);
-			const std::vector<glm::dvec3> previous = state.PreviousPoints.size() == state.Points.size() ? toWorld(state.PreviousPoints) : current;
+			const std::vector<glm::dvec3> current = toRender(state.Points);
+			const std::vector<glm::dvec3> previous = state.PreviousPoints.size() == state.Points.size() ? toRender(state.PreviousPoints) : current;
 			const std::vector<glm::dvec3> to = ResampleRopeCable(current, RopeTubeRings);
 			const std::vector<glm::dvec3> from = ResampleRopeCable(previous, RopeTubeRings);
 			const double blend = static_cast<double>(alpha);
@@ -63,10 +66,11 @@ namespace Engine {
 
 			const glm::dvec3 simulatedStart = centres.front();
 			const glm::dvec3 simulatedEnd = centres.back();
-			const std::optional<glm::dvec3> renderedStart = GetRenderedBodyPoint(scene, state.StartBody, state.StartAnchor, alpha);
+			const std::optional<glm::dvec3> renderedStart = GetRenderedBodyPoint(scene, state.StartBody, state.StartAnchor, alpha, origin);
 			std::optional<glm::dvec3> renderedEnd;
 			if (state.EndAttached)
-				renderedEnd = state.EndBody.IsValid() ? GetRenderedBodyPoint(scene, state.EndBody, state.EndAnchor, alpha) : std::optional<glm::dvec3>(glm::dvec3(state.EndAnchor));
+				renderedEnd = state.EndBody.IsValid() ? GetRenderedBodyPoint(scene, state.EndBody, state.EndAnchor, alpha, origin)
+													  : std::optional<glm::dvec3>(glm::dvec3(state.EndAnchor) - origin);
 			const glm::dvec3 startDifference = renderedStart.has_value() ? *renderedStart - simulatedStart : glm::dvec3(0.0);
 			const glm::dvec3 endDifference = renderedEnd.has_value() ? *renderedEnd - simulatedEnd : glm::dvec3(0.0);
 			constexpr double Last = static_cast<double>(RopeTubeRings - 1);
@@ -85,17 +89,18 @@ namespace Engine {
 
 		// The centres of a rope at rest (an edit scene, or a rope not in force): its catenary between its ends' rendered places,
 		// the start's Anchor through its entity's matrix and the end's ConnectedAnchor through ConnectedBody's (a world point
-		// without one), free while it is not attached, Broken, or its ConnectedBody names no entity; and its start.
-		static std::vector<glm::dvec3> MakeRestCentres(const Scene& scene, ConstEntity entity, const RopeComponent& rope, float alpha, glm::dvec3& start)
+		// without one), free while it is not attached, Broken, or its ConnectedBody names no entity; and its start. In the
+		// render space of `origin` (M68: the matrices' ComputeRenderedRelativeMatrix, a world point less `origin`).
+		static std::vector<glm::dvec3> MakeRestCentres(const Scene& scene, ConstEntity entity, const RopeComponent& rope, float alpha, const glm::dvec3& origin, glm::dvec3& start)
 		{
-			start = glm::dvec3(glm::vec3(ComputeRenderedWorldMatrix(entity, alpha) * glm::vec4(rope.Anchor, 1.0f)));
+			start = glm::dvec3(glm::vec3(ComputeRenderedRelativeMatrix(entity, alpha, origin) * glm::vec4(rope.Anchor, 1.0f)));
 			std::optional<glm::dvec3> end;
 			if (rope.Attached && !rope.Broken)
 			{
 				if (!rope.ConnectedBody.IsValid())
-					end = glm::dvec3(rope.ConnectedAnchor);
+					end = glm::dvec3(rope.ConnectedAnchor) - origin;
 				else if (const ConstEntity connected = scene.FindEntityByID(rope.ConnectedBody); connected.IsValid())
-					end = glm::dvec3(glm::vec3(ComputeRenderedWorldMatrix(connected, alpha) * glm::vec4(rope.ConnectedAnchor, 1.0f)));
+					end = glm::dvec3(glm::vec3(ComputeRenderedRelativeMatrix(connected, alpha, origin) * glm::vec4(rope.ConnectedAnchor, 1.0f)));
 			}
 			return ResampleRopeCable(MakePhysicsRopeRestCable(rope, start, end), RopeTubeRings);
 		}
@@ -224,18 +229,23 @@ namespace Engine {
 		const RopeStateComponent* state = entity.TryGetComponent<RopeStateComponent>();
 		if (state != nullptr && state->Points.size() < 2)
 			return;
-		const std::vector<glm::dvec3> centres = state != nullptr ? Utils::MakeStateCentres(scene, *state, alpha, start) : Utils::MakeRestCentres(scene, entity, *rope, alpha, start);
+		// M68 (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3D, this form ADR 0094 decision 3J's): every centre
+		// in the render space of the snapshot's Origin, which extraction sets before its items.
+		const glm::dvec3 origin = snapshot.Origin;
+		const std::vector<glm::dvec3> centres = state != nullptr ? Utils::MakeStateCentres(scene, *state, alpha, origin, start)
+																 : Utils::MakeRestCentres(scene, entity, *rope, alpha, origin, start);
 		if (centres.size() != RopeTubeRings || !Utils::IsFiniteRopePoint(start) || !std::all_of(centres.begin(), centres.end(), Utils::IsFiniteRopePoint))
 			return;
 
-		// The translation the item is drawn at, and the rings relative to it in double, each rounded once.
-		const glm::vec3 origin(start);
-		const glm::dvec3 base(origin);
+		// The translation the item is drawn at (the start's in render space, rounded once), and the rings relative to it in
+		// double, each rounded once, so the palette's translations stay small.
+		const glm::vec3 translation(start);
+		const glm::dvec3 base(translation);
 		const std::vector<glm::dvec3> tangents = Utils::MakeRopeTangents(centres);
 		const CameraData* camera = snapshot.HasCamera ? &snapshot.Camera : nullptr;
 		MeshDrawItem item;
 		item.World = glm::mat4(1.0f);
-		item.World[3] = glm::vec4(origin, 1.0f);
+		item.World[3] = glm::vec4(translation, 1.0f);
 		item.Mesh = BuiltinAssetHandles::RopeTubeMesh;
 		item.Materials = { renderer->Material.GetHandle() };
 		item.CastShadows = renderer->CastShadows;

@@ -45,6 +45,8 @@
 #include <functional>
 #include <limits>
 #include <span>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 // The ropes' drawing (M70, Docs/Decisions/0094-m70-ropes.md decision 3J): a rope's tube item, its rings placed by its joint
@@ -647,6 +649,84 @@ namespace Engine {
 				});
 			}
 			CHECK(ComputeRopeDrawnRadius(0.005f, 0.0f, &perspective->Camera, glm::dvec3(0.0, 0.0, -1000.0)) == 0.005f);
+		}
+
+		// M68's render space at the landing (Docs/Decisions/0094-m70-ropes.md decision 3J's form; Docs/Decisions/
+		// 0092-m68-camera-relative-rendering.md decision 3D): the same scene at home and with every root moved by M68's corner
+		// rig offset (24,576 m on X and Z, 34.75 km out, a multiple of RenderOriginGrid, every translation exact there), the
+		// rope in force's cable anchor moved alike: a primary camera, a hoist whose rope in force (its RopeStateComponent) holds a
+		// turned load, and a rope at rest between two posts, its catenary drawn, with MinScreenWidth widening both. The far
+		// snapshot renders at the far origin, and each rope's item is the home item's bits: its World, small, and its palette.
+		TEST_CASE("RopeExtraction: a rope far from the world origin draws in render space as at home")
+		{
+			const glm::dvec3 offset(24576.0, 0.0, 24576.0);
+			struct Ropes
+			{
+				UUID Hoist{};
+				UUID Line{};
+			};
+			const auto build = [&offset](Scene& scene, bool far) -> Ropes
+			{
+				const glm::vec3 shift = far ? glm::vec3(offset) : glm::vec3(0.0f);
+				const auto place = [&scene, &shift](std::string_view name, const glm::vec3& translation, const glm::quat& rotation)
+				{
+					Entity entity = scene.CreateEntity(name);
+					entity.Patch<TransformComponent>([&shift, &translation, &rotation](TransformComponent& transform)
+					{
+						transform.Translation = translation + shift;
+						transform.Rotation = rotation;
+					});
+					return entity;
+				};
+				const glm::quat level(1.0f, 0.0f, 0.0f, 0.0f);
+				place("Camera", glm::vec3(0.0f, 10.0f, 30.0f), level).AddComponent<CameraComponent>(CameraComponent{ .FarClip = 1000.0f, .Primary = true });
+				Entity hoist = place("Hoist", glm::vec3(0.25f, 20.5f, 0.0f), level);
+				Entity load = place("Load", glm::vec3(4.5f, 9.75f, 1.0f), glm::angleAxis(0.5f, glm::vec3(0.0f, 0.0f, 1.0f)));
+				hoist.AddComponent<RopeComponent>(RopeComponent{ .ConnectedBody = load.GetUUID(), .Anchor = glm::vec3(0.0f, -0.5f, 0.0f), .Radius = 0.02f });
+				hoist.AddComponent<RopeRendererComponent>(RopeRendererComponent{ .MinScreenWidth = 4.0f });
+				RopeStateComponent& state = hoist.AddComponent<RopeStateComponent>();
+				state.CableAnchor = far ? offset : glm::dvec3(0.0);
+				state.Points = { glm::vec3(0.25f, 20.0f, 0.0f), glm::vec3(1.0f, 17.0f, 0.25f), glm::vec3(2.5f, 13.5f, 0.5f), glm::vec3(4.25f, 10.25f, 1.0f) };
+				state.PreviousPoints = { glm::vec3(0.25f, 20.0f, 0.0f), glm::vec3(0.75f, 17.0f, 0.0f), glm::vec3(2.0f, 13.5f, 0.25f), glm::vec3(4.0f, 10.0f, 0.75f) };
+				state.StartBody = hoist.GetUUID();
+				state.StartAnchor = glm::vec3(0.0f, -0.5f, 0.0f);
+				state.EndAttached = true;
+				state.EndBody = load.GetUUID();
+				state.EndAnchor = glm::vec3(0.0f, 0.25f, 0.0f);
+				Entity west = place("West", glm::vec3(-8.0f, 3.0f, -4.0f), level);
+				Entity east = place("East", glm::vec3(8.0f, 3.0f, -4.0f), level);
+				west.AddComponent<RopeComponent>(RopeComponent{ .ConnectedBody = east.GetUUID(), .Anchor = glm::vec3(0.0f, 0.5f, 0.0f), .ConnectedAnchor = glm::vec3(0.0f, 0.5f, 0.0f), .Length = 16.8f, .MaxLength = 100.0f, .Radius = 0.015f });
+				west.AddComponent<RopeRendererComponent>(RopeRendererComponent{ .MinScreenWidth = 4.0f });
+				TransformSystem::Update(scene);
+				return Ropes{ .Hoist = hoist.GetUUID(), .Line = west.GetUUID() };
+			};
+			Test::SceneTestFixture homeFixture;
+			Test::SceneTestFixture farFixture;
+			const Ropes home = build(homeFixture.GetScene(), false);
+			const Ropes far = build(farFixture.GetScene(), true);
+			for (const float alpha : { 0.0f, 0.5f, 1.0f })
+			{
+				CAPTURE(alpha);
+				const Result<RenderSnapshot> homeSnapshot = ExtractRenderSnapshot(homeFixture.GetScene(), { .Alpha = alpha });
+				REQUIRE_MESSAGE(homeSnapshot.has_value(), homeSnapshot.error().ToString());
+				const Result<RenderSnapshot> farSnapshot = ExtractRenderSnapshot(farFixture.GetScene(), { .Alpha = alpha });
+				REQUIRE_MESSAGE(farSnapshot.has_value(), farSnapshot.error().ToString());
+				CHECK(homeSnapshot->Origin == glm::dvec3(0.0));
+				CHECK(farSnapshot->Origin == offset);
+				REQUIRE(farSnapshot->HasCamera);
+				CHECK(farSnapshot->Camera.Position == homeSnapshot->Camera.Position);
+				for (const auto& [homeRope, farRope] : { std::pair(home.Hoist, far.Hoist), std::pair(home.Line, far.Line) })
+				{
+					const MeshDrawItem* homeItem = FindRopeItem(*homeSnapshot, homeRope);
+					const MeshDrawItem* farItem = FindRopeItem(*farSnapshot, farRope);
+					REQUIRE(homeItem != nullptr);
+					REQUIRE(farItem != nullptr);
+					REQUIRE(farItem->JointPalette.size() == RopeTubeRings);
+					CHECK(glm::length(glm::vec3(farItem->World[3])) < 30.0f);
+					CHECK(farItem->World == homeItem->World);
+					CHECK(farItem->JointPalette == homeItem->JointPalette);
+				}
+			}
 		}
 
 		// U01's rule: a 5 mm rope (Radius 0.005) 100 m off across a 1080p view is 0.05 pixels wide, so drawn at its Radius it

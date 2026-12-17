@@ -19,7 +19,10 @@
 #include "Support/PhysicsTestScene.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <map>
 #include <optional>
@@ -121,6 +124,32 @@ namespace Engine {
 			XXH64Hasher hasher(0);
 			session.GetPhysics().AppendStateHash(hasher);
 			return hasher.Digest();
+		}
+
+		// The physics state AppendEntityState gives `entity` under `body`.
+		std::vector<std::byte> GetRopeEntityState(const PlaySession& session, UUID entity, FingerprintBody body)
+		{
+			std::vector<std::byte> bytes;
+			session.GetPhysics().AppendEntityState(entity, body, bytes);
+			return bytes;
+		}
+
+		// `id`'s 8 little-endian bytes, as the world hash writes an owner's id.
+		void AppendRopeId(std::vector<std::byte>& bytes, UUID id)
+		{
+			for (uint32_t shift = 0; shift < 64; shift += 8)
+				bytes.push_back(static_cast<std::byte>((id.GetValue() >> shift) & 0xffu));
+		}
+
+		// `vector`'s three floats' bits, little endian.
+		void AppendRopeVector(std::vector<std::byte>& bytes, const glm::vec3& vector)
+		{
+			for (const float value : { vector.x, vector.y, vector.z })
+			{
+				const auto bits = std::bit_cast<uint32_t>(value);
+				for (uint32_t shift = 0; shift < 32; shift += 8)
+					bytes.push_back(static_cast<std::byte>((bits >> shift) & 0xffu));
+			}
 		}
 
 		// An air source that samples a Wind as the session would without a source, counting what it is asked.
@@ -306,6 +335,69 @@ namespace Engine {
 			CHECK(moved.Length == doctest::Approx(attached).epsilon(1.0e-4));
 			CHECK(moved.Length > stopped.Length);
 			CHECK(FindRopeEntity(*session, "/Hoist").GetComponent<RopeComponent>().Length == moved.Length);
+		}
+
+		// M71's contract for a later part at M70's merge (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md
+		// decision 3B; Docs/Decisions/0094-m70-ropes.md decision 3G): the rope part is one appender over the sink, called by the
+		// world hash's part loop and by AppendEntityState. The hoist holds the rope: its Full state is its body's part, then the
+		// rope part (its kept anchors first) without its id; the world hash is the bodies' parts and then the rope part, each
+		// after its owner's id; its Pose state is its body's pose, then the cable's anchor (the grid point at the origin) and
+		// its points as physics.ropeInfo reads them; its None state is empty. The load holds no rope, so its state is its body's.
+		TEST_CASE("PhysicsRopes: the rope part reaches its owner's fingerprint and the world hash's bytes are the sink's")
+		{
+			constexpr size_t BodyPartBytes = 53; // position, rotation, both velocities and the sleep flag
+			constexpr size_t BodyPoseBytes = 28; // position and rotation
+			Test::SceneTestFixture fixture;
+			Scene& scene = fixture.GetScene();
+			Entity hoist = AddHoist(scene);
+			Entity load = AddRopeLoad(scene, "Load", glm::vec3(0.0f, 9.25f, 0.0f), 50.0f);
+			RopeComponent rope = MakeHoistRope(load, 10.0f);
+			rope.WinchSpeed = 0.5f;
+			rope.MaxLength = 30.0f;
+			hoist.AddComponent<RopeComponent>(rope);
+			Scope<PlaySession> session = StartRopeSession(fixture);
+			Test::RunTicks(*session, 60);
+			const UUID hoistId = FindRopeEntity(*session, "/Hoist").GetUUID();
+			const UUID loadId = FindRopeEntity(*session, "/Load").GetUUID();
+			const PhysicsRopeReport report = GetRope(*session, "/Hoist");
+			REQUIRE(report.Created);
+			REQUIRE(report.Points.size() >= 2);
+
+			const std::vector<std::byte> hoistFull = GetRopeEntityState(*session, hoistId, FingerprintBody::Full);
+			const std::vector<std::byte> loadFull = GetRopeEntityState(*session, loadId, FingerprintBody::Full);
+			REQUIRE(hoistFull.size() > BodyPartBytes + 24);
+			CHECK(loadFull.size() == BodyPartBytes);
+			// The rope part starts with its kept start and end anchors.
+			std::vector<std::byte> anchors;
+			AppendRopeVector(anchors, glm::vec3(0.0f, -0.5f, 0.0f));
+			AppendRopeVector(anchors, glm::vec3(0.0f, 0.25f, 0.0f));
+			CHECK(std::vector<std::byte>(hoistFull.begin() + BodyPartBytes, hoistFull.begin() + BodyPartBytes + 24) == anchors);
+
+			// The world hash's physics bytes: the bodies' parts (Hoist, Load), then the rope part, each after its owner's id.
+			std::vector<std::byte> expected;
+			AppendRopeId(expected, hoistId);
+			expected.insert(expected.end(), hoistFull.begin(), hoistFull.begin() + BodyPartBytes);
+			AppendRopeId(expected, loadId);
+			expected.insert(expected.end(), loadFull.begin(), loadFull.end());
+			AppendRopeId(expected, hoistId);
+			expected.insert(expected.end(), hoistFull.begin() + BodyPartBytes, hoistFull.end());
+			CHECK(XXH64(std::span<const std::byte>(expected)) == HashRopePhysics(*session));
+
+			// Pose: the body's pose, then the cable's anchor and its points, nothing else.
+			const std::vector<std::byte> hoistPose = GetRopeEntityState(*session, hoistId, FingerprintBody::Pose);
+			REQUIRE(hoistPose.size() == BodyPoseBytes + 12 * (1 + report.Points.size()));
+			CHECK(std::vector<std::byte>(hoistPose.begin(), hoistPose.begin() + BodyPoseBytes) == std::vector<std::byte>(hoistFull.begin(), hoistFull.begin() + BodyPoseBytes));
+			std::vector<std::byte> cable;
+			AppendRopeVector(cable, glm::vec3(0.0f));
+			for (const glm::vec3& point : report.Points)
+				AppendRopeVector(cable, point);
+			CHECK(std::vector<std::byte>(hoistPose.begin() + BodyPoseBytes, hoistPose.end()) == cable);
+			CHECK(GetRopeEntityState(*session, hoistId, FingerprintBody::None).empty());
+
+			// The cable's motion reaches both: the winch pays out and the load sinks.
+			Test::RunTicks(*session, 30);
+			CHECK(GetRopeEntityState(*session, hoistId, FingerprintBody::Pose) != hoistPose);
+			CHECK(GetRopeEntityState(*session, hoistId, FingerprintBody::Full) != hoistFull);
 		}
 
 		// Decision 3E: a connected entity leaving play (disabled, then destroyed) frees the end, with no diagnostic and no break;

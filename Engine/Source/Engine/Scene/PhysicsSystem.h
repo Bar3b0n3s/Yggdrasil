@@ -304,11 +304,13 @@
 //     attaches it again under the attach rule; written true lets go without a break. Then each rope entity's RopeStateComponent is
 //     written (its cable anchor, this step's and the last step's cable, its ends' bodies and anchors), and removed from one whose
 //     rope is not in force.
-//   - Hash (decision 3G). AppendStateHash's rope part follows its foliage part: for every rope in force in canonical order of its
-//     entity, the entity's UUID, the bits of its kept start and end anchors, and the world's rope state
-//     (PhysicsWorld::AppendRopeState: the winch's speed, the attachment, the sleep state, the cable's anchor, points, previous
-//     points, velocities and air, its material, the wraps' runs, spans and nodes, and the impulses pending on bodies); nothing
-//     without one, so a scene without ropes hashes as before.
+//   - Hash (decision 3G). AppendStateHash's rope part follows its foliage part: for every rope in force in canonical
+//     order of its entity, the entity's UUID, the bits of its kept start and end anchors, and the world's rope state
+//     (PhysicsWorld::AppendRopeState: the winch's speed, the attachment, the sleep state, the cable's anchor, points,
+//     previous points, velocities and air, its material, the wraps' runs, spans and nodes, and the impulses pending on
+//     bodies); nothing without one, so a scene without ropes hashes as before. At the landing the part is one per-owner
+//     appender over M71's PhysicsStateSink (State::AppendRopePart), which AppendEntityState calls too: a Full
+//     fingerprint takes the whole part but the entity's id, a Pose one only the cable's anchor and points.
 //   - Priorities. Every rope in force solves at its entity's rank in UUID order after the joints and the vehicles (decision 3F),
 //     refreshed whenever a set in force changes; the world solves cables and rope pairs in that order.
 //   - FlushDestroyed removes the ropes of entities that left play (their RopeStateComponent with them); a rope whose end's body
@@ -1052,30 +1054,35 @@ namespace Engine {
 		[[nodiscard]] PhysicsSystemStats GetStats() const;
 		// M65 (decision 3A): the composition's cause record.
 		[[nodiscard]] const PhysicsCompositionStats& GetCompositionStats() const;
-		// Appends the physics state to the session's state hash (§5.1 "+ physics velocities at runtime", PlaySession::
-		// ComputeStateHash): for every created body and character in canonical order of its owner (and origin), the owner's
-		// UUID, the body's position, rotation, linear and angular velocity (as the bit patterns of their floats, little endian)
-		// and its sleeping flag, and for a character then (M55, Docs/Decisions/0075-m55-riding-and-seating.md decision 3C) its
-		// air momentum (CharacterController::GetRide, three floats). A scene without bodies appends nothing, so its hash stays
-		// that of M7. M37 (Docs/Decisions/0054-m37-joints.md decision 5): then the joint part, for every joint whose frames the
-		// session keeps, in canonical order of its entity: the entity's UUID and the bits of its two kept frames (point, axis
-		// and normal on the joint's body, then on the connected body); nothing without one, so a scene without joints hashes as
-		// before. M44 (Docs/Decisions/0062-m44-wheeled-vehicles.md decision 3): then the vehicle part, for every vehicle whose
-		// wheel frames the session keeps, in canonical order of its entity: the entity's UUID, each kept frame in UUID order of
-		// its wheel (the wheel's UUID and the bits of its centre, up and forward), and while it is in force its engine's,
-		// transmission's and wheels' state (PhysicsWorld::AppendVehicleState); then each placed wheel's authored pose in UUID
-		// order of its wheel (its UUID and the bits of its local Translation and Rotation); nothing without either, so a scene
-		// without vehicles hashes as before. M49: then the foliage part, for every Foliage owner's bodies in canonical order of
-		// the owner and cell order: the owner's UUID, the cell and the body's position and rotation. M71 (Docs/Decisions/
-		// 0095-m71-entity-fingerprints-and-game-version.md decision 3B): every part is written per owner through one
-		// appender over PhysicsStateSink (Scene/PhysicsStateSink.h), which AppendEntityState calls too, so these bytes are
-		// exactly the per-owner parts' in part order and owner order: the contract a later part follows (Architecture §5.1).
+		// Appends the physics state to the session's state hash (§5.1 "+ physics velocities at runtime",
+		// PlaySession::ComputeStateHash): for every created body and character in canonical order of its owner (and origin),
+		// the owner's UUID, the body's position, rotation, linear and angular velocity (as the bit patterns of their floats,
+		// little endian) and its sleeping flag, and for a character then (M55, Docs/Decisions/0075-m55-riding-and-seating.md
+		// decision 3C) its air momentum (CharacterController::GetRide, three floats). A scene without bodies appends nothing,
+		// so its hash stays that of M7. M37 (Docs/Decisions/0054-m37-joints.md decision 5): then the joint part, for every
+		// joint whose state the session keeps, in canonical order of its entity: the entity's UUID and the bits of its two
+		// kept frames (point, axis and normal on the joint's body, then on the connected body), and (M69,
+		// Docs/Decisions/0093-m69-joints-ii.md decision 3E; State::AppendJointEntryHash) a path joint's kept path and
+		// fraction, a pulley's fixed points and formed length or a coupling's phase; nothing without one, so a scene without
+		// joints hashes as before. M44 (Docs/Decisions/0062-m44-wheeled-vehicles.md decision 3): then the vehicle part, for
+		// every vehicle whose wheel frames the session keeps, in canonical order of its entity: the entity's UUID, each kept
+		// frame in UUID order of its wheel (the wheel's UUID and the bits of its centre, up and forward), and while it is in
+		// force its engine's, transmission's and wheels' state (PhysicsWorld::AppendVehicleState); then each placed wheel's
+		// authored pose in UUID order of its wheel (its UUID and the bits of its local Translation and Rotation); nothing
+		// without either, so a scene without vehicles hashes as before. M49: then the foliage part, for every Foliage owner's
+		// bodies in canonical order of the owner and cell order: the owner's UUID, the cell and the body's position and
+		// rotation. M70 (Docs/Decisions/0094-m70-ropes.md decision 3G): then the rope part, for every rope in force in
+		// canonical order of its entity (the M70 paragraph above), through M71's sink since the landing; nothing without one,
+		// so a scene without ropes hashes as before. M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md
+		// decision 3B): every part is written per owner through one appender over PhysicsStateSink
+		// (Scene/PhysicsStateSink.h), which AppendEntityState calls too, so these bytes are exactly the per-owner parts' in
+		// part order and owner order: the contract a later part follows (Architecture §5.1).
 		void AppendStateHash(XXH64Hasher& hasher) const;
 		// M71 (decision 3B): appends `entity`'s physics state to `bytes` (an entity fingerprint's body part, Scene/
 		// EntityFingerprint.h): its parts in AppendStateHash's part order, each through the per-owner appender the hash uses,
 		// in the sink mode of `body` (FingerprintBody::Full: every byte but the entity's own id; Pose: only the positions and
 		// rotations); its bodies in BodyOrigins order, then its character, its joint, vehicle and placed-wheel parts and its
-		// foliage bodies. Nothing for FingerprintBody::None or an entity without physics state. Pure.
+		// foliage bodies, then (M70) its rope part. Nothing for FingerprintBody::None or an entity without physics state. Pure.
 		void AppendEntityState(UUID entity, FingerprintBody body, std::vector<std::byte>& bytes) const;
 
 		// --- Joints (M37, Docs/Decisions/0054-m37-joints.md; Scene/PhysicsSystemJoints.cpp) ---------------------------------

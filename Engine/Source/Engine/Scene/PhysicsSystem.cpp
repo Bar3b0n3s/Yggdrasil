@@ -3692,8 +3692,9 @@ namespace Engine {
 	void PhysicsSystem::AppendStateHash(XXH64Hasher& hasher) const
 	{
 		const State& state = *m_State;
-		// M37: kept joint frames outlive their bodies while an entity is disabled, so they alone keep the block; M44: kept wheel
-		// frames too; M49: and foliage bodies, so a scene without Foliage hashes as before; M70: and ropes in force.
+		// M37: kept joint frames (M69: or a kept path, fixed points or phase) outlive their bodies while an entity is disabled,
+		// so they alone keep the block; M44: kept wheel frames too; M49: and foliage bodies, so a scene without Foliage hashes as
+		// before; M70: and ropes in force, so a scene without ropes hashes as before.
 		if (state.Bodies.empty() && state.Characters.empty() && !state.HasKeptJointFrames() && !state.HasKeptVehicleFrames() && state.FoliageBodies.empty()
 			&& !state.HasRopesInForce())
 			return;

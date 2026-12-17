@@ -5,6 +5,7 @@
 #include "Engine/Graphics/GraphicsDevice.h"
 #include "Engine/Graphics/Image.h"
 #include "Engine/Renderer/RenderSnapshot.h"
+#include "Support/GoldenFarTwin.h"
 #include "Support/GoldenImage.h"
 #include "Support/GoldenScene.h"
 #include "Support/HeadlessGpuFixture.h"
@@ -24,7 +25,8 @@
 // sagging between two posts, a hoist cable in RopeOrange.material from a beam to its load, a free cable hanging from a mast in
 // the Default material, and a 5 mm line between posts 100 m off against the sky (0.02 pixels at its Radius). The image renders
 // twice to the same bytes; along the far line every 1 % of its span holds a pixel it covers (one that differs from the render
-// without it), which the same line drawn at its own radius, as MinScreenWidth 0 would draw it, fails.
+// without it), which the same line drawn at its own radius, as MinScreenWidth 0 would draw it, fails. At the landing (M68's
+// render space, ADR 0094 decision 3J): its far twin at the corner draws its same-run reference byte for byte.
 
 namespace Engine {
 
@@ -162,6 +164,7 @@ namespace Engine {
 			CHECK(bare < 50);
 
 			ENGINE_CHECK_GOLDEN(RopeTubeGoldenScene, image, gpu.GetDevice().GetInfo().DeviceClass);
+			Test::CheckCornerTwin(gpu, RopeTubeGoldenScene);
 		}
 	}
 

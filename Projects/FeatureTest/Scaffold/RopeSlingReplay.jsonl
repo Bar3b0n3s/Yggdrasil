@@ -1,0 +1,5 @@
+{"method": "input.record", "params": {"action": "Start", "scene": "Assets/Scenes/RopeSling.scene"}}
+{"method": "play.step", "params": {"ticks": 1200, "render": "None", "input": [{"tick": 20, "type": "Key", "key": "J", "state": "Tap"}, {"tick": 600, "type": "Key", "key": "K", "state": "Tap"}, {"tick": 1150, "type": "Key", "key": "N", "state": "Tap"}]}}
+{"method": "input.record", "params": {"action": "Stop", "path": "Assets/Tests/Replays/RopeSling.replay", "expect": [{"tick": 300, "luau": "local s = Scene.FindByPath(\"/Sling/Stretcher\").Transform\nreturn s:Up().y > 0.9962 and s.WorldPosition.y < 6.5 and s.WorldPosition.y > 1"}, {"tick": 590, "luau": "return Scene.FindByPath(\"/Sling/Stretcher\").Transform.WorldPosition.y < 0.2 and Scene.FindByPath(\"/Hover\").Rope:GetTension() < 300"}, {"tick": 1200, "luau": "local s = Scene.FindByPath(\"/Sling/Stretcher\").Transform\nreturn s.WorldPosition.y > 3 and s:Up().y > 0.9962"}]}}
+{"method": "play.stop", "params": {}}
+{"method": "project.refreshAssets", "params": {}}

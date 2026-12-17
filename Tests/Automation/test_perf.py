@@ -765,8 +765,8 @@ class PerfTests(unittest.TestCase):
         # Phase 14's first budget: right after phase 13's last (M66's volumetric/StormUltra/gpuCostMs).
         budgets = list(perf.BUDGETS)
         self.assertEqual(budgets[budgets.index(Perf.VOLUMETRIC_ULTRA_METRIC) + 1], Perf.NAVIGATION_TOWN_METRIC)
-        # No part of its own: phase 13's 16 and M69's joints, the first new part of phase 14 (its merge).
-        self.assertEqual(len(Perf.CAPTURE_PARTS), 17)
+        # No part of its own: phase 13's 16, then phase 14's two new parts, M69's joints and M70's ropes (their merges).
+        self.assertEqual(len(Perf.CAPTURE_PARTS), 18)
         ops = Perf.navigation_town_ops()
         self.assertEqual(len(Perf.batches(ops)), 1)
         created = {op["params"]["name"]: op["params"]["components"] for op in ops}
@@ -1798,8 +1798,8 @@ class PerfTests(unittest.TestCase):
         # (0.25 ms) follow the entry before them (phase 14's ledger: after M73's navigation/Town45/switchTickMs), in the
         # audio part.
         self.assertEqual(Perf.CAPTURE_PARTS[9], "audio")
-        # No part of its own: phase 13's 16 and M69's joints, the first new part of phase 14 (its merge).
-        self.assertEqual(len(Perf.CAPTURE_PARTS), 17)
+        # No part of its own: phase 13's 16, then phase 14's two new parts, M69's joints and M70's ropes (their merges).
+        self.assertEqual(len(Perf.CAPTURE_PARTS), 18)
         self.assertEqual((Perf.AUDIO_OCCLUSION_METRIC, Perf.AUDIO_AUDIBILITY_METRIC),
                          ("audio/Occlusion40/updateMs", "audio/Audibility25/tickMs"))
         self.assertEqual(perf.BUDGETS[Perf.AUDIO_OCCLUSION_METRIC], 0.5)
@@ -2831,11 +2831,13 @@ class PerfTests(unittest.TestCase):
         # zones per tick of a 90 m rope from a hovering 2,250 kg body over a ledge to a 300 kg load in a gusting Wind,
         # captured only when the cable wraps the ledge on every measured tick; lockstep sessions of it and of the same
         # scene with the load on a DistanceJoint alternate as a printed cross-check, never the metric.
-        # The part follows the volumetric part, and its budget the entry before it (phase 14's ledger: M69's joints
-        # come between at the landing).
-        self.assertEqual(Perf.CAPTURE_PARTS[Perf.CAPTURE_PARTS.index("volumetric") + 1], "ropes")
+        # The part follows M69's joints part, and its budget the entry before it, M69's joints/Mechanisms/tickMs: both
+        # last, as phase 14's ledger puts M70 last in its train (the landing).
+        self.assertEqual(Perf.CAPTURE_PARTS[Perf.CAPTURE_PARTS.index("joints") + 1], "ropes")
+        self.assertEqual(Perf.CAPTURE_PARTS[-1], "ropes")
         budgets = list(perf.BUDGETS)
-        self.assertEqual(budgets[budgets.index(Perf.VOLUMETRIC_ULTRA_METRIC) + 1], Perf.ROPES_METRIC)
+        self.assertEqual(budgets[budgets.index(Perf.JOINTS_METRIC) + 1], Perf.ROPES_METRIC)
+        self.assertEqual(budgets[-1], Perf.ROPES_METRIC)
         self.assertEqual(perf.BUDGETS[Perf.ROPES_METRIC], 0.3)
         self.assertEqual(Perf.ROPES_LENGTH / Perf.ROPES_SEGMENT, 180)
         self.assertGreater(Perf.ROPES_PAIRS, 1)

@@ -57,6 +57,12 @@ start's body gone) has no reading: its methods raise.
   keeping its handle, contacts, joints and ropes); the rope reads the new weight at the next step.
 - **Power lines.** A slack `Rope` between two posts (`MassPerMetre`, `Damping` for the swing's decay) sags as a
   catenary and comes to rest; it wakes when a body moves into it.
+- **A stretcher sling.** Put the rope's end on a light ring (`ConnectedBody` the ring) and hang the stretcher from it by
+  four straps, each a light capsule body with a `PointJoint` to the ring at its top and, on a child entity, a
+  `PointJoint` to its corner of the stretcher at its bottom ([joints.md](joints.md)'s four-point sling without the
+  spreader). Give the straps' joints `VelocitySteps` 16 when the ring is much lighter than its load, and keep each
+  strap's capsule clear of the ring, where the four meet: lowered and winched back at 1 m/s, the stretcher stays level
+  (FeatureTest's `RopeSling.scene`).
 
 ## Wraps and the capstan
 

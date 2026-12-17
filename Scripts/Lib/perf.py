@@ -106,14 +106,14 @@ PERF_REPORT_NAME = "Perf.json"
 # buildings, 55 door passages and 25 errands, Ninth Bell's brief N04, Docs/Decisions/0097-m73-doors-that-change-
 # paths.md decision 3I; M72's sound through walls in a town of 45 buildings, 40 occluded voices' frame pass and 25
 # audibility queries a tick, Ninth Bell's brief N03 item 5, Docs/Decisions/0096-m72-sound-through-walls-and-group-
-# pitch.md decision 3M; M71's entity fingerprints of a 25-citizen town's 275 entities and of the lens's 12 citizens
-# a tick, well under a millisecond as Ninth Bell's brief N01 asks, Docs/Decisions/0095-m71-entity-fingerprints-and-
-# game-version.md decision 3J; M68's Landfall-like scatter at Updraft's map corner, 34.75 km out, M49's home
-# budget, since the same work far out costs the same, Updraft's brief U09, Docs/Decisions/0092-m68-camera-
-# relative-rendering.md decision 3N; M69's 20-gear clock train beside FeatureTest's mechanisms, Ninth Bell's brief N02,
-# Docs/Decisions/0093-m69-joints-ii.md decision 3K; M70's 90 m hoist cable's own work in a tick over a ledge in a
-# gusting wind, Updraft's brief U01's "the cost of one 90 m cable measured", Docs/Decisions/0094-m70-ropes.md decision
-# 3L). Exceeding one is a warning.
+# pitch.md decision 3M; M71's entity fingerprints of a 25-citizen town's 275 entities and of the lens's 12 citizens a
+# tick, well under a millisecond as Ninth Bell's brief N01 asks, and the size of the town's 35-minute exact recording
+# (126,000 ticks), N01 item 6, Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decision 3J; M68's
+# Landfall-like scatter at Updraft's map corner, 34.75 km out, M49's home budget, since the same work far out costs the
+# same, Updraft's brief U09, Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3N; M69's 20-gear clock train
+# beside FeatureTest's mechanisms, Ninth Bell's brief N02, Docs/Decisions/0093-m69-joints-ii.md decision 3K; M70's 90 m
+# hoist cable's own work in a tick over a ledge in a gusting wind, Updraft's brief U01's "the cost of one 90 m cable
+# measured", Docs/Decisions/0094-m70-ropes.md decision 3L). Exceeding one is a warning.
 BUDGETS = {"playCopy/1000Entities": 30.0, "fog/Fog/gpuCostMs": 0.5, "navigation/150Agents/tickMs": 8.0,
            "reflections/Mirrors3/gpuMs": 2.0, "staticScenery/20000Entities/cpuMs": 2.0, "sky/Static/gpuMs": 0.3,
            "sky/Turning/gpuMs": 0.6, "lod/Forest/gpuMs": 3.0, "water/Ocean/gpuMs": 1.0, "water/Underwater/gpuMs": 0.3,
