@@ -1,0 +1,1607 @@
+{
+	"Format": "Scene",
+	"Version": 1,
+	"Name": "Ropes",
+	"Seed": 0,
+	"ComponentVersions": {
+		"Transform": 1,
+		"MeshRenderer": 1,
+		"Camera": 1,
+		"DirectionalLight": 1,
+		"RigidBody": 1,
+		"BoxCollider": 1,
+		"Script": 2,
+		"Wind": 1,
+		"Water": 1,
+		"Buoyancy": 1,
+		"Rope": 1,
+		"RopeRenderer": 1
+	},
+	"Entities": [
+		{
+			"ID": "4bb79e5f03bb6348",
+			"Name": "Camera",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [30, 40, 110],
+					"Rotation": [-0.13052619, 0, 0, 0.9914449],
+					"Scale": [1, 1, 1]
+				},
+				"Camera": {
+					"Projection": "Perspective",
+					"VerticalFov": 60,
+					"OrthographicSize": 10,
+					"NearClip": 0.1,
+					"FarClip": 400,
+					"Primary": true,
+					"Clear": "Color",
+					"ClearColor": [0.45, 0.6, 0.8]
+				}
+			}
+		},
+		{
+			"ID": "2f7a423a474b6ba0",
+			"Name": "Sun",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [-0.4082179, 0.23456971, 0.10938165, 0.8754261],
+					"Scale": [1, 1, 1]
+				},
+				"DirectionalLight": {
+					"Color": [1, 1, 1],
+					"Intensity": 3,
+					"CastShadows": true,
+					"ShadowDistance": 100,
+					"CascadeCount": 4,
+					"CascadeSplitLambda": 0.75,
+					"LightAngle": 1,
+					"DepthBias": 1,
+					"NormalBias": 1
+				}
+			}
+		},
+		{
+			"ID": "c6bba3cc75dcacbf",
+			"Name": "Ground",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [30, -0.5, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [200, 1, 80]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": ["d31facacf6bb6908"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"RigidBody": {
+					"Type": "Static",
+					"Mass": 1,
+					"Friction": 0.5,
+					"Restitution": 0,
+					"LinearDamping": 0.05,
+					"AngularDamping": 0.05,
+					"GravityFactor": 1,
+					"MotionQuality": "Discrete",
+					"AllowSleeping": true,
+					"LockTranslation": [false, false, false],
+					"LockRotation": [false, false, false],
+					"Layer": "Default",
+					"MaxLinearVelocity": 500,
+					"MaxAngularVelocity": 47.12,
+					"EnhancedInternalEdgeRemoval": false,
+					"InitialLinearVelocity": [0, 0, 0],
+					"InitialAngularVelocity": [0, 0, 0]
+				},
+				"BoxCollider": {
+					"HalfExtents": [0.5, 0.5, 0.5],
+					"Offset": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"IsTrigger": false
+				}
+			}
+		},
+		{
+			"ID": "ca751f4777cf21e9",
+			"Name": "Gale",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"Wind": {
+					"Direction": [0, 0, 1],
+					"Strength": 8,
+					"GustStrength": 2,
+					"GustFrequency": 0.2,
+					"Turbulence": 0.25
+				}
+			}
+		},
+		{
+			"ID": "059b8cad51091927",
+			"Name": "Rescuer20",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 8.35, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.5, 1.8, 0.5]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": ["9016817dbe7d2c7a"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"RigidBody": {
+					"Type": "Dynamic",
+					"Mass": 90,
+					"Friction": 0.5,
+					"Restitution": 0,
+					"LinearDamping": 0.05,
+					"AngularDamping": 0.05,
+					"GravityFactor": 1,
+					"MotionQuality": "Discrete",
+					"AllowSleeping": true,
+					"LockTranslation": [false, false, false],
+					"LockRotation": [false, false, false],
+					"Layer": "Default",
+					"MaxLinearVelocity": 500,
+					"MaxAngularVelocity": 47.12,
+					"EnhancedInternalEdgeRemoval": false,
+					"InitialLinearVelocity": [0, 0, 0],
+					"InitialAngularVelocity": [0, 0, 0]
+				},
+				"BoxCollider": {
+					"HalfExtents": [0.5, 0.5, 0.5],
+					"Offset": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"IsTrigger": false
+				}
+			}
+		},
+		{
+			"ID": "23251642a3d2edc8",
+			"Name": "Rescue20",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 20, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [3, 1.5, 3]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": ["103291d13c7ad4df"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"RigidBody": {
+					"Type": "Dynamic",
+					"Mass": 2250,
+					"Friction": 0.5,
+					"Restitution": 0,
+					"LinearDamping": 0.05,
+					"AngularDamping": 0.05,
+					"GravityFactor": 1,
+					"MotionQuality": "Discrete",
+					"AllowSleeping": false,
+					"LockTranslation": [false, false, false],
+					"LockRotation": [true, true, true],
+					"Layer": "Default",
+					"MaxLinearVelocity": 500,
+					"MaxAngularVelocity": 47.12,
+					"EnhancedInternalEdgeRemoval": false,
+					"InitialLinearVelocity": [0, 0, 0],
+					"InitialAngularVelocity": [0, 0, 0]
+				},
+				"BoxCollider": {
+					"HalfExtents": [0.5, 0.5, 0.5],
+					"Offset": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"IsTrigger": false
+				},
+				"Script": {
+					"Scripts": [
+						{
+							"Script": "c9af4fe9b0dbd68f",
+							"Fields": {
+								"Winches": true
+							},
+							"ExecutionOrder": 0
+						}
+					]
+				},
+				"Rope": {
+					"ConnectedBody": "059b8cad51091927",
+					"Anchor": [0, -0.5, 0],
+					"ConnectedAnchor": [0, 0.5, 0],
+					"Attached": true,
+					"Length": 10,
+					"MinLength": 2,
+					"MaxLength": 30,
+					"WinchSpeed": 0,
+					"WinchAcceleration": 4,
+					"WinchMaxForce": 5000,
+					"MassPerMetre": 0.1,
+					"Stiffness": 1e+06,
+					"Damping": 0.1,
+					"BendStiffness": 0,
+					"Radius": 0.005,
+					"SegmentLength": 0.5,
+					"DragCoefficient": 1.2,
+					"Collide": true,
+					"CollideRopes": true,
+					"CollisionLayer": "Default",
+					"Friction": 0.5,
+					"CollideConnected": false,
+					"BreakForce": 0,
+					"Broken": false,
+					"VelocitySteps": 12,
+					"PositionSteps": 3
+				},
+				"RopeRenderer": {
+					"Material": "103291d13c7ad4df",
+					"MinScreenWidth": 2,
+					"CastShadows": true,
+					"ReceiveShadows": true
+				}
+			}
+		},
+		{
+			"ID": "1b8d6bcd3e33632f",
+			"Name": "Rescuer90",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [15, 8.35, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.5, 1.8, 0.5]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": ["9016817dbe7d2c7a"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"RigidBody": {
+					"Type": "Dynamic",
+					"Mass": 90,
+					"Friction": 0.5,
+					"Restitution": 0,
+					"LinearDamping": 0.05,
+					"AngularDamping": 0.05,
+					"GravityFactor": 1,
+					"MotionQuality": "Discrete",
+					"AllowSleeping": true,
+					"LockTranslation": [false, false, false],
+					"LockRotation": [false, false, false],
+					"Layer": "Default",
+					"MaxLinearVelocity": 500,
+					"MaxAngularVelocity": 47.12,
+					"EnhancedInternalEdgeRemoval": false,
+					"InitialLinearVelocity": [0, 0, 0],
+					"InitialAngularVelocity": [0, 0, 0]
+				},
+				"BoxCollider": {
+					"HalfExtents": [0.5, 0.5, 0.5],
+					"Offset": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"IsTrigger": false
+				}
+			}
+		},
+		{
+			"ID": "0ad5865224d91401",
+			"Name": "Rescue90",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [15, 90, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [3, 1.5, 3]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": ["103291d13c7ad4df"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"RigidBody": {
+					"Type": "Dynamic",
+					"Mass": 2250,
+					"Friction": 0.5,
+					"Restitution": 0,
+					"LinearDamping": 0.05,
+					"AngularDamping": 0.05,
+					"GravityFactor": 1,
+					"MotionQuality": "Discrete",
+					"AllowSleeping": false,
+					"LockTranslation": [false, false, false],
+					"LockRotation": [true, true, true],
+					"Layer": "Default",
+					"MaxLinearVelocity": 500,
+					"MaxAngularVelocity": 47.12,
+					"EnhancedInternalEdgeRemoval": false,
+					"InitialLinearVelocity": [0, 0, 0],
+					"InitialAngularVelocity": [0, 0, 0]
+				},
+				"BoxCollider": {
+					"HalfExtents": [0.5, 0.5, 0.5],
+					"Offset": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"IsTrigger": false
+				},
+				"Script": {
+					"Scripts": [
+						{
+							"Script": "c9af4fe9b0dbd68f",
+							"Fields": {
+								"Winches": true
+							},
+							"ExecutionOrder": 0
+						}
+					]
+				},
+				"Rope": {
+					"ConnectedBody": "1b8d6bcd3e33632f",
+					"Anchor": [0, -0.5, 0],
+					"ConnectedAnchor": [0, 0.5, 0],
+					"Attached": true,
+					"Length": 80,
+					"MinLength": 0.5,
+					"MaxLength": 100,
+					"WinchSpeed": 0,
+					"WinchAcceleration": 4,
+					"WinchMaxForce": 0,
+					"MassPerMetre": 0.1,
+					"Stiffness": 1e+06,
+					"Damping": 0.1,
+					"BendStiffness": 0,
+					"Radius": 0.005,
+					"SegmentLength": 0.5,
+					"DragCoefficient": 1.2,
+					"Collide": true,
+					"CollideRopes": true,
+					"CollisionLayer": "Default",
+					"Friction": 0.5,
+					"CollideConnected": true,
+					"BreakForce": 0,
+					"Broken": false,
+					"VelocitySteps": 0,
+					"PositionSteps": 0
+				},
+				"RopeRenderer": {
+					"Material": null,
+					"MinScreenWidth": 1.5,
+					"CastShadows": true,
+					"ReceiveShadows": true
+				}
+			}
+		},
+		{
+			"ID": "a7a9dfc128de3abf",
+			"Name": "SwingLoad",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [40, 8.95, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.6, 0.6, 0.6]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": ["9016817dbe7d2c7a"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"RigidBody": {
+					"Type": "Dynamic",
+					"Mass": 300,
+					"Friction": 0.5,
+					"Restitution": 0,
+					"LinearDamping": 0.05,
+					"AngularDamping": 0.05,
+					"GravityFactor": 1,
+					"MotionQuality": "Discrete",
+					"AllowSleeping": true,
+					"LockTranslation": [false, false, false],
+					"LockRotation": [false, false, false],
+					"Layer": "Default",
+					"MaxLinearVelocity": 500,
+					"MaxAngularVelocity": 47.12,
+					"EnhancedInternalEdgeRemoval": false,
+					"InitialLinearVelocity": [0, 0, 0],
+					"InitialAngularVelocity": [0, 0, 0]
+				},
+				"BoxCollider": {
+					"HalfExtents": [0.5, 0.5, 0.5],
+					"Offset": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"IsTrigger": false
+				}
+			}
+		},
+		{
+			"ID": "489e34668af172ba",
+			"Name": "Swing",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [40, 70, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [3, 1.5, 3]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": ["103291d13c7ad4df"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"RigidBody": {
+					"Type": "Dynamic",
+					"Mass": 2250,
+					"Friction": 0.5,
+					"Restitution": 0,
+					"LinearDamping": 0.05,
+					"AngularDamping": 0.05,
+					"GravityFactor": 1,
+					"MotionQuality": "Discrete",
+					"AllowSleeping": false,
+					"LockTranslation": [false, false, false],
+					"LockRotation": [true, true, true],
+					"Layer": "Default",
+					"MaxLinearVelocity": 500,
+					"MaxAngularVelocity": 47.12,
+					"EnhancedInternalEdgeRemoval": false,
+					"InitialLinearVelocity": [0, 0, 0],
+					"InitialAngularVelocity": [0, 0, 0]
+				},
+				"BoxCollider": {
+					"HalfExtents": [0.5, 0.5, 0.5],
+					"Offset": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"IsTrigger": false
+				},
+				"Script": {
+					"Scripts": [
+						{
+							"Script": "c9af4fe9b0dbd68f",
+							"Fields": {
+								"DriftSpeed": 1.5,
+								"DriftX": 3,
+								"Drifts": true
+							},
+							"ExecutionOrder": 0
+						}
+					]
+				},
+				"Rope": {
+					"ConnectedBody": "a7a9dfc128de3abf",
+					"Anchor": [0, -0.5, 0],
+					"ConnectedAnchor": [0, 0.5, 0],
+					"Attached": true,
+					"Length": 60,
+					"MinLength": 0.5,
+					"MaxLength": 100,
+					"WinchSpeed": 0,
+					"WinchAcceleration": 2,
+					"WinchMaxForce": 0,
+					"MassPerMetre": 0.1,
+					"Stiffness": 2e+07,
+					"Damping": 0.1,
+					"BendStiffness": 0,
+					"Radius": 0.005,
+					"SegmentLength": 0.5,
+					"DragCoefficient": 1.2,
+					"Collide": true,
+					"CollideRopes": false,
+					"CollisionLayer": "Default",
+					"Friction": 0.5,
+					"CollideConnected": true,
+					"BreakForce": 0,
+					"Broken": false,
+					"VelocitySteps": 0,
+					"PositionSteps": 0
+				},
+				"RopeRenderer": {
+					"Material": null,
+					"MinScreenWidth": 1.5,
+					"CastShadows": true,
+					"ReceiveShadows": true
+				}
+			}
+		},
+		{
+			"ID": "490c5b68b045bb3e",
+			"Name": "Lake",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [80, 3, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"Water": {
+					"Shape": "Rectangle",
+					"Size": [20, 20],
+					"Depth": 5,
+					"Headroom": 10,
+					"Waves": [],
+					"WaveScale": 1,
+					"Current": [0, 0],
+					"Density": 1000,
+					"ShallowColor": [0.1, 0.55, 0.5],
+					"DeepColor": [0.01, 0.07, 0.12],
+					"Clarity": 4,
+					"Roughness": 0.05,
+					"RefractionStrength": 0.3,
+					"FoamAmount": 0.5,
+					"ShoreFoamDepth": 0.5,
+					"DetailNormalStrength": 0.5,
+					"DetailScale": 4,
+					"DetailDrift": [2, 1],
+					"UnderwaterColor": [0.07, 0.3, 0.33],
+					"UnderwaterVisibility": 15,
+					"NormalMap": null,
+					"FoamTexture": null
+				}
+			}
+		},
+		{
+			"ID": "9140ef6eeb8ec599",
+			"Name": "Bucket",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [80, 3.825, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.85, 0.85, 0.85]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": ["9016817dbe7d2c7a"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"RigidBody": {
+					"Type": "Dynamic",
+					"Mass": 100,
+					"Friction": 0.5,
+					"Restitution": 0,
+					"LinearDamping": 0.05,
+					"AngularDamping": 0.05,
+					"GravityFactor": 1,
+					"MotionQuality": "Discrete",
+					"AllowSleeping": true,
+					"LockTranslation": [false, false, false],
+					"LockRotation": [false, false, false],
+					"Layer": "Default",
+					"MaxLinearVelocity": 500,
+					"MaxAngularVelocity": 47.12,
+					"EnhancedInternalEdgeRemoval": false,
+					"InitialLinearVelocity": [0, 0, 0],
+					"InitialAngularVelocity": [0, 0, 0]
+				},
+				"BoxCollider": {
+					"HalfExtents": [0.5, 0.5, 0.5],
+					"Offset": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"IsTrigger": false
+				},
+				"Buoyancy": {
+					"Water": null,
+					"BuoyancyScale": 1,
+					"LinearDrag": 2,
+					"AngularDrag": 0.05
+				}
+			}
+		},
+		{
+			"ID": "ae42ad96680e3925",
+			"Name": "Firefighter",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [80, 35, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [3, 1.5, 3]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": ["103291d13c7ad4df"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"RigidBody": {
+					"Type": "Dynamic",
+					"Mass": 2250,
+					"Friction": 0.5,
+					"Restitution": 0,
+					"LinearDamping": 0.05,
+					"AngularDamping": 0.05,
+					"GravityFactor": 1,
+					"MotionQuality": "Discrete",
+					"AllowSleeping": false,
+					"LockTranslation": [false, false, false],
+					"LockRotation": [true, true, true],
+					"Layer": "Default",
+					"MaxLinearVelocity": 500,
+					"MaxAngularVelocity": 47.12,
+					"EnhancedInternalEdgeRemoval": false,
+					"InitialLinearVelocity": [0, 0, 0],
+					"InitialAngularVelocity": [0, 0, 0]
+				},
+				"BoxCollider": {
+					"HalfExtents": [0.5, 0.5, 0.5],
+					"Offset": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"IsTrigger": false
+				},
+				"Script": {
+					"Scripts": [
+						{
+							"Script": "c9af4fe9b0dbd68f",
+							"Fields": {},
+							"ExecutionOrder": 0
+						}
+					]
+				},
+				"Rope": {
+					"ConnectedBody": "9140ef6eeb8ec599",
+					"Anchor": [0, -0.5, 0],
+					"ConnectedAnchor": [0, 0.5, 0],
+					"Attached": true,
+					"Length": 30,
+					"MinLength": 0.5,
+					"MaxLength": 100,
+					"WinchSpeed": 0,
+					"WinchAcceleration": 2,
+					"WinchMaxForce": 0,
+					"MassPerMetre": 0.1,
+					"Stiffness": 1e+06,
+					"Damping": 0.1,
+					"BendStiffness": 0,
+					"Radius": 0.005,
+					"SegmentLength": 0.5,
+					"DragCoefficient": 1.2,
+					"Collide": true,
+					"CollideRopes": true,
+					"CollisionLayer": "Default",
+					"Friction": 0.5,
+					"CollideConnected": true,
+					"BreakForce": 0,
+					"Broken": false,
+					"VelocitySteps": 0,
+					"PositionSteps": 0
+				},
+				"RopeRenderer": {
+					"Material": null,
+					"MinScreenWidth": 1.5,
+					"CastShadows": true,
+					"ReceiveShadows": true
+				}
+			}
+		},
+		{
+			"ID": "1ca61a38ea0e87c9",
+			"Name": "Ledge",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [110, 4, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [2, 8, 4]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": ["d31facacf6bb6908"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"RigidBody": {
+					"Type": "Static",
+					"Mass": 1,
+					"Friction": 0.5,
+					"Restitution": 0,
+					"LinearDamping": 0.05,
+					"AngularDamping": 0.05,
+					"GravityFactor": 1,
+					"MotionQuality": "Discrete",
+					"AllowSleeping": true,
+					"LockTranslation": [false, false, false],
+					"LockRotation": [false, false, false],
+					"Layer": "Default",
+					"MaxLinearVelocity": 500,
+					"MaxAngularVelocity": 47.12,
+					"EnhancedInternalEdgeRemoval": false,
+					"InitialLinearVelocity": [0, 0, 0],
+					"InitialAngularVelocity": [0, 0, 0]
+				},
+				"BoxCollider": {
+					"HalfExtents": [0.5, 0.5, 0.5],
+					"Offset": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"IsTrigger": false
+				}
+			}
+		},
+		{
+			"ID": "993112a0118d3505",
+			"Name": "LedgeLoad",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [111.5, 3.75, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.5, 0.5, 0.5]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": ["9016817dbe7d2c7a"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"RigidBody": {
+					"Type": "Dynamic",
+					"Mass": 50,
+					"Friction": 0.5,
+					"Restitution": 0,
+					"LinearDamping": 0.05,
+					"AngularDamping": 0.05,
+					"GravityFactor": 1,
+					"MotionQuality": "Discrete",
+					"AllowSleeping": true,
+					"LockTranslation": [false, false, false],
+					"LockRotation": [false, false, false],
+					"Layer": "Default",
+					"MaxLinearVelocity": 500,
+					"MaxAngularVelocity": 47.12,
+					"EnhancedInternalEdgeRemoval": false,
+					"InitialLinearVelocity": [0, 0, 0],
+					"InitialAngularVelocity": [0, 0, 0]
+				},
+				"BoxCollider": {
+					"HalfExtents": [0.5, 0.5, 0.5],
+					"Offset": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"IsTrigger": false
+				}
+			}
+		},
+		{
+			"ID": "8c1558e9dbc9217f",
+			"Name": "LedgeHoist",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [111.5, 14, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [3, 1.5, 3]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": ["103291d13c7ad4df"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"RigidBody": {
+					"Type": "Dynamic",
+					"Mass": 2250,
+					"Friction": 0.5,
+					"Restitution": 0,
+					"LinearDamping": 0.05,
+					"AngularDamping": 0.05,
+					"GravityFactor": 1,
+					"MotionQuality": "Discrete",
+					"AllowSleeping": false,
+					"LockTranslation": [false, false, false],
+					"LockRotation": [true, true, true],
+					"Layer": "Default",
+					"MaxLinearVelocity": 500,
+					"MaxAngularVelocity": 47.12,
+					"EnhancedInternalEdgeRemoval": false,
+					"InitialLinearVelocity": [0, 0, 0],
+					"InitialAngularVelocity": [0, 0, 0]
+				},
+				"BoxCollider": {
+					"HalfExtents": [0.5, 0.5, 0.5],
+					"Offset": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"IsTrigger": false
+				},
+				"Script": {
+					"Scripts": [
+						{
+							"Script": "c9af4fe9b0dbd68f",
+							"Fields": {
+								"DriftX": -6,
+								"Drifts": true
+							},
+							"ExecutionOrder": 0
+						}
+					]
+				},
+				"Rope": {
+					"ConnectedBody": "993112a0118d3505",
+					"Anchor": [0, -0.5, 0],
+					"ConnectedAnchor": [0, 0.5, 0],
+					"Attached": true,
+					"Length": 9.25,
+					"MinLength": 0.5,
+					"MaxLength": 100,
+					"WinchSpeed": 0,
+					"WinchAcceleration": 2,
+					"WinchMaxForce": 0,
+					"MassPerMetre": 0.1,
+					"Stiffness": 1e+06,
+					"Damping": 0.1,
+					"BendStiffness": 0,
+					"Radius": 0.005,
+					"SegmentLength": 0.5,
+					"DragCoefficient": 1.2,
+					"Collide": true,
+					"CollideRopes": true,
+					"CollisionLayer": "Default",
+					"Friction": 0.5,
+					"CollideConnected": true,
+					"BreakForce": 0,
+					"Broken": false,
+					"VelocitySteps": 0,
+					"PositionSteps": 0
+				},
+				"RopeRenderer": {
+					"Material": null,
+					"MinScreenWidth": 1.5,
+					"CastShadows": true,
+					"ReceiveShadows": true
+				}
+			}
+		},
+		{
+			"ID": "a2e5d65c9768859d",
+			"Name": "Bar",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-20, 5, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.8, 0.4, 1]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": ["103291d13c7ad4df"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"RigidBody": {
+					"Type": "Static",
+					"Mass": 1,
+					"Friction": 0.5,
+					"Restitution": 0,
+					"LinearDamping": 0.05,
+					"AngularDamping": 0.05,
+					"GravityFactor": 1,
+					"MotionQuality": "Discrete",
+					"AllowSleeping": true,
+					"LockTranslation": [false, false, false],
+					"LockRotation": [false, false, false],
+					"Layer": "Default",
+					"MaxLinearVelocity": 500,
+					"MaxAngularVelocity": 47.12,
+					"EnhancedInternalEdgeRemoval": false,
+					"InitialLinearVelocity": [0, 0, 0],
+					"InitialAngularVelocity": [0, 0, 0]
+				},
+				"BoxCollider": {
+					"HalfExtents": [0.5, 0.5, 0.5],
+					"Offset": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"IsTrigger": false
+				}
+			}
+		},
+		{
+			"ID": "9e06724c637cbb82",
+			"Name": "CapstanRight",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-18.35, 5.3, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.3, 0.3, 0.3]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": ["9016817dbe7d2c7a"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"RigidBody": {
+					"Type": "Dynamic",
+					"Mass": 10,
+					"Friction": 0.5,
+					"Restitution": 0,
+					"LinearDamping": 1,
+					"AngularDamping": 0.05,
+					"GravityFactor": 1,
+					"MotionQuality": "Discrete",
+					"AllowSleeping": true,
+					"LockTranslation": [false, false, false],
+					"LockRotation": [false, false, false],
+					"Layer": "Default",
+					"MaxLinearVelocity": 500,
+					"MaxAngularVelocity": 47.12,
+					"EnhancedInternalEdgeRemoval": false,
+					"InitialLinearVelocity": [0, 0, 0],
+					"InitialAngularVelocity": [0, 0, 0]
+				},
+				"BoxCollider": {
+					"HalfExtents": [0.5, 0.5, 0.5],
+					"Offset": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"IsTrigger": false
+				}
+			}
+		},
+		{
+			"ID": "ac5b43c71b6b3715",
+			"Name": "CapstanLeft",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-21.65, 5.3, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.3, 0.3, 0.3]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": ["9016817dbe7d2c7a"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"RigidBody": {
+					"Type": "Dynamic",
+					"Mass": 10,
+					"Friction": 0.5,
+					"Restitution": 0,
+					"LinearDamping": 1,
+					"AngularDamping": 0.05,
+					"GravityFactor": 1,
+					"MotionQuality": "Discrete",
+					"AllowSleeping": true,
+					"LockTranslation": [false, false, false],
+					"LockRotation": [false, false, false],
+					"Layer": "Default",
+					"MaxLinearVelocity": 500,
+					"MaxAngularVelocity": 47.12,
+					"EnhancedInternalEdgeRemoval": false,
+					"InitialLinearVelocity": [0, 0, 0],
+					"InitialAngularVelocity": [0, 0, 0]
+				},
+				"BoxCollider": {
+					"HalfExtents": [0.5, 0.5, 0.5],
+					"Offset": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"IsTrigger": false
+				},
+				"Rope": {
+					"ConnectedBody": "9e06724c637cbb82",
+					"Anchor": [0.5, 0, 0],
+					"ConnectedAnchor": [-0.5, 0, 0],
+					"Attached": true,
+					"Length": 3,
+					"MinLength": 0.5,
+					"MaxLength": 100,
+					"WinchSpeed": 0,
+					"WinchAcceleration": 2,
+					"WinchMaxForce": 0,
+					"MassPerMetre": 0.1,
+					"Stiffness": 1e+06,
+					"Damping": 0.1,
+					"BendStiffness": 0,
+					"Radius": 0.01,
+					"SegmentLength": 0.1,
+					"DragCoefficient": 1.2,
+					"Collide": true,
+					"CollideRopes": true,
+					"CollisionLayer": "Debris",
+					"Friction": 0.2,
+					"CollideConnected": true,
+					"BreakForce": 0,
+					"Broken": false,
+					"VelocitySteps": 0,
+					"PositionSteps": 0
+				},
+				"RopeRenderer": {
+					"Material": null,
+					"MinScreenWidth": 1.5,
+					"CastShadows": false,
+					"ReceiveShadows": true
+				}
+			}
+		},
+		{
+			"ID": "742767c0b639b72b",
+			"Name": "CrossEast",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-32, 2.5, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.2, 5, 0.2]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": ["d31facacf6bb6908"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"BoxCollider": {
+					"HalfExtents": [0.5, 0.5, 0.5],
+					"Offset": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"IsTrigger": false
+				}
+			}
+		},
+		{
+			"ID": "81d404b13eddb7ce",
+			"Name": "CrossWest",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-38, 2.5, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.2, 5, 0.2]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": ["d31facacf6bb6908"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"BoxCollider": {
+					"HalfExtents": [0.5, 0.5, 0.5],
+					"Offset": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"IsTrigger": false
+				},
+				"Rope": {
+					"ConnectedBody": "742767c0b639b72b",
+					"Anchor": [0, 0.5, 0],
+					"ConnectedAnchor": [0, 0.5, 0],
+					"Attached": true,
+					"Length": 6.1,
+					"MinLength": 0.5,
+					"MaxLength": 100,
+					"WinchSpeed": 0,
+					"WinchAcceleration": 2,
+					"WinchMaxForce": 0,
+					"MassPerMetre": 0.1,
+					"Stiffness": 1e+06,
+					"Damping": 0.1,
+					"BendStiffness": 0,
+					"Radius": 0.005,
+					"SegmentLength": 0.5,
+					"DragCoefficient": 1.2,
+					"Collide": true,
+					"CollideRopes": true,
+					"CollisionLayer": "Default",
+					"Friction": 0.5,
+					"CollideConnected": true,
+					"BreakForce": 0,
+					"Broken": false,
+					"VelocitySteps": 0,
+					"PositionSteps": 0
+				},
+				"RopeRenderer": {
+					"Material": null,
+					"MinScreenWidth": 1.5,
+					"CastShadows": true,
+					"ReceiveShadows": true
+				}
+			}
+		},
+		{
+			"ID": "c80a60ecde29a2a5",
+			"Name": "CrossWeight",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-34.5, 1, -2],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.3, 0.3, 0.3]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": ["9016817dbe7d2c7a"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"RigidBody": {
+					"Type": "Dynamic",
+					"Mass": 20,
+					"Friction": 0.5,
+					"Restitution": 0,
+					"LinearDamping": 1,
+					"AngularDamping": 0.05,
+					"GravityFactor": 1,
+					"MotionQuality": "Discrete",
+					"AllowSleeping": true,
+					"LockTranslation": [false, false, false],
+					"LockRotation": [false, false, false],
+					"Layer": "Default",
+					"MaxLinearVelocity": 500,
+					"MaxAngularVelocity": 47.12,
+					"EnhancedInternalEdgeRemoval": false,
+					"InitialLinearVelocity": [0, 0, 0],
+					"InitialAngularVelocity": [0, 0, 0]
+				},
+				"BoxCollider": {
+					"HalfExtents": [0.5, 0.5, 0.5],
+					"Offset": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"IsTrigger": false
+				}
+			}
+		},
+		{
+			"ID": "65ea3076d0502b5e",
+			"Name": "CrossHigh",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-35, 4, -2],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.2, 8, 0.2]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": ["d31facacf6bb6908"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"BoxCollider": {
+					"HalfExtents": [0.5, 0.5, 0.5],
+					"Offset": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"IsTrigger": false
+				},
+				"Rope": {
+					"ConnectedBody": "c80a60ecde29a2a5",
+					"Anchor": [2.5, 0.5, 0],
+					"ConnectedAnchor": [0, 0.5, 0],
+					"Attached": true,
+					"Length": 6.85,
+					"MinLength": 0.5,
+					"MaxLength": 100,
+					"WinchSpeed": 0,
+					"WinchAcceleration": 2,
+					"WinchMaxForce": 0,
+					"MassPerMetre": 0.1,
+					"Stiffness": 1e+06,
+					"Damping": 0.1,
+					"BendStiffness": 0,
+					"Radius": 0.005,
+					"SegmentLength": 0.5,
+					"DragCoefficient": 1.2,
+					"Collide": true,
+					"CollideRopes": true,
+					"CollisionLayer": "Default",
+					"Friction": 0.5,
+					"CollideConnected": true,
+					"BreakForce": 0,
+					"Broken": false,
+					"VelocitySteps": 0,
+					"PositionSteps": 0
+				},
+				"RopeRenderer": {
+					"Material": null,
+					"MinScreenWidth": 1.5,
+					"CastShadows": true,
+					"ReceiveShadows": true
+				}
+			}
+		},
+		{
+			"ID": "224c5ef03198afa4",
+			"Name": "CoilPost",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-45, 1.5, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.2, 3, 0.2]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": ["d31facacf6bb6908"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"BoxCollider": {
+					"HalfExtents": [0.5, 0.5, 0.5],
+					"Offset": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"IsTrigger": false
+				},
+				"Rope": {
+					"ConnectedBody": null,
+					"Anchor": [2.5, 0.5, 0],
+					"ConnectedAnchor": [0, 0, 0],
+					"Attached": false,
+					"Length": 2.5,
+					"MinLength": 0.5,
+					"MaxLength": 6,
+					"WinchSpeed": 0.5,
+					"WinchAcceleration": 2,
+					"WinchMaxForce": 0,
+					"MassPerMetre": 0.1,
+					"Stiffness": 1e+06,
+					"Damping": 0.1,
+					"BendStiffness": 0.2,
+					"Radius": 0.005,
+					"SegmentLength": 0.5,
+					"DragCoefficient": 1.2,
+					"Collide": true,
+					"CollideRopes": true,
+					"CollisionLayer": "Default",
+					"Friction": 0.5,
+					"CollideConnected": true,
+					"BreakForce": 0,
+					"Broken": false,
+					"VelocitySteps": 0,
+					"PositionSteps": 0
+				},
+				"RopeRenderer": {
+					"Material": null,
+					"MinScreenWidth": 1.5,
+					"CastShadows": true,
+					"ReceiveShadows": true
+				}
+			}
+		},
+		{
+			"ID": "b5f3bf6c9ac98553",
+			"Name": "BreakLoad",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-55, 4, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.5, 0.5, 0.5]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": ["9016817dbe7d2c7a"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"RigidBody": {
+					"Type": "Dynamic",
+					"Mass": 50,
+					"Friction": 0.5,
+					"Restitution": 0,
+					"LinearDamping": 0.05,
+					"AngularDamping": 0.05,
+					"GravityFactor": 1,
+					"MotionQuality": "Discrete",
+					"AllowSleeping": true,
+					"LockTranslation": [false, false, false],
+					"LockRotation": [false, false, false],
+					"Layer": "Default",
+					"MaxLinearVelocity": 500,
+					"MaxAngularVelocity": 47.12,
+					"EnhancedInternalEdgeRemoval": false,
+					"InitialLinearVelocity": [0, 0, 0],
+					"InitialAngularVelocity": [0, 0, 0]
+				},
+				"BoxCollider": {
+					"HalfExtents": [0.5, 0.5, 0.5],
+					"Offset": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"IsTrigger": false
+				}
+			}
+		},
+		{
+			"ID": "9d1fbe1bd00a38a8",
+			"Name": "BreakBeam",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-55, 8, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [2, 0.4, 0.4]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": ["d31facacf6bb6908"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"BoxCollider": {
+					"HalfExtents": [0.5, 0.5, 0.5],
+					"Offset": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"IsTrigger": false
+				},
+				"Script": {
+					"Scripts": [
+						{
+							"Script": "7e57f80a3931e713",
+							"Fields": {},
+							"ExecutionOrder": 0
+						}
+					]
+				},
+				"Rope": {
+					"ConnectedBody": "b5f3bf6c9ac98553",
+					"Anchor": [0, -0.5, 0],
+					"ConnectedAnchor": [0, 0.5, 0],
+					"Attached": true,
+					"Length": 3.55,
+					"MinLength": 0.5,
+					"MaxLength": 100,
+					"WinchSpeed": 0,
+					"WinchAcceleration": 2,
+					"WinchMaxForce": 0,
+					"MassPerMetre": 0.1,
+					"Stiffness": 1e+06,
+					"Damping": 0.1,
+					"BendStiffness": 0,
+					"Radius": 0.005,
+					"SegmentLength": 0.5,
+					"DragCoefficient": 1.2,
+					"Collide": false,
+					"CollideRopes": true,
+					"CollisionLayer": "Default",
+					"Friction": 0.5,
+					"CollideConnected": true,
+					"BreakForce": 800,
+					"Broken": false,
+					"VelocitySteps": 0,
+					"PositionSteps": 0
+				},
+				"RopeRenderer": {
+					"Material": null,
+					"MinScreenWidth": 1.5,
+					"CastShadows": true,
+					"ReceiveShadows": true
+				}
+			}
+		},
+		{
+			"ID": "a82aa12f3714763e",
+			"Name": "PowerEast",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 4, 30],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.3, 8, 0.3]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": ["d31facacf6bb6908"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"BoxCollider": {
+					"HalfExtents": [0.5, 0.5, 0.5],
+					"Offset": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"IsTrigger": false
+				}
+			}
+		},
+		{
+			"ID": "44f5d242602d4be8",
+			"Name": "PowerWest",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-20, 4, 30],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.3, 8, 0.3]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": ["d31facacf6bb6908"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"BoxCollider": {
+					"HalfExtents": [0.5, 0.5, 0.5],
+					"Offset": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"IsTrigger": false
+				},
+				"Rope": {
+					"ConnectedBody": "a82aa12f3714763e",
+					"Anchor": [0, 0.5, 0],
+					"ConnectedAnchor": [0, 0.5, 0],
+					"Attached": true,
+					"Length": 20.4,
+					"MinLength": 0.5,
+					"MaxLength": 100,
+					"WinchSpeed": 0,
+					"WinchAcceleration": 2,
+					"WinchMaxForce": 0,
+					"MassPerMetre": 0.6,
+					"Stiffness": 1e+06,
+					"Damping": 0.3,
+					"BendStiffness": 0,
+					"Radius": 0.012,
+					"SegmentLength": 1,
+					"DragCoefficient": 1,
+					"Collide": true,
+					"CollideRopes": true,
+					"CollisionLayer": "Default",
+					"Friction": 0.5,
+					"CollideConnected": true,
+					"BreakForce": 0,
+					"Broken": false,
+					"VelocitySteps": 0,
+					"PositionSteps": 0
+				},
+				"RopeRenderer": {
+					"Material": null,
+					"MinScreenWidth": 1.5,
+					"CastShadows": true,
+					"ReceiveShadows": false
+				}
+			}
+		},
+		{
+			"ID": "8d92a085e1ccdf34",
+			"Name": "SparePost",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-60, 2, -20],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.2, 4, 0.2]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": ["d31facacf6bb6908"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"BoxCollider": {
+					"HalfExtents": [0.5, 0.5, 0.5],
+					"Offset": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"IsTrigger": false
+				},
+				"Rope": {
+					"ConnectedBody": null,
+					"Anchor": [2.5, 0.5, 0],
+					"ConnectedAnchor": [0, 0, 0],
+					"Attached": true,
+					"Length": 2,
+					"MinLength": 0.5,
+					"MaxLength": 100,
+					"WinchSpeed": 0,
+					"WinchAcceleration": 2,
+					"WinchMaxForce": 0,
+					"MassPerMetre": 0.1,
+					"Stiffness": 1e+06,
+					"Damping": 0.1,
+					"BendStiffness": 0,
+					"Radius": 0.005,
+					"SegmentLength": 0.5,
+					"DragCoefficient": 1.2,
+					"Collide": true,
+					"CollideRopes": true,
+					"CollisionLayer": "Default",
+					"Friction": 0.5,
+					"CollideConnected": true,
+					"BreakForce": 0,
+					"Broken": true,
+					"VelocitySteps": 0,
+					"PositionSteps": 0
+				},
+				"RopeRenderer": {
+					"Material": null,
+					"MinScreenWidth": 1.5,
+					"CastShadows": true,
+					"ReceiveShadows": true
+				}
+			}
+		}
+	]
+}

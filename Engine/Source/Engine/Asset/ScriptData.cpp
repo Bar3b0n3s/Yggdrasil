@@ -76,7 +76,9 @@ namespace Engine {
 				// M50 (Docs/Decisions/0069-m50-island-scenes-in-one-world.md decision 3E): an anchor's island, appended in landing order.
 				"OnSubSceneLoaded", "OnSubSceneUnloaded",
 				// M73 (Docs/Decisions/0097-m73-doors-that-change-paths.md decision 3F): a passage's change, appended after M50's.
-				"OnNavPassageChanged" };
+				"OnNavPassageChanged",
+				// M70 (Docs/Decisions/0094-m70-ropes.md decision 3I): a rope's break, appended in train order (after M73's).
+				"OnRopeBreak" };
 			return name.starts_with("__") || std::find(std::begin(Reserved), std::end(Reserved), name) != std::end(Reserved);
 		}
 

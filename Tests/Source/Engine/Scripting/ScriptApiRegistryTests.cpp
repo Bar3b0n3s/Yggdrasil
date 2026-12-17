@@ -74,6 +74,8 @@ namespace Engine {
 		// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3I): the DecalSet and Trail proxies' methods and the two Test
 		// digests (Bindings/DecalsTests.cpp).
 		void RunDecalsBindingsCoverage(RunModes mode, std::vector<ScriptApiCoverage>& snapshots);
+		// M70 (Docs/Decisions/0094-m70-ropes.md decision 3I): the Rope proxy's methods (Bindings/RopesTests.cpp).
+		void RunRopesBindingsCoverage(RunModes mode, std::vector<ScriptApiCoverage>& snapshots);
 
 	}
 
@@ -205,7 +207,8 @@ namespace Engine {
 				&Test::RunWaterBindingsCoverage,
 				&Test::RunSubSceneCoverage,
 				&Test::RunPhotosBindingsCoverage,
-				&Test::RunDecalsBindingsCoverage
+				&Test::RunDecalsBindingsCoverage,
+				&Test::RunRopesBindingsCoverage
 			};
 			Test::ScriptTestFixture catalog;
 			REQUIRE(catalog.Start());
@@ -932,8 +935,9 @@ return true
 					// phase 6's landing order, M38's OnLocaleChanged (Docs/Decisions/0055-m38-runtime-locale.md decision 2) and M37's
 					// OnJointBreak (Docs/Decisions/0054-m37-joints.md decision 8), then phase 9's M50 OnSubSceneLoaded and
 					// OnSubSceneUnloaded (Docs/Decisions/0069-m50-island-scenes-in-one-world.md decision 3E), then phase 14's M73
-					// OnNavPassageChanged (Docs/Decisions/0097-m73-doors-that-change-paths.md decision 3F).
-					REQUIRE(group.Members.size() == 31);
+					// OnNavPassageChanged (Docs/Decisions/0097-m73-doors-that-change-paths.md decision 3F) and M70's OnRopeBreak
+					// (Docs/Decisions/0094-m70-ropes.md decision 3I).
+					REQUIRE(group.Members.size() == 32);
 					for (const auto& member : group.Members)
 					{
 						CHECK(member.Kind == ScriptApiMemberKind::Callback);

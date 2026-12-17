@@ -3331,6 +3331,86 @@
 			"TranscriptLine": null
 		},
 		{
+			"Path": "Assets/Materials/GoldenRopeTube/Cable.material",
+			"XXH64": "7bf7a209397bb8a3",
+			"Method": "asset.create",
+			"RequestId": 4,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Materials/GoldenRopeTube/Cable.material.meta",
+			"XXH64": "018d5d390a65c734",
+			"Method": "asset.create",
+			"RequestId": 4,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Materials/GoldenRopeTube/Ground.material",
+			"XXH64": "13e3e8e29afc6ea9",
+			"Method": "asset.create",
+			"RequestId": 1,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Materials/GoldenRopeTube/Ground.material.meta",
+			"XXH64": "6426cd447f38b63b",
+			"Method": "asset.create",
+			"RequestId": 1,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Materials/GoldenRopeTube/Post.material",
+			"XXH64": "f98a1a220adbfffe",
+			"Method": "asset.create",
+			"RequestId": 2,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Materials/GoldenRopeTube/Post.material.meta",
+			"XXH64": "ddaac0191508d52e",
+			"Method": "asset.create",
+			"RequestId": 2,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Materials/GoldenRopeTube/RopeOrange.material",
+			"XXH64": "17634ef52bff99fa",
+			"Method": "asset.create",
+			"RequestId": 5,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Materials/GoldenRopeTube/RopeOrange.material.meta",
+			"XXH64": "2110b14185738d38",
+			"Method": "asset.create",
+			"RequestId": 5,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Materials/GoldenRopeTube/Steel.material",
+			"XXH64": "d80eede3f9e0ae0f",
+			"Method": "asset.create",
+			"RequestId": 3,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Materials/GoldenRopeTube/Steel.material.meta",
+			"XXH64": "afe6c6789364e203",
+			"Method": "asset.create",
+			"RequestId": 3,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
 			"Path": "Assets/Materials/GoldenSky/Chrome.material",
 			"XXH64": "caacd1a9cbd10842",
 			"Method": "asset.create",
@@ -6099,6 +6179,22 @@
 			"TranscriptLine": null
 		},
 		{
+			"Path": "Assets/Scenes/GoldenRopeTube/RopeTube.scene",
+			"XXH64": "e6a0a6d213e5904f",
+			"Method": "scene.save",
+			"RequestId": 8,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Scenes/GoldenRopeTube/RopeTube.scene.meta",
+			"XXH64": "c0d573df0d873cdb",
+			"Method": "edit.batch",
+			"RequestId": 7,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
 			"Path": "Assets/Scenes/GoldenSkinnedPose/SkinnedPose.scene",
 			"XXH64": "2822a0a908755ccc",
 			"Method": "scene.save",
@@ -7101,6 +7197,22 @@
 		{
 			"Path": "Assets/Scenes/Riding.scene.meta",
 			"XXH64": "4f2f5e3ab8af9d5d",
+			"Method": "edit.batch",
+			"RequestId": 6,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Scenes/Ropes.scene",
+			"XXH64": "e2e8f21b485450d8",
+			"Method": "scene.save",
+			"RequestId": 7,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Scenes/Ropes.scene.meta",
+			"XXH64": "bc8e8b33573182f0",
 			"Method": "edit.batch",
 			"RequestId": 6,
 			"Client": "batch",
@@ -8911,6 +9023,38 @@
 			"XXH64": "a808e9939a6d5e9c",
 			"Method": "script.write",
 			"RequestId": 4,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Scripts/Ropes/HoistController.luau",
+			"XXH64": "b669c50c32975b26",
+			"Method": "script.write",
+			"RequestId": 1,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Scripts/Ropes/HoistController.luau.meta",
+			"XXH64": "ee806544a8f569d1",
+			"Method": "script.write",
+			"RequestId": 1,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Scripts/Ropes/RopeWatcher.luau",
+			"XXH64": "f4e620f56e510f75",
+			"Method": "script.write",
+			"RequestId": 2,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Scripts/Ropes/RopeWatcher.luau.meta",
+			"XXH64": "285079900021e679",
+			"Method": "script.write",
+			"RequestId": 2,
 			"Client": "batch",
 			"TranscriptLine": null
 		},
@@ -12243,6 +12387,22 @@
 			"TranscriptLine": null
 		},
 		{
+			"Path": "Assets/Tests/Replays/Ropes.replay",
+			"XXH64": "741262a44240ed5d",
+			"Method": "input.record",
+			"RequestId": 3,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Tests/Replays/Ropes.replay.meta",
+			"XXH64": "bf0774a8b203c15d",
+			"Method": "input.record",
+			"RequestId": 3,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
 			"Path": "Assets/Tests/Replays/RumbleRebinding.replay",
 			"XXH64": "379d555ec0a64595",
 			"Method": "test.run",
@@ -12559,6 +12719,22 @@
 			"XXH64": "df441699eeb293ae",
 			"Method": "script.write",
 			"RequestId": 8,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Tests/Ropes/Ropes.test.luau",
+			"XXH64": "42c0aba1375ff06b",
+			"Method": "script.write",
+			"RequestId": 3,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Tests/Ropes/Ropes.test.luau.meta",
+			"XXH64": "2331e38591c0e531",
+			"Method": "script.write",
+			"RequestId": 3,
 			"Client": "batch",
 			"TranscriptLine": null
 		},

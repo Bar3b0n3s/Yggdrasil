@@ -73,6 +73,9 @@ namespace Engine {
 			// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3I): the DecalSet and Trail proxies' methods, after M50's
 			// RegisterSubScenes (ADR 0060's phase 11 ledger: after M60's RegisterPhotos at the merge).
 			ENGINE_TRY(ScriptBindings::RegisterDecals(api));
+			// M70 (Docs/Decisions/0094-m70-ropes.md decision 3I): the Rope proxy's methods and the RopeContact alias, last (ADR 0091's
+			// phase 14 ledger: the phase's one line).
+			ENGINE_TRY(ScriptBindings::RegisterRopes(api));
 			return {};
 		}
 

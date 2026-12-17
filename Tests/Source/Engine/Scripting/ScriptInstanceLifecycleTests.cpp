@@ -37,6 +37,8 @@ namespace Engine {
 		void RunLocaleCallbackCoverage(RunModes mode, std::vector<ScriptApiCoverage>& snapshots);
 		// M37 (Docs/Decisions/0054-m37-joints.md decision 8): OnJointBreak in a play session (ScriptJointTests.cpp).
 		void RunJointBreakCallbackCoverage(RunModes mode, std::vector<ScriptApiCoverage>& snapshots);
+		// M70 (Docs/Decisions/0094-m70-ropes.md decision 3I): OnRopeBreak (ScriptRopeTests.cpp).
+		void RunRopeBreakCallbackCoverage(RunModes mode, std::vector<ScriptApiCoverage>& snapshots);
 		// M50 (Docs/Decisions/0069-m50-island-scenes-in-one-world.md decision 3E): OnSubSceneLoaded and OnSubSceneUnloaded in a play
 		// session (Session/PlaySessionSubScenesTests.cpp).
 		void RunSubSceneCoverage(RunModes mode, std::vector<ScriptApiCoverage>& snapshots);
@@ -476,6 +478,7 @@ return Script.Define("UiCoverage", T)
 			RunJointBreakCallbackCoverage(mode, snapshots);
 			RunSubSceneCoverage(mode, snapshots);
 			RunNavPassageCallbackCoverage(mode, snapshots);
+			RunRopeBreakCallbackCoverage(mode, snapshots);
 			if (mode == RunModes::Editor)
 				RunBehaviourReloadCoverage(snapshots);
 			REQUIRE(snapshots.size() > firstSnapshot);

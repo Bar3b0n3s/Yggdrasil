@@ -664,6 +664,11 @@ namespace Engine {
 				"NavObstacle that covers or uncovers a ClosedByObstacles passage), before the crowd moves: on every started, enabled behaviour that "
 				"defines it, in execution order, each change in the passage table's order; the queries already see the new state (re-plan a path "
 				"that crosses it here). Never while the world is paused, and not for the state a session starts with.");
+			// M70 (Docs/Decisions/0094-m70-ropes.md decision 3I): a rope's break, appended in train order (ADR 0091's phase 14 ledger:
+			// after M73's OnNavPassageChanged).
+			behaviour.Callback("OnRopeBreak", "(self: ScriptInstance, tension: number) -> ()",
+				"Called in the fixed step when this entity's Rope lets go of its connected end above its BreakForce, after the physics step's joint "
+				"breaks, with the span tension (N) it broke at; Broken is true by then and the cable hangs from its start.");
 			return {};
 		}
 

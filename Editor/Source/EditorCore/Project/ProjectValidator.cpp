@@ -54,6 +54,7 @@
 #include "Engine/Scene/Components/PointLightComponent.h"
 #include "Engine/Scene/Components/PrefabInstanceComponent.h"
 #include "Engine/Scene/Components/RigidBodyComponent.h"
+#include "Engine/Scene/Components/RopeComponent.h"
 #include "Engine/Scene/Components/RuntimeComponents.h"
 #include "Engine/Scene/Components/ScriptComponent.h"
 #include "Engine/Scene/Components/SpotLightComponent.h"
@@ -77,6 +78,7 @@
 #include "Engine/Scene/PhysicsComposition.h"
 #include "Engine/Scene/PhysicsJoints.h"
 #include "Engine/Scene/PhysicsMassValidation.h"
+#include "Engine/Scene/PhysicsRopes.h"
 #include "Engine/Scene/PhysicsSurfaceValidation.h"
 #include "Engine/Scene/PhysicsValidation.h"
 #include "Engine/Scene/PhysicsVehicles.h"
@@ -334,6 +336,9 @@ namespace Engine {
 			AudioOcclusionUnknownLayerCode,
 			AudioPortalOneRoomCode,
 			AudioOccluderNoColliderCode,
+			// M70 (Scene/PhysicsRopes.h, Docs/Decisions/0094-m70-ropes.md decision 3I), appended last in train order (ADR 0091's
+			// phase 14 ledger: after M73's two and M72's three), an array of its own (PhysicsRopeDiagnosticCodes).
+			PhysicsRopeInvalidCode,
 		};
 
 		// The documentation of every code, in ValidatorCodes order (M14, ADR 0022 decision 10): Docs/Reference/Validation.md, the
@@ -794,6 +799,14 @@ namespace Engine {
 				"colliders occlude).",
 				"Put the AudioOccluder on the wall's collider entity, on its body's entity or on a Foliage's entity, or give the entity a "
 				"collider that is not a trigger." },
+			ValidationCodeInfo{ PhysicsRopeInvalidCode, "Error", false,
+				"A Rope cannot be made: no RigidBody with a collider and no solid collider at or above its entity, a ConnectedBody "
+				"that names no entity or resolves to no body, an end under a CharacterController or a RigidBody2D, both ends one body, or a "
+				"Length outside [MinLength, MaxLength] (or a MinLength above MaxLength); the rope is not created. In play, also a rope the "
+				"physics refuses (Subject \"refused\").",
+				"Correct the field or the hierarchy the finding names: put the rope on a RigidBody's entity or a child of it (or on or below a "
+				"static collider), name another body in ConnectedBody (or null for a world point), hang a Dynamic body on the rope in place of a "
+				"character, or set MinLength at or below MaxLength and Length between them." },
 		};
 
 		// The code documentation lists exactly the codes, in order.
@@ -1919,6 +1932,25 @@ namespace Engine {
 			// play session's PhysicsSystem raises it.
 			PhysicsVehicleComposition vehicles = ComposePhysicsVehicles(*checked.Target, bodies);
 			found.insert(found.end(), std::make_move_iterator(vehicles.Diagnostics.begin()), std::make_move_iterator(vehicles.Diagnostics.end()));
+			// M70 (Scene/PhysicsRopes.h, Docs/Decisions/0094-m70-ropes.md decision 3I): PHYSICS_ROPE_INVALID, from the rope composition
+			// over the scene's bodies, as the play session's PhysicsSystem raises it.
+			PhysicsRopeComposition ropes = ComposePhysicsRopes(*checked.Target, bodies);
+			found.insert(found.end(), std::make_move_iterator(ropes.Diagnostics.begin()), std::make_move_iterator(ropes.Diagnostics.end()));
+			// M70: and a Rope's undeclared CollisionLayer (PHYSICS_UNKNOWN_LAYER, as a Foliage's), as the session reports it in play.
+			checked.Target->ForEachCanonical([&checked, &found](ConstEntity entity)
+			{
+				const RopeComponent* rope = entity.TryGetComponent<RopeComponent>();
+				if (rope == nullptr || entity.HasComponent<HierarchyDisabledTag>() || checked.Layers->FindLayer(rope->CollisionLayer).has_value())
+					return;
+				found.push_back(PhysicsDiagnostic{ .Code = std::string(PhysicsUnknownLayerCode),
+					.Severity = DiagnosticSeverity::Error,
+					.Entity = entity.GetUUID(),
+					.Component = "Rope",
+					.Field = "CollisionLayer",
+					.Message = std::format("the Rope of '{}' names the layer '{}', which the project's physics settings do not declare; its cable uses layer '{}'",
+						entity.GetName(), rope->CollisionLayer, DefaultPhysicsLayerName),
+					.Hint = "declare the layer in Physics.Layers with project.setSettings, or name a declared layer" });
+			});
 			for (const PhysicsDiagnostic& physics : found)
 			{
 				DiagnosticSite site;

@@ -449,6 +449,9 @@ export type PhotoStatus = "Pending" | "Saved" | "Failed" | "Unavailable"
 -- A query hit distinguishes the collider entity from its body owner.
 export type RaycastHit = {Entity: Entity, Body: Entity, Point: vector, Normal: vector, Distance: number}
 
+-- Where a rope's cable touches a collider or another rope after the last physics step: the world point, the surface's normal (toward the cable), the collider's entity or the other rope's (nil when it is disabled or destroyed), the distance along the cable from its start in metres, and whether the taut cable wraps round it there, carrying its load along the wrapped path.
+export type RopeContact = {Point: vector, Normal: vector, Entity: Entity?, Distance: number, Wrap: boolean}
+
 -- Owned script diagnostic with exclusive occurrence cursor.
 export type ScriptError = {id: number, kind: string, script: string, line: number, column: number, message: string, callback: string, entity: string, entityName: string, tick: number, count: number, jsonPointer: string, traceback: {{script: string, line: number, ["function"]: string}}}
 
@@ -684,6 +687,8 @@ declare extern type Behaviour with
 	OnLocaleChanged: (self: ScriptInstance, locale: string, previous: string) -> ()
 	-- Called in Play in the fixed step's NavigationAgents phase when a NavPassage's open state or key changes (a script's write, a Box NavObstacle that covers or uncovers a ClosedByObstacles passage), before the crowd moves: on every started, enabled behaviour that defines it, in execution order, each change in the passage table's order; the queries already see the new state (re-plan a path that crosses it here). Never while the world is paused, and not for the state a session starts with. [All modes; Runtime|Test; mutates]
 	OnNavPassageChanged: (self: ScriptInstance, passage: Entity, open: boolean) -> ()
+	-- Called in the fixed step when this entity's Rope lets go of its connected end above its BreakForce, after the physics step's joint breaks, with the span tension (N) it broke at; Broken is true by then and the cable hangs from its start. [All modes; Runtime|Test; mutates]
+	OnRopeBreak: (self: ScriptInstance, tension: number) -> ()
 	-- Called once before the instance's first update, in a start flush: for a scene's entities after every OnCreate when the session or a Scene.Load or Scene.Reload starts the scene; for an entity created during the session at the next fixed step's start flush, before that tick's OnFixedUpdate (or in the running start flush, when an OnStart, or an OnCreate run by a start flush or a scene's startup, creates it), never in the frame phase, so it reads the tick's input and fixed delta whatever the frame rate. Its physics bodies exist from then on. While no tick runs (time scale 0) an entity created meanwhile gets no OnStart, and so no OnUpdate, until the first tick after the scale returns. [All modes; Runtime|Test; mutates]
 	OnStart: (self: ScriptInstance) -> ()
 	-- Called on this SubScene anchor's behaviours in the fixed step whose SubScenes phase placed its island (or at the start, for a start island), after the island's OnStart and with its bodies made, before that tick's OnFixedUpdate, in canonical order of the anchors. [All modes; Runtime|Test; mutates]
@@ -1257,6 +1262,8 @@ declare extern type Entity with
 	function GetComponent(self, name: "Decal"): Decal?
 	function GetComponent(self, name: "DecalSet"): DecalSet?
 	function GetComponent(self, name: "Weather"): Weather?
+	function GetComponent(self, name: "Rope"): Rope?
+	function GetComponent(self, name: "RopeRenderer"): RopeRenderer?
 	-- Returns the entity's fingerprint, or its subtree's with Subtree, as 16 lowercase hex digits: a 64-bit value of its simulated state (its members, the components the options keep, field by field, and its physics state as Body says), without the tick, the world's other state or its own id, so equal state gives an equal value at any tick, in every configuration. Script tables are in no fingerprint. Reads a play session only: an edit evaluation raises, as do an unknown component name, a list over the limit and a non-finite value; an entity pending destruction is read until the flush, with its subtree. [All modes; Runtime|Test; pure/read]
 	GetFingerprint: (self: Entity, options: FingerprintOptions?) -> string
 	-- Get the parent, or nil for a root. [All modes; Runtime|Test; pure/read]
@@ -1343,6 +1350,10 @@ declare extern type Entity with
 	RigidBody: RigidBody?
 	-- The entity's RigidBody2D component, or nil when absent. [All modes; Runtime|Test; pure/read]
 	RigidBody2D: RigidBody2D?
+	-- The entity's Rope component, or nil when absent. [All modes; Runtime|Test; pure/read]
+	Rope: Rope?
+	-- The entity's RopeRenderer component, or nil when absent. [All modes; Runtime|Test; pure/read]
+	RopeRenderer: RopeRenderer?
 	-- Change local active state and dispatch effective lifecycle transitions before returning. [All modes; Runtime|Test; mutates]
 	SetActive: (self: Entity, active: boolean) -> ()
 	-- Reparent to the last sibling, preserving world pose by default; synchronize effective lifecycle transitions. [All modes; Runtime|Test; mutates]
@@ -2289,6 +2300,98 @@ declare extern type RigidBody2D with
 	Type: BodyType
 	-- Wake a sleeping 2D body. [All modes; Runtime|Test; mutates]
 	WakeUp: (self: RigidBody2D) -> ()
+end
+
+-- A cable from a point of the body of the RigidBody at or above the entity (the hoist's sheave) to a point of another body or of the world, or hanging free: it sags and swings, stretches under load, winds on a winch, rests on, slides over and wraps round bodies, terrains and other ropes with friction, and lets go of its connected end above its BreakForce.
+declare extern type Rope with
+	-- The rope's start in this entity's space, in metres (its scale applies): the hoist's sheave. [All modes; Runtime|Test; pure/read; setter mutates]
+	Anchor: vector
+	-- Whether the end is held (by ConnectedBody or at the world point); false lets it hang free. Attaching a rope shorter than the path between its ends lengthens Length to the path (at most MaxLength), so attaching never yanks. [All modes; Runtime|Test; pure/read; setter mutates]
+	Attached: boolean
+	-- How much the cable resists bending, from limp (0) to stiff (1). [All modes; Runtime|Test; pure/read; setter mutates]
+	BendStiffness: number
+	-- The span tension, in newtons, above which the rope lets go of its connected end (OnRopeBreak); 0 never breaks. [All modes; Runtime|Test; pure/read; setter mutates]
+	BreakForce: number
+	-- Whether the rope has let go of its end: the physics sets it when the rope breaks; writing false attaches it again (lengthened to the path when shorter), writing true lets go without OnRopeBreak. [All modes; Runtime|Test; pure/read; setter mutates]
+	Broken: boolean
+	-- Whether the cable rests on, slides over and wraps round bodies and terrains. [All modes; Runtime|Test; pure/read; setter mutates]
+	Collide: boolean
+	-- Whether the two end bodies still collide with each other (a load hits its aircraft); false keeps them apart, as a joint's CollideConnected does. [All modes; Runtime|Test; pure/read; setter mutates]
+	CollideConnected: boolean
+	-- Whether the cable meets other ropes and itself; false lets it pass through them. [All modes; Runtime|Test; pure/read; setter mutates]
+	CollideRopes: boolean
+	-- Physics layer name from project settings, of the cable's contacts. A value a script writes holds at most 4096 bytes of text. [All modes; Runtime|Test; pure/read; setter mutates]
+	CollisionLayer: string
+	-- The rope's end in ConnectedBody's space, in metres (its scale applies); in world space when ConnectedBody is null. [All modes; Runtime|Test; pure/read; setter mutates]
+	ConnectedAnchor: vector
+	-- The entity whose body holds the rope's end: the body of the RigidBody at or above it, else the whole static body its own colliders belong to; null holds the end at the world point ConnectedAnchor. An entity that leaves play frees the end, and its return attaches it again. [All modes; Runtime|Test; pure/read; setter mutates]
+	ConnectedBody: Entity?
+	-- The damping ratio of the stretch and of the taut cable's ringing: 0 rings, 1 is critically damped. [All modes; Runtime|Test; pure/read; setter mutates]
+	Damping: number
+	-- The cable's cross-flow drag coefficient against the air (the scene's Wind), which damps its swing and blows it sideways. [All modes; Runtime|Test; pure/read; setter mutates]
+	DragCoefficient: number
+	-- The cable's friction, combined as sqrt(f1 f2) with a surface's at its contacts and wraps: a wrap holds until its sides' tensions part by e^(mu theta) (a capstan), then slips. [All modes; Runtime|Test; pure/read; setter mutates]
+	Friction: number
+	-- Where the cable touched colliders and other ropes in the last physics step, from its start to its end. [All modes; Runtime|Test; pure/read]
+	GetContacts: (self: Rope) -> {RopeContact}
+	-- The force the rope pulls its end's body with after the last physics step, in newtons (world space). [All modes; Runtime|Test; pure/read]
+	GetEndForce: (self: Rope) -> vector
+	-- The rope's end in world space after the last physics step: the hook on ConnectedBody, the world point, or the free end. [All modes; Runtime|Test; pure/read]
+	GetEndPosition: (self: Rope) -> vector
+	-- The velocity of the rope's end in metres per second after the last physics step. [All modes; Runtime|Test; pure/read]
+	GetEndVelocity: (self: Rope) -> vector
+	-- The length of the path the load hangs on after the last physics step, in metres, along its wraps (the stretched length of a taut rope); the cable's length while the end hangs free. Length is the unstretched length the winch sets. [All modes; Runtime|Test; pure/read]
+	GetPathLength: (self: Rope) -> number
+	-- The cable's points in world space after the last physics step, from its start to its end. [All modes; Runtime|Test; pure/read]
+	GetPoints: (self: Rope) -> {vector}
+	-- The force the rope pulls its start's body with after the last physics step, in newtons (world space): the load's pull and the cable's weight and drag. [All modes; Runtime|Test; pure/read]
+	GetStartForce: (self: Rope) -> vector
+	-- The rope's start in world space after the last physics step (the sheave on its body). [All modes; Runtime|Test; pure/read]
+	GetStartPosition: (self: Rope) -> vector
+	-- The velocity of the rope's start in metres per second after the last physics step. [All modes; Runtime|Test; pure/read]
+	GetStartVelocity: (self: Rope) -> vector
+	-- The tension at the rope's start after the last physics step, in newtons: the load's pull along the cable and the cable's own weight (what a hoist's drum feels, and what WinchMaxForce compares); 0 while the rope is slack or its end hangs free. [All modes; Runtime|Test; pure/read]
+	GetTension: (self: Rope) -> number
+	-- The winch's speed after the last physics step, in metres per second (positive paying out): it ramps toward WinchSpeed and is 0 at a stop or while stalled. [All modes; Runtime|Test; pure/read]
+	GetWinchSpeed: (self: Rope) -> number
+	-- Whether the cable touched a collider or another rope in the last physics step. [All modes; Runtime|Test; pure/read]
+	IsTouching: (self: Rope) -> boolean
+	-- The unstretched length now, in metres, within [MinLength, MaxLength]; the winch writes it each tick as it pays out or reels in. [All modes; Runtime|Test; pure/read; setter mutates]
+	Length: number
+	-- The cable's mass per metre, in kilograms: its weight sags it and pulls on its ends. [All modes; Runtime|Test; pure/read; setter mutates]
+	MassPerMetre: number
+	-- The longest the winch pays the rope out to (the drum's capacity), in metres. [All modes; Runtime|Test; pure/read; setter mutates]
+	MaxLength: number
+	-- The shortest the winch reels the rope in to (the drum's stop), in metres. [All modes; Runtime|Test; pure/read; setter mutates]
+	MinLength: number
+	-- The load path's position solver iterations; 0 uses the world's (2). [All modes; Runtime|Test; pure/read; setter mutates]
+	PositionSteps: number
+	-- The cable's radius, in metres: its contact radius and the drawn tube's. [All modes; Runtime|Test; pure/read; setter mutates]
+	Radius: number
+	-- The spacing of the cable's points, in metres; a cable longer than 256 of them spaces them further apart. [All modes; Runtime|Test; pure/read; setter mutates]
+	SegmentLength: number
+	-- The cable's axial stiffness EA, in newtons: a span of length L under tension T stretches by T L / EA (steel cable about 1e7, rope about 1e5). [All modes; Runtime|Test; pure/read; setter mutates]
+	Stiffness: number
+	-- The load path's velocity solver iterations; 0 uses the world's (10). Raise it for a heavy load on a light hook. [All modes; Runtime|Test; pure/read; setter mutates]
+	VelocitySteps: number
+	-- How fast the winch's speed ramps toward WinchSpeed, in metres per second squared. [All modes; Runtime|Test; pure/read; setter mutates]
+	WinchAcceleration: number
+	-- The start's tension, in newtons, above which reeling in stalls (the hoist jams) until the load lightens; 0 never stalls. [All modes; Runtime|Test; pure/read; setter mutates]
+	WinchMaxForce: number
+	-- The speed the winch runs at, in metres per second: positive pays out, negative reels in, 0 holds; it ramps to it at WinchAcceleration and stops at MinLength and MaxLength. [All modes; Runtime|Test; pure/read; setter mutates]
+	WinchSpeed: number
+end
+
+-- Draws the entity's Rope as a lit, shadowed tube of the rope's Radius along its cable, smooth between physics steps, and never narrower on screen than MinScreenWidth pixels, so a thin cable stays visible far away. Presentation only.
+declare extern type RopeRenderer with
+	-- Whether the tube casts shadows (as wide as it is drawn). [All modes; Runtime|Test; pure/read; setter mutates]
+	CastShadows: boolean
+	-- The tube's material; null uses the Default material. [All modes; Runtime|Test; pure/read; setter mutates]
+	Material: AssetRef?
+	-- The narrowest the tube is drawn on screen, in pixels: farther away it widens past its Radius to keep this width; 0 draws the Radius alone. Presentation only. [All modes; Runtime|Test; pure/read; setter mutates]
+	MinScreenWidth: number
+	-- Whether the tube receives shadows. [All modes; Runtime|Test; pure/read; setter mutates]
+	ReceiveShadows: boolean
 end
 
 -- Attaches Behaviour scripts to the entity, an ordered list of slots.

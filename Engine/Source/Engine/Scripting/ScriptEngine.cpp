@@ -654,6 +654,25 @@ namespace Engine {
 		}
 	}
 
+	void ScriptEngine::OnPhysicsRopeBreak(const PhysicsRopeBreak& ropeBreak)
+	{
+		m_State->AssertOwner();
+		// Every instance of the rope's entity, in slot order, as a joint's break.
+		for (const State::InstanceKey key : m_State->InstancesOf(ropeBreak.Rope))
+		{
+			const auto found = m_State->Instances.find(key);
+			if (found == m_State->Instances.end())
+				continue;
+			if (!found->second.Started || !found->second.PendingEvents.empty())
+			{
+				if (!IsStopped() && !IsReadOnly() && !found->second.FaultDisabled && !found->second.DestroyPrepared && found->second.Table != LUA_NOREF)
+					found->second.PendingEvents.emplace_back(ropeBreak);
+				continue;
+			}
+			m_State->InvokeRopeBreak(key, ropeBreak);
+		}
+	}
+
 	void ScriptEngine::NotifySubScene(UUID anchor, bool loaded)
 	{
 		m_State->AssertOwner();

@@ -56,6 +56,7 @@ The assets the engine ships, which every project references by engine path, such
 | `engine://Meshes/Cylinder` | Mesh | `0000000000000105` | procedural: generated in code |
 | `engine://Meshes/Plane` | Mesh | `0000000000000103` | procedural: generated in code |
 | `engine://Meshes/Quad` | Mesh | `0000000000000104` | procedural: generated in code |
+| `engine://Meshes/RopeTube` | Mesh | `0000000000000108` | procedural: generated in code |
 | `engine://Meshes/Sphere` | Mesh | `0000000000000102` | procedural: generated in code |
 
 ## Textures

@@ -18,9 +18,9 @@
 #include <utility>
 
 // physics.bodyInfo (Docs/Decisions/0014-m11-decisions.md decision 18), physics.jointInfo (M37,
-// Docs/Decisions/0054-m37-joints.md decision 10) and physics.vehicleInfo (M44, Docs/Decisions/0062-m44-wheeled-vehicles.md
-// decision 3): reads of the play session's PhysicsSystem, mapped to the reflected results. Shared by the Editor and the
-// Runtime.
+// Docs/Decisions/0054-m37-joints.md decision 10), physics.vehicleInfo (M44, Docs/Decisions/0062-m44-wheeled-vehicles.md
+// decision 3) and physics.ropeInfo (M70, Docs/Decisions/0094-m70-ropes.md decision 3I): reads of the play session's
+// PhysicsSystem, mapped to the reflected results. Shared by the Editor and the Runtime.
 
 namespace Engine {
 
@@ -269,6 +269,53 @@ namespace Engine {
 			return result;
 		}
 
+		Result<PhysicsRopeInfoResult> PhysicsRopeInfo(AutomationMethodContext& context, const PhysicsRopeInfoParams& params)
+		{
+			ENGINE_TRY_ASSIGN(PlaySession* const session, Utils::RequirePhysicsSession(context, "ropes"));
+			Scene& scene = session->GetScene();
+			ENGINE_TRY_ASSIGN(const Entity entity, context.ResolveEntity(scene, params.Entity, "/entity"));
+			std::optional<PhysicsRopeReport> report = session->GetPhysics().GetRopeInfo(entity.GetUUID());
+			if (!report.has_value())
+			{
+				return std::unexpected(Utils::MakeParamError(ErrorCode::NotFound, "/entity",
+					std::format("entity '{}' ({}) has no rope", entity.GetName(), entity.GetUUID().ToString()),
+					"a rope is a Rope component; physics.jointInfo reports joints and physics.bodyInfo bodies"));
+			}
+
+			const auto summarizeEnd = [](const PhysicsRopeEndReport& end)
+			{
+				return PhysicsRopeEndSummary{ .Position = end.Position, .Velocity = end.Velocity, .Force = end.Force };
+			};
+			PhysicsRopeInfoResult result;
+			result.Entity = context.MakeEntitySummary(entity);
+			result.Body = Utils::SummarizeNullableEntityId(context, scene, report->Body);
+			result.ConnectedBody = Utils::SummarizeNullableEntityId(context, scene, report->Connected);
+			result.Created = report->Created;
+			result.Broken = report->Broken;
+			result.Attached = report->Attached;
+			result.Length = report->Length;
+			result.PathLength = report->PathLength;
+			result.Tension = report->Tension;
+			result.WinchSpeed = report->WinchSpeed;
+			result.MaterialExcess = report->MaterialExcess;
+			result.Start = summarizeEnd(report->Start);
+			result.End = summarizeEnd(report->End);
+			result.Points = std::move(report->Points);
+			result.Contacts.reserve(report->Contacts.size());
+			for (const PhysicsRopeContactReport& contact : report->Contacts)
+			{
+				result.Contacts.push_back(PhysicsRopeContactSummary{ .Point = contact.Point,
+					.Normal = contact.Normal,
+					.Entity = Utils::SummarizeNullableEntityId(context, scene, contact.Entity),
+					.Distance = contact.Distance,
+					.Wrap = contact.Wrap });
+			}
+			result.Wraps = report->Wraps;
+			result.Sleeping = report->Sleeping;
+			result.Tick = ToAutomationCounter(session->GetTick());
+			return result;
+		}
+
 	}
 
 	void RegisterPhysicsMethodTypes(TypeRegistry& registry)
@@ -439,6 +486,52 @@ namespace Engine {
 			.Field("shifting", &PhysicsVehicleInfoResult::Shifting, "Whether a gear change is in progress after the last physics step.")
 			.Field("wheels", &PhysicsVehicleInfoResult::Wheels, "The vehicle's wheels in its wheel order (canonical order below the vehicle).")
 			.Field("tick", &PhysicsVehicleInfoResult::Tick, "The play session's tick when the vehicle was read.");
+
+		// M70 (Docs/Decisions/0094-m70-ropes.md decision 3I).
+		registry.Struct<PhysicsRopeInfoParams>("PhysicsRopeInfoParams", "The params of physics.ropeInfo.")
+			.Field("entity", &PhysicsRopeInfoParams::Entity, "An entity of the play scene holding a Rope: 16 hex digits, a unique id prefix or a path.");
+
+		registry.Struct<PhysicsRopeEndSummary>("PhysicsRopeEndSummary", "One end of a rope after the last physics step.")
+			.Field("position", &PhysicsRopeEndSummary::Position, "The end's world position, in metres.")
+			.Field("velocity", &PhysicsRopeEndSummary::Velocity, "The end's velocity, in metres per second.")
+			.Field("force", &PhysicsRopeEndSummary::Force,
+				"The force the rope pulls the end's body with, in newtons (world space): the load's pull along the cable and the cable's own "
+				"weight and drag.");
+
+		registry.Struct<PhysicsRopeContactSummary>("PhysicsRopeContactSummary", "Where a rope's cable touched a collider or another rope in the last physics step.")
+			.Field("point", &PhysicsRopeContactSummary::Point, "The contact's world point, in metres.")
+			.Field("normal", &PhysicsRopeContactSummary::Normal, "The surface's normal, pointing toward the cable.")
+			.Field("entity", &PhysicsRopeContactSummary::Entity,
+				"The collider entity touched, or the other rope's entity, as {id, name, path}; null when it or its body's owner is disabled or "
+				"destroyed.")
+			.Field("distance", &PhysicsRopeContactSummary::Distance, "The distance along the cable from its start, in metres.")
+			.Field("wrap", &PhysicsRopeContactSummary::Wrap, "Whether the taut cable wraps round it there, carrying its load along the wrapped path.");
+
+		registry.Struct<PhysicsRopeInfoResult>("PhysicsRopeInfoResult", "The Rope of an entity of the play scene, as the play session holds it.")
+			.Field("entity", &PhysicsRopeInfoResult::Entity, "The rope's entity.")
+			.Field("body", &PhysicsRopeInfoResult::Body, "The owner of the start's body as {id, name, path}; null when the rope has no start.")
+			.Field("connectedBody", &PhysicsRopeInfoResult::ConnectedBody,
+				"The owner of the end's body as {id, name, path}; null for a world point, an end whose ConnectedBody is away, and none.")
+			.Field("created", &PhysicsRopeInfoResult::Created, "Whether the rope is in force: false for a refused, disabled or not yet created rope.")
+			.Field("broken", &PhysicsRopeInfoResult::Broken, "The Rope's Broken: it let go of its end above its BreakForce.")
+			.Field("attached", &PhysicsRopeInfoResult::Attached, "Whether the end is held now; false while it hangs free.")
+			.Field("length", &PhysicsRopeInfoResult::Length, "The Rope's Length, the unstretched length the winch sets, in metres.")
+			.Field("pathLength", &PhysicsRopeInfoResult::PathLength,
+				"The length of the path the load hangs on after the last physics step, in metres, along its wraps; the cable's for a free end.")
+			.Field("tension", &PhysicsRopeInfoResult::Tension,
+				"The tension at the start after the last physics step, in newtons (the load's pull and the cable's weight); 0 while slack or free.")
+			.Field("winchSpeed", &PhysicsRopeInfoResult::WinchSpeed, "The winch's speed after the last physics step, in metres per second, positive paying out.")
+			.Field("materialExcess", &PhysicsRopeInfoResult::MaterialExcess,
+				"The load path's material less the cable's after the last physics step, in metres: the model's geometric error, which a "
+				"wrap forming, sliding or going leaves (a few centimetres an event) and the rope returns while its cable moves along the "
+				"span; it never passes 3 % of Length. 0 while the rope is not in force.")
+			.Field("start", &PhysicsRopeInfoResult::Start, "The rope's start (on its body).")
+			.Field("end", &PhysicsRopeInfoResult::End, "The rope's end (on ConnectedBody, at the world point, or free).")
+			.Field("points", &PhysicsRopeInfoResult::Points, "The cable's points in world space, from the start to the end.")
+			.Field("contacts", &PhysicsRopeInfoResult::Contacts, "Where the cable touched colliders and ropes, from its start.")
+			.Field("wraps", &PhysicsRopeInfoResult::Wraps, "The wrap runs the rope's load path holds (edges, trunks and ropes it bends round).")
+			.Field("sleeping", &PhysicsRopeInfoResult::Sleeping, "Whether the cable is asleep (still, not simulated until something wakes it).")
+			.Field("tick", &PhysicsRopeInfoResult::Tick, "The play session's tick when the rope was read.");
 	}
 
 	void RegisterPhysicsMethods(MethodRegistry& methods)
@@ -489,6 +582,22 @@ namespace Engine {
 				.Examples = { { .Description = "Check that the buggy's four wheels touch the ground.", .Params = vehicleExample } },
 			},
 			&Automation::PhysicsVehicleInfo);
+
+		// M70 (Docs/Decisions/0094-m70-ropes.md decision 3I).
+		Json ropeExample = Json::object();
+		ropeExample["entity"] = "/Helicopter/Hoist";
+		methods.Add(
+			{
+				.Name = "physics.ropeInfo",
+				.Description = "Reports the rope (Rope) of an entity of the play scene: its bodies, whether it is in force, broken or attached, its "
+							   "length, path length, tension and winch speed, each end's position, velocity and force, and its cable's points, "
+							   "contacts and wraps after the last physics step. Needs a play session.",
+				.RequiredParams = { "entity" },
+				.AvailableInRuntime = true,
+				.AllowedInBatch = true,
+				.Examples = { { .Description = "Read the hoist cable's tension and length as the rescuer is lowered.", .Params = ropeExample } },
+			},
+			&Automation::PhysicsRopeInfo);
 	}
 
 }

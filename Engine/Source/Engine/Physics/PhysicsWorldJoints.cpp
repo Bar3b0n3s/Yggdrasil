@@ -836,7 +836,8 @@ namespace Engine {
 
 	}
 
-	bool Detail::IsHeldByJoints(const std::map<uint32_t, PhysicsJointRecord>& joints, const JPH::BodyLockInterface& locks, const JPH::BodyID& body)
+	bool Detail::IsHeldByJoints(const std::map<uint32_t, PhysicsJointRecord>& joints, const std::map<uint32_t, PhysicsRopeRecord>& ropes,
+		const JPH::BodyLockInterface& locks, const JPH::BodyID& body)
 	{
 		// The Dynamic bodies reached through joints so far, `body` first; each is walked once, in the order reached.
 		std::vector<JPH::BodyID> reached{ body };
@@ -861,6 +862,25 @@ namespace Engine {
 					continue;
 				if (!lock.GetBody().IsDynamic())
 					return true; // joined to a Static or Kinematic body
+				reached.push_back(other);
+			}
+			// M70 (Docs/Decisions/0094-m70-ropes.md decision 3F): then the attached ropes, each joining its start's body and its
+			// end's (GetRopeHoldingEdge; the world for a world point), walked as the joints are.
+			for (const auto& [handle, record] : ropes)
+			{
+				static_cast<void>(handle);
+				JPH::BodyID other;
+				if (!GetRopeHoldingEdge(record, current, other))
+					continue;
+				if (other.IsInvalid())
+					return true; // tied to the world
+				if (std::find(reached.begin(), reached.end(), other) != reached.end())
+					continue;
+				const JPH::BodyLockRead lock(locks, other);
+				if (!lock.SucceededAndIsInBroadPhase())
+					continue;
+				if (!lock.GetBody().IsDynamic())
+					return true; // tied to a Static or Kinematic body
 				reached.push_back(other);
 			}
 		}

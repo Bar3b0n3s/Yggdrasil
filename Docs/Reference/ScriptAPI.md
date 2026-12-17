@@ -2640,6 +2640,14 @@ Called in Play in the fixed step's NavigationAgents phase when a NavPassage's op
 
 All modes; Runtime|Test; mutates.
 
+### Behaviour.OnRopeBreak
+
+`(self: ScriptInstance, tension: number) -> ()`
+
+Called in the fixed step when this entity's Rope lets go of its connected end above its BreakForce, after the physics step's joint breaks, with the span tension (N) it broke at; Broken is true by then and the cable hangs from its start.
+
+All modes; Runtime|Test; mutates.
+
 ### Behaviour.OnStart
 
 `(self: ScriptInstance) -> ()`
@@ -4294,7 +4302,7 @@ All modes; Runtime|Test; pure/read.
 
 ### Entity.GetComponent
 
-`((self: Entity, name: "Transform") -> Transform?) & ((self: Entity, name: "Static") -> Static?) & ((self: Entity, name: "SubScene") -> SubScene?) & ((self: Entity, name: "MeshRenderer") -> MeshRenderer?) & ((self: Entity, name: "Camera") -> Camera?) & ((self: Entity, name: "CameraTarget") -> CameraTarget?) & ((self: Entity, name: "CameraLayers") -> CameraLayers?) & ((self: Entity, name: "CameraLens") -> CameraLens?) & ((self: Entity, name: "RenderLayer") -> RenderLayer?) & ((self: Entity, name: "DirectionalLight") -> DirectionalLight?) & ((self: Entity, name: "PointLight") -> PointLight?) & ((self: Entity, name: "SpotLight") -> SpotLight?) & ((self: Entity, name: "Environment") -> Environment?) & ((self: Entity, name: "Sky") -> Sky?) & ((self: Entity, name: "PostProcess") -> PostProcess?) & ((self: Entity, name: "Text") -> Text?) & ((self: Entity, name: "RigidBody") -> RigidBody?) & ((self: Entity, name: "BoxCollider") -> BoxCollider?) & ((self: Entity, name: "SphereCollider") -> SphereCollider?) & ((self: Entity, name: "CapsuleCollider") -> CapsuleCollider?) & ((self: Entity, name: "MeshCollider") -> MeshCollider?) & ((self: Entity, name: "CharacterController") -> CharacterController?) & ((self: Entity, name: "ColliderSurface") -> ColliderSurface?) & ((self: Entity, name: "MassProperties") -> MassProperties?) & ((self: Entity, name: "AudioSource") -> AudioSource?) & ((self: Entity, name: "AudioListener") -> AudioListener?) & ((self: Entity, name: "AudioSourceEffects") -> AudioSourceEffects?) & ((self: Entity, name: "AudioReverbZone") -> AudioReverbZone?) & ((self: Entity, name: "AudioOccluder") -> AudioOccluder?) & ((self: Entity, name: "AudioRoom") -> AudioRoom?) & ((self: Entity, name: "AudioPortal") -> AudioPortal?) & ((self: Entity, name: "AudioOcclusion") -> AudioOcclusion?) & ((self: Entity, name: "Script") -> Script?) & ((self: Entity, name: "SpriteRenderer") -> SpriteRenderer?) & ((self: Entity, name: "SpriteAnimator") -> SpriteAnimator?) & ((self: Entity, name: "PixelPerfectCamera") -> PixelPerfectCamera?) & ((self: Entity, name: "Light2D") -> Light2D?) & ((self: Entity, name: "TilemapRenderer") -> TilemapRenderer?) & ((self: Entity, name: "RigidBody2D") -> RigidBody2D?) & ((self: Entity, name: "BoxCollider2D") -> BoxCollider2D?) & ((self: Entity, name: "CircleCollider2D") -> CircleCollider2D?) & ((self: Entity, name: "PolygonCollider2D") -> PolygonCollider2D?) & ((self: Entity, name: "TilemapCollider") -> TilemapCollider?) & ((self: Entity, name: "UiCanvas") -> UiCanvas?) & ((self: Entity, name: "UiRect") -> UiRect?) & ((self: Entity, name: "UiRotation") -> UiRotation?) & ((self: Entity, name: "UiMask") -> UiMask?) & ((self: Entity, name: "UiImage") -> UiImage?) & ((self: Entity, name: "UiRawImage") -> UiRawImage?) & ((self: Entity, name: "UiText") -> UiText?) & ((self: Entity, name: "UiLayout") -> UiLayout?) & ((self: Entity, name: "UiLayoutElement") -> UiLayoutElement?) & ((self: Entity, name: "UiButton") -> UiButton?) & ((self: Entity, name: "UiToggle") -> UiToggle?) & ((self: Entity, name: "UiSlider") -> UiSlider?) & ((self: Entity, name: "UiScrollView") -> UiScrollView?) & ((self: Entity, name: "UiTextInput") -> UiTextInput?) & ((self: Entity, name: "Animator") -> Animator?) & ((self: Entity, name: "SkinnedMesh") -> SkinnedMesh?) & ((self: Entity, name: "BoneAttachment") -> BoneAttachment?) & ((self: Entity, name: "AnimatorIk") -> AnimatorIk?) & ((self: Entity, name: "ParticleEmitter") -> ParticleEmitter?) & ((self: Entity, name: "ParticleLook") -> ParticleLook?) & ((self: Entity, name: "Trail") -> Trail?) & ((self: Entity, name: "ParticleWorld") -> ParticleWorld?) & ((self: Entity, name: "IrradianceVolume") -> IrradianceVolume?) & ((self: Entity, name: "ReflectionProbe") -> ReflectionProbe?) & ((self: Entity, name: "PlanarReflection") -> PlanarReflection?) & ((self: Entity, name: "Terrain") -> Terrain?) & ((self: Entity, name: "TerrainCollider") -> TerrainCollider?) & ((self: Entity, name: "Foliage") -> Foliage?) & ((self: Entity, name: "MaterialParameters") -> MaterialParameters?) & ((self: Entity, name: "Fog") -> Fog?) & ((self: Entity, name: "VolumetricFog") -> VolumetricFog?) & ((self: Entity, name: "NavAgent") -> NavAgent?) & ((self: Entity, name: "NavObstacle") -> NavObstacle?) & ((self: Entity, name: "NavPassage") -> NavPassage?) & ((self: Entity, name: "NavAccess") -> NavAccess?) & ((self: Entity, name: "HingeJoint") -> HingeJoint?) & ((self: Entity, name: "SliderJoint") -> SliderJoint?) & ((self: Entity, name: "DistanceJoint") -> DistanceJoint?) & ((self: Entity, name: "FixedJoint") -> FixedJoint?) & ((self: Entity, name: "PointJoint") -> PointJoint?) & ((self: Entity, name: "SwingTwistJoint") -> SwingTwistJoint?) & ((self: Entity, name: "ConeJoint") -> ConeJoint?) & ((self: Entity, name: "SixDofJoint") -> SixDofJoint?) & ((self: Entity, name: "PathJoint") -> PathJoint?) & ((self: Entity, name: "PulleyJoint") -> PulleyJoint?) & ((self: Entity, name: "GearJoint") -> GearJoint?) & ((self: Entity, name: "RackAndPinionJoint") -> RackAndPinionJoint?) & ((self: Entity, name: "WheeledVehicle") -> WheeledVehicle?) & ((self: Entity, name: "VehicleWheel") -> VehicleWheel?) & ((self: Entity, name: "RenderDistance") -> RenderDistance?) & ((self: Entity, name: "Wind") -> Wind?) & ((self: Entity, name: "Water") -> Water?) & ((self: Entity, name: "Buoyancy") -> Buoyancy?) & ((self: Entity, name: "Decal") -> Decal?) & ((self: Entity, name: "DecalSet") -> DecalSet?) & ((self: Entity, name: "Weather") -> Weather?)`
+`((self: Entity, name: "Transform") -> Transform?) & ((self: Entity, name: "Static") -> Static?) & ((self: Entity, name: "SubScene") -> SubScene?) & ((self: Entity, name: "MeshRenderer") -> MeshRenderer?) & ((self: Entity, name: "Camera") -> Camera?) & ((self: Entity, name: "CameraTarget") -> CameraTarget?) & ((self: Entity, name: "CameraLayers") -> CameraLayers?) & ((self: Entity, name: "CameraLens") -> CameraLens?) & ((self: Entity, name: "RenderLayer") -> RenderLayer?) & ((self: Entity, name: "DirectionalLight") -> DirectionalLight?) & ((self: Entity, name: "PointLight") -> PointLight?) & ((self: Entity, name: "SpotLight") -> SpotLight?) & ((self: Entity, name: "Environment") -> Environment?) & ((self: Entity, name: "Sky") -> Sky?) & ((self: Entity, name: "PostProcess") -> PostProcess?) & ((self: Entity, name: "Text") -> Text?) & ((self: Entity, name: "RigidBody") -> RigidBody?) & ((self: Entity, name: "BoxCollider") -> BoxCollider?) & ((self: Entity, name: "SphereCollider") -> SphereCollider?) & ((self: Entity, name: "CapsuleCollider") -> CapsuleCollider?) & ((self: Entity, name: "MeshCollider") -> MeshCollider?) & ((self: Entity, name: "CharacterController") -> CharacterController?) & ((self: Entity, name: "ColliderSurface") -> ColliderSurface?) & ((self: Entity, name: "MassProperties") -> MassProperties?) & ((self: Entity, name: "AudioSource") -> AudioSource?) & ((self: Entity, name: "AudioListener") -> AudioListener?) & ((self: Entity, name: "AudioSourceEffects") -> AudioSourceEffects?) & ((self: Entity, name: "AudioReverbZone") -> AudioReverbZone?) & ((self: Entity, name: "AudioOccluder") -> AudioOccluder?) & ((self: Entity, name: "AudioRoom") -> AudioRoom?) & ((self: Entity, name: "AudioPortal") -> AudioPortal?) & ((self: Entity, name: "AudioOcclusion") -> AudioOcclusion?) & ((self: Entity, name: "Script") -> Script?) & ((self: Entity, name: "SpriteRenderer") -> SpriteRenderer?) & ((self: Entity, name: "SpriteAnimator") -> SpriteAnimator?) & ((self: Entity, name: "PixelPerfectCamera") -> PixelPerfectCamera?) & ((self: Entity, name: "Light2D") -> Light2D?) & ((self: Entity, name: "TilemapRenderer") -> TilemapRenderer?) & ((self: Entity, name: "RigidBody2D") -> RigidBody2D?) & ((self: Entity, name: "BoxCollider2D") -> BoxCollider2D?) & ((self: Entity, name: "CircleCollider2D") -> CircleCollider2D?) & ((self: Entity, name: "PolygonCollider2D") -> PolygonCollider2D?) & ((self: Entity, name: "TilemapCollider") -> TilemapCollider?) & ((self: Entity, name: "UiCanvas") -> UiCanvas?) & ((self: Entity, name: "UiRect") -> UiRect?) & ((self: Entity, name: "UiRotation") -> UiRotation?) & ((self: Entity, name: "UiMask") -> UiMask?) & ((self: Entity, name: "UiImage") -> UiImage?) & ((self: Entity, name: "UiRawImage") -> UiRawImage?) & ((self: Entity, name: "UiText") -> UiText?) & ((self: Entity, name: "UiLayout") -> UiLayout?) & ((self: Entity, name: "UiLayoutElement") -> UiLayoutElement?) & ((self: Entity, name: "UiButton") -> UiButton?) & ((self: Entity, name: "UiToggle") -> UiToggle?) & ((self: Entity, name: "UiSlider") -> UiSlider?) & ((self: Entity, name: "UiScrollView") -> UiScrollView?) & ((self: Entity, name: "UiTextInput") -> UiTextInput?) & ((self: Entity, name: "Animator") -> Animator?) & ((self: Entity, name: "SkinnedMesh") -> SkinnedMesh?) & ((self: Entity, name: "BoneAttachment") -> BoneAttachment?) & ((self: Entity, name: "AnimatorIk") -> AnimatorIk?) & ((self: Entity, name: "ParticleEmitter") -> ParticleEmitter?) & ((self: Entity, name: "ParticleLook") -> ParticleLook?) & ((self: Entity, name: "Trail") -> Trail?) & ((self: Entity, name: "ParticleWorld") -> ParticleWorld?) & ((self: Entity, name: "IrradianceVolume") -> IrradianceVolume?) & ((self: Entity, name: "ReflectionProbe") -> ReflectionProbe?) & ((self: Entity, name: "PlanarReflection") -> PlanarReflection?) & ((self: Entity, name: "Terrain") -> Terrain?) & ((self: Entity, name: "TerrainCollider") -> TerrainCollider?) & ((self: Entity, name: "Foliage") -> Foliage?) & ((self: Entity, name: "MaterialParameters") -> MaterialParameters?) & ((self: Entity, name: "Fog") -> Fog?) & ((self: Entity, name: "VolumetricFog") -> VolumetricFog?) & ((self: Entity, name: "NavAgent") -> NavAgent?) & ((self: Entity, name: "NavObstacle") -> NavObstacle?) & ((self: Entity, name: "NavPassage") -> NavPassage?) & ((self: Entity, name: "NavAccess") -> NavAccess?) & ((self: Entity, name: "HingeJoint") -> HingeJoint?) & ((self: Entity, name: "SliderJoint") -> SliderJoint?) & ((self: Entity, name: "DistanceJoint") -> DistanceJoint?) & ((self: Entity, name: "FixedJoint") -> FixedJoint?) & ((self: Entity, name: "PointJoint") -> PointJoint?) & ((self: Entity, name: "SwingTwistJoint") -> SwingTwistJoint?) & ((self: Entity, name: "ConeJoint") -> ConeJoint?) & ((self: Entity, name: "SixDofJoint") -> SixDofJoint?) & ((self: Entity, name: "PathJoint") -> PathJoint?) & ((self: Entity, name: "PulleyJoint") -> PulleyJoint?) & ((self: Entity, name: "GearJoint") -> GearJoint?) & ((self: Entity, name: "RackAndPinionJoint") -> RackAndPinionJoint?) & ((self: Entity, name: "WheeledVehicle") -> WheeledVehicle?) & ((self: Entity, name: "VehicleWheel") -> VehicleWheel?) & ((self: Entity, name: "RenderDistance") -> RenderDistance?) & ((self: Entity, name: "Wind") -> Wind?) & ((self: Entity, name: "Water") -> Water?) & ((self: Entity, name: "Buoyancy") -> Buoyancy?) & ((self: Entity, name: "Decal") -> Decal?) & ((self: Entity, name: "DecalSet") -> DecalSet?) & ((self: Entity, name: "Weather") -> Weather?) & ((self: Entity, name: "Rope") -> Rope?) & ((self: Entity, name: "RopeRenderer") -> RopeRenderer?)`
 
 Get a component proxy, or nil when absent.
 
@@ -4643,6 +4651,22 @@ All modes; Runtime|Test; pure/read.
 `RigidBody2D?`
 
 The entity's RigidBody2D component, or nil when absent.
+
+All modes; Runtime|Test; pure/read.
+
+### Entity.Rope
+
+`Rope?`
+
+The entity's Rope component, or nil when absent.
+
+All modes; Runtime|Test; pure/read.
+
+### Entity.RopeRenderer
+
+`RopeRenderer?`
+
+The entity's RopeRenderer component, or nil when absent.
 
 All modes; Runtime|Test; pure/read.
 
@@ -7973,6 +7997,350 @@ All modes; Runtime|Test; pure/read; setter mutates.
 Wake a sleeping 2D body.
 
 All modes; Runtime|Test; mutates.
+
+## Rope
+
+A cable from a point of the body of the RigidBody at or above the entity (the hoist's sheave) to a point of another body or of the world, or hanging free: it sags and swings, stretches under load, winds on a winch, rests on, slides over and wraps round bodies, terrains and other ropes with friction, and lets go of its connected end above its BreakForce.
+
+### Rope.Anchor
+
+`vector`
+
+The rope's start in this entity's space, in metres (its scale applies): the hoist's sheave.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### Rope.Attached
+
+`boolean`
+
+Whether the end is held (by ConnectedBody or at the world point); false lets it hang free. Attaching a rope shorter than the path between its ends lengthens Length to the path (at most MaxLength), so attaching never yanks.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### Rope.BendStiffness
+
+`number`
+
+How much the cable resists bending, from limp (0) to stiff (1).
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### Rope.BreakForce
+
+`number`
+
+The span tension, in newtons, above which the rope lets go of its connected end (OnRopeBreak); 0 never breaks.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### Rope.Broken
+
+`boolean`
+
+Whether the rope has let go of its end: the physics sets it when the rope breaks; writing false attaches it again (lengthened to the path when shorter), writing true lets go without OnRopeBreak.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### Rope.Collide
+
+`boolean`
+
+Whether the cable rests on, slides over and wraps round bodies and terrains.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### Rope.CollideConnected
+
+`boolean`
+
+Whether the two end bodies still collide with each other (a load hits its aircraft); false keeps them apart, as a joint's CollideConnected does.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### Rope.CollideRopes
+
+`boolean`
+
+Whether the cable meets other ropes and itself; false lets it pass through them.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### Rope.CollisionLayer
+
+`string`
+
+Physics layer name from project settings, of the cable's contacts. A value a script writes holds at most 4096 bytes of text.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### Rope.ConnectedAnchor
+
+`vector`
+
+The rope's end in ConnectedBody's space, in metres (its scale applies); in world space when ConnectedBody is null.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### Rope.ConnectedBody
+
+`Entity?`
+
+The entity whose body holds the rope's end: the body of the RigidBody at or above it, else the whole static body its own colliders belong to; null holds the end at the world point ConnectedAnchor. An entity that leaves play frees the end, and its return attaches it again.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### Rope.Damping
+
+`number`
+
+The damping ratio of the stretch and of the taut cable's ringing: 0 rings, 1 is critically damped.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### Rope.DragCoefficient
+
+`number`
+
+The cable's cross-flow drag coefficient against the air (the scene's Wind), which damps its swing and blows it sideways.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### Rope.Friction
+
+`number`
+
+The cable's friction, combined as sqrt(f1 f2) with a surface's at its contacts and wraps: a wrap holds until its sides' tensions part by e^(mu theta) (a capstan), then slips.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### Rope.GetContacts
+
+`(self: Rope) -> {RopeContact}`
+
+Where the cable touched colliders and other ropes in the last physics step, from its start to its end.
+
+All modes; Runtime|Test; pure/read.
+
+### Rope.GetEndForce
+
+`(self: Rope) -> vector`
+
+The force the rope pulls its end's body with after the last physics step, in newtons (world space).
+
+All modes; Runtime|Test; pure/read.
+
+### Rope.GetEndPosition
+
+`(self: Rope) -> vector`
+
+The rope's end in world space after the last physics step: the hook on ConnectedBody, the world point, or the free end.
+
+All modes; Runtime|Test; pure/read.
+
+### Rope.GetEndVelocity
+
+`(self: Rope) -> vector`
+
+The velocity of the rope's end in metres per second after the last physics step.
+
+All modes; Runtime|Test; pure/read.
+
+### Rope.GetPathLength
+
+`(self: Rope) -> number`
+
+The length of the path the load hangs on after the last physics step, in metres, along its wraps (the stretched length of a taut rope); the cable's length while the end hangs free. Length is the unstretched length the winch sets.
+
+All modes; Runtime|Test; pure/read.
+
+### Rope.GetPoints
+
+`(self: Rope) -> {vector}`
+
+The cable's points in world space after the last physics step, from its start to its end.
+
+All modes; Runtime|Test; pure/read.
+
+### Rope.GetStartForce
+
+`(self: Rope) -> vector`
+
+The force the rope pulls its start's body with after the last physics step, in newtons (world space): the load's pull and the cable's weight and drag.
+
+All modes; Runtime|Test; pure/read.
+
+### Rope.GetStartPosition
+
+`(self: Rope) -> vector`
+
+The rope's start in world space after the last physics step (the sheave on its body).
+
+All modes; Runtime|Test; pure/read.
+
+### Rope.GetStartVelocity
+
+`(self: Rope) -> vector`
+
+The velocity of the rope's start in metres per second after the last physics step.
+
+All modes; Runtime|Test; pure/read.
+
+### Rope.GetTension
+
+`(self: Rope) -> number`
+
+The tension at the rope's start after the last physics step, in newtons: the load's pull along the cable and the cable's own weight (what a hoist's drum feels, and what WinchMaxForce compares); 0 while the rope is slack or its end hangs free.
+
+All modes; Runtime|Test; pure/read.
+
+### Rope.GetWinchSpeed
+
+`(self: Rope) -> number`
+
+The winch's speed after the last physics step, in metres per second (positive paying out): it ramps toward WinchSpeed and is 0 at a stop or while stalled.
+
+All modes; Runtime|Test; pure/read.
+
+### Rope.IsTouching
+
+`(self: Rope) -> boolean`
+
+Whether the cable touched a collider or another rope in the last physics step.
+
+All modes; Runtime|Test; pure/read.
+
+### Rope.Length
+
+`number`
+
+The unstretched length now, in metres, within [MinLength, MaxLength]; the winch writes it each tick as it pays out or reels in.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### Rope.MassPerMetre
+
+`number`
+
+The cable's mass per metre, in kilograms: its weight sags it and pulls on its ends.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### Rope.MaxLength
+
+`number`
+
+The longest the winch pays the rope out to (the drum's capacity), in metres.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### Rope.MinLength
+
+`number`
+
+The shortest the winch reels the rope in to (the drum's stop), in metres.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### Rope.PositionSteps
+
+`number`
+
+The load path's position solver iterations; 0 uses the world's (2).
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### Rope.Radius
+
+`number`
+
+The cable's radius, in metres: its contact radius and the drawn tube's.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### Rope.SegmentLength
+
+`number`
+
+The spacing of the cable's points, in metres; a cable longer than 256 of them spaces them further apart.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### Rope.Stiffness
+
+`number`
+
+The cable's axial stiffness EA, in newtons: a span of length L under tension T stretches by T L / EA (steel cable about 1e7, rope about 1e5).
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### Rope.VelocitySteps
+
+`number`
+
+The load path's velocity solver iterations; 0 uses the world's (10). Raise it for a heavy load on a light hook.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### Rope.WinchAcceleration
+
+`number`
+
+How fast the winch's speed ramps toward WinchSpeed, in metres per second squared.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### Rope.WinchMaxForce
+
+`number`
+
+The start's tension, in newtons, above which reeling in stalls (the hoist jams) until the load lightens; 0 never stalls.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### Rope.WinchSpeed
+
+`number`
+
+The speed the winch runs at, in metres per second: positive pays out, negative reels in, 0 holds; it ramps to it at WinchAcceleration and stops at MinLength and MaxLength.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+## RopeRenderer
+
+Draws the entity's Rope as a lit, shadowed tube of the rope's Radius along its cable, smooth between physics steps, and never narrower on screen than MinScreenWidth pixels, so a thin cable stays visible far away. Presentation only.
+
+### RopeRenderer.CastShadows
+
+`boolean`
+
+Whether the tube casts shadows (as wide as it is drawn).
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### RopeRenderer.Material
+
+`AssetRef?`
+
+The tube's material; null uses the Default material.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### RopeRenderer.MinScreenWidth
+
+`number`
+
+The narrowest the tube is drawn on screen, in pixels: farther away it widens past its Radius to keep this width; 0 draws the Radius alone. Presentation only.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### RopeRenderer.ReceiveShadows
+
+`boolean`
+
+Whether the tube receives shadows.
+
+All modes; Runtime|Test; pure/read; setter mutates.
 
 ## Script (component)
 
@@ -13191,6 +13559,12 @@ A photo's state: Pending until its image is written, Saved once it is, Failed or
 `{Entity: Entity, Body: Entity, Point: vector, Normal: vector, Distance: number}`
 
 A query hit distinguishes the collider entity from its body owner.
+
+## RopeContact
+
+`{Point: vector, Normal: vector, Entity: Entity?, Distance: number, Wrap: boolean}`
+
+Where a rope's cable touches a collider or another rope after the last physics step: the world point, the surface's normal (toward the cable), the collider's entity or the other rope's (nil when it is disabled or destroyed), the distance along the cable from its start in metres, and whether the taut cable wraps round it there, carrying its load along the wrapped path.
 
 ## ScriptError
 

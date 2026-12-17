@@ -202,6 +202,10 @@ namespace Engine {
 		// holding it (behind its held physics callbacks and animation events, in arrival order) until the first fixed-step
 		// start flush after its OnStart; destruction or a fault discards held events.
 		void OnPhysicsJointBreak(const PhysicsJointBreak& jointBreak) override;
+		// M70 (Docs/Decisions/0094-m70-ropes.md decision 3I): a rope's break reaches OnRopeBreak(self, tension) on every slot of the
+		// rope's entity, in slot order, as OnJointBreak does (held for an unstarted instance until its first fixed-step start
+		// flush after its OnStart).
+		void OnPhysicsRopeBreak(const PhysicsRopeBreak& ropeBreak) override;
 		// M50 (Docs/Decisions/0069-m50-island-scenes-in-one-world.md decision 3E): the anchor `anchor`'s island placed (`loaded`:
 		// OnSubSceneLoaded(self)) or destroyed (OnSubSceneUnloaded(self)), delivered by the session at the end of the start flush
 		// that follows the SubScenes phase (after the island's OnStart rounds) on every slot of the anchor's entity, in slot order,

@@ -114,6 +114,8 @@ Every component of the type registry, in canonical component order: the order of
 | `Decal` | Decals | Serializable, ScriptVisible, EditorVisible, Removable | Projects a Material onto the meshes and terrains inside a box below the entity (along its -Y), fading by angle and distance; receivers tagged NoDecals, and their children, take none. Presentation only. |
 | `DecalSet` | Decals | Serializable, ScriptVisible, EditorVisible, Removable | A ring of decals of one Material that scripts place at run time (DecalSet:Place) for tracks and footprints: past Capacity the oldest is recycled, each fades in and out by its age on the world's clock. Presentation only: the placements are never saved or hashed. |
 | `Weather` | Weather | Serializable, ScriptVisible, EditorVisible, Removable, UniquePerScene | The scene's rain or snow round the camera, which stops at what casts a shadow and at terrains, and its wetness, which darkens and glosses the surfaces open to the sky (one per scene). Presentation only. |
+| `Rope` | Ropes | Serializable, ScriptVisible, EditorVisible, Removable | A cable from a point of the body of the RigidBody at or above the entity (the hoist's sheave) to a point of another body or of the world, or hanging free: it sags and swings, stretches under load, winds on a winch, rests on, slides over and wraps round bodies, terrains and other ropes with friction, and lets go of its connected end above its BreakForce. |
+| `RopeRenderer` | Ropes | Serializable, ScriptVisible, EditorVisible, Removable | Draws the entity's Rope as a lit, shadowed tube of the rope's Radius along its cable, smooth between physics steps, and never narrower on screen than MinScreenWidth pixels, so a thin cable stays visible far away. Presentation only. |
 
 ## ID
 
@@ -3757,6 +3759,114 @@ Script members of `Weather`:
 | `SplashSize` | proxy field | `number` | read/write | All | The width of a splash's crown, in metres. |
 | `Splashes` | proxy field | `boolean` | read/write | All | Whether rain splashes on the tops it lands on. |
 | `Wetness` | proxy field | `number` | read/write | All | How wet the surfaces facing up and open to the sky are, from dry (0) to soaked (1): they darken and gloss. Ramp it with the rain. |
+
+## Rope
+
+A cable from a point of the body of the RigidBody at or above the entity (the hoist's sheave) to a point of another body or of the world, or hanging free: it sags and swings, stretches under load, winds on a winch, rests on, slides over and wraps round bodies, terrains and other ropes with friction, and lets go of its connected end above its BreakForce.
+
+- Category: Ropes
+- Version: 1
+- Flags: Serializable, ScriptVisible, EditorVisible, Removable
+- Requires: `Transform`
+- Excludes: none
+
+| Field | Type | Default | Range | Unit | Notes | Description |
+|---|---|---|---|---|---|---|
+| `ConnectedBody` | `EntityRef` | `null` |  |  |  | The entity whose body holds the rope's end: the body of the RigidBody at or above it, else the whole static body its own colliders belong to; null holds the end at the world point ConnectedAnchor. An entity that leaves play frees the end, and its return attaches it again. |
+| `Anchor` | `Vec3` | `[0,0,0]` | -1e+09 to 1e+09 | m |  | The rope's start in this entity's space, in metres (its scale applies): the hoist's sheave. |
+| `ConnectedAnchor` | `Vec3` | `[0,0,0]` | -1e+09 to 1e+09 | m |  | The rope's end in ConnectedBody's space, in metres (its scale applies); in world space when ConnectedBody is null. |
+| `Attached` | `Bool` | `true` |  |  |  | Whether the end is held (by ConnectedBody or at the world point); false lets it hang free. Attaching a rope shorter than the path between its ends lengthens Length to the path (at most MaxLength), so attaching never yanks. |
+| `Length` | `Float` | `10` | 0.05 to 10000 | m |  | The unstretched length now, in metres, within [MinLength, MaxLength]; the winch writes it each tick as it pays out or reels in. |
+| `MinLength` | `Float` | `0.5` | 0.05 to 10000 | m |  | The shortest the winch reels the rope in to (the drum's stop), in metres. |
+| `MaxLength` | `Float` | `100` | 0.05 to 10000 | m |  | The longest the winch pays the rope out to (the drum's capacity), in metres. |
+| `WinchSpeed` | `Float` | `0` | -20 to 20 | m/s |  | The speed the winch runs at, in metres per second: positive pays out, negative reels in, 0 holds; it ramps to it at WinchAcceleration and stops at MinLength and MaxLength. |
+| `WinchAcceleration` | `Float` | `2` | 0.01 to 100 | m/s^2 |  | How fast the winch's speed ramps toward WinchSpeed, in metres per second squared. |
+| `WinchMaxForce` | `Float` | `0` | 0 to 1e+12 | N |  | The start's tension, in newtons, above which reeling in stalls (the hoist jams) until the load lightens; 0 never stalls. |
+| `MassPerMetre` | `Float` | `0.1` | 0.001 to 100 | kg/m |  | The cable's mass per metre, in kilograms: its weight sags it and pulls on its ends. |
+| `Stiffness` | `Float` | `1e+06` | 1 to 1e+10 | N |  | The cable's axial stiffness EA, in newtons: a span of length L under tension T stretches by T L / EA (steel cable about 1e7, rope about 1e5). |
+| `Damping` | `Float` | `0.1` | 0 to 10 |  |  | The damping ratio of the stretch and of the taut cable's ringing: 0 rings, 1 is critically damped. |
+| `BendStiffness` | `Float` | `0` | 0 to 1 |  |  | How much the cable resists bending, from limp (0) to stiff (1). |
+| `Radius` | `Float` | `0.005` | 0.001 to 0.5 | m |  | The cable's radius, in metres: its contact radius and the drawn tube's. |
+| `SegmentLength` | `Float` | `0.5` | 0.05 to 10 | m |  | The spacing of the cable's points, in metres; a cable longer than 256 of them spaces them further apart. |
+| `DragCoefficient` | `Float` | `1.2` | 0 to 10 |  |  | The cable's cross-flow drag coefficient against the air (the scene's Wind), which damps its swing and blows it sideways. |
+| `Collide` | `Bool` | `true` |  |  |  | Whether the cable rests on, slides over and wraps round bodies and terrains. |
+| `CollideRopes` | `Bool` | `true` |  |  |  | Whether the cable meets other ropes and itself; false lets it pass through them. |
+| `CollisionLayer` | `String` | `"Default"` |  |  |  | Physics layer name from project settings, of the cable's contacts. |
+| `Friction` | `Float` | `0.5` | 0 to 1000 |  |  | The cable's friction, combined as sqrt(f1 f2) with a surface's at its contacts and wraps: a wrap holds until its sides' tensions part by e^(mu theta) (a capstan), then slips. |
+| `CollideConnected` | `Bool` | `true` |  |  |  | Whether the two end bodies still collide with each other (a load hits its aircraft); false keeps them apart, as a joint's CollideConnected does. |
+| `BreakForce` | `Float` | `0` | 0 to 1e+12 | N |  | The span tension, in newtons, above which the rope lets go of its connected end (OnRopeBreak); 0 never breaks. |
+| `Broken` | `Bool` | `false` |  |  |  | Whether the rope has let go of its end: the physics sets it when the rope breaks; writing false attaches it again (lengthened to the path when shorter), writing true lets go without OnRopeBreak. |
+| `VelocitySteps` | `UInt32` | `0` | 0 to 255 |  |  | The load path's velocity solver iterations; 0 uses the world's (10). Raise it for a heavy load on a light hook. |
+| `PositionSteps` | `UInt32` | `0` | 0 to 255 |  |  | The load path's position solver iterations; 0 uses the world's (2). |
+
+Script members of `Rope`:
+
+| Member | Kind | Signature | Access | Modes | Description |
+|---|---|---|---|---|---|
+| `Anchor` | proxy field | `vector` | read/write | All | The rope's start in this entity's space, in metres (its scale applies): the hoist's sheave. |
+| `Attached` | proxy field | `boolean` | read/write | All | Whether the end is held (by ConnectedBody or at the world point); false lets it hang free. Attaching a rope shorter than the path between its ends lengthens Length to the path (at most MaxLength), so attaching never yanks. |
+| `BendStiffness` | proxy field | `number` | read/write | All | How much the cable resists bending, from limp (0) to stiff (1). |
+| `BreakForce` | proxy field | `number` | read/write | All | The span tension, in newtons, above which the rope lets go of its connected end (OnRopeBreak); 0 never breaks. |
+| `Broken` | proxy field | `boolean` | read/write | All | Whether the rope has let go of its end: the physics sets it when the rope breaks; writing false attaches it again (lengthened to the path when shorter), writing true lets go without OnRopeBreak. |
+| `Collide` | proxy field | `boolean` | read/write | All | Whether the cable rests on, slides over and wraps round bodies and terrains. |
+| `CollideConnected` | proxy field | `boolean` | read/write | All | Whether the two end bodies still collide with each other (a load hits its aircraft); false keeps them apart, as a joint's CollideConnected does. |
+| `CollideRopes` | proxy field | `boolean` | read/write | All | Whether the cable meets other ropes and itself; false lets it pass through them. |
+| `CollisionLayer` | proxy field | `string` | read/write | All | Physics layer name from project settings, of the cable's contacts. A value a script writes holds at most 4096 bytes of text. |
+| `ConnectedAnchor` | proxy field | `vector` | read/write | All | The rope's end in ConnectedBody's space, in metres (its scale applies); in world space when ConnectedBody is null. |
+| `ConnectedBody` | proxy field | `Entity?` | read/write | All | The entity whose body holds the rope's end: the body of the RigidBody at or above it, else the whole static body its own colliders belong to; null holds the end at the world point ConnectedAnchor. An entity that leaves play frees the end, and its return attaches it again. |
+| `Damping` | proxy field | `number` | read/write | All | The damping ratio of the stretch and of the taut cable's ringing: 0 rings, 1 is critically damped. |
+| `DragCoefficient` | proxy field | `number` | read/write | All | The cable's cross-flow drag coefficient against the air (the scene's Wind), which damps its swing and blows it sideways. |
+| `Friction` | proxy field | `number` | read/write | All | The cable's friction, combined as sqrt(f1 f2) with a surface's at its contacts and wraps: a wrap holds until its sides' tensions part by e^(mu theta) (a capstan), then slips. |
+| `GetContacts` | method | `(self: Rope) -> {RopeContact}` |  | All | Where the cable touched colliders and other ropes in the last physics step, from its start to its end. |
+| `GetEndForce` | method | `(self: Rope) -> vector` |  | All | The force the rope pulls its end's body with after the last physics step, in newtons (world space). |
+| `GetEndPosition` | method | `(self: Rope) -> vector` |  | All | The rope's end in world space after the last physics step: the hook on ConnectedBody, the world point, or the free end. |
+| `GetEndVelocity` | method | `(self: Rope) -> vector` |  | All | The velocity of the rope's end in metres per second after the last physics step. |
+| `GetPathLength` | method | `(self: Rope) -> number` |  | All | The length of the path the load hangs on after the last physics step, in metres, along its wraps (the stretched length of a taut rope); the cable's length while the end hangs free. Length is the unstretched length the winch sets. |
+| `GetPoints` | method | `(self: Rope) -> {vector}` |  | All | The cable's points in world space after the last physics step, from its start to its end. |
+| `GetStartForce` | method | `(self: Rope) -> vector` |  | All | The force the rope pulls its start's body with after the last physics step, in newtons (world space): the load's pull and the cable's weight and drag. |
+| `GetStartPosition` | method | `(self: Rope) -> vector` |  | All | The rope's start in world space after the last physics step (the sheave on its body). |
+| `GetStartVelocity` | method | `(self: Rope) -> vector` |  | All | The velocity of the rope's start in metres per second after the last physics step. |
+| `GetTension` | method | `(self: Rope) -> number` |  | All | The tension at the rope's start after the last physics step, in newtons: the load's pull along the cable and the cable's own weight (what a hoist's drum feels, and what WinchMaxForce compares); 0 while the rope is slack or its end hangs free. |
+| `GetWinchSpeed` | method | `(self: Rope) -> number` |  | All | The winch's speed after the last physics step, in metres per second (positive paying out): it ramps toward WinchSpeed and is 0 at a stop or while stalled. |
+| `IsTouching` | method | `(self: Rope) -> boolean` |  | All | Whether the cable touched a collider or another rope in the last physics step. |
+| `Length` | proxy field | `number` | read/write | All | The unstretched length now, in metres, within [MinLength, MaxLength]; the winch writes it each tick as it pays out or reels in. |
+| `MassPerMetre` | proxy field | `number` | read/write | All | The cable's mass per metre, in kilograms: its weight sags it and pulls on its ends. |
+| `MaxLength` | proxy field | `number` | read/write | All | The longest the winch pays the rope out to (the drum's capacity), in metres. |
+| `MinLength` | proxy field | `number` | read/write | All | The shortest the winch reels the rope in to (the drum's stop), in metres. |
+| `PositionSteps` | proxy field | `number` | read/write | All | The load path's position solver iterations; 0 uses the world's (2). |
+| `Radius` | proxy field | `number` | read/write | All | The cable's radius, in metres: its contact radius and the drawn tube's. |
+| `SegmentLength` | proxy field | `number` | read/write | All | The spacing of the cable's points, in metres; a cable longer than 256 of them spaces them further apart. |
+| `Stiffness` | proxy field | `number` | read/write | All | The cable's axial stiffness EA, in newtons: a span of length L under tension T stretches by T L / EA (steel cable about 1e7, rope about 1e5). |
+| `VelocitySteps` | proxy field | `number` | read/write | All | The load path's velocity solver iterations; 0 uses the world's (10). Raise it for a heavy load on a light hook. |
+| `WinchAcceleration` | proxy field | `number` | read/write | All | How fast the winch's speed ramps toward WinchSpeed, in metres per second squared. |
+| `WinchMaxForce` | proxy field | `number` | read/write | All | The start's tension, in newtons, above which reeling in stalls (the hoist jams) until the load lightens; 0 never stalls. |
+| `WinchSpeed` | proxy field | `number` | read/write | All | The speed the winch runs at, in metres per second: positive pays out, negative reels in, 0 holds; it ramps to it at WinchAcceleration and stops at MinLength and MaxLength. |
+
+## RopeRenderer
+
+Draws the entity's Rope as a lit, shadowed tube of the rope's Radius along its cable, smooth between physics steps, and never narrower on screen than MinScreenWidth pixels, so a thin cable stays visible far away. Presentation only.
+
+- Category: Ropes
+- Version: 1
+- Flags: Serializable, ScriptVisible, EditorVisible, Removable
+- Requires: `Rope`
+- Excludes: none
+
+| Field | Type | Default | Range | Unit | Notes | Description |
+|---|---|---|---|---|---|---|
+| `Material` | `AssetRef(Material)` | `null` |  |  |  | The tube's material; null uses the Default material. |
+| `MinScreenWidth` | `Float` | `1.5` | 0 to 8 | px |  | The narrowest the tube is drawn on screen, in pixels: farther away it widens past its Radius to keep this width; 0 draws the Radius alone. Presentation only. |
+| `CastShadows` | `Bool` | `true` |  |  |  | Whether the tube casts shadows (as wide as it is drawn). |
+| `ReceiveShadows` | `Bool` | `true` |  |  |  | Whether the tube receives shadows. |
+
+Script members of `RopeRenderer`:
+
+| Member | Kind | Signature | Access | Modes | Description |
+|---|---|---|---|---|---|
+| `CastShadows` | proxy field | `boolean` | read/write | All | Whether the tube casts shadows (as wide as it is drawn). |
+| `Material` | proxy field | `AssetRef?` | read/write | All | The tube's material; null uses the Default material. |
+| `MinScreenWidth` | proxy field | `number` | read/write | All | The narrowest the tube is drawn on screen, in pixels: farther away it widens past its Radius to keep this width; 0 draws the Radius alone. Presentation only. |
+| `ReceiveShadows` | proxy field | `boolean` | read/write | All | Whether the tube receives shadows. |
 
 ## Structs
 

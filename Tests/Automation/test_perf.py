@@ -2826,6 +2826,74 @@ class PerfTests(unittest.TestCase):
         self.assertGreater(updated["/Funicular/Drum"]["HingeJoint"]["MotorTargetVelocity"], 0)
         self.assertEqual(updated["/Mine/Cart"]["PathJoint"]["Motor"], "Velocity")
 
+    def test_the_ropes_part_sums_a_90_m_hoists_rope_zones_per_tick_against_its_budget(self) -> None:
+        # M70 (Docs/Decisions/0094-m70-ropes.md decision 3L): ropes/Hoist90m/tickMs (budget 0.3 ms), the ropes' own
+        # zones per tick of a 90 m rope from a hovering 2,250 kg body over a ledge to a 300 kg load in a gusting Wind,
+        # captured only when the cable wraps the ledge on every measured tick; lockstep sessions of it and of the same
+        # scene with the load on a DistanceJoint alternate as a printed cross-check, never the metric.
+        # The part follows the volumetric part, and its budget the entry before it (phase 14's ledger: M69's joints
+        # come between at the landing).
+        self.assertEqual(Perf.CAPTURE_PARTS[Perf.CAPTURE_PARTS.index("volumetric") + 1], "ropes")
+        budgets = list(perf.BUDGETS)
+        self.assertEqual(budgets[budgets.index(Perf.VOLUMETRIC_ULTRA_METRIC) + 1], Perf.ROPES_METRIC)
+        self.assertEqual(perf.BUDGETS[Perf.ROPES_METRIC], 0.3)
+        self.assertEqual(Perf.ROPES_LENGTH / Perf.ROPES_SEGMENT, 180)
+        self.assertGreater(Perf.ROPES_PAIRS, 1)
+        roped = {op["params"]["name"]: op["params"]["components"] for op in Perf.ropes_ops(True)}
+        jointed = {op["params"]["name"]: op["params"]["components"] for op in Perf.ropes_ops(False)}
+        hoist = roped["Hoist"]
+        self.assertEqual(hoist["RigidBody"]["Mass"], 2250)
+        self.assertEqual(roped["Load"]["RigidBody"]["Mass"], 300)
+        rope = hoist["Rope"]
+        self.assertEqual((rope["ConnectedBody"], rope["Length"], rope["SegmentLength"]), ("/Load", 90, 0.5))
+        self.assertNotIn("DistanceJoint", hoist)
+        joint = jointed["Hoist"]["DistanceJoint"]
+        self.assertEqual((joint["ConnectedBody"], joint["MaxDistance"]), ("/Load", 90))
+        self.assertEqual((joint["Anchor"], joint["ConnectedAnchor"]), (rope["Anchor"], rope["ConnectedAnchor"]))
+        self.assertNotIn("Rope", jointed["Hoist"])
+        # The twins differ only in the hoist's rope or joint.
+        self.assertEqual({name: value for name, value in roped.items() if name != "Hoist"},
+                         {name: value for name, value in jointed.items() if name != "Hoist"})
+        self.assertEqual({key: value for key, value in hoist.items() if key != "Rope"},
+                         {key: value for key, value in jointed["Hoist"].items() if key != "DistanceJoint"})
+        # A gusting wind, and the hover drifting from over the load to over the ledge (its edge at X 2, 40.5 m up), the
+        # load hanging the rope's length below the hover's underside.
+        self.assertGreater(roped["Gale"]["Wind"]["GustStrength"], 0)
+        start = hoist["Transform"]["Translation"]
+        self.assertGreater(start[0], 2)
+        self.assertLess(Perf.ROPES_HOIST_AIM, 2)
+        ledge = roped["Ledge"]["Transform"]
+        self.assertAlmostEqual(ledge["Translation"][0] + ledge["Scale"][0] / 2, 2)
+        load = roped["Load"]["Transform"]
+        self.assertAlmostEqual((start[1] - 0.75) - (load["Translation"][1] + 0.3), 90)
+        self.assertEqual(hoist["Script"]["Scripts"][0]["Script"], Perf.ROPES_HOVER)
+        # The metric is the ropes' own work in a tick, from the profiler (M73's switching-tick form): each fixed step
+        # that holds the world's rope step sums the rope zones inside it, on its own thread; a step without it counts
+        # no tick.
+        self.assertIn(Perf.ROPES_STEP_ZONE, Perf.ROPES_ZONES)
+        self.assertIn("PhysicsWorld::PrepareRopes", Perf.ROPES_ZONES)
+        self.assertIn("PhysicsSystem::WriteRopeStates", Perf.ROPES_ZONES)
+
+        def zone(name: str, start: int, duration: int, thread: int = 1) -> dict:
+            return {"ph": "X", "name": name, "ts": start, "dur": duration, "tid": thread}
+
+        events = [zone(Perf.SUB_SCENES_STEP_ZONE, 0, 1000), zone("PhysicsSystem::ApplyRopeItem", 10, 20),
+                  zone("PhysicsWorld::PrepareRopes", 40, 30), zone(Perf.ROPES_STEP_ZONE, 100, 400),
+                  zone("PhysicsSystem::WriteRopeStates", 600, 50), zone("PhysicsSystem::CreateBodies", 700, 90),
+                  zone(Perf.ROPES_STEP_ZONE, 200, 300, thread=2),
+                  zone(Perf.SUB_SCENES_STEP_ZONE, 2000, 500), zone("PhysicsSystem::WriteRopeStates", 2100, 40)]
+        self.assertEqual(Perf.rope_tick_sums(events), [0.5])
+        # Every measured tick has the cable wrapping the ledge, from the hover's counts over them: one tick off it, no
+        # tick, or counts that do not read refuse the metric.
+        self.assertIn("Unwrapped", Perf.ROPES_HOVER_SOURCE)
+        self.assertIn('contact.Entity.Name == "Ledge"', Perf.ROPES_HOVER_SOURCE)
+        self.assertIn("hover.Unwrapped = 0", Perf.ROPES_WRAP_RESET_CODE)
+        self.assertIsNone(Perf.rope_wrap_failure([240, 0]))
+        self.assertIsNotNone(Perf.rope_wrap_failure([240, 1]))
+        self.assertIsNotNone(Perf.rope_wrap_failure([0, 0]))
+        self.assertIsNotNone(Perf.rope_wrap_failure(None))
+        self.assertIsNotNone(Perf.rope_wrap_failure([240]))
+
     def test_the_volumetric_costs_alternate_five_sets_in_one_session_and_need_the_volume_and_the_rain(self) -> None:
         # The Layers8 fix's form: the Medium, Low, High, Ultra and baseline sets alternate run by run in one session,
         # Mist's VolumetricFog set Medium, Low, High and Ultra and removed in the play scene before each run (M66,

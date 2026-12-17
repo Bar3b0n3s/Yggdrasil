@@ -1,0 +1,545 @@
+{
+	"Format": "Replay",
+	"Version": 5,
+	"Scene": {
+		"Handle": "f8a17ded7ebffd4c",
+		"Path": "Assets/Scenes/Ropes.scene"
+	},
+	"Parameters": {},
+	"Seed": 1414,
+	"FixedHz": 64,
+	"EngineVersion": "0.14.0",
+	"Config": "Editor",
+	"SaveData": {},
+	"Locale": "fr-CA",
+	"Fingerprint": {
+		"Entities": [
+			{
+				"Id": "059b8cad51091927",
+				"Path": "/Rescuer20",
+				"Hash": "85c7821a8bd54122",
+				"Components": {
+					"Transform": "2ae73e54274a604c",
+					"MeshRenderer": "e1a8e3c62c4ac8b4",
+					"RigidBody": "7bf6855170ed6c13",
+					"BoxCollider": "5c8184944c7a623b"
+				}
+			},
+			{
+				"Id": "0ad5865224d91401",
+				"Path": "/Rescue90",
+				"Hash": "77c5a48f403ba6ad",
+				"Components": {
+					"Transform": "112e59fa37b30c67",
+					"MeshRenderer": "7f736706d0daeab0",
+					"RigidBody": "3a80f6a7ce0a5bb3",
+					"BoxCollider": "5c8184944c7a623b",
+					"Script": "99141f06f13ab395",
+					"Rope": "2610ec7f6f5f2eb1",
+					"RopeRenderer": "7ace3092471b6737"
+				}
+			},
+			{
+				"Id": "1b8d6bcd3e33632f",
+				"Path": "/Rescuer90",
+				"Hash": "5d7d82c330816a49",
+				"Components": {
+					"Transform": "a9ec3d7fe3249843",
+					"MeshRenderer": "e1a8e3c62c4ac8b4",
+					"RigidBody": "7bf6855170ed6c13",
+					"BoxCollider": "5c8184944c7a623b"
+				}
+			},
+			{
+				"Id": "1ca61a38ea0e87c9",
+				"Path": "/Ledge",
+				"Hash": "a54a65b8bfe2b879",
+				"Components": {
+					"Transform": "c28ddc59a226c408",
+					"MeshRenderer": "818cf11abdba0624",
+					"RigidBody": "cea9cf4aa5bfe949",
+					"BoxCollider": "5c8184944c7a623b"
+				}
+			},
+			{
+				"Id": "224c5ef03198afa4",
+				"Path": "/CoilPost",
+				"Hash": "604afeb89ea557f3",
+				"Components": {
+					"Transform": "5d88774e1a573f9f",
+					"MeshRenderer": "818cf11abdba0624",
+					"BoxCollider": "5c8184944c7a623b",
+					"Rope": "acd2325a18316c8e",
+					"RopeRenderer": "7ace3092471b6737"
+				}
+			},
+			{
+				"Id": "23251642a3d2edc8",
+				"Path": "/Rescue20",
+				"Hash": "f406f7ecaa18d971",
+				"Components": {
+					"Transform": "42d770e8697ef1f5",
+					"MeshRenderer": "7f736706d0daeab0",
+					"RigidBody": "3a80f6a7ce0a5bb3",
+					"BoxCollider": "5c8184944c7a623b",
+					"Script": "99141f06f13ab395",
+					"Rope": "2d5e70baa0467f6c",
+					"RopeRenderer": "d4982a4a0a19201e"
+				}
+			},
+			{
+				"Id": "2f7a423a474b6ba0",
+				"Path": "/Sun",
+				"Hash": "e52c2cf7e4695afc",
+				"Components": {
+					"Transform": "b12cf37696743467",
+					"DirectionalLight": "60bab90e2cb40d0e"
+				}
+			},
+			{
+				"Id": "44f5d242602d4be8",
+				"Path": "/PowerWest",
+				"Hash": "ee70c97e901db0de",
+				"Components": {
+					"Transform": "ff310ab023d9e4a1",
+					"MeshRenderer": "818cf11abdba0624",
+					"BoxCollider": "5c8184944c7a623b",
+					"Rope": "6220b3917de57cce",
+					"RopeRenderer": "4d8e180b334dd2f2"
+				}
+			},
+			{
+				"Id": "489e34668af172ba",
+				"Path": "/Swing",
+				"Hash": "09c72f149d129c6c",
+				"Components": {
+					"Transform": "dd0a90913129923b",
+					"MeshRenderer": "7f736706d0daeab0",
+					"RigidBody": "3a80f6a7ce0a5bb3",
+					"BoxCollider": "5c8184944c7a623b",
+					"Script": "1386a11eea0c0d58",
+					"Rope": "421b7c7e71440de6",
+					"RopeRenderer": "7ace3092471b6737"
+				}
+			},
+			{
+				"Id": "490c5b68b045bb3e",
+				"Path": "/Lake",
+				"Hash": "a2de45363a0ec21d",
+				"Components": {
+					"Transform": "335ddf1a089097bf",
+					"Water": "6471fd3f70e33662"
+				}
+			},
+			{
+				"Id": "4bb79e5f03bb6348",
+				"Path": "/Camera",
+				"Hash": "952386f507559ece",
+				"Components": {
+					"Transform": "1fcc60e7dbbd57d6",
+					"Camera": "758ed18e8494edba"
+				}
+			},
+			{
+				"Id": "65ea3076d0502b5e",
+				"Path": "/CrossHigh",
+				"Hash": "6bb4f104725aca6b",
+				"Components": {
+					"Transform": "fe672eef466152a9",
+					"MeshRenderer": "818cf11abdba0624",
+					"BoxCollider": "5c8184944c7a623b",
+					"Rope": "08a2add520b21a23",
+					"RopeRenderer": "7ace3092471b6737"
+				}
+			},
+			{
+				"Id": "742767c0b639b72b",
+				"Path": "/CrossEast",
+				"Hash": "4687f663dee19de1",
+				"Components": {
+					"Transform": "9b5bf7c91bee7576",
+					"MeshRenderer": "818cf11abdba0624",
+					"BoxCollider": "5c8184944c7a623b"
+				}
+			},
+			{
+				"Id": "81d404b13eddb7ce",
+				"Path": "/CrossWest",
+				"Hash": "33cd07cec426037f",
+				"Components": {
+					"Transform": "f254c7c003424298",
+					"MeshRenderer": "818cf11abdba0624",
+					"BoxCollider": "5c8184944c7a623b",
+					"Rope": "9f59c55da1993224",
+					"RopeRenderer": "7ace3092471b6737"
+				}
+			},
+			{
+				"Id": "8c1558e9dbc9217f",
+				"Path": "/LedgeHoist",
+				"Hash": "5cc6c53908ab952a",
+				"Components": {
+					"Transform": "984a38ece7248ecf",
+					"MeshRenderer": "7f736706d0daeab0",
+					"RigidBody": "3a80f6a7ce0a5bb3",
+					"BoxCollider": "5c8184944c7a623b",
+					"Script": "2e49a93c6f62d9c0",
+					"Rope": "cbd9c317efae99e8",
+					"RopeRenderer": "7ace3092471b6737"
+				}
+			},
+			{
+				"Id": "8d92a085e1ccdf34",
+				"Path": "/SparePost",
+				"Hash": "102b12e084bf06e7",
+				"Components": {
+					"Transform": "424074355b0397cd",
+					"MeshRenderer": "818cf11abdba0624",
+					"BoxCollider": "5c8184944c7a623b",
+					"Rope": "76abc30d1ec49a02",
+					"RopeRenderer": "7ace3092471b6737"
+				}
+			},
+			{
+				"Id": "9140ef6eeb8ec599",
+				"Path": "/Bucket",
+				"Hash": "cb9c51eac68ab868",
+				"Components": {
+					"Transform": "82258b707227de56",
+					"MeshRenderer": "e1a8e3c62c4ac8b4",
+					"RigidBody": "0f8a528ef30cbeaa",
+					"BoxCollider": "5c8184944c7a623b",
+					"Buoyancy": "540209590a9f655c"
+				}
+			},
+			{
+				"Id": "993112a0118d3505",
+				"Path": "/LedgeLoad",
+				"Hash": "7bd0ea0c9f6d3173",
+				"Components": {
+					"Transform": "c9739f8679355873",
+					"MeshRenderer": "e1a8e3c62c4ac8b4",
+					"RigidBody": "9d402b89f640f7f6",
+					"BoxCollider": "5c8184944c7a623b"
+				}
+			},
+			{
+				"Id": "9d1fbe1bd00a38a8",
+				"Path": "/BreakBeam",
+				"Hash": "ee2afb8f1c8d32ac",
+				"Components": {
+					"Transform": "637a3ff215bca0bf",
+					"MeshRenderer": "818cf11abdba0624",
+					"BoxCollider": "5c8184944c7a623b",
+					"Script": "94bd1fd5c0eac3fa",
+					"Rope": "ccd0a169a6453b39",
+					"RopeRenderer": "7ace3092471b6737"
+				}
+			},
+			{
+				"Id": "9e06724c637cbb82",
+				"Path": "/CapstanRight",
+				"Hash": "294a9a4010dde112",
+				"Components": {
+					"Transform": "b9363d29435b7d10",
+					"MeshRenderer": "e1a8e3c62c4ac8b4",
+					"RigidBody": "b3c716cffd3b5264",
+					"BoxCollider": "5c8184944c7a623b"
+				}
+			},
+			{
+				"Id": "a2e5d65c9768859d",
+				"Path": "/Bar",
+				"Hash": "99e7b0ff67d17675",
+				"Components": {
+					"Transform": "d08b88b86911558e",
+					"MeshRenderer": "7f736706d0daeab0",
+					"RigidBody": "cea9cf4aa5bfe949",
+					"BoxCollider": "5c8184944c7a623b"
+				}
+			},
+			{
+				"Id": "a7a9dfc128de3abf",
+				"Path": "/SwingLoad",
+				"Hash": "609ea90988657b89",
+				"Components": {
+					"Transform": "d93a99f1c71fa128",
+					"MeshRenderer": "e1a8e3c62c4ac8b4",
+					"RigidBody": "8e4fcfc70f000438",
+					"BoxCollider": "5c8184944c7a623b"
+				}
+			},
+			{
+				"Id": "a82aa12f3714763e",
+				"Path": "/PowerEast",
+				"Hash": "f41f9efd1b1ba301",
+				"Components": {
+					"Transform": "cb4cd554189f904e",
+					"MeshRenderer": "818cf11abdba0624",
+					"BoxCollider": "5c8184944c7a623b"
+				}
+			},
+			{
+				"Id": "ac5b43c71b6b3715",
+				"Path": "/CapstanLeft",
+				"Hash": "343d5e5168c245f5",
+				"Components": {
+					"Transform": "644a0a27c4b19d3a",
+					"MeshRenderer": "e1a8e3c62c4ac8b4",
+					"RigidBody": "b3c716cffd3b5264",
+					"BoxCollider": "5c8184944c7a623b",
+					"Rope": "59e0941dd42d2da9",
+					"RopeRenderer": "4fa3ce7281bb06d2"
+				}
+			},
+			{
+				"Id": "ae42ad96680e3925",
+				"Path": "/Firefighter",
+				"Hash": "5a6a2e779c740c9d",
+				"Components": {
+					"Transform": "02c691bbe9e76598",
+					"MeshRenderer": "7f736706d0daeab0",
+					"RigidBody": "3a80f6a7ce0a5bb3",
+					"BoxCollider": "5c8184944c7a623b",
+					"Script": "a5d1910b27e1bb42",
+					"Rope": "c3038caf895277e0",
+					"RopeRenderer": "7ace3092471b6737"
+				}
+			},
+			{
+				"Id": "b5f3bf6c9ac98553",
+				"Path": "/BreakLoad",
+				"Hash": "4ec9faf9605aaebf",
+				"Components": {
+					"Transform": "3ef2cbba53bcbd3d",
+					"MeshRenderer": "e1a8e3c62c4ac8b4",
+					"RigidBody": "9d402b89f640f7f6",
+					"BoxCollider": "5c8184944c7a623b"
+				}
+			},
+			{
+				"Id": "c6bba3cc75dcacbf",
+				"Path": "/Ground",
+				"Hash": "a367e43daf1e8672",
+				"Components": {
+					"Transform": "2411c6dfa2382b62",
+					"MeshRenderer": "818cf11abdba0624",
+					"RigidBody": "cea9cf4aa5bfe949",
+					"BoxCollider": "5c8184944c7a623b"
+				}
+			},
+			{
+				"Id": "c80a60ecde29a2a5",
+				"Path": "/CrossWeight",
+				"Hash": "846c6c7be13cf8a5",
+				"Components": {
+					"Transform": "d0765284facbbdae",
+					"MeshRenderer": "e1a8e3c62c4ac8b4",
+					"RigidBody": "3e94156d76912872",
+					"BoxCollider": "5c8184944c7a623b"
+				}
+			},
+			{
+				"Id": "ca751f4777cf21e9",
+				"Path": "/Gale",
+				"Hash": "cc053c8f1c35bf93",
+				"Components": {
+					"Transform": "82125f902860db21",
+					"Wind": "37501095c3f81ab6"
+				}
+			}
+		],
+		"Assets": [
+			{
+				"Handle": "103291d13c7ad4df",
+				"Path": "Assets/Scenes/Components/Materials/Metal.material",
+				"Type": "Material",
+				"Hash": "39e67b550752db1f"
+			},
+			{
+				"Handle": "7e57f80a3931e713",
+				"Path": "Assets/Scripts/Ropes/RopeWatcher.luau",
+				"Type": "Script",
+				"Hash": "c9c84d5f0907cc54"
+			},
+			{
+				"Handle": "9016817dbe7d2c7a",
+				"Path": "Assets/Scenes/Components/Materials/Crate.material",
+				"Type": "Material",
+				"Hash": "01c7913bc8815c1c"
+			},
+			{
+				"Handle": "c9af4fe9b0dbd68f",
+				"Path": "Assets/Scripts/Ropes/HoistController.luau",
+				"Type": "Script",
+				"Hash": "b2c4e1d783ab1241"
+			},
+			{
+				"Handle": "d31facacf6bb6908",
+				"Path": "Assets/Scenes/Components/Materials/Ground.material",
+				"Type": "Material",
+				"Hash": "57bcf748a76a862a"
+			}
+		]
+	},
+	"Events": [
+		{
+			"Tick": 20,
+			"Type": "Key",
+			"State": "Down",
+			"Key": "J"
+		},
+		{
+			"Tick": 21,
+			"Type": "Key",
+			"State": "Up",
+			"Key": "J"
+		},
+		{
+			"Tick": 40,
+			"Type": "Key",
+			"State": "Down",
+			"Key": "L"
+		},
+		{
+			"Tick": 41,
+			"Type": "Key",
+			"State": "Up",
+			"Key": "L"
+		},
+		{
+			"Tick": 600,
+			"Type": "Key",
+			"State": "Down",
+			"Key": "N"
+		},
+		{
+			"Tick": 601,
+			"Type": "Key",
+			"State": "Up",
+			"Key": "N"
+		},
+		{
+			"Tick": 640,
+			"Type": "Key",
+			"State": "Down",
+			"Key": "K"
+		},
+		{
+			"Tick": 641,
+			"Type": "Key",
+			"State": "Up",
+			"Key": "K"
+		},
+		{
+			"Tick": 700,
+			"Type": "Key",
+			"State": "Down",
+			"Key": "B"
+		},
+		{
+			"Tick": 701,
+			"Type": "Key",
+			"State": "Up",
+			"Key": "B"
+		}
+	],
+	"Expect": [
+		{
+			"Tick": 400,
+			"Luau": "local touching = false\nfor _, contact in Scene.FindByPath(\"/LedgeHoist\").Rope:GetContacts() do\n\ttouching = touching or (contact.Entity == Scene.FindByPath(\"/Ledge\") and contact.Wrap)\nend\nreturn touching"
+		},
+		{
+			"Tick": 590,
+			"Luau": "local rescuer = Scene.FindByPath(\"/Rescuer20\")\nreturn rescuer.Transform.WorldPosition.y < 0.95 and Scene.FindByPath(\"/Rescue20\").Rope:GetTension() < 300"
+		},
+		{
+			"Tick": 740,
+			"Luau": "local watcher = Scene.FindByPath(\"/BreakBeam\"):GetScript(\"RopeWatcher\")\nreturn watcher.Breaks == 1 and watcher.Tension > 800 and Scene.FindByPath(\"/BreakBeam\").Rope.Broken"
+		},
+		{
+			"Tick": 1200,
+			"Luau": "return Scene.FindByPath(\"/Rescuer20\").Transform.WorldPosition.y > 3"
+		}
+	],
+	"Checkpoints": [
+		{
+			"Tick": 60,
+			"StateHash": "3acad4ae73b4c336"
+		},
+		{
+			"Tick": 120,
+			"StateHash": "4daa1ecd4fa68e22"
+		},
+		{
+			"Tick": 180,
+			"StateHash": "02bc7a1c6efb3a3b"
+		},
+		{
+			"Tick": 240,
+			"StateHash": "dd005be3272d42b0"
+		},
+		{
+			"Tick": 300,
+			"StateHash": "66e8a9a0412d370f"
+		},
+		{
+			"Tick": 360,
+			"StateHash": "b211b4494f7957c1"
+		},
+		{
+			"Tick": 420,
+			"StateHash": "52565614ec91266c"
+		},
+		{
+			"Tick": 480,
+			"StateHash": "2b3f29f8233ffb1e"
+		},
+		{
+			"Tick": 540,
+			"StateHash": "bb129ed8c48101a5"
+		},
+		{
+			"Tick": 600,
+			"StateHash": "8970e010ea1958e9"
+		},
+		{
+			"Tick": 660,
+			"StateHash": "9bc45a8d4e603619"
+		},
+		{
+			"Tick": 720,
+			"StateHash": "df6b5f62b0716d23"
+		},
+		{
+			"Tick": 780,
+			"StateHash": "08ac6a0913bf4dc2"
+		},
+		{
+			"Tick": 840,
+			"StateHash": "4e1f85697188914d"
+		},
+		{
+			"Tick": 900,
+			"StateHash": "8261684f80687189"
+		},
+		{
+			"Tick": 960,
+			"StateHash": "bc8208a56e066ce5"
+		},
+		{
+			"Tick": 1020,
+			"StateHash": "9d528c92152288f6"
+		},
+		{
+			"Tick": 1080,
+			"StateHash": "d721652483926e2e"
+		},
+		{
+			"Tick": 1140,
+			"StateHash": "bebcc15d4fa2f00e"
+		}
+	],
+	"FinalTick": 1200,
+	"FinalStateHash": "f6b323088f52acf0"
+}

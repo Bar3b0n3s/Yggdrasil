@@ -32,7 +32,7 @@ namespace Engine {
 			AssetType Type = AssetType::None;
 		};
 
-		constexpr std::array<ProceduralEntry, 24> ProceduralEntries = { {
+		constexpr std::array<ProceduralEntry, 25> ProceduralEntries = { {
 			{ BuiltinAssetHandles::CubeMesh, "engine://Meshes/Cube", AssetType::Mesh },
 			{ BuiltinAssetHandles::SphereMesh, "engine://Meshes/Sphere", AssetType::Mesh },
 			{ BuiltinAssetHandles::PlaneMesh, "engine://Meshes/Plane", AssetType::Mesh },
@@ -40,6 +40,7 @@ namespace Engine {
 			{ BuiltinAssetHandles::CylinderMesh, "engine://Meshes/Cylinder", AssetType::Mesh },
 			{ BuiltinAssetHandles::CapsuleMesh, "engine://Meshes/Capsule", AssetType::Mesh },
 			{ BuiltinAssetHandles::ConeMesh, "engine://Meshes/Cone", AssetType::Mesh },
+			{ BuiltinAssetHandles::RopeTubeMesh, "engine://Meshes/RopeTube", AssetType::Mesh },
 			{ BuiltinAssetHandles::DefaultMaterial, "engine://Materials/Default", AssetType::Material },
 			{ BuiltinAssetHandles::ErrorMaterial, "engine://Materials/Error", AssetType::Material },
 			{ BuiltinAssetHandles::WhiteTexture, "engine://Textures/White", AssetType::Texture },
@@ -61,7 +62,7 @@ namespace Engine {
 		} };
 
 		// The generator of each procedural handle.
-		constexpr std::array<std::pair<AssetHandle, BuiltinMesh>, 7> ProceduralMeshes = { {
+		constexpr std::array<std::pair<AssetHandle, BuiltinMesh>, 8> ProceduralMeshes = { {
 			{ BuiltinAssetHandles::CubeMesh, BuiltinMesh::Cube },
 			{ BuiltinAssetHandles::SphereMesh, BuiltinMesh::Sphere },
 			{ BuiltinAssetHandles::PlaneMesh, BuiltinMesh::Plane },
@@ -69,6 +70,7 @@ namespace Engine {
 			{ BuiltinAssetHandles::CylinderMesh, BuiltinMesh::Cylinder },
 			{ BuiltinAssetHandles::CapsuleMesh, BuiltinMesh::Capsule },
 			{ BuiltinAssetHandles::ConeMesh, BuiltinMesh::Cone },
+			{ BuiltinAssetHandles::RopeTubeMesh, BuiltinMesh::RopeTube },
 		} };
 		constexpr std::array<std::pair<AssetHandle, BuiltinMaterial>, 2> ProceduralMaterials = { {
 			{ BuiltinAssetHandles::DefaultMaterial, BuiltinMaterial::Default },

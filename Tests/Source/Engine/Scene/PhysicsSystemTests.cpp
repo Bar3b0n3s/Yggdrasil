@@ -1022,8 +1022,10 @@ namespace Engine {
 			CHECK(physics.GetBodyInfo(id).value_or(PhysicsBodyReport{}).Origin == PhysicsBodyOrigin::ImplicitStatic);
 		}
 
-		// M44 (Docs/Decisions/0062-m44-wheeled-vehicles.md decision 3): MassProperties is a body setting of a Dynamic RigidBody.
-		TEST_CASE("PhysicsSystem: a MassProperties moves a Dynamic body's centre of mass, and a write creates the body again with its velocities")
+		// M44 (Docs/Decisions/0062-m44-wheeled-vehicles.md decision 3): MassProperties is a body setting of a Dynamic RigidBody. M70
+		// (Docs/Decisions/0094-m70-ropes.md decision 3H) amends the rule in place: a write of a Dynamic body's Mass or
+		// MassProperties alone keeps its body (its handle), applied in place, where it created the body again before.
+		TEST_CASE("PhysicsSystem: a MassProperties moves a Dynamic body's centre of mass, and a write keeps the body and its velocities")
 		{
 			Test::SceneTestFixture fixture;
 			Entity box = Test::AddBoxBody(fixture.GetScene(), "Box", glm::vec3(0.0f, 10.0f, 0.0f), glm::vec3(0.5f), BodyType::Dynamic);
@@ -1052,6 +1054,7 @@ namespace Engine {
 			CHECK(wallReport->CenterOfMass == glm::vec3(10.0f, 0.0f, 0.0f));
 
 			Test::RunTicks(*session, 10);
+			const BodyHandle handle = physics.GetBodyInfo(id)->Handle;
 			session->GetScene().FindEntityByID(id).Patch<MassPropertiesComponent>([](MassPropertiesComponent& mass)
 			{
 				mass.CenterOfMassOffset = glm::vec3(0.5f, 0.0f, 0.0f);
@@ -1059,11 +1062,13 @@ namespace Engine {
 			session->Tick();
 			CHECK(Test::ApproxEqual(centerOffset(), glm::vec3(0.5f, 0.0f, 0.0f), 1.0e-5f));
 			CHECK(physics.GetBodyInfo(id)->LinearVelocity.x == doctest::Approx(1.0f).epsilon(1.0e-5));
+			CHECK(physics.GetBodyInfo(id)->Handle == handle);
 
 			session->GetScene().FindEntityByID(id).RemoveComponent<MassPropertiesComponent>();
 			session->Tick();
 			CHECK(Test::ApproxEqual(centerOffset(), glm::vec3(0.0f), 1.0e-5f));
 			CHECK(physics.GetBodyInfo(id)->LinearVelocity.x == doctest::Approx(1.0f).epsilon(1.0e-5));
+			CHECK(physics.GetBodyInfo(id)->Handle == handle);
 		}
 
 		TEST_CASE("PhysicsSystem: a Dynamic body that only its MassProperties makes too large for Jolt is refused on the MassProperties")
@@ -1083,6 +1088,40 @@ namespace Engine {
 			CHECK(diagnostics[0].Component == "MassProperties");
 			CHECK(diagnostics[0].Field == "CenterOfMassOffset");
 			CHECK_FALSE(session->GetPhysics().GetBodyInfo(heavy.GetUUID()).has_value());
+		}
+
+		// M70 (Docs/Decisions/0094-m70-ropes.md decision 3H; the W70.3 session review's finding 3): a Mass and MassProperties
+		// written in play that the world refuses in place (PhysicsWorld::SetBodyMass) take §9.2's path: the body is made again, and
+		// that body is refused on the MassProperties, as at the session's start.
+		TEST_CASE("PhysicsSystem: a Mass or MassProperties write the world refuses in play makes the body again and refuses it on its component")
+		{
+			Test::SceneTestFixture fixture;
+			Entity heavy = Test::AddBoxBody(fixture.GetScene(), "Heavy", glm::vec3(0.0f), glm::vec3(0.5f), BodyType::Dynamic);
+			heavy.AddComponent<MassPropertiesComponent>(MassPropertiesComponent{});
+			Scope<PlaySession> session = StartSession(fixture);
+			PhysicsSystem& physics = session->GetPhysics();
+			const UUID id = heavy.GetUUID();
+			Test::RunTicks(*session, 2);
+			REQUIRE(physics.GetBodyInfo(id).has_value());
+			REQUIRE(physics.GetDiagnostics().empty());
+
+			const Test::ExpectLog refused(LogLevel::Error, "PHYSICS_INVALID_SHAPE");
+			Entity played = session->GetScene().FindEntityByID(id);
+			Test::PatchRigidBody(played, [](RigidBodyComponent& body)
+			{
+				body.Mass = MaxPhysicsMass;
+			});
+			played.Patch<MassPropertiesComponent>([](MassPropertiesComponent& mass)
+			{
+				mass.CenterOfMassOffset = glm::vec3(0.0f, PhysicsShape::MaxColliderSize, 0.0f);
+			});
+			session->Tick();
+			CHECK_FALSE(physics.GetBodyInfo(id).has_value());
+			const std::span<const PhysicsDiagnostic> diagnostics = physics.GetDiagnostics();
+			REQUIRE(diagnostics.size() == 1);
+			CHECK(diagnostics[0].Entity == id);
+			CHECK(diagnostics[0].Component == "MassProperties");
+			CHECK(diagnostics[0].Field == "CenterOfMassOffset");
 		}
 
 		TEST_CASE("PhysicsSystem: a Dynamic body that only its MassProperties' InertiaScale makes too large for Jolt is refused on the InertiaScale")

@@ -4,6 +4,7 @@
 
 #include "Engine/Core/Hash.h"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <format>
@@ -13,8 +14,8 @@ namespace Engine {
 
 	namespace {
 
-		constexpr std::array<BuiltinMesh, 7> Meshes = { BuiltinMesh::Cube, BuiltinMesh::Sphere, BuiltinMesh::Plane, BuiltinMesh::Quad,
-			BuiltinMesh::Cylinder, BuiltinMesh::Capsule, BuiltinMesh::Cone };
+		constexpr std::array<BuiltinMesh, 8> Meshes = { BuiltinMesh::Cube, BuiltinMesh::Sphere, BuiltinMesh::Plane, BuiltinMesh::Quad,
+			BuiltinMesh::Cylinder, BuiltinMesh::Capsule, BuiltinMesh::Cone, BuiltinMesh::RopeTube };
 
 	}
 
@@ -24,6 +25,7 @@ namespace Engine {
 		{
 			CHECK(BuiltinMeshToString(BuiltinMesh::Cube) == "Cube");
 			CHECK(BuiltinMeshToString(BuiltinMesh::Capsule) == "Capsule");
+			CHECK(BuiltinMeshToString(BuiltinMesh::RopeTube) == "RopeTube");
 			CHECK(BuiltinMeshToString(static_cast<BuiltinMesh>(99)) == "Unknown");
 		}
 
@@ -41,9 +43,10 @@ namespace Engine {
 			// Recorded once; DetMath and IEEE-exact arithmetic make them hold in Debug and Release and on every platform
 			// (Roadmap rule 1: a hash recorded in one configuration verifies in all of them). Recorded again for MeshData version
 			// 2 (M23), whose payload adds the Streams and Reserved words after the counts, and for version 4 (M49,
-			// Docs/Decisions/0068-m49-scatter.md decision 3D), whose payload adds the CullDistance word after LodCount.
-			constexpr std::array<uint64_t, 7> RecordedHashes = { 0x2c1a0e7c71556aabull, 0x9fa9435c14cb25a0ull, 0x3ffa73e132426cf0ull,
-				0x3ff1d548f38a38c4ull, 0xe1e7e0126ed25822ull, 0x493edeaf1741489bull, 0xb8cd87acd7c08afaull };
+			// Docs/Decisions/0068-m49-scatter.md decision 3D), whose payload adds the CullDistance word after LodCount. M70's
+			// RopeTube (Docs/Decisions/0094-m70-ropes.md decision 3J) recorded last.
+			constexpr std::array<uint64_t, 8> RecordedHashes = { 0x2c1a0e7c71556aabull, 0x9fa9435c14cb25a0ull, 0x3ffa73e132426cf0ull,
+				0x3ff1d548f38a38c4ull, 0xe1e7e0126ed25822ull, 0x493edeaf1741489bull, 0xb8cd87acd7c08afaull, 0xf8d0d3c73bf744b8ull };
 			for (size_t index = 0; index < Meshes.size(); ++index)
 			{
 				CAPTURE(std::string(BuiltinMeshToString(Meshes[index])));
@@ -120,6 +123,53 @@ namespace Engine {
 			const MeshData cone = GenerateBuiltinMesh(BuiltinMesh::Cone);
 			CHECK(cone.Bounds.Min == glm::vec3(-0.5f));
 			CHECK(cone.Bounds.Max == glm::vec3(0.5f));
+
+			const MeshData tube = GenerateBuiltinMesh(BuiltinMesh::RopeTube);
+			CHECK(tube.Bounds.Min == glm::vec3(-0.5f));
+			CHECK(tube.Bounds.Max == glm::vec3(0.5f));
+		}
+
+		// M70 (Docs/Decisions/0094-m70-ropes.md decision 3J): the tube the rope extraction bends along a cable. Each ring is a
+		// circle of RopeTubeSides sides (the seam twice) at its height, its vertices skinned with weight 1 to its own joint only,
+		// so a joint moves exactly one ring; open ends, radial normals.
+		TEST_CASE("BuiltinMeshes: the RopeTube is a unit tube of 256 rings of 8 sides, each ring skinned to its own joint")
+		{
+			const MeshData tube = GenerateBuiltinMesh(BuiltinMesh::RopeTube);
+			REQUIRE(RopeTubeRings == 256);
+			REQUIRE(RopeTubeSides == 8);
+			REQUIRE(tube.Vertices.size() == RopeTubeRings * (RopeTubeSides + 1));
+			CHECK(tube.Indices.size() == 6 * (RopeTubeRings - 1) * RopeTubeSides);
+			REQUIRE(tube.Skin.size() == tube.Vertices.size());
+			CHECK(tube.SkinJointCount == RopeTubeRings);
+			CHECK(GetMeshStreams(tube) == MeshStreams::Skin);
+			std::array<uint32_t, RopeTubeRings> perRing{};
+			for (size_t index = 0; index < tube.Vertices.size(); ++index)
+			{
+				const MeshVertex& vertex = tube.Vertices[index];
+				const MeshSkinVertex& skin = tube.Skin[index];
+				const uint16_t ring = skin.Joints[0];
+				REQUIRE(ring < RopeTubeRings);
+				++perRing[ring];
+				CHECK(skin.Weights == glm::vec4(1.0f, 0.0f, 0.0f, 0.0f));
+				CHECK(vertex.Position.y == doctest::Approx(static_cast<float>(ring) / static_cast<float>(RopeTubeRings - 1) - 0.5f).epsilon(1e-6));
+				CHECK(glm::length(glm::vec2(vertex.Position.x, vertex.Position.z)) == doctest::Approx(0.5f).epsilon(1e-6));
+				CHECK(vertex.Normal.y == 0.0f);
+				CHECK(glm::dot(vertex.Normal, glm::vec3(vertex.Position.x, 0.0f, vertex.Position.z)) > 0.0f);
+			}
+			for (const uint32_t count : perRing)
+				CHECK(count == RopeTubeSides + 1);
+			// Every triangle joins two neighbouring rings.
+			for (size_t index = 0; index < tube.Indices.size(); index += 3)
+			{
+				uint16_t low = tube.Skin[tube.Indices[index]].Joints[0];
+				uint16_t high = low;
+				for (size_t corner = 1; corner < 3; ++corner)
+				{
+					low = std::min(low, tube.Skin[tube.Indices[index + corner]].Joints[0]);
+					high = std::max(high, tube.Skin[tube.Indices[index + corner]].Joints[0]);
+				}
+				CHECK(high - low == 1);
+			}
 		}
 
 		TEST_CASE("BuiltinMeshes: tangents follow U and bitangents point to the top of the texture")

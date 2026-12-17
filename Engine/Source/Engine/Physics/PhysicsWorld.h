@@ -8,6 +8,7 @@
 #include "Engine/Physics/PhysicsJoint.h"
 #include "Engine/Physics/PhysicsLayers.h"
 #include "Engine/Physics/PhysicsQueries.h"
+#include "Engine/Physics/PhysicsRope.h"
 #include "Engine/Physics/PhysicsShape.h"
 #include "Engine/Physics/PhysicsTypes.h"
 #include "Engine/Physics/PhysicsVehicle.h"
@@ -57,9 +58,11 @@
 // (Docs/Decisions/0068-m49-scatter.md decision 3G); M55 documents ApplyBuoyancy's float capacity
 // (Docs/Decisions/0075-m55-riding-and-seating.md decision 3E); M54 appends the layer surfaces (PhysicsLayerSurface,
 // SetLayerSurfaces, GetSubShapeLayer; Docs/Decisions/0074-m54-terrain-for-islands.md decision 3H); M72 appends
-// CastOcclusion to the queries (Docs/Decisions/0096-m72-sound-through-walls-and-group-pitch.md decision 3F); M69 appends
-// GetJointCouplingPhase to the joints section and extends its types (Physics/PhysicsJoint.h;
-// Docs/Decisions/0093-m69-joints-ii.md decision 3B); each reviewed as a change to a frozen interface.
+// CastOcclusion to the queries (Docs/Decisions/0096-m72-sound-through-walls-and-group-pitch.md decision 3F); M69
+// appends GetJointCouplingPhase to the joints section and extends its types (Physics/PhysicsJoint.h;
+// Docs/Decisions/0093-m69-joints-ii.md decision 3B); M70 appends SetBodyMass and the ropes section
+// (Physics/PhysicsRope.h; Docs/Decisions/0094-m70-ropes.md decisions 3B and 3H); each reviewed as a change to a frozen
+// interface.
 
 namespace Engine {
 
@@ -264,6 +267,13 @@ namespace Engine {
 		// wrapped as CreateBody wraps it. Errors: InvalidArgument for a dead handle or a missing shape; for a Dynamic body,
 		// PhysicsShape::CheckDynamicBody's errors with its Mass, degrees of freedom and mass override.
 		[[nodiscard]] Status SetShape(BodyHandle body, const Ref<const PhysicsShape>& shape);
+		// M70 (Docs/Decisions/0094-m70-ropes.md decision 3H; §9.2): changes a Dynamic body's mass in place, keeping its handle,
+		// pose, velocities, contacts, joints, vehicle and ropes: the record's Mass and MassOverride are stored, the shape is
+		// wrapped again only when the CenterOfMassOffset changed, the conditioned mass properties are set (as SetShape sets them),
+		// the body is woken, and its joints and ropes are told of a moved centre of mass. Errors, with nothing changed:
+		// InvalidArgument for a handle of no live Dynamic body, and PhysicsShape::CheckDynamicBody's errors for the mass and
+		// override (a Mass outside (0, MaxPhysicsMass], an override out of range, an inertia too large).
+		[[nodiscard]] Status SetBodyMass(BodyHandle body, float mass, const PhysicsMassOverride& massOverride);
 		// The collider index (ColliderShapeDescription::UserData) of the sub-shape `subShape`, a Jolt SubShapeID value as a
 		// ContactEvent's SubShapeA or SubShapeB reports it, on the body's current shape (§9.2 "Collider identity in compounds"):
 		// what a contact record on that sub-shape would name now. Scene/PhysicsSystem resolves its contacts again with it after
@@ -529,6 +539,67 @@ namespace Engine {
 		// settings outside their bounds (PhysicsBuoyancySettings), or a non-finite or non-positive deltaTime.
 		[[nodiscard]] Result<PhysicsBuoyancyResult> ApplyBuoyancy(BodyHandle body, std::span<const PhysicsFluidPlane> planes,
 			const PhysicsBuoyancySettings& settings, float deltaTime);
+
+		// --- Ropes (M70, Docs/Decisions/0094-m70-ropes.md decision 3B; Physics/PhysicsRope.h; Physics/PhysicsWorldRopes.cpp)
+		// Cables between two bodies, a body and a world point, or a body and a free end: each a load path (a Jolt user
+		// constraint over its end bodies) and a cable (the line's shape, stepped after Jolt's update relative to its own
+		// anchor). Jolt holds raw body pointers in a load path, so the world never leaves one behind a body: DestroyBody frees
+		// the body's rope ends first (a connected end hangs free; a start waits for SetRopeStart, the cable kept), SetShape and
+		// SetBodyMass tell them of a moved centre of mass, SetPose forms a rope's cable again between its ends (a teleport), and
+		// destroying the world removes every rope before anything else. CollideConnected false keeps the end bodies apart as a
+		// joint's pair. Step solves the load paths inside Jolt's update by priority and then the cables, in priority order.
+		// Every value is checked before Jolt sees it (finite, in PhysicsRope.h's ranges, live handles, two different bodies, a
+		// point within MaxPhysicsCoordinate): InvalidArgument with nothing changed. Main thread, between steps.
+		//
+		// Creates a rope, its cable at rest (PhysicsRopeDescription::Points or the catenary), and wakes its bodies. Attaching
+		// never yanks: a path longer than Length sets Length to it (at most MaxLength), which GetRopeState reports. Errors, with
+		// nothing created: InvalidArgument for a Body that names no live body, a ConnectedBody that is neither invalid nor live
+		// or is Body, a point not finite or beyond MaxPhysicsCoordinate, settings out of range (a Length outside [MinLength,
+		// MaxLength] included), a layer outside the table, or Points of one or more than MaxRopePoints.
+		[[nodiscard]] Result<RopeHandle> CreateRope(const PhysicsRopeDescription& description);
+		// Destroys a rope and wakes its bodies. A handle that names no live rope of this world is ignored.
+		void DestroyRope(RopeHandle rope);
+		// Whether `rope` names a live rope of this world.
+		[[nodiscard]] bool IsRopeValid(RopeHandle rope) const;
+		// Applies `settings` in place (the length, the winch, the material, the solver steps) and wakes the rope and its bodies.
+		// A new SegmentLength re-spaces the cable along its material without moving it. Errors: InvalidArgument for a dead
+		// handle or invalid settings (as CreateRope), with nothing changed.
+		[[nodiscard]] Status SetRopeSettings(RopeHandle rope, const PhysicsRopeSettings& settings);
+		// Attaches, detaches or re-targets the connected end. An end that attaches where the cable's end already is (a body made
+		// again) keeps the cable; one that attaches elsewhere forms it again between the ends, under the attach rule. Errors:
+		// InvalidArgument for a dead handle or an invalid end (as CreateRope), with nothing changed.
+		[[nodiscard]] Status SetRopeEnd(RopeHandle rope, const PhysicsRopeEndDescription& end);
+		// Re-targets the start to `body` at `anchor` (the start's body made again, or a start DestroyBody freed), keeping the
+		// cable when the start is where its first point is, else forming it again between the ends under the attach rule.
+		// Errors: InvalidArgument for a dead handle, a body that is not live or is the connected end's, or an anchor not finite
+		// or beyond MaxPhysicsCoordinate, with nothing changed.
+		[[nodiscard]] Status SetRopeStart(RopeHandle rope, BodyHandle body, const glm::vec3& anchor);
+		// Sets a live rope's solver priority (PhysicsRopeDescription::Priority); a dead handle is ignored.
+		void SetRopePriority(RopeHandle rope, uint32_t priority);
+		// The air's velocity (m/s, world space) at each cable point, in GetRopePoints' order, for the cable's drag until the next
+		// call; a change wakes a sleeping cable. Errors: InvalidArgument for a dead handle, a count other than the points', or a
+		// velocity that is not finite or longer than MaxPhysicsCoordinate.
+		[[nodiscard]] Status SetRopeAir(RopeHandle rope, std::span<const glm::vec3> air);
+		// The winch over `deltaTime` (> 0): its speed ramps toward WinchSpeed at WinchAcceleration, and the length moves by it,
+		// stopped at MinLength and MaxLength (the speed then 0), in place, waking the rope and its bodies when it moves. Reeling
+		// in against a start's tension (the last step's PhysicsRopeState::Tension) above a non-zero WinchMaxForce stalls it: its
+		// speed ramps toward 0 while the tension exceeds it. The new Length. Errors: InvalidArgument for a dead handle or a delta
+		// that is not finite and positive, with nothing changed.
+		[[nodiscard]] Result<float> StepRopeWinch(RopeHandle rope, float deltaTime);
+		// The rope's reading after the last step (PhysicsRopeState); zero for a dead handle.
+		[[nodiscard]] PhysicsRopeState GetRopeState(RopeHandle rope) const;
+		// The cable's points now and after the step before (relative to GetRopeCableAnchor), from the start to the end; empty for
+		// a dead handle. Always the same count: a winch's insertion splits both.
+		[[nodiscard]] std::vector<glm::vec3> GetRopePoints(RopeHandle rope) const;
+		[[nodiscard]] std::vector<glm::vec3> GetRopePreviousPoints(RopeHandle rope) const;
+		// The cable's anchor (world space, on RopeCableAnchorGrid); zero for a dead handle.
+		[[nodiscard]] glm::dvec3 GetRopeCableAnchor(RopeHandle rope) const;
+		// The rope's simulation state for a state hash, appended to `bytes`: the winch's speed, the attachment, the
+		// sleep state and the cable's (its anchor, points, previous points, velocities, air and material); nothing for a dead
+		// handle. Never the load path's warm start or anything that depends on body IDs.
+		void AppendRopeState(RopeHandle rope, std::vector<std::byte>& bytes) const;
+		// The number of live ropes.
+		[[nodiscard]] uint32_t GetRopeCount() const;
 	private:
 		// The Jolt objects (Physics/Private/PhysicsWorldState.h, shared by the world's .cpp files and CharacterController).
 		struct State;

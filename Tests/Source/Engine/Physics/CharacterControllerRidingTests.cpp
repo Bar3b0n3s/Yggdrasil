@@ -3,6 +3,7 @@
 #include "Engine/Physics/CharacterController.h"
 
 #include "Engine/Physics/PhysicsJoint.h"
+#include "Engine/Physics/PhysicsRope.h"
 #include "Engine/Physics/PhysicsTypes.h"
 #include "Engine/Physics/PhysicsVehicle.h"
 #include "Engine/Physics/PhysicsWorld.h"
@@ -1228,6 +1229,45 @@ namespace Engine {
 					.Frame = { .Point = glm::vec3(0.0f) },
 					.ConnectedFrame = { .Point = glm::vec3(0.0f, 0.3f, 0.0f) } };
 				REQUIRE(world->CreateJoint(fixed).has_value());
+				Scope<CharacterController> rider = CreateRider(*world, glm::vec3(0.0f, 0.62f, 0.0f), true);
+				for (int step = 0; step < 90; ++step)
+				{
+					if (floating)
+						Float(*world, *hull);
+					StepRider(*world, *rider);
+				}
+				REQUIRE(rider->GetGroundState().IsGrounded);
+				REQUIRE(rider->GetGroundState().GroundBody == *plank);
+				CHECK(rider->GetRide().Body.IsValid() == floating);
+				if (floating)
+					CHECK(rider->GetRide().Body == *plank);
+			}
+		}
+
+		// M70 (Docs/Decisions/0094-m70-ropes.md decision 3F; the W70.3 session review's finding 3): the walk to a body the water
+		// holds goes over ropes too. The case above with the 25 kg plank lying on the hull's deck, tied to it by an attached rope
+		// in place of the weld: held and ridden on the floating hull, loose on the one that floats nothing.
+		TEST_CASE("CharacterController: a light plank tied by a rope to a body the water holds is held and ridden")
+		{
+			for (const bool floating : { true, false })
+			{
+				CAPTURE(floating);
+				Scope<PhysicsWorld> world = CreateRidingWorld();
+				static_cast<void>(CreateBlock(*world, glm::vec3(0.0f, -0.03f, 0.0f), glm::vec3(20.0f, 0.5f, 20.0f)));
+				const glm::vec3 hullHalf(1.5f, 0.25f, 3.0f);
+				Result<BodyHandle> hull = world->CreateBody(
+					{ .Shape = CreateBoxShape(hullHalf), .Pose = { .Position = glm::vec3(0.0f, 0.22f, 0.0f) }, .Mass = 400.0f, .AllowSleeping = false });
+				REQUIRE(hull.has_value());
+				Result<BodyHandle> plank = world->CreateBody({ .Shape = CreateBoxShape(glm::vec3(0.5f, 0.05f, 1.0f)),
+					.Pose = { .Position = glm::vec3(0.0f, 0.52f, 0.0f) },
+					.Mass = 25.0f,
+					.AllowSleeping = false });
+				REQUIRE(plank.has_value());
+				PhysicsRopeDescription tie{ .Body = *hull, .Anchor = glm::vec3(0.0f, 0.25f, -1.5f) };
+				tie.End = PhysicsRopeEndDescription{ .ConnectedBody = *plank, .ConnectedAnchor = glm::vec3(0.0f, 0.0f, -1.0f) };
+				tie.Settings.Length = 0.6f;
+				tie.Settings.Collide = false;
+				REQUIRE(world->CreateRope(tie).has_value());
 				Scope<CharacterController> rider = CreateRider(*world, glm::vec3(0.0f, 0.62f, 0.0f), true);
 				for (int step = 0; step < 90; ++step)
 				{

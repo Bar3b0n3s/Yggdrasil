@@ -61,8 +61,9 @@ namespace Engine {
 			// (Docs/Decisions/0086-m64-volumetric-light.md decision 3A) 94; phase 14's in train order: M73's NavPassage and
 			// NavAccess (Docs/Decisions/0097-m73-doors-that-change-paths.md decision 3A) 96, then M72's AudioOccluder, AudioRoom,
 			// AudioPortal and AudioOcclusion (Docs/Decisions/0096-m72-sound-through-walls-and-group-pitch.md decision 3E) 100,
-			// then M69's eight joints (Docs/Decisions/0093-m69-joints-ii.md decision 3A) 108.
-			static_assert(BuiltinComponents::Size == 108);
+			// then M69's eight joints (Docs/Decisions/0093-m69-joints-ii.md decision 3A) 108, then M70's Rope and RopeRenderer
+			// (Docs/Decisions/0094-m70-ropes.md decision 3A) 110.
+			static_assert(BuiltinComponents::Size == 110);
 			size_t count = 0;
 			ForEachType(BuiltinComponents{}, [&count]<typename T>()
 			{
@@ -1010,8 +1011,11 @@ namespace Engine {
 				// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3A): phase 11's ledger's Decals category, after Water.
 				"Decal",
 				"DecalSet",
-				// M61 (decision 3A): phase 11's ledger's Weather category, last (after M59's Decals).
+				// M61 (decision 3A): phase 11's ledger's Weather category (after M59's Decals).
 				"Weather",
+				// M70 (Docs/Decisions/0094-m70-ropes.md decision 3A): phase 14's ledger's Ropes category, last (after M61's Weather).
+				"Rope",
+				"RopeRenderer",
 			};
 			std::vector<std::string> names;
 			for (const ComponentInfo* component : registry->GetComponents())
@@ -1024,7 +1028,7 @@ namespace Engine {
 			const Scope<TypeRegistry> registry = Test::CreateBuiltinRegistry();
 			const std::vector<std::string> categories = { "Core", "Rendering", "Physics", "Audio", "Scripting", "Rendering2D", "Physics2D", "Ui",
 				"Animation", "Particles", "Probes", "Terrain", "MaterialParameters", "Fog", "Navigation", "Joints", "Vehicles", "RenderDistance",
-				"Wind", "Water", "Decals", "Weather" };
+				"Wind", "Water", "Decals", "Weather", "Ropes" };
 			// The components that migrated since their first version: Prefab's override paths and Script's list of slots (M20,
 			// Docs/Decisions/0031-m20-contract.md decisions 10 and 17), PointLight's CastShadows (M23,
 			// Docs/Decisions/0034-m23-contract.md decision 3) and PostProcess's AntiAliasing, exposure, LUT and SSR members (M26,

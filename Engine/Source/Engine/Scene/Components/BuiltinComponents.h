@@ -70,6 +70,8 @@
 #include "Engine/Scene/Components/RenderLayerComponent.h"
 #include "Engine/Scene/Components/RigidBody2DComponent.h"
 #include "Engine/Scene/Components/RigidBodyComponent.h"
+#include "Engine/Scene/Components/RopeComponent.h"
+#include "Engine/Scene/Components/RopeRendererComponent.h"
 #include "Engine/Scene/Components/ScriptComponent.h"
 #include "Engine/Scene/Components/SixDofJointComponent.h"
 #include "Engine/Scene/Components/SkinnedMeshComponent.h"
@@ -216,7 +218,11 @@ namespace Engine {
 		DecalComponent, DecalSetComponent,
 		// Weather (Registration/WeatherRegistration.cpp; M61, Docs/Decisions/0082-m61-weather.md decision 3A). Phase 11's ledger
 		// (Docs/Decisions/0060-skerries-engine-program.md): the 22nd category, after M47's Water and M59's Decals.
-		WeatherComponent>;
+		WeatherComponent,
+		// Ropes (Registration/RopesRegistration.cpp; M70, Docs/Decisions/0094-m70-ropes.md decision 3A). Phase 14's ledger
+		// (Docs/Decisions/0091-updraft-ninth-bell-engine-program.md): the 23rd category, after M61's Weather, the last in train
+		// order.
+		RopeComponent, RopeRendererComponent>;
 
 	// The category registration functions, each registering its enums, structs and components in BuiltinComponents order
 	// through RegisterComponent<T> (Scene/ComponentRegistration.h). Each is called exactly once per registry, in this
@@ -258,8 +264,10 @@ namespace Engine {
 	void RegisterDecalsComponents(TypeRegistry& registry);
 	// M61 (Docs/Decisions/0082-m61-weather.md decision 3A), last, after M59's Decals in phase 11's ledger's train order.
 	void RegisterWeatherComponents(TypeRegistry& registry);
+	// M70 (Docs/Decisions/0094-m70-ropes.md decision 3A), last, after M61's Weather in phase 14's ledger's train order.
+	void RegisterRopesComponents(TypeRegistry& registry);
 
-	// Registers every built-in component (the twenty-one functions above, in order) into a registry that is not frozen yet, then
+	// Registers every built-in component (the twenty-three functions above, in order) into a registry that is not frozen yet, then
 	// asserts that every BuiltinComponents type is registered and that the registration order equals the list order
 	// (the startup check of §5.4). The caller adds its own types (project settings, automation structs) and then freezes
 	// the registry.

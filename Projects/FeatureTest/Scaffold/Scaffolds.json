@@ -1024,6 +1024,25 @@
 			"Renderer": "none"
 		},
 		{
+			"File": "Ropes.jsonl",
+			"IdSeed": 6701,
+			"Renderer": "none"
+		},
+		{
+			"File": "RopesReplay.jsonl",
+			"IdSeed": 6702,
+			"Renderer": "none"
+		},
+		{
+			"File": "GoldenRopeTube.jsonl",
+			"IdSeed": 6703,
+			"Renderer": "none",
+			"GoldenDirectories": [
+				"Assets/Materials/GoldenRopeTube",
+				"Assets/Scenes/GoldenRopeTube"
+			]
+		},
+		{
 			"File": "Suites.jsonl",
 			"IdSeed": 1515,
 			"Renderer": "none"

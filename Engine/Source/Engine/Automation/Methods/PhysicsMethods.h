@@ -27,7 +27,8 @@
 // physics.vehicleInfo (Docs/Decisions/0062-m44-wheeled-vehicles.md decision 3), and M54 adds physics.bodyInfo's
 // groundSurface before tick and the wheels' surface after lateralSlip (Docs/Decisions/0074-m54-terrain-for-islands.md
 // decision 3J), and M69 appends physics.jointInfo's twist, swing, translation, rotation, pathPosition, length and error
-// (Docs/Decisions/0093-m69-joints-ii.md decision 3G), each reviewed as a change to the frozen wire format.
+// (Docs/Decisions/0093-m69-joints-ii.md decision 3G), and M70 appends physics.ropeInfo
+// (Docs/Decisions/0094-m70-ropes.md decision 3I), each reviewed as a change to the frozen wire format.
 
 namespace Engine {
 
@@ -195,6 +196,60 @@ namespace Engine {
 		uint32_t Tick = 0; // the session's tick when read
 	};
 
+	// physics.ropeInfo {entity} (M70, Docs/Decisions/0094-m70-ropes.md decision 3I): the Rope of an entity of the play scene as the
+	// session holds it (PhysicsSystem::GetRopeInfo): its bodies, whether it is in force, broken or attached, its length, path,
+	// tension and winch, each end's position, velocity and force, its cable, contacts and wraps after the last physics step. Ropes
+	// are in force only in a play session (Play or Simulate), so the method always reads the play scene.
+	struct PhysicsRopeInfoParams
+	{
+		std::string Entity{}; // an EntityRef of the play scene (§13.4)
+	};
+
+	// Registry struct "PhysicsRopeEndSummary": one end of a rope after the last physics step.
+	struct PhysicsRopeEndSummary
+	{
+		glm::vec3 Position = glm::vec3(0.0f); // world, m
+		glm::vec3 Velocity = glm::vec3(0.0f); // m/s
+		glm::vec3 Force = glm::vec3(0.0f);    // N, world: the rope's pull on the end's body
+	};
+
+	// Registry struct "PhysicsRopeContactSummary": where the cable touched a collider or another rope in the last physics step.
+	struct PhysicsRopeContactSummary
+	{
+		glm::vec3 Point = glm::vec3(0.0f);  // world, m
+		glm::vec3 Normal = glm::vec3(0.0f); // from the surface toward the cable
+		// The collider entity touched, or the other rope's entity, as {id, name, path}; null when that entity or its body's owner is
+		// disabled or destroyed. A VariantValue, as the registry has no optional struct field.
+		VariantValue Entity{};
+		float Distance = 0.0f; // m along the cable from its start
+		bool Wrap = false;     // the taut cable bends round it
+	};
+
+	struct PhysicsRopeInfoResult
+	{
+		EntitySummary Entity{}; // the rope's entity
+		// The owner of the start's body and of the end's as {id, name, path}, null when an end has none (the end also for a world
+		// point and a free end). VariantValues, as the registry has no optional struct field.
+		VariantValue Body{};
+		VariantValue ConnectedBody{};
+		bool Created = false;  // in force: false for a refused, disabled or not yet created rope
+		bool Broken = false;   // the component's Broken
+		bool Attached = false; // the end is held now
+		float Length = 0.0f;   // m, the component's unstretched length (the winch's)
+		// While Created, the reading after the last physics step; 0 otherwise.
+		float PathLength = 0.0f;     // m, along the wraps
+		float Tension = 0.0f;        // N, at the start
+		float WinchSpeed = 0.0f;     // m/s, positive paying out
+		float MaterialExcess = 0.0f; // m, the load path's material less the cable's
+		PhysicsRopeEndSummary Start{};
+		PhysicsRopeEndSummary End{};
+		std::vector<glm::vec3> Points{}; // the cable in world space, from the start to the end
+		std::vector<PhysicsRopeContactSummary> Contacts{};
+		uint32_t Wraps = 0;
+		bool Sleeping = false;
+		uint32_t Tick = 0; // the session's tick when read
+	};
+
 	namespace Automation {
 
 		// physics.bodyInfo. Errors: InvalidState "not playing" without a play session (the hint names play.start {mode:
@@ -213,14 +268,19 @@ namespace Engine {
 		// vehicle nor a wheel" when it holds no WheeledVehicle and no VehicleWheel below one.
 		[[nodiscard]] Result<PhysicsVehicleInfoResult> PhysicsVehicleInfo(AutomationMethodContext& context, const PhysicsVehicleInfoParams& params);
 
+		// physics.ropeInfo (M70). Errors: InvalidState "not playing" without a play session (the hint names play.start); the errors
+		// of AutomationMethodContext::ResolveEntity at /entity; NotFound at /entity "entity '<name>' (<id>) has no rope" when it holds
+		// no Rope.
+		[[nodiscard]] Result<PhysicsRopeInfoResult> PhysicsRopeInfo(AutomationMethodContext& context, const PhysicsRopeInfoParams& params);
+
 	}
 
 	// Registers the enum "PhysicsBodyOrigin" and the structs above (the joint result's enums, "JointType" and "JointMotorMode",
 	// are the Joints category's, registered with the components).
 	void RegisterPhysicsMethodTypes(TypeRegistry& registry);
 
-	// Registers physics.bodyInfo, (M37) physics.jointInfo and (M44) physics.vehicleInfo: read-only, AllowedInBatch, available in
-	// the Runtime; not tools (§13.8 lists none for the physics domain), so agents reach them through engine_call.
+	// Registers physics.bodyInfo, (M37) physics.jointInfo, (M44) physics.vehicleInfo and (M70) physics.ropeInfo: read-only,
+	// AllowedInBatch, available in the Runtime; not tools (§13.8 lists none for the physics domain), so agents reach them through engine_call.
 	void RegisterPhysicsMethods(MethodRegistry& methods);
 
 }

@@ -111,7 +111,9 @@ PERF_REPORT_NAME = "Perf.json"
 # game-version.md decision 3J; M68's Landfall-like scatter at Updraft's map corner, 34.75 km out, M49's home
 # budget, since the same work far out costs the same, Updraft's brief U09, Docs/Decisions/0092-m68-camera-
 # relative-rendering.md decision 3N; M69's 20-gear clock train beside FeatureTest's mechanisms, Ninth Bell's brief N02,
-# Docs/Decisions/0093-m69-joints-ii.md decision 3K). Exceeding one is a warning.
+# Docs/Decisions/0093-m69-joints-ii.md decision 3K; M70's 90 m hoist cable's own work in a tick over a ledge in a
+# gusting wind, Updraft's brief U01's "the cost of one 90 m cable measured", Docs/Decisions/0094-m70-ropes.md decision
+# 3L). Exceeding one is a warning.
 BUDGETS = {"playCopy/1000Entities": 30.0, "fog/Fog/gpuCostMs": 0.5, "navigation/150Agents/tickMs": 8.0,
            "reflections/Mirrors3/gpuMs": 2.0, "staticScenery/20000Entities/cpuMs": 2.0, "sky/Static/gpuMs": 0.3,
            "sky/Turning/gpuMs": 0.6, "lod/Forest/gpuMs": 3.0, "water/Ocean/gpuMs": 1.0, "water/Underwater/gpuMs": 0.3,
@@ -130,7 +132,8 @@ BUDGETS = {"playCopy/1000Entities": 30.0, "fog/Fog/gpuCostMs": 0.5, "navigation/
            "audio/Occlusion40/updateMs": 0.5, "audio/Audibility25/tickMs": 0.25,
            "fingerprint/Town275/tickMs": 0.5, "fingerprint/Lens12/tickMs": 0.1, "replay/Town35MinExact/MiB": 8.0,
            "foliage/Landfall26kCorner/gpuMs": 3.0,
-           "joints/Mechanisms/tickMs": 1.0}
+           "joints/Mechanisms/tickMs": 1.0,
+           "ropes/Hoist90m/tickMs": 0.3}
 # The GPU's working state (module docstring): the reference row, the percentile of its readings that is its fast value,
 # the ratio above the fast value that marks a slow-state sample, the share of a metric's samples that must be kept for
 # its median to be the working state's, and how close a cost's two sets' kept reference medians must lie (a share of

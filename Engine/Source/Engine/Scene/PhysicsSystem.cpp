@@ -637,6 +637,8 @@ namespace Engine {
 		ConnectVehicleSignals(registry);
 		// M49: a Foliage marks the foliage bodies, never the composed ones (PhysicsSystemFoliage.cpp).
 		ConnectFoliageSignals(registry);
+		// M70: a Rope marks the ropes, never the bodies (PhysicsSystemRopes.cpp).
+		ConnectRopeSignals(registry);
 	}
 
 	void PhysicsSystem::State::DisconnectSignals()
@@ -660,6 +662,7 @@ namespace Engine {
 		DisconnectJointSignals(registry);
 		DisconnectVehicleSignals(registry);
 		DisconnectFoliageSignals(registry);
+		DisconnectRopeSignals(registry);
 	}
 
 	void PhysicsSystem::State::OnEntityLeavingPlay(entt::registry& registry, entt::entity entity)
@@ -678,8 +681,10 @@ namespace Engine {
 
 	void PhysicsSystem::State::RaiseDiagnostic(PhysicsDiagnostic diagnostic, bool alreadyLogged)
 	{
-		// Severity is part of the key: a limit's warning near it and its error at it are two diagnostics.
-		if (!RaisedDiagnostics.emplace(diagnostic.Code, diagnostic.Severity, diagnostic.Entity, diagnostic.Subject).second)
+		// Severity is part of the key: a limit's warning near it and its error at it are two diagnostics. So is the component (M70,
+		// the W70.3 session review's finding 8): a rope's unknown CollisionLayer and its RigidBody's unknown Layer on one entity
+		// are two.
+		if (!RaisedDiagnostics.emplace(diagnostic.Code, diagnostic.Severity, diagnostic.Entity, diagnostic.Component, diagnostic.Subject).second)
 			return;
 
 		if (!alreadyLogged)
@@ -692,7 +697,7 @@ namespace Engine {
 
 		const auto position = std::upper_bound(Diagnostics.begin(), Diagnostics.end(), diagnostic, [](const PhysicsDiagnostic& a, const PhysicsDiagnostic& b)
 		{
-			return std::tie(a.Entity, a.Code, a.Subject, a.Severity) < std::tie(b.Entity, b.Code, b.Subject, b.Severity);
+			return std::tie(a.Entity, a.Code, a.Component, a.Subject, a.Severity) < std::tie(b.Entity, b.Code, b.Component, b.Subject, b.Severity);
 		});
 		Diagnostics.insert(position, diagnostic);
 		PendingListenerDiagnostics.push_back(std::move(diagnostic));
@@ -1353,10 +1358,11 @@ namespace Engine {
 		AssignPlan(created, plan);
 		// M36: the new body's collider surfaces (PhysicsSystemSurfaces.cpp).
 		SendSurfaces(created);
-		// M37: a new body may complete a joint; M44: or a vehicle.
+		// M37: a new body may complete a joint; M44: or a vehicle; M70: or hold a rope's end.
 		JointsChanged = true;
 		VehiclesChanged = true;
 		VehicleBodiesChanged = true;
+		RopesChanged = true;
 	}
 
 	bool PhysicsSystem::State::CreateBody(const PhysicsBodyPlan& plan, std::optional<std::pair<glm::vec3, glm::vec3>> velocities)
@@ -1525,9 +1531,11 @@ namespace Engine {
 			return;
 		const PhysicsBodyEntry& entry = found->second;
 		PurgeBodyContacts(handle, woken);
-		// M44: its vehicle, then (M37) its joints before the body (a Jolt constraint holds raw body pointers).
+		// M44: its vehicle, then (M37) its joints before the body (a Jolt constraint holds raw body pointers); M70: the world frees
+		// its ropes' ends in DestroyBody, keeping their cables for the body made again.
 		RemoveBodyVehicles(entry.Handle);
 		RemoveBodyJoints(entry.Handle);
+		RemoveBodyRopes(entry.Handle);
 		World->DestroyBody(entry.Handle);
 		BodiesByOwner.erase({ entry.Owner, entry.Origin });
 		for (const UUID collider : entry.Colliders)
@@ -1904,8 +1912,24 @@ namespace Engine {
 				continue;
 			}
 
-			const bool settingsChanged = existing->Plan.MotionType != plan.MotionType || existing->Plan.IsSensor != plan.IsSensor
-				|| !Utils::SameBodySettings(existing->Settings, Utils::MakeBodySettings(plan, owner));
+			BodyDescription settings = Utils::MakeBodySettings(plan, owner);
+			bool settingsChanged = existing->Plan.MotionType != plan.MotionType || existing->Plan.IsSensor != plan.IsSensor
+				|| !Utils::SameBodySettings(existing->Settings, settings);
+			// M70 (Docs/Decisions/0094-m70-ropes.md decision 3H): a Dynamic body whose Mass or MassProperties alone changed keeps its
+			// body, the new mass applied in place (a collider change with it still reshapes it below); a refusal takes the path
+			// below (the body made again, refused with its diagnostic).
+			if (settingsChanged && existing->Plan.MotionType == plan.MotionType && existing->Plan.IsSensor == plan.IsSensor
+				&& plan.MotionType == PhysicsMotionType::Dynamic && !plan.IsSensor)
+			{
+				BodyDescription massChanged = existing->Settings;
+				massChanged.Mass = settings.Mass;
+				massChanged.MassOverride = settings.MassOverride;
+				if (Utils::SameBodySettings(massChanged, settings) && World->SetBodyMass(existing->Handle, settings.Mass, settings.MassOverride))
+				{
+					existing->Settings = std::move(settings);
+					settingsChanged = false;
+				}
+			}
 			if (settingsChanged)
 			{
 				// §9.2: a RigidBody change creates the body again, with its current velocities.
@@ -1976,6 +2000,8 @@ namespace Engine {
 		SynchronizeVehiclesAfterRebuild();
 		if (whole)
 			SynchronizeFoliage(true, false, woken);
+		// M70: then the ropes, over the same composition (PhysicsSystemRopes.cpp).
+		SynchronizeRopesAfterRebuild();
 #if defined(ENGINE_DEBUG)
 		if (!whole)
 			VerifyComposition(refused);
@@ -2033,6 +2059,8 @@ namespace Engine {
 			JointsChanged = true;
 			VehiclePlansStale = true;
 			VehiclesChanged = true;
+			RopePlansStale = true; // M70
+			RopesChanged = true;
 		}
 
 		PhysicsCompositionWork work;
@@ -2199,6 +2227,7 @@ namespace Engine {
 				{
 					SynchronizeJointsAfterRebuild(std::move(*remaining));
 					SynchronizeVehiclesAfterRebuild();
+					SynchronizeRopesAfterRebuild(); // M70
 					return false;
 				}
 			}
@@ -2362,11 +2391,12 @@ namespace Engine {
 			state.Specification.RuntimeScene->CloseWorldChangeList(state.WorldChanges);
 			state.Specification.RuntimeScene->CloseStructureChangeList(state.StructureChanges);
 		}
-		// Characters first (their inner bodies live in the world), then (M44) the vehicles and (M37) the joints, then (M49) the
-		// foliage bodies and the bodies, then the world; no events.
+		// Characters first (their inner bodies live in the world), then (M70) the ropes, (M44) the vehicles and (M37) the joints,
+		// then (M49) the foliage bodies and the bodies, then the world; no events.
 		state.Characters.clear();
 		if (state.World != nullptr)
 		{
+			state.DestroyAllRopes();
 			state.DestroyAllVehicles();
 			state.DestroyAllJoints();
 			state.DestroyAllFoliage();
@@ -2467,6 +2497,8 @@ namespace Engine {
 		state.SynchronizeJoints();
 		state.SynchronizeVehicles();
 		state.SynchronizeFoliage(false, true, woken);
+		// M70: then the ropes, when a Rope changed or a body was created or removed (PhysicsSystemRopes.cpp).
+		state.SynchronizeRopes();
 
 		// 3-4. Kinematic moves and teleports, in canonical order of the owners; entities pending destruction or disabled keep
 		// their bodies as they are until FlushDestroyed. M43: the kinematic bodies' owners and the owners whose transforms
@@ -2587,6 +2619,10 @@ namespace Engine {
 		// canonical order (PhysicsSystemBuoyancy.cpp).
 		state.ApplyBuoyancyItem(step);
 
+		// 4d (M70, Docs/Decisions/0094-m70-ropes.md decision 3F): the ropes' winches, then their air, in canonical order of the
+		// ropes (PhysicsSystemRopes.cpp).
+		state.ApplyRopeItem(step);
+
 		// 5. Characters: a Transform write teleports them, then each runs its update with the velocity and mode of its last
 		// MoveCharacter, which the update consumes (M48: Walk when the tick made no call; kept in PendingMoves, so a rebuild of
 		// the character in items 1-2 keeps it).
@@ -2661,7 +2697,7 @@ namespace Engine {
 		State& state = *m_State;
 		ENGINE_CORE_ASSERT(!state.Dispatching, "PhysicsSystem::SynchronizeBodies was called from a physics listener callback");
 		const bool marked = !state.Marks.empty() || state.TogglesPending || !state.FlushedOwners.empty();
-		if (!marked && !state.JointsChanged && !state.VehiclesChanged && !state.FoliageChanged)
+		if (!marked && !state.JointsChanged && !state.VehiclesChanged && !state.FoliageChanged && !state.RopesChanged)
 			return;
 		// PreStep's items 1 and 2 when a component or an entity's active state changed: the structure changes seen here are
 		// composed with them, as PreStep composes them, and the transforms written since are read for the shapes, as the
@@ -2673,10 +2709,11 @@ namespace Engine {
 			static_cast<void>(state.ComposeChanges(woken));
 		}
 		// M37: a joint change alone is synchronized here too (a rebuild did it already); M44: and a vehicle change; M49: and a
-		// Foliage change.
+		// Foliage change; M70: and a Rope change.
 		state.SynchronizeJoints();
 		state.SynchronizeVehicles();
 		state.SynchronizeFoliage(false, false, woken);
+		state.SynchronizeRopes();
 		state.WakeOwners(woken);
 		state.DeliverPendingDiagnostics();
 	}
@@ -2744,6 +2781,10 @@ namespace Engine {
 		state.LastEvents.clear();
 		// M37: the joints over their thresholds break, measured on the step that just ran (dispatched after the pair events).
 		state.BreakJoints(step.Tick);
+		// M70: then the ropes that let go of their ends in the step (dispatched after the joint breaks), and the ropes' cables for
+		// extraction (PhysicsSystemRopes.cpp).
+		state.BreakRopes(step.Tick);
+		state.WriteRopeStates();
 
 		// Write-back (§9.3), in canonical order: Dynamic bodies that are awake or have a parent, then characters. M43: over
 		// the owners of dynamic bodies and characters only.
@@ -3183,8 +3224,9 @@ namespace Engine {
 				deliver(event.Type, high, low, highBody, highContact, event.Synthesized);
 		}
 		state.Dispatching = false;
-		// M37: the joints that broke, after the pair events, in UUID order.
+		// M37: the joints that broke, after the pair events, in UUID order; M70: then the ropes.
 		state.DispatchJointBreaks();
+		state.DispatchRopeBreaks();
 	}
 
 	void PhysicsSystem::FlushDestroyed(uint64_t tick)
@@ -3201,6 +3243,7 @@ namespace Engine {
 			// M44 and M37: the vehicles and joints of entities that left play go now; a body's go with it below (RemoveBody).
 			state.RemoveLeavingVehicles(candidates);
 			state.RemoveLeavingJoints(candidates);
+			state.RemoveLeavingRopes(candidates); // M70
 			for (const UUID candidate : candidates)
 			{
 				if (handled.contains(candidate) || state.IsPresent(candidate))
@@ -3650,8 +3693,9 @@ namespace Engine {
 	{
 		const State& state = *m_State;
 		// M37: kept joint frames outlive their bodies while an entity is disabled, so they alone keep the block; M44: kept wheel
-		// frames too; M49: and foliage bodies, so a scene without Foliage hashes as before.
-		if (state.Bodies.empty() && state.Characters.empty() && !state.HasKeptJointFrames() && !state.HasKeptVehicleFrames() && state.FoliageBodies.empty())
+		// frames too; M49: and foliage bodies, so a scene without Foliage hashes as before; M70: and ropes in force.
+		if (state.Bodies.empty() && state.Characters.empty() && !state.HasKeptJointFrames() && !state.HasKeptVehicleFrames() && state.FoliageBodies.empty()
+			&& !state.HasRopesInForce())
 			return;
 
 		// M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decision 3B): every part per owner through the
@@ -3679,6 +3723,8 @@ namespace Engine {
 		state.AppendJointHash(sink);
 		state.AppendVehicleHash(sink);
 		state.AppendFoliageHash(sink);
+		// M70: the rope part after the foliage part (PhysicsSystemRopes.cpp), through the sink since the landing.
+		state.AppendRopeHash(sink);
 		hasher.Update(bytes);
 	}
 
@@ -3694,6 +3740,7 @@ namespace Engine {
 		state.AppendVehiclePart(entity, sink);
 		state.AppendWheelPosePart(entity, sink);
 		state.AppendFoliagePart(entity, sink);
+		state.AppendRopePart(entity, sink); // M70
 	}
 
 	PhysicsEventOrderKey GetPhysicsEventOrderKey(const PhysicsEvent& event)

@@ -500,8 +500,9 @@ namespace Engine {
 		if (m_State->System == nullptr)
 			return;
 
-		// Every vehicle and joint first (M44, M37: each constraint holds raw pointers to its bodies), then every body still in
-		// the world.
+		// Every rope, vehicle and joint first (M70, M44, M37: each constraint holds raw pointers to its bodies), then every
+		// body still in the world.
+		m_State->DestroyAllRopes();
 		m_State->DestroyAllVehicles();
 		m_State->DestroyAllJoints();
 		JPH::BodyIDVector bodies;
@@ -670,7 +671,10 @@ namespace Engine {
 		if (!live.has_value())
 			return;
 
-		// M44 and M37: its vehicle and its joints first, so no constraint is left with a pointer to the destroyed body.
+		// M70, M44 and M37: its rope ends and the ropes' wrap runs on it, its vehicle and its joints first, so no constraint is
+		// left with a pointer to the destroyed body.
+		state.FreeRopeEndsOf(live->ID);
+		state.DropRopeRunsOn(live->ID);
 		state.DestroyVehiclesOf(live->ID);
 		state.DestroyJointsOf(live->ID);
 		JPH::BodyInterface& bodyInterface = state.System->GetBodyInterface();
@@ -797,10 +801,62 @@ namespace Engine {
 			return std::find(newShape.ColliderUserData.begin(), newShape.ColliderUserData.end(), surface.Collider) == newShape.ColliderUserData.end();
 		});
 		state.NotifyJointsShapeChanged(live->ID, bodyShape->GetCenterOfMass() - oldCenterOfMass);
+		state.NotifyRopesShapeChanged(live->ID, bodyShape->GetCenterOfMass() - oldCenterOfMass);
 
 		JPH::AABox bounds = oldBounds;
 		bounds.Encapsulate(bodyInterface.GetTransformedShape(live->ID).GetWorldSpaceBounds());
 		Utils::WakeBodiesIn(*state.System, bounds);
+		return {};
+	}
+
+	Status PhysicsWorld::SetBodyMass(BodyHandle body, float mass, const PhysicsMassOverride& massOverride)
+	{
+		State& state = *m_State;
+		const std::optional<LiveBody> live = Utils::FindLiveBody(*state.System, body);
+		if (!live.has_value() || live->MotionType != JPH::EMotionType::Dynamic)
+			return MakeError(ErrorCode::InvalidArgument, "0x{:08x} names no live Dynamic body of this world", body.GetValue());
+		const uint32_t slot = live->ID.GetIndex();
+		const bool hasRecord = slot < state.Bodies.size() && state.Bodies[slot].ID == live->ID && state.Bodies[slot].Shape != nullptr;
+		ENGINE_CORE_ASSERT(hasRecord, "PhysicsWorld::SetBodyMass: 0x{:08x} names no body record of this world", body.GetValue());
+		if (!hasRecord)
+			return MakeError(ErrorCode::InvalidArgument, "0x{:08x} names no body record of this world", body.GetValue());
+		Detail::PhysicsBodyRecord& record = state.Bodies[slot];
+		const PhysicsShape::State& shape = *record.Shape->m_State;
+		JPH::BodyInterface& bodyInterface = state.System->GetBodyInterface();
+		PhysicsDofs dofs = PhysicsDofs::None;
+		{
+			const JPH::BodyLockRead lock(state.System->GetBodyLockInterface(), live->ID);
+			dofs = static_cast<PhysicsDofs>(std::to_underlying(lock.GetBody().GetMotionProperties()->GetAllowedDOFs()));
+		}
+		// The checks and conditioning CreateBody and SetShape apply (§9.2), before anything changes.
+		ENGINE_TRY_ASSIGN(JPH::MassProperties dynamicMass, Detail::GetDynamicMassProperties(*shape.Shape, shape.HasMesh, mass, dofs, massOverride));
+		if (record.SpheresAsDiscs)
+			Detail::AddDiscInertiaAboutZ(*shape.Shape, dynamicMass);
+		const bool offsetChanged = massOverride.CenterOfMassOffset != record.MassOverride.CenterOfMassOffset;
+		JPH::RefConst<JPH::Shape> bodyShape;
+		if (offsetChanged)
+		{
+			ENGINE_TRY_ASSIGN(bodyShape, Detail::MakeDynamicBodyShape(*shape.Shape, massOverride));
+		}
+
+		const JPH::Vec3 oldCenterOfMass = bodyInterface.GetShape(live->ID)->GetCenterOfMass();
+		// A new centre-of-mass offset needs the wrapper made again (the body's origin and colliders stay where they are).
+		if (offsetChanged)
+			bodyInterface.SetShape(live->ID, bodyShape.GetPtr(), false, JPH::EActivation::Activate);
+		{
+			const JPH::BodyLockWrite lock(state.System->GetBodyLockInterface(), live->ID);
+			JPH::MotionProperties& motion = *lock.GetBody().GetMotionProperties();
+			motion.SetMassProperties(motion.GetAllowedDOFs(), dynamicMass);
+		}
+		record.Mass = mass;
+		record.MassOverride = massOverride;
+		bodyInterface.ActivateBody(live->ID);
+		if (offsetChanged)
+		{
+			const JPH::Vec3 delta = bodyInterface.GetShape(live->ID)->GetCenterOfMass() - oldCenterOfMass;
+			state.NotifyJointsShapeChanged(live->ID, delta);
+			state.NotifyRopesShapeChanged(live->ID, delta);
+		}
 		return {};
 	}
 
@@ -996,6 +1052,8 @@ namespace Engine {
 			activate ? JPH::EActivation::Activate : JPH::EActivation::DontActivate);
 		// M69: a coupling over the placed body meshes again where its joints are (PhysicsWorld.h's joints section).
 		m_State->NotifyJointsPlaced(live->ID);
+		// M70: a teleported end forms its ropes' cables again between where their ends are at the next step.
+		m_State->MarkRopesPlaced(live->ID);
 		// A static body cannot wake; what rested on it, or now touches it, does.
 		if (isStatic && activate)
 		{
@@ -1160,9 +1218,13 @@ namespace Engine {
 		// (Physics/ContactBuffer.h, Docs/Decisions/0031-m20-contract.md decision 3).
 		state.ContactListener.SetCollisionStepDelta(deltaTime / static_cast<float>(collisionSteps));
 		Utils::BoundAccumulatedForces(*state.System, deltaTime);
+		// M70: where each rope's ends start the step (its cable follows them from there).
+		state.PrepareRopes();
 		const JPH::EPhysicsUpdateError errors = state.System->Update(deltaTime, static_cast<int>(collisionSteps), state.TempAllocator.get(), jobSystem);
 		// M37: the joints' last impulses are this collision step's (GetJointState divides them by it).
 		state.CollisionStepDelta = deltaTime / static_cast<float>(collisionSteps);
+		// M70: the ropes' readings and breaks, then their cables, in priority order on the main thread.
+		state.StepRopes(deltaTime);
 		const auto [bodyPairs, contacts] = state.StepContacts.CountBodyPairsAndContacts();
 		state.LastStepBodyPairs = bodyPairs;
 		state.LastStepContacts = contacts;

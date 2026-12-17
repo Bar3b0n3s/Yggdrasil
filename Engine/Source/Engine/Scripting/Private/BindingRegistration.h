@@ -177,6 +177,8 @@ namespace Engine {
 		[[nodiscard]] Status RegisterPhotos(ScriptApiRegistry& api);
 		// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3I): the DecalSet and Trail proxies' methods.
 		[[nodiscard]] Status RegisterDecals(ScriptApiRegistry& api);
+		// M70 (Docs/Decisions/0094-m70-ropes.md decision 3I): the Rope proxy's twelve methods and the RopeContact alias.
+		[[nodiscard]] Status RegisterRopes(ScriptApiRegistry& api);
 
 	}
 

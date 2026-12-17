@@ -365,6 +365,19 @@ return true
 				{ "VehicleWheel.GetSlip", "holders.VehicleWheel.VehicleWheel:GetSlip()" },
 				// M54 (decision 3I).
 				{ "VehicleWheel.GetContactSurface", "holders.VehicleWheel.VehicleWheel:GetContactSurface()" },
+				// M70 (Docs/Decisions/0094-m70-ropes.md decision 3I): the rope's readings of the physics.
+				{ "Rope.GetTension", "holders.Rope.Rope:GetTension()" },
+				{ "Rope.GetPathLength", "holders.Rope.Rope:GetPathLength()" },
+				{ "Rope.GetWinchSpeed", "holders.Rope.Rope:GetWinchSpeed()" },
+				{ "Rope.GetStartPosition", "holders.Rope.Rope:GetStartPosition()" },
+				{ "Rope.GetEndPosition", "holders.Rope.Rope:GetEndPosition()" },
+				{ "Rope.GetStartVelocity", "holders.Rope.Rope:GetStartVelocity()" },
+				{ "Rope.GetEndVelocity", "holders.Rope.Rope:GetEndVelocity()" },
+				{ "Rope.GetStartForce", "holders.Rope.Rope:GetStartForce()" },
+				{ "Rope.GetEndForce", "holders.Rope.Rope:GetEndForce()" },
+				{ "Rope.IsTouching", "holders.Rope.Rope:IsTouching()" },
+				{ "Rope.GetContacts", "holders.Rope.Rope:GetContacts()" },
+				{ "Rope.GetPoints", "holders.Rope.Rope:GetPoints()" },
 			};
 			// Mutating members, and the setters of the properties that have one.
 			const std::vector<MemberCheck> writes = {
