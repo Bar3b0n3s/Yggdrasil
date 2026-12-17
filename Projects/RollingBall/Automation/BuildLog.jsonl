@@ -1308,3 +1308,7 @@
 {"type": "response", "time": "2026-12-01T22:40:06.910Z", "client": "engine-mcp", "id": 33, "requestLine": 1307, "ok": true, "summary": "mode Editor; passed yes; cancelled no; failedCases 0; cases 33; suites 9; rev 0"}
 {"type": "request", "time": "2026-12-01T22:40:06.928Z", "client": "engine-mcp", "id": 34, "method": "session.shutdown", "params": {"save": false, "force": false}}
 {"type": "response", "time": "2026-12-01T22:40:06.938Z", "client": "engine-mcp", "id": 34, "requestLine": 1309, "ok": true, "summary": "savedFiles 0; saved no; rev 0"}
+{"type":"request","time":"2026-12-16T23:43:43.860Z","client":"cli","id":1,"method":"project.refreshAssets","params":{}}
+{"type":"response","time":"2026-12-16T23:43:43.953Z","client":"cli","id":1,"requestLine":1311,"ok":true,"summary":"ok"}
+{"type":"request","time":"2026-12-16T23:43:43.955Z","client":"cli","id":2,"method":"project.upgrade","params":{}}
+{"type":"response","time":"2026-12-16T23:43:44.048Z","client":"cli","id":2,"requestLine":1313,"ok":true,"summary":"ok"}

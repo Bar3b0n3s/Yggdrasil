@@ -147,5 +147,22 @@
 	},
 	"RenderLayers": {
 		"Layers": ["Default"]
+	},
+	"Audio": {
+		"Occlusion": {
+			"Enabled": false,
+			"Layers": [],
+			"Default": {
+				"Transmission": 0.25,
+				"LowPass": 1200
+			},
+			"LayerMaterials": {},
+			"Diffraction": {
+				"Transmission": 0.35,
+				"LowPass": 2500
+			},
+			"MaxDistance": 100,
+			"MaxPortals": 4
+		}
 	}
 }

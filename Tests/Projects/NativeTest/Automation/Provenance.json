@@ -108,11 +108,11 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/SpinAndBump.replay",
-			"XXH64": "e2d0cdc9d48d9cda",
+			"XXH64": "9952e9f0be06155e",
 			"Method": "project.upgrade",
 			"RequestId": 2,
 			"Client": "cli",
-			"TranscriptLine": 191
+			"TranscriptLine": 211
 		},
 		{
 			"Path": "Assets/Tests/Replays/SpinAndBump.replay.meta",
@@ -156,11 +156,11 @@
 		},
 		{
 			"Path": "NativeTest.eproj",
-			"XXH64": "86a0ae85ef7ddb22",
+			"XXH64": "c2c1d9bd9a395d4b",
 			"Method": "project.upgrade",
 			"RequestId": 2,
 			"Client": "cli",
-			"TranscriptLine": 207
+			"TranscriptLine": 211
 		}
 	]
 }

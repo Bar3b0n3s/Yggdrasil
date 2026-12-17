@@ -1,6 +1,6 @@
 {
 	"Format": "Replay",
-	"Version": 5,
+	"Version": 6,
 	"Scene": {
 		"Handle": "16e5026585c253f7",
 		"Path": "Assets/Scenes/Main.scene"
@@ -12,6 +12,7 @@
 	"Config": "Editor",
 	"SaveData": {},
 	"Locale": null,
+	"Game": null,
 	"Fingerprint": {
 		"Entities": [
 			{
@@ -961,6 +962,7 @@
 			}
 		]
 	},
+	"Divergence": null,
 	"Events": [
 		{
 			"Tick": 31,

@@ -596,7 +596,7 @@ Header: `"Format": "Replay", "Version": 6`. Schema: [Schemas/Replay.schema.json]
 	},
 	"Seed": 7,
 	"FixedHz": 60,
-	"EngineVersion": "0.14.0",
+	"EngineVersion": "0.15.0",
 	"Config": "Editor",
 	"SaveData": {
 		"BestWave": 12,
@@ -607,7 +607,7 @@ Header: `"Format": "Replay", "Version": 6`. Schema: [Schemas/Replay.schema.json]
 		"Version": "0.3.0",
 		"Label": "",
 		"Development": true,
-		"EngineVersion": "0.14.0"
+		"EngineVersion": "0.15.0"
 	},
 	"Fingerprint": {
 		"Entities": [

@@ -387,5 +387,5 @@ W73.3, coverage, the view, Perf and the documents, on `milestone/m73` (the build
 - [x] W73.2 committed; [x] the lead's review pass taken and every finding fixed (in W73.3's commit).
 - [x] W73.3 committed, with the measured `navigation/Town45/switchTickMs`; [x] the lead's review pass taken and every finding fixed (the W73.3 review's fixes, below the W73.3 record).
 - [ ] The landing: phase 14's batch, M73 first in the ledger's train, reviewed in the merge review; its appends first; the merge review's findings fixed; the last lander's `CI.py --require-clang-cl` green from the landing worktree; main fast-forwarded and pushed (ADR 0091).
-- [ ] Architecture, the Roadmap, the skills, the Backlog (§1, §2's Navigation row, §6 `:509`), ADR 0070's and ADR 0083's status notes and the generated references describe what landed; decision 3J's freeze recorded in ADR 0091's ledger for the carving extra.
+- [x] Architecture, the Roadmap, the skills, the Backlog (§1, §2's Navigation row, §6 `:509`), ADR 0070's and ADR 0083's status notes and the generated references describe what landed; decision 3J's freeze recorded in ADR 0091's ledger for the carving extra.
 - [ ] N04's "How the game will check it" met in the cases, suite, replay and metric above, and reported to the Ninth Bell session through the product owner, with the corrections above.

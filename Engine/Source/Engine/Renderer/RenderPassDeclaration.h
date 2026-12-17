@@ -238,7 +238,10 @@ namespace Engine {
 	// M64 (Docs/Decisions/0086-m64-volumetric-light.md decision 3F; ADR 0060's phase 12 ledger) adds VolumetricFog after
 	// SkyLighting (1, program VolumetricFog, row VolumetricFog, target VolumetricFog): 109. Phase 13 keeps 109: M66
 	// (Docs/Decisions/0089-m66-smooth-volumetric-light.md decision 3F; Docs/Decisions/0088-phase-13.md's ledger) gives
-	// VolumetricFog the target VolumetricFogHistory and no pipeline, and M67 adds none.
+	// VolumetricFog the target VolumetricFogHistory and no pipeline, and M67 adds none. Phase 14 keeps 109: M68
+	// (Docs/Decisions/0092-m68-camera-relative-rendering.md decision 3E) moves the passes into render space with no pipeline
+	// of its own, M70's rope tube draws through the existing deform path (Docs/Decisions/0094-m70-ropes.md decision 3J), and
+	// M69, M71, M72 and M73 add none (Docs/Decisions/0091-updraft-ninth-bell-engine-program.md, the phase 14 ledger).
 	inline constexpr std::array ScenePassDeclarations = std::to_array<RenderPassDeclaration>({
 		{ .Name = "Prepare", .Stage = RenderStage::Prepare, .StatsRows = Detail::PrepareRows },
 		// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3F; ADR 0060's phase-9 ledger): the view's

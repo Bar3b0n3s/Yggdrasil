@@ -435,5 +435,5 @@ Replay format 6, the divergence and the game's version, on `milestone/m71`.
 - [x] W71.3 committed; [x] the lead's review pass taken and every finding fixed.
 - [x] W71.4 committed, with `replay/Town35MinExact/MiB` measured (2.538 MiB against 8.0); [x] the lead's review pass taken and every finding fixed.
 - [ ] The landing: phase 14's batch, M71 third in the ledger's train, reviewed in the merge review; its appends after M73's and M72's; M69's and M70's parts through decision 3B on the merged tree; M70's recorded demo upgrades and FeatureTest regeneration at format 6 with every hash kept; `CI.py --require-clang-cl` green from the landing worktree; main fast-forwarded and pushed (ADR 0091).
-- [ ] Architecture (§5.1's contract among them), the Roadmap, the skills, the Backlog (§1, §2's `:155`, §6's `:335`) and the generated references describe what landed.
+- [x] Architecture (§5.1's contract among them), the Roadmap, the skills, the Backlog (§1, §2's `:155`, §6's `:335`) and the generated references describe what landed.
 - [ ] N01's and N06's "How the game will check it" met in the cases, suites, replays and metrics above, and reported to the Ninth Bell and Updraft sessions through the product owner, with the corrections above.

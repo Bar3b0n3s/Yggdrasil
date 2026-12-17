@@ -1,0 +1,706 @@
+{
+	"Format": "Scene",
+	"Version": 1,
+	"Name": "RopeSling",
+	"Seed": 0,
+	"ComponentVersions": {
+		"Transform": 1,
+		"MeshRenderer": 1,
+		"Camera": 1,
+		"DirectionalLight": 1,
+		"RigidBody": 1,
+		"BoxCollider": 1,
+		"SphereCollider": 1,
+		"CapsuleCollider": 1,
+		"Script": 2,
+		"PointJoint": 1,
+		"Rope": 1,
+		"RopeRenderer": 1
+	},
+	"Entities": [
+		{
+			"ID": "7fbd5a64958f1cb9",
+			"Name": "Camera",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [7, 6, 14],
+					"Rotation": [-0.10184941, 0.22371875, 0.023513788, 0.96903235],
+					"Scale": [1, 1, 1]
+				},
+				"Camera": {
+					"Projection": "Perspective",
+					"VerticalFov": 60,
+					"OrthographicSize": 10,
+					"NearClip": 0.1,
+					"FarClip": 400,
+					"Primary": true,
+					"Clear": "Color",
+					"ClearColor": [0.45, 0.6, 0.8]
+				}
+			}
+		},
+		{
+			"ID": "1af2018812b3b066",
+			"Name": "Sun",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [-0.4082179, 0.23456971, 0.10938165, 0.8754261],
+					"Scale": [1, 1, 1]
+				},
+				"DirectionalLight": {
+					"Color": [1, 1, 1],
+					"Intensity": 3,
+					"CastShadows": true,
+					"ShadowDistance": 100,
+					"CascadeCount": 4,
+					"CascadeSplitLambda": 0.75,
+					"LightAngle": 1,
+					"DepthBias": 1,
+					"NormalBias": 1
+				}
+			}
+		},
+		{
+			"ID": "acadc37ece92d7ad",
+			"Name": "Ground",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, -0.5, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [60, 1, 60]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": ["d31facacf6bb6908"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"RigidBody": {
+					"Type": "Static",
+					"Mass": 1,
+					"Friction": 0.5,
+					"Restitution": 0,
+					"LinearDamping": 0.05,
+					"AngularDamping": 0.05,
+					"GravityFactor": 1,
+					"MotionQuality": "Discrete",
+					"AllowSleeping": true,
+					"LockTranslation": [false, false, false],
+					"LockRotation": [false, false, false],
+					"Layer": "Default",
+					"MaxLinearVelocity": 500,
+					"MaxAngularVelocity": 47.12,
+					"EnhancedInternalEdgeRemoval": false,
+					"InitialLinearVelocity": [0, 0, 0],
+					"InitialAngularVelocity": [0, 0, 0]
+				},
+				"BoxCollider": {
+					"HalfExtents": [0.5, 0.5, 0.5],
+					"Offset": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"IsTrigger": false
+				}
+			}
+		},
+		{
+			"ID": "f9b154ab9d7b82e3",
+			"Name": "Sling",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				}
+			}
+		},
+		{
+			"ID": "173dceed4c7e680b",
+			"Name": "Ring",
+			"Parent": "f9b154ab9d7b82e3",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 9.25, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.16, 0.16, 0.16]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000102",
+					"Materials": ["103291d13c7ad4df"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"RigidBody": {
+					"Type": "Dynamic",
+					"Mass": 5,
+					"Friction": 0.5,
+					"Restitution": 0,
+					"LinearDamping": 0.05,
+					"AngularDamping": 0.05,
+					"GravityFactor": 1,
+					"MotionQuality": "Discrete",
+					"AllowSleeping": true,
+					"LockTranslation": [false, false, false],
+					"LockRotation": [false, false, false],
+					"Layer": "Default",
+					"MaxLinearVelocity": 500,
+					"MaxAngularVelocity": 47.12,
+					"EnhancedInternalEdgeRemoval": false,
+					"InitialLinearVelocity": [0, 0, 0],
+					"InitialAngularVelocity": [0, 0, 0]
+				},
+				"SphereCollider": {
+					"Radius": 0.5,
+					"Offset": [0, 0, 0],
+					"IsTrigger": false
+				}
+			}
+		},
+		{
+			"ID": "ece821bbf435b9c2",
+			"Name": "Stretcher",
+			"Parent": "f9b154ab9d7b82e3",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 7.99, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1.8, 0.12, 0.5]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": ["103291d13c7ad4df"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"RigidBody": {
+					"Type": "Dynamic",
+					"Mass": 90,
+					"Friction": 0.5,
+					"Restitution": 0,
+					"LinearDamping": 0.05,
+					"AngularDamping": 0.05,
+					"GravityFactor": 1,
+					"MotionQuality": "Discrete",
+					"AllowSleeping": true,
+					"LockTranslation": [false, false, false],
+					"LockRotation": [false, false, false],
+					"Layer": "Default",
+					"MaxLinearVelocity": 500,
+					"MaxAngularVelocity": 47.12,
+					"EnhancedInternalEdgeRemoval": false,
+					"InitialLinearVelocity": [0, 0, 0],
+					"InitialAngularVelocity": [0, 0, 0]
+				},
+				"BoxCollider": {
+					"HalfExtents": [0.5, 0.5, 0.5],
+					"Offset": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"IsTrigger": false
+				}
+			}
+		},
+		{
+			"ID": "ad17a3fa6f11dfad",
+			"Name": "Patient",
+			"Parent": "ece821bbf435b9c2",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 1.5, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.9, 2, 0.6]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": ["9016817dbe7d2c7a"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "39d5a1d1c018fbc2",
+			"Name": "Strap0",
+			"Parent": "f9b154ab9d7b82e3",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-0.45, 8.65, -0.125],
+					"Rotation": [0.08690905, 0, -0.31287256, 0.94581056],
+					"Scale": [1, 1, 1]
+				},
+				"RigidBody": {
+					"Type": "Dynamic",
+					"Mass": 1,
+					"Friction": 0.5,
+					"Restitution": 0,
+					"LinearDamping": 0.05,
+					"AngularDamping": 0.05,
+					"GravityFactor": 1,
+					"MotionQuality": "Discrete",
+					"AllowSleeping": true,
+					"LockTranslation": [false, false, false],
+					"LockRotation": [false, false, false],
+					"Layer": "Default",
+					"MaxLinearVelocity": 500,
+					"MaxAngularVelocity": 47.12,
+					"EnhancedInternalEdgeRemoval": false,
+					"InitialLinearVelocity": [0, 0, 0],
+					"InitialAngularVelocity": [0, 0, 0]
+				},
+				"CapsuleCollider": {
+					"Radius": 0.02,
+					"HalfHeight": 0.560345,
+					"Offset": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"IsTrigger": false
+				},
+				"PointJoint": {
+					"ConnectedBody": "173dceed4c7e680b",
+					"Anchor": [0, 0.760345, 0],
+					"CollideConnected": false,
+					"BreakForce": 0,
+					"Broken": false,
+					"VelocitySteps": 16,
+					"PositionSteps": 0
+				}
+			}
+		},
+		{
+			"ID": "8046aca0fa3e0784",
+			"Name": "Foot",
+			"Parent": "39d5a1d1c018fbc2",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"PointJoint": {
+					"ConnectedBody": "ece821bbf435b9c2",
+					"Anchor": [0, -0.760345, 0],
+					"CollideConnected": false,
+					"BreakForce": 0,
+					"Broken": false,
+					"VelocitySteps": 16,
+					"PositionSteps": 0
+				}
+			}
+		},
+		{
+			"ID": "ebbf03f5ad02f0d6",
+			"Name": "Band",
+			"Parent": "39d5a1d1c018fbc2",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.03, 1.520691, 0.03]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": ["9016817dbe7d2c7a"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "60c8c3a8ea326e6b",
+			"Name": "Strap1",
+			"Parent": "f9b154ab9d7b82e3",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0.45, 8.65, -0.125],
+					"Rotation": [0.08690905, 0, 0.31287256, 0.94581056],
+					"Scale": [1, 1, 1]
+				},
+				"RigidBody": {
+					"Type": "Dynamic",
+					"Mass": 1,
+					"Friction": 0.5,
+					"Restitution": 0,
+					"LinearDamping": 0.05,
+					"AngularDamping": 0.05,
+					"GravityFactor": 1,
+					"MotionQuality": "Discrete",
+					"AllowSleeping": true,
+					"LockTranslation": [false, false, false],
+					"LockRotation": [false, false, false],
+					"Layer": "Default",
+					"MaxLinearVelocity": 500,
+					"MaxAngularVelocity": 47.12,
+					"EnhancedInternalEdgeRemoval": false,
+					"InitialLinearVelocity": [0, 0, 0],
+					"InitialAngularVelocity": [0, 0, 0]
+				},
+				"CapsuleCollider": {
+					"Radius": 0.02,
+					"HalfHeight": 0.560345,
+					"Offset": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"IsTrigger": false
+				},
+				"PointJoint": {
+					"ConnectedBody": "173dceed4c7e680b",
+					"Anchor": [0, 0.760345, 0],
+					"CollideConnected": false,
+					"BreakForce": 0,
+					"Broken": false,
+					"VelocitySteps": 16,
+					"PositionSteps": 0
+				}
+			}
+		},
+		{
+			"ID": "61f2d12a5db02d5d",
+			"Name": "Foot",
+			"Parent": "60c8c3a8ea326e6b",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"PointJoint": {
+					"ConnectedBody": "ece821bbf435b9c2",
+					"Anchor": [0, -0.760345, 0],
+					"CollideConnected": false,
+					"BreakForce": 0,
+					"Broken": false,
+					"VelocitySteps": 16,
+					"PositionSteps": 0
+				}
+			}
+		},
+		{
+			"ID": "faf20d91bb48c2ce",
+			"Name": "Band",
+			"Parent": "60c8c3a8ea326e6b",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.03, 1.520691, 0.03]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": ["9016817dbe7d2c7a"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "3332e85b35ed254a",
+			"Name": "Strap2",
+			"Parent": "f9b154ab9d7b82e3",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-0.45, 8.65, 0.125],
+					"Rotation": [-0.08690905, 0, -0.31287256, 0.94581056],
+					"Scale": [1, 1, 1]
+				},
+				"RigidBody": {
+					"Type": "Dynamic",
+					"Mass": 1,
+					"Friction": 0.5,
+					"Restitution": 0,
+					"LinearDamping": 0.05,
+					"AngularDamping": 0.05,
+					"GravityFactor": 1,
+					"MotionQuality": "Discrete",
+					"AllowSleeping": true,
+					"LockTranslation": [false, false, false],
+					"LockRotation": [false, false, false],
+					"Layer": "Default",
+					"MaxLinearVelocity": 500,
+					"MaxAngularVelocity": 47.12,
+					"EnhancedInternalEdgeRemoval": false,
+					"InitialLinearVelocity": [0, 0, 0],
+					"InitialAngularVelocity": [0, 0, 0]
+				},
+				"CapsuleCollider": {
+					"Radius": 0.02,
+					"HalfHeight": 0.560345,
+					"Offset": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"IsTrigger": false
+				},
+				"PointJoint": {
+					"ConnectedBody": "173dceed4c7e680b",
+					"Anchor": [0, 0.760345, 0],
+					"CollideConnected": false,
+					"BreakForce": 0,
+					"Broken": false,
+					"VelocitySteps": 16,
+					"PositionSteps": 0
+				}
+			}
+		},
+		{
+			"ID": "478d07afd4f927f0",
+			"Name": "Foot",
+			"Parent": "3332e85b35ed254a",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"PointJoint": {
+					"ConnectedBody": "ece821bbf435b9c2",
+					"Anchor": [0, -0.760345, 0],
+					"CollideConnected": false,
+					"BreakForce": 0,
+					"Broken": false,
+					"VelocitySteps": 16,
+					"PositionSteps": 0
+				}
+			}
+		},
+		{
+			"ID": "e5b3c441f1a0fa26",
+			"Name": "Band",
+			"Parent": "3332e85b35ed254a",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.03, 1.520691, 0.03]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": ["9016817dbe7d2c7a"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "649423fa94acaff9",
+			"Name": "Strap3",
+			"Parent": "f9b154ab9d7b82e3",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0.45, 8.65, 0.125],
+					"Rotation": [-0.08690905, 0, 0.31287256, 0.94581056],
+					"Scale": [1, 1, 1]
+				},
+				"RigidBody": {
+					"Type": "Dynamic",
+					"Mass": 1,
+					"Friction": 0.5,
+					"Restitution": 0,
+					"LinearDamping": 0.05,
+					"AngularDamping": 0.05,
+					"GravityFactor": 1,
+					"MotionQuality": "Discrete",
+					"AllowSleeping": true,
+					"LockTranslation": [false, false, false],
+					"LockRotation": [false, false, false],
+					"Layer": "Default",
+					"MaxLinearVelocity": 500,
+					"MaxAngularVelocity": 47.12,
+					"EnhancedInternalEdgeRemoval": false,
+					"InitialLinearVelocity": [0, 0, 0],
+					"InitialAngularVelocity": [0, 0, 0]
+				},
+				"CapsuleCollider": {
+					"Radius": 0.02,
+					"HalfHeight": 0.560345,
+					"Offset": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"IsTrigger": false
+				},
+				"PointJoint": {
+					"ConnectedBody": "173dceed4c7e680b",
+					"Anchor": [0, 0.760345, 0],
+					"CollideConnected": false,
+					"BreakForce": 0,
+					"Broken": false,
+					"VelocitySteps": 16,
+					"PositionSteps": 0
+				}
+			}
+		},
+		{
+			"ID": "ec2cc92124532fc5",
+			"Name": "Foot",
+			"Parent": "649423fa94acaff9",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"PointJoint": {
+					"ConnectedBody": "ece821bbf435b9c2",
+					"Anchor": [0, -0.760345, 0],
+					"CollideConnected": false,
+					"BreakForce": 0,
+					"Broken": false,
+					"VelocitySteps": 16,
+					"PositionSteps": 0
+				}
+			}
+		},
+		{
+			"ID": "9415af0fa515ba4c",
+			"Name": "Band",
+			"Parent": "649423fa94acaff9",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.03, 1.520691, 0.03]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": ["9016817dbe7d2c7a"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "5285eb48e16d8364",
+			"Name": "Hover",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 90, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [3, 1.5, 3]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": ["103291d13c7ad4df"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"RigidBody": {
+					"Type": "Dynamic",
+					"Mass": 2250,
+					"Friction": 0.5,
+					"Restitution": 0,
+					"LinearDamping": 0.05,
+					"AngularDamping": 0.05,
+					"GravityFactor": 1,
+					"MotionQuality": "Discrete",
+					"AllowSleeping": false,
+					"LockTranslation": [false, false, false],
+					"LockRotation": [true, true, true],
+					"Layer": "Default",
+					"MaxLinearVelocity": 500,
+					"MaxAngularVelocity": 47.12,
+					"EnhancedInternalEdgeRemoval": false,
+					"InitialLinearVelocity": [0, 0, 0],
+					"InitialAngularVelocity": [0, 0, 0]
+				},
+				"BoxCollider": {
+					"HalfExtents": [0.5, 0.5, 0.5],
+					"Offset": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"IsTrigger": false
+				},
+				"Script": {
+					"Scripts": [
+						{
+							"Script": "c9af4fe9b0dbd68f",
+							"Fields": {
+								"Winches": true
+							},
+							"ExecutionOrder": 0
+						}
+					]
+				},
+				"Rope": {
+					"ConnectedBody": "173dceed4c7e680b",
+					"Anchor": [0, -0.5, 0],
+					"ConnectedAnchor": [0, 0, 0],
+					"Attached": true,
+					"Length": 80,
+					"MinLength": 2,
+					"MaxLength": 100,
+					"WinchSpeed": 0,
+					"WinchAcceleration": 4,
+					"WinchMaxForce": 0,
+					"MassPerMetre": 0.1,
+					"Stiffness": 1e+06,
+					"Damping": 0.1,
+					"BendStiffness": 0,
+					"Radius": 0.005,
+					"SegmentLength": 0.5,
+					"DragCoefficient": 1.2,
+					"Collide": true,
+					"CollideRopes": true,
+					"CollisionLayer": "Default",
+					"Friction": 0.5,
+					"CollideConnected": false,
+					"BreakForce": 0,
+					"Broken": false,
+					"VelocitySteps": 12,
+					"PositionSteps": 3
+				},
+				"RopeRenderer": {
+					"Material": "103291d13c7ad4df",
+					"MinScreenWidth": 2,
+					"CastShadows": true,
+					"ReceiveShadows": true
+				}
+			}
+		}
+	]
+}

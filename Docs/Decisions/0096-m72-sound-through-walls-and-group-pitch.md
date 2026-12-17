@@ -434,5 +434,5 @@ The lead's review of W72.3 (`bin/Reviews/P14/M72-W3-review.md`): no blocker, 1 m
 - [x] W72.2 committed; [x] the lead's review pass taken and every finding fixed (W72.3's first commit).
 - [x] W72.3 committed, with the measured Perf metrics (both within budget: "The audibility query's cost"); [x] the lead's review pass taken and every finding fixed ("The W72.3 review's fixes").
 - [ ] The landing: phase 14's batch, M72 second after M73 in the ledger's train, reviewed in the merge review; its appends after M73's and the door sentence; M70's recorded upgrade of the four demos carrying the `Audio` section, their replays at their committed hashes; the merge review's findings fixed; `CI.py --require-clang-cl` green from the landing worktree; main fast-forwarded and pushed (ADR 0091).
-- [ ] Architecture, the Roadmap, the skills, the Backlog (§1, §2's Audio row) and the generated references describe what landed.
+- [x] Architecture, the Roadmap, the skills, the Backlog (§1, §2's Audio row) and the generated references describe what landed.
 - [ ] N03's "How the game will check it" met in the cases, suites, replay and metrics above, and reported to the Ninth Bell session through the product owner, with the corrections above and the owner's listening check of the presets and the floor at the game's adoption.

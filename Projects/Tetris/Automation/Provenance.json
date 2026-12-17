@@ -380,11 +380,11 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/LineClear.replay",
-			"XXH64": "ef3eb0db702c4684",
+			"XXH64": "11496bfba5fe65fa",
 			"Method": "project.upgrade",
 			"RequestId": 2,
 			"Client": "cli",
-			"TranscriptLine": 397
+			"TranscriptLine": 413
 		},
 		{
 			"Path": "Assets/Tests/Replays/LineClear.replay.meta",
@@ -396,11 +396,11 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/Opening.replay",
-			"XXH64": "8473faad2a79ab27",
+			"XXH64": "e9b4a0a9a23909df",
 			"Method": "project.upgrade",
 			"RequestId": 2,
 			"Client": "cli",
-			"TranscriptLine": 397
+			"TranscriptLine": 413
 		},
 		{
 			"Path": "Assets/Tests/Replays/Opening.replay.meta",
@@ -412,11 +412,11 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/Restart.replay",
-			"XXH64": "e84a37f8eb1521ac",
+			"XXH64": "1f63d208c90a71e1",
 			"Method": "project.upgrade",
 			"RequestId": 2,
 			"Client": "cli",
-			"TranscriptLine": 397
+			"TranscriptLine": 413
 		},
 		{
 			"Path": "Assets/Tests/Replays/Restart.replay.meta",
@@ -444,11 +444,11 @@
 		},
 		{
 			"Path": "Tetris.eproj",
-			"XXH64": "f1b824a2171fe1b2",
+			"XXH64": "37dc894d3b824ce1",
 			"Method": "project.upgrade",
 			"RequestId": 2,
 			"Client": "cli",
-			"TranscriptLine": 409
+			"TranscriptLine": 413
 		}
 	]
 }

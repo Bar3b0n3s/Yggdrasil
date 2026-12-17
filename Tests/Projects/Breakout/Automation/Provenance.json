@@ -364,11 +364,11 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/Opening.replay",
-			"XXH64": "d39807b6f1b38cbd",
+			"XXH64": "5515481174ad96e5",
 			"Method": "project.upgrade",
 			"RequestId": 2,
 			"Client": "cli",
-			"TranscriptLine": 519
+			"TranscriptLine": 539
 		},
 		{
 			"Path": "Assets/Tests/Replays/Opening.replay.meta",
@@ -396,11 +396,11 @@
 		},
 		{
 			"Path": "Breakout.eproj",
-			"XXH64": "c425df3131f8cc53",
+			"XXH64": "84a8ce229e347aa8",
 			"Method": "project.upgrade",
 			"RequestId": 2,
 			"Client": "cli",
-			"TranscriptLine": 535
+			"TranscriptLine": 539
 		}
 	]
 }

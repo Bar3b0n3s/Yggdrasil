@@ -641,5 +641,5 @@ follow-up commit with the wave's last runs:
 - [x] W69.2 committed, with `CommittedMachinesHash` re-committed and its reason; [x] the lead's review pass taken and every finding fixed (in W69.3's commit).
 - [x] W69.3 committed, with Perf's measurement; [x] the lead's review pass taken and every finding fixed (`797a8129`).
 - [ ] The landing: phase 14's batch, M69 fifth in ADR 0091's train, reviewed in the merge review; its appends after M68's; its joint state in M71's per-entity appender; the merge review's findings fixed; M70's `CI.py --require-clang-cl` green from the landing worktree; main fast-forwarded and pushed.
-- [ ] Architecture, the Roadmap, the skills, the Backlog (§1 at the landing, §2 `:118` closed and `:117`'s constraints delivered, §6 `:514-517` amended) and the generated references describe what landed.
+- [x] Architecture, the Roadmap, the skills, the Backlog (§1 at the landing, §2 `:118` closed and `:117`'s constraints delivered, §6 `:514-517` amended) and the generated references describe what landed.
 - [ ] N02's and U01 item 7's "How the game will check it" met in the cases, suite, replay and metric above, and reported to the Ninth Bell and Updraft sessions through the product owner, with corrections 1 to 8.
