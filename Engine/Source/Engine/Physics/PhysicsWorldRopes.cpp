@@ -1569,7 +1569,7 @@ namespace Engine {
 			// How many points from a pinned end lying `depth` inside the body (the end itself the first) its attachment keeps within a
 			// radius of the body's surface: the ball of that radius round the end lies inside the body, so a point whose reach from
 			// the end along the cable (`reachOf(k)` for the k-th point from the end, its long-range attachment's) is under depth
-			// plus the radius never lies clear of the body. Those points, and the links from the end to the last of them, never
+			// plus the radius never lies clear of the body. Those points, and every link that touches one of them (from the end to the first point beyond them), never
 			// touch the body: a contact there would push its point where its links and the attachment never let it be, the two
 			// fighting every substep (a cable from a post's centre, its first point on the post's underside 0.1 m below: on a
 			// third of the steps Jolt read the link from that point clear of the face, so the post's contact there was kept, pushed
